@@ -1,4 +1,5 @@
 import '../lib/isolate.mjs';
+import { isAlive, waitGone } from '../lib/proc.mjs';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,14 +40,6 @@ process.stdin.on('data', (d) => {
 `,
 );
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const a = buildInstance({ id: 'force-test', type: 'dsh', cwd: dir });
@@ -73,9 +66,10 @@ check('it took the idle limit plus the grace period, not longer', took > 1500 &&
 check('the attention list says forced_stop', JSON.stringify(hung.metrics?.attention).includes('forced_stop'));
 
 await sleep(1500);
-check('the agent process is gone', !alive(pid1));
+check('the agent process is gone', await waitGone(pid1));
 const grandchild = Number(readFileSync(pidFile, 'utf8'));
-check('so is the process it started', !alive(grandchild), `pid ${grandchild}`);
+// a killed grandchild may linger as a zombie where PID 1 does not reap orphans; isAlive counts that as gone
+check('so is the process it started', await waitGone(grandchild), `pid ${grandchild}`);
 check('the stop is not reported as a crash', exits === 0, `${exits} exit events`);
 check('a forced-stop notice was raised', stops.length === 1 && stops[0].forcedStops === 1, JSON.stringify(stops));
 
@@ -95,6 +89,7 @@ check('after recovery it works again', back.text === 'fine' && !a.unstable, back
 
 await a.shutdown();
 await sleep(500);
-if (existsSync(pidFile) && alive(Number(readFileSync(pidFile, 'utf8')))) process.kill(Number(readFileSync(pidFile, 'utf8')));
+const leftover = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0;
+if (leftover && isAlive(leftover)) process.kill(leftover);
 console.log(process.exitCode ? '\n=> ✗ FORCED STOP BROKEN' : '\n=> ✓ FORCED STOP OK');
 process.exit(process.exitCode ?? 0);
