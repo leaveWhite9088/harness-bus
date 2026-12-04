@@ -38,12 +38,11 @@ export function useConversation(thread: ThreadItem | undefined) {
   };
 
   const threadKey = thread?.key ?? '';
-  const viewingOther = useUi((s) => (threadKey ? s.viewing[threadKey] : undefined));
 
   const pullPage = useCallback(async (): Promise<boolean> => {
     const cur = threadRef.current;
     if (!cur) return false;
-    if (!sessionId.current && !viewingOther && cur.sessionId) {
+    if (!sessionId.current && cur.sessionId) {
       sessionId.current = cur.sessionId;
     }
     const sid = sessionId.current;
@@ -147,7 +146,7 @@ export function useConversation(thread: ThreadItem | undefined) {
 
     commit();
     return Boolean(r.hasMore) && entries.length > 0;
-  }, [viewingOther]);
+  }, []);
 
   const pull = useCallback(async () => {
     const g = gen.current;
@@ -173,7 +172,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
     setLoading(true);
     try {
-      let sid = viewingOther || cur.sessionId || null;
+      let sid = cur.sessionId || null;
       if (!sid && cur.alive) {
         const sres = await api<{ sessions: Session[] }>('GET', `/api/threads/${enc(cur.key)}/sessions`).catch(() => ({ sessions: [] }));
         if (g !== gen.current) return;
@@ -185,7 +184,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     } finally {
       if (g === gen.current) setLoading(false);
     }
-  }, [pull, viewingOther]);
+  }, [pull]);
 
   useEffect(() => {
     void load();
@@ -193,12 +192,14 @@ export function useConversation(thread: ThreadItem | undefined) {
 
   const activeSid = thread?.sessionId ?? null;
   useEffect(() => {
-    if (!threadKey || viewingOther || !activeSid) return;
+    if (!threadKey || !activeSid) return;
     if (!sessionId.current) {
       sessionId.current = activeSid;
       void pull().catch(() => {});
+    } else if (sessionId.current !== activeSid) {
+      void load();
     }
-  }, [threadKey, viewingOther, activeSid, pull]);
+  }, [threadKey, activeSid, pull, load]);
 
   const busy = Boolean(thread?.busy);
   useEffect(() => {
@@ -214,7 +215,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     if (changed) commit();
   }, [busy]);
   useEffect(() => {
-    if (!busy || !threadKey || viewingOther) return;
+    if (!busy || !threadKey) return;
     const refreshLive = async () => {
       const cur = threadRef.current;
       if (!cur) return;
@@ -240,7 +241,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     void refreshLive().catch(() => {});
     const t = setInterval(() => void refreshLive().catch(() => {}), 1500);
     return () => clearInterval(t);
-  }, [busy, threadKey, viewingOther, pull]);
+  }, [busy, threadKey, pull]);
 
   useEffect(() => {
     const t = turnRef.current;
@@ -273,8 +274,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       if (startedHere) putTurn({ startedAt: Date.now(), phase: '正在发送' });
       try {
         echoed.current.push(text.trim());
-        const targetSession = useUi.getState().viewing[cur.key] || undefined;
-        await api('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text, sessionId: targetSession });
+        await api('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text });
         itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
         commit();
         if (startedHere) phaseOf('已收到，开始处理');

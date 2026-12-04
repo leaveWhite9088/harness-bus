@@ -37,7 +37,7 @@ export function ChatHeader() {
   const waitingCount = thread.waiting ?? 0;
 
   const state = creating
-    ? '初始化新会话中…'
+    ? '正在重置上下文…'
     : thread.unstable
       ? '不稳定：多次强制中断已熔断，可点击恢复'
       : thread.busy
@@ -114,7 +114,7 @@ export function ChatHeader() {
             重试启动
           </Button>
         ) : null}
-        <IconButton label="工作线配置与会话" size="icon" aria-pressed={drawer} className={drawer ? 'bg-hover text-ink' : undefined} onClick={() => setDrawer(!drawer)}>
+        <IconButton label="工作线配置" size="icon" aria-pressed={drawer} className={drawer ? 'bg-hover text-ink' : undefined} onClick={() => setDrawer(!drawer)}>
           <SlidersHorizontal className="size-4" />
         </IconButton>
       </div>

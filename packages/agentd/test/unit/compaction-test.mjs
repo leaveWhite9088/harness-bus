@@ -1,81 +1,81 @@
 import '../lib/isolate.mjs';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { compactIfNeeded, contextOf } = await import('../../core/pool/index.mjs');
+const { buildInstance, canCompact, contextOf, isCompactCommand } = await import('../../core/pool/index.mjs');
+const { noteSession } = await import('../../core/pool/support/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
-console.log('\n=== compaction rule ===\n');
+console.log('\n=== compaction passthrough & context tracking ===\n');
 
-let n = 0;
-const target = (over = {}) => {
-  const t = {
-    name: `t${++n}`,
-    owner: {},
-    compactAt: 100_000,
-    busy: false,
-    sessionKey: 'S1',
-    figure: { used: 150_000, size: 1_000_000, percent: 15 },
-    compacted: 0,
-    infos: [],
-    context() {
-      return this.figure;
-    },
-    async compact() {
-      this.compacted++;
-      if (this.fail) throw new Error('pi said no');
-    },
-    onCompact(i) {
-      this.infos.push(i);
-    },
-    ...over,
-  };
-  return t;
-};
-const run = async (t) => {
-  await compactIfNeeded(t);
-  return t;
-};
+check('canCompact is true for all CLIs except dsh', canCompact('claude') && canCompact('agy') && canCompact('kimi') && canCompact('grok') && canCompact('qoder') && !canCompact('dsh'));
+check(
+  'isCompactCommand matches /compact only for compaction-capable CLIs',
+  isCompactCommand('kimi', ' /compact ') && isCompactCommand('claude', '/compact') && !isCompactCommand('dsh', '/compact') && !isCompactCommand('kimi', 'please compact'),
+);
 
-check('no threshold: nothing', (await run(target({ compactAt: null }))).compacted === 0);
-check('below the threshold: nothing', (await run(target({ figure: { used: 50_000, size: 1_000_000, percent: 5 } }))).compacted === 0);
-check('busy: nothing', (await run(target({ busy: true }))).compacted === 0);
-check('no conversation: nothing', (await run(target({ sessionKey: null }))).compacted === 0);
-check('no figure: nothing', (await run(target({ figure: null }))).compacted === 0 && (await run(target({ figure: { used: null, size: null, percent: null } }))).compacted === 0);
+// contextOf prefers live usage, falls back to persisted store, and honors configuredContextSize override
+noteSession('ctx-demo', 'S-1', { context: { used: 60_000, size: 200_000, percent: 30 } });
+const fromStore = contextOf({ name: 'ctx-demo', sessionId: 'S-1', child: null });
+check('contextOf falls back to persisted context when process is idle/stopped', fromStore?.used === 60_000 && fromStore?.percent === 30, JSON.stringify(fromStore));
 
-const t = await run(target());
-check('past the threshold: compacted once', t.compacted === 1);
-check('and announced, with how many times so far', t.infos.length === 1 && t.infos[0].compactions === 1 && t.infos[0].before.used === 150_000, JSON.stringify(t.infos[0]));
-check('the flag is free again afterwards', t.owner._compacting === false);
+const fromLive = contextOf({
+  name: 'ctx-demo',
+  sessionId: 'S-1',
+  child: { pid: 1 },
+  lastUsage: { used: 100_000, size: 200_000, percent: 50, sessionId: 'S-1' },
+  configuredContextSize: () => 500_000,
+});
+check('contextOf prefers live usage and recomputes percent against configuredContextSize', fromLive?.size === 500_000 && fromLive?.percent === 20, JSON.stringify(fromLive));
 
-const again = await run({ ...t, compacted: 0, infos: [] });
-check('it does not loop when the size did not come down', again.compacted === 0);
+// Direct /compact passthrough on prefix-channel CLI (kimi) skips auto-nudge and resets rules primed state
+const dir = mkdtempSync(join(tmpdir(), 'agentd-compact-pass-'));
+const script = join(dir, 'fake-kimi.mjs');
+writeFileSync(
+  script,
+  `
+const send = (o) => console.log(JSON.stringify({ jsonrpc: '2.0', ...o }));
+const seen = [];
+process.stdin.on('data', (d) => {
+  for (const line of String(d).split(String.fromCharCode(10)).filter(Boolean)) {
+    const m = JSON.parse(line);
+    if (m.method === 'initialize') send({ id: m.id, result: { agentInfo: { name: 'fake-kimi' }, agentCapabilities: {} } });
+    else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 'SK1' } });
+    else if (m.method === 'session/prompt') {
+      const text = m.params.prompt[0].text;
+      seen.push(text);
+      if (text.trim() !== '/compact') {
+        send({ method: 'session/update', params: { sessionId: 'SK1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PROMPT=' + text } } } });
+      }
+      send({ id: m.id, result: { stopReason: 'end_turn' } });
+    }
+  }
+});
+`,
+);
 
-const small = await run(target({ compactAt: 900_000, figure: { used: 95_000, size: 100_000, percent: 95 } }));
-check('a threshold above the window still acts at 90 % of it', small.compacted === 1);
+try {
+  const a = buildInstance({ id: 'compact-kimi', type: 'kimi', cwd: dir, systemPrompt: 'BASE-RULES' });
+  a.spec.launch = () => ({ cmd: process.execPath, args: [script], env: {}, missing: [] });
 
-const bad = target({ fail: true });
-await run(bad);
-check('a failed compaction is not announced', bad.compacted === 1 && bad.infos.length === 0);
-check('and the flag is released', bad.owner._compacting === false);
-bad.fail = false;
-await run(bad);
-check('the next check tries again', bad.compacted === 2 && bad.infos.length === 1);
+  const t1 = await a.startPrompt('turn-1', { timeoutMs: 3000 }).done;
+  const t2 = await a.startPrompt('turn-2', { timeoutMs: 3000 }).done;
+  const cmp = await a.startPrompt('/compact', { timeoutMs: 3000 }).done;
+  const t3 = await a.startPrompt('turn-3', { timeoutMs: 3000 }).done;
+  await a.shutdown();
 
-let release;
-const slow = target({ compact: () => new Promise((r) => (release = r)) });
-const first = compactIfNeeded(slow);
-await new Promise((r) => setTimeout(r, 20));
-let second = 0;
-await compactIfNeeded({ ...slow, compact: async () => second++ });
-check('a check while one compaction runs does nothing', second === 0);
-release();
-await first;
+  check(
+    'direct /compact passthrough skips auto-nudge and re-primes first-message rules on the following turn',
+    t1.text.includes('BASE-RULES') &&
+      !t2.text.includes('BASE-RULES') &&
+      (cmp.metrics?.nudges ?? 0) === 0 &&
+      t3.text.includes('BASE-RULES'),
+    JSON.stringify({ t1: t1.text.slice(0, 40), t2: t2.text.slice(0, 40), cmpNudges: cmp.metrics?.nudges, t3: t3.text.slice(0, 40) }),
+  );
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 
-const withAfter = target({ contextAfter: async () => ({ used: 20_000, size: 1_000_000, percent: 2 }) });
-await run(withAfter);
-check('the figure after is taken fresh when it can be', withAfter.infos[0]?.after?.used === 20_000);
-
-console.log(process.exitCode ? '\n=> ✗ COMPACTION RULE BROKEN' : '\n=> ✓ COMPACTION RULE OK');
+console.log(process.exitCode ? '\n=> ✗ COMPACTION PASSTHROUGH BROKEN' : '\n=> ✓ COMPACTION PASSTHROUGH OK');
 process.exit(process.exitCode ?? 0);

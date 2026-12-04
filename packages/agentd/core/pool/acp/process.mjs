@@ -39,26 +39,35 @@ export async function initProcess(client) {
   if (client.child && client.initPromise) return client.initPromise;
   // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
   client.initPromise = client.withStartLock(client.type, async () => {
-    let lastErr;
-    for (let attempt = 1; attempt <= START_ATTEMPTS; attempt += 1) {
-      try {
-        client._spawn();
-        const init = await client._request('initialize', {
-          protocolVersion: 1,
-          clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
-        });
-        client.agentInfo = init?.agentInfo ?? null;
-        client.capabilities = init?.agentCapabilities ?? null;
-        return client.capabilities;
-      } catch (err) {
-        lastErr = err;
-        if (!/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
-        log(`[${client.name}] died while starting (attempt ${attempt}/${START_ATTEMPTS}); retrying`);
-        await new Promise((r) => setTimeout(r, attempt * 1500));
+    client._initializing = true;
+    try {
+      let lastErr;
+      for (let attempt = 1; attempt <= START_ATTEMPTS; attempt += 1) {
+        try {
+          if (typeof client.ensureProcessSlot === 'function') {
+            await client.ensureProcessSlot(client, () => client._spawn());
+          } else {
+            client._spawn();
+          }
+          const init = await client._request('initialize', {
+            protocolVersion: 1,
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+          });
+          client.agentInfo = init?.agentInfo ?? null;
+          client.capabilities = init?.agentCapabilities ?? null;
+          return client.capabilities;
+        } catch (err) {
+          lastErr = err;
+          if (!/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
+          log(`[${client.name}] died while starting (attempt ${attempt}/${START_ATTEMPTS}); retrying`);
+          await new Promise((r) => setTimeout(r, attempt * 1500));
+        }
       }
+      const tail = (client.stderrTail ?? []).join(' | ');
+      throw new Error(`${client.name} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
+    } finally {
+      client._initializing = false;
     }
-    const tail = (client.stderrTail ?? []).join(' | ');
-    throw new Error(`${client.name} could not start: ${lastErr.message}${tail ? ` (${tail})` : ''}`);
   }).catch((err) => {
     client.initPromise = null;
     client.lastError = err.message;

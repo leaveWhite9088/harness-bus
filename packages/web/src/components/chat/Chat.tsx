@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpToLine, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from '@/components/ui/toast';
-import { useSelectedThread, useThreadSessions } from '@/hooks/queries';
+import { useSelectedThread } from '@/hooks/queries';
 import { useConversation } from '@/hooks/useConversation';
 import { api, enc } from '@/lib/api';
 import type { Item } from '@/lib/types';
@@ -43,38 +43,6 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
           ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
           : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；工作线会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管会话。'}
       </p>
-    </div>
-  );
-}
-
-function ViewingBanner({ threadKey, active }: { threadKey: string; active?: string | null }) {
-  const id = useUi((s) => s.viewing[threadKey]);
-  const setViewing = useUi((s) => s.setViewing);
-  const qc = useQueryClient();
-  const { data: sessions } = useThreadSessions(threadKey, Boolean(id));
-  if (!id || id === active) return null;
-  const title = sessions?.find((s) => s.sessionId === id);
-  const switchTo = async () => {
-    try {
-      await api('POST', `/api/threads/${enc(threadKey)}/use`, { sessionId: id });
-      setViewing(threadKey, null);
-      toast('已切换会话');
-      await qc.invalidateQueries({ queryKey: ['threads'] });
-    } catch (e) {
-      toast((e as Error).message);
-    }
-  };
-  return (
-    <div className="mx-6 mt-2 flex shrink-0 items-center gap-3 rounded-md border border-line bg-raised px-3 py-1.5 text-[12.5px] text-ink-2">
-      <span className="min-w-0 flex-1 truncate">
-        正在查看历史会话「{title?.label || title?.title || id.slice(0, 8)}」
-      </span>
-      <button type="button" className="shrink-0 text-accent hover:underline" onClick={() => void switchTo()}>
-        切换到这个会话
-      </button>
-      <button type="button" className="shrink-0 text-accent hover:underline" onClick={() => setViewing(threadKey, null)}>
-        回到当前会话
-      </button>
     </div>
   );
 }
@@ -161,7 +129,6 @@ export function Chat() {
 
   return (
     <>
-      {thread ? <ViewingBanner threadKey={thread.key} active={thread.sessionId} /> : null}
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
           <div ref={content}>

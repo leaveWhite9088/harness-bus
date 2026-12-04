@@ -6,6 +6,7 @@ export default {
   type: 'agy',
   label: 'Antigravity',
   description: 'Google Antigravity CLI; native ACP, uses its own Google login.',
+  authHint: '运行 "agy" 或在 Antigravity 客户端中完成官方登录（暂不支持第三方中转渠道）',
 
   packages: [],
   binaries: [{ name: BIN, version: '1.5.9' }],

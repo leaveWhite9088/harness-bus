@@ -1,3 +1,4 @@
+import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
 import { appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
@@ -121,6 +122,7 @@ async function executeRun(params, sock) {
   const { callDepth, callChain } = checkCallChain(a, { callerAgent, maxDepth });
 
   const found = threads.findThreadByKey(a.name);
+  if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
   const effectiveCwd = cwd ? (found ? threads.resolveInside(found.ws.root, cwd) : cwd) : undefined;
   const plan = planRun({ agent: a.name, prompt, retryOf, counted: false });
   const task = {
@@ -225,12 +227,12 @@ async function executeRun(params, sock) {
         tail: tailSnapshot(a, started.jobId, 'tools'),
       };
     }
-    if (!outcome.ok) throw outcome.error;
+    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
     return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
   }
 
   const outcome = await settled;
-  if (!outcome.ok) throw outcome.error;
+  if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
   return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
 }
 
@@ -273,13 +275,17 @@ export function runOps(_ctx) {
       const results = settled.map((s, index) => {
         const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
         if (s.status === 'fulfilled') return s.value;
+        const errMsg = s.reason?.message ?? String(s.reason);
+        const cliName = target?.cli ?? null;
+        const authHint = errMsg.includes('登录提示（') ? null : formatAuthHint(cliName, errMsg);
         return {
           index,
           target,
           ok: false,
-          cli: target?.cli ?? null,
+          cli: cliName,
           role: target?.role ?? null,
-          error: s.reason?.message ?? String(s.reason),
+          error: errMsg,
+          ...(authHint ? { authHint } : {}),
         };
       });
 
@@ -317,11 +323,14 @@ export function runOps(_ctx) {
               const outcome = snap.metrics?.outcome ?? null;
               const errMsg = snap.metrics?.error ?? null;
               const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
+              const authHint = failed && !String(errMsg ?? '').includes('登录提示（') ? formatAuthHint(owner.type, errMsg) : null;
               return {
                 reason: failed ? 'error' : 'done',
                 jobId: jid,
                 thread: owner.name,
+                cli: owner.type ?? null,
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
+                ...(authHint ? { authHint } : {}),
                 snapshot: snap,
               };
             }
@@ -361,11 +370,15 @@ export function runOps(_ctx) {
           if (ev.event !== 'job.done') return;
           if (watchSet && !watchSet.has(ev.jobId)) return;
           const owner = findJobOwner(ev.jobId);
+          const cliName = ev.cli ?? owner?.type ?? null;
+          const authHint = ev.error && !String(ev.error).includes('登录提示（') ? formatAuthHint(cliName, ev.error) : null;
           finish({
             reason: ev.error ? 'error' : 'done',
             jobId: ev.jobId,
             thread: ev.agent ?? null,
+            cli: cliName,
             error: ev.error ?? null,
+            ...(authHint ? { authHint } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,
           });
         });

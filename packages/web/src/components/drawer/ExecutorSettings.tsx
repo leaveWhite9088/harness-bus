@@ -13,27 +13,21 @@ import {
   useProviders,
   useRefreshCatalog,
   useRoles,
-  useThreadSessions,
 } from '@/hooks/queries';
 import { useDraft } from '@/hooks/useDraft';
 import { api, enc } from '@/lib/api';
-import { effortOptions, modelLabel, modelName, when } from '@/lib/format';
-import type { Session, ThreadItem } from '@/lib/types';
+import { effortOptions, modelLabel, modelName } from '@/lib/format';
+import type { ThreadItem } from '@/lib/types';
 import { useUi } from '@/store';
 import { DraftActions } from './parts';
 import { RuntimeFields } from './RuntimeFields';
-import { SessionsSection } from './SessionList';
-
-const activeSession = (t: ThreadItem, sessions: Session[]) =>
-  sessions.find((s) => s.active)?.sessionId ?? t.sessionId ?? sessions[0]?.sessionId ?? null;
 
 export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { select, setDrawer, reloadConversation, setViewing } = useUi.getState();
-  const viewing = useUi((s) => s.viewing[t.key]);
+  const { select, setDrawer, reloadConversation, setCreatingSession } = useUi.getState();
+  const resetting = useUi((s) => Boolean(s.creatingSession[t.key]));
   const types = useCliTypes();
-  const { data: sessions, error: sessionsError } = useThreadSessions(t.key);
   const { data: roles = [] } = useRoles();
   const providers = useProviders().data?.providers ?? [];
 
@@ -71,12 +65,6 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     options.push({ value: current, label: modelName(catalog, current) ?? current });
   }
 
-  const refreshAll = async () => {
-    await qc.invalidateQueries({ queryKey: ['threads'] });
-    await qc.invalidateQueries({ queryKey: ['sessions', t.key] });
-    reloadConversation();
-  };
-
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const patch: Record<string, unknown> = {};
@@ -99,7 +87,6 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   };
 
   const base = `/api/threads/${enc(t.key)}`;
-  const active = sessions ? activeSession(t, sessions) : null;
 
   const runProbe = async () => {
     setProbing(true);
@@ -112,6 +99,37 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     } finally {
       setProbing(false);
       await qc.invalidateQueries({ queryKey: ['threads'] });
+    }
+  };
+
+  const resetContext = async () => {
+    if (resetting) return;
+    if (
+      !(await confirm({
+        title: `重置「${t.topic || t.id}」的上下文？`,
+        description: '将清空这条工作线的模型记忆并以全新上下文继续；历史对话流水保留在本地磁盘，不新增工作线。',
+        confirmText: '重置上下文',
+      }))
+    ) {
+      return;
+    }
+    setCreatingSession(t.key, true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const r = await Promise.race([
+        api<{ queued?: boolean; sessionId?: string }>('POST', `${base}/sessions`, {}),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('重置上下文超时（45 秒），请重试或先停止进程后再试')), 45_000);
+        }),
+      ]);
+      await qc.invalidateQueries({ queryKey: ['threads'] });
+      reloadConversation();
+      toast(r?.queued ? '已排队：当前任务结束后重置上下文' : '已重置为全新上下文');
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      if (timer) clearTimeout(timer);
+      setCreatingSession(t.key, false);
     }
   };
 
@@ -196,55 +214,23 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         <DraftActions dirty={draft.dirty} valid submitText="提交修改" onUndo={draft.undo} />
       </form>
 
-      <SessionsSection
-        busyKey={t.key}
-        onNew={async () => {
-          setViewing(t.key, null);
-          const r = await api<{ queued?: boolean }>('POST', `${base}/sessions`, {});
-          await refreshAll();
-          return r?.queued ? '已排队：当前任务结束后新建会话' : '已新建干净会话';
-        }}
-        rows={sessions?.map((s) => ({
-          key: s.sessionId,
-          title: s.label || s.title || s.sessionId.slice(0, 8),
-          sub: when(s.updatedAt),
-          current: s.sessionId === active,
-          viewing: s.sessionId === viewing,
-          canReturn: s.sessionId === active && viewing != null,
-        }))}
-        error={sessionsError?.message}
-        emptyText="还没有会话"
-        onUse={async (id) => {
-          if (id === active) {
-            setViewing(t.key, null);
-            return;
-          }
-          if (t.busy || t.waiting > 0) {
-            setViewing(t.key, id);
-            return;
-          }
-          setViewing(t.key, null);
-          await api('POST', `${base}/use`, { sessionId: id });
-          await refreshAll();
-        }}
-        onRename={async (id, label) => {
-          await api('POST', `${base}/rename`, { sessionId: id, label });
-          await refreshAll();
-        }}
-        onDelete={async (id) => {
-          await api('DELETE', `${base}/sessions/${enc(id)}`);
-          await refreshAll();
-        }}
-      />
-
-      <div className="flex items-center justify-between border-t border-line pt-3.5">
-        <Button size="sm" disabled={t.busy || draft.dirty || probing} onClick={() => void runProbe()}>
-          {probing ? <Spinner /> : null}
-          {probing ? '预检中…' : '快速预检'}
-        </Button>
-        <Button variant="linkDanger" onClick={() => void remove()}>
-          清理此工作线
-        </Button>
+      <div className="grid gap-3 border-t border-line pt-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={t.busy || draft.dirty || probing || resetting} onClick={() => void runProbe()}>
+            {probing ? <Spinner /> : null}
+            {probing ? '预检中…' : '快速预检'}
+          </Button>
+          <Button size="sm" disabled={draft.dirty || probing || resetting} onClick={() => void resetContext()}>
+            {resetting ? <Spinner /> : null}
+            {resetting ? '重置中…' : '重置上下文'}
+          </Button>
+          <Button variant="linkDanger" className="ml-auto" onClick={() => void remove()}>
+            清理此工作线
+          </Button>
+        </div>
+        <p className="m-0 text-[11.5px] leading-relaxed text-muted">
+          重置上下文会在当前工作线内开启全新记忆，不增加新工作线；历史流水保留在本地磁盘。
+        </p>
       </div>
     </>
   );

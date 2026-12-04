@@ -13,12 +13,14 @@ const {
   checkForUpdate,
   compareSemver,
   displayWidth,
+  formatList,
   formatModels,
   formatPs,
   formatRunResult,
   installSkills,
   maybeNotifyUpdate,
   padDisplay,
+  padDisplayMiddle,
   parseArgv,
   statusSkills,
   uninstallSkills,
@@ -128,18 +130,64 @@ try {
   const truncText = formatRunResult({
     cli: 'codex',
     topic: 'auth',
-    metrics: { durationMs: 1200, toolCalls: 1 },
+    metrics: { durationMs: 1200, toolCalls: 1, context: { used: 78_000, size: 100_000, percent: 78.2 } },
     reply: { text: 'head...tail', omitted: 2500, file: '/tmp/full.md' },
   });
-  check('formatRunResult prints full reply path when fitReply omits characters', truncText.includes('回复已自动头尾裁剪') && truncText.includes('/tmp/full.md'), truncText);
+  check(
+    'formatRunResult prints context usage percent and full reply path when fitReply omits characters',
+    truncText.includes('上下文 78%') && truncText.includes('回复已自动头尾裁剪') && truncText.includes('/tmp/full.md'),
+    truncText,
+  );
 
   const hint = authFixHint('codex', 'Error: Authentication required');
   check('authFixHint produces clear human-friendly guidance on auth failures', Boolean(hint && hint.includes('codex') && hint.includes('hbus ui')));
+  const mappedHint = authFixHint('qoder', 'Authentication required', { qoder: '运行 "qodercli login" 登录' });
+  const noDupHint = authFixHint('qoder', 'Authentication required\n登录提示（qoder）：运行 "qodercli login" 登录');
+  check(
+    'authFixHint uses driver-specific hint map and avoids duplicating existing daemon login hints',
+    Boolean(mappedHint && mappedHint.includes('qodercli login')) && noDupHint === null,
+    JSON.stringify({ mappedHint, noDupHint }),
+  );
+  const listFormatted = formatList({
+    clis: ['claude', 'codex', 'qoder'],
+    cliStatus: [
+      { type: 'claude', installed: true },
+      { type: 'codex', installed: false },
+      { type: 'qoder', installed: true },
+    ],
+    roles: [],
+    workspaces: [
+      {
+        id: 'ws-1',
+        threads: [{ id: 'auth', topic: 'auth', type: 'claude', key: 'ws-1~auth', context: { used: 76_000, size: 100_000, percent: 76 } }],
+      },
+    ],
+    providers: [],
+  });
+  check(
+    'formatList clearly separates installed/missing CLIs and surfaces thread context percentage',
+    listFormatted.includes('已就绪工具 (2): claude, qoder') && listFormatted.includes('未安装工具 (1): codex') && listFormatted.includes('ctx=76%'),
+    listFormatted,
+  );
   check('padDisplay aligns CJK wide characters to exact terminal column width', displayWidth(padDisplay('算术引擎', 20)) === 20 && displayWidth(padDisplay('run-agy-ea6b8e', 20)) === 20);
+  const midHigh = padDisplayMiddle('v5-gemini-4-carbon-high', 20);
+  const midMed = padDisplayMiddle('v5-gemini-4-carbon-med', 20);
+  const midCjk = padDisplayMiddle('极长中文工作线名称-高思考档', 20);
+  check(
+    'padDisplayMiddle preserves distinguishing tail suffixes and exact column width for ASCII and CJK',
+    displayWidth(midHigh) === 20 &&
+      displayWidth(midMed) === 20 &&
+      displayWidth(midCjk) === 20 &&
+      midHigh.trimEnd().endsWith('high') &&
+      midMed.trimEnd().endsWith('med') &&
+      midHigh !== midMed,
+    JSON.stringify({ midHigh, midMed, midCjk }),
+  );
 
   const modelsText = formatModels({
     cli: 'codex',
     catalog: {
+      endpoint: { mode: 'custom', baseUrl: 'https://relay.example.test', models: { default: 'deepseek-reasoner' } },
       default: 'gpt-5.4',
       models: [
         { value: 'gpt-5.4', name: 'GPT-5.4' },
@@ -153,8 +201,10 @@ try {
     providers: [{ id: 'my-gw', name: 'My GW', types: ['codex', 'dsh'], models: ['custom-1'] }],
   });
   check(
-    'formatModels renders native models, default tag, effort options, and compatible providers',
-    modelsText.includes('gpt-5.4 (GPT-5.4) [默认]') &&
+    'formatModels renders endpoint mapping source, native models, default tag, effort options, and compatible providers',
+    modelsText.includes('本机自定义映射') &&
+      modelsText.includes('default→deepseek-reasoner') &&
+      modelsText.includes('gpt-5.4 (GPT-5.4) [默认]') &&
       modelsText.includes('high[当前]') &&
       modelsText.includes('--provider my-gw'),
     modelsText,
@@ -223,9 +273,11 @@ try {
 
   const helpRes = runHbus(['--help']);
   check(
-    'hbus --help exits 0 with subcommand reference including models and upgrade',
+    'hbus --help exits 0 with subcommand reference including effort, timeout, models, and upgrade',
     helpRes.status === 0 &&
       helpRes.stdout.includes('hbus run') &&
+      helpRes.stdout.includes('--effort') &&
+      helpRes.stdout.includes('--timeout') &&
       helpRes.stdout.includes('hbus models') &&
       helpRes.stdout.includes('hbus upgrade') &&
       helpRes.stdout.includes('hbus init'),
@@ -246,7 +298,18 @@ try {
 
   const listRes = runHbus(['list', '--json']);
   const listJson = listRes.status === 0 ? JSON.parse(listRes.stdout) : null;
-  check('hbus list --json auto-starts isolated daemon and returns clis + 6 built-in roles', Boolean(listJson && listJson.clis?.length >= 6 && listJson.roles?.length >= 6), listRes.stderr);
+  check(
+    'hbus list --json auto-starts isolated daemon and returns clis, installed/missing availability, and 6 built-in roles',
+    Boolean(
+      listJson &&
+        listJson.clis?.length >= 6 &&
+        Array.isArray(listJson.installedClis) &&
+        Array.isArray(listJson.missingClis) &&
+        Array.isArray(listJson.cliStatus) &&
+        listJson.roles?.length >= 6,
+    ),
+    listRes.stderr,
+  );
 
   // Seed log lines and verify `hbus logs -n 3` honors short -n flag
   const globalDir = join(process.env.AGENTD_DATA_DIR, 'global');

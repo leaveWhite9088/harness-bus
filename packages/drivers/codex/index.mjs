@@ -48,6 +48,7 @@ export default {
   type: 'codex',
   label: 'Codex',
   description: 'OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.',
+  authHint: '运行 "codex login" 完成登录，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [{ name: PKG, version: '2.12.1' }],
   verified: { on: '2026-12-01', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.12.1 (codex 0.172.0)' },

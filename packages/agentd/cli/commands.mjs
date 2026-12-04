@@ -143,13 +143,13 @@ export function helpText() {
     'hbus (Harness Bus) — 本地原生 Harness 协作总线',
     '',
     '高频协作:',
-    '  hbus list [--cwd <dir>] [--json]              查看可用原生工具、推荐角色与活跃工作线',
+    '  hbus list [--cwd <dir>] [--json]              查看已就绪/未安装原生工具、推荐角色与当前目录工作线',
     '  hbus models [cli] [--refresh] [--model <id>]  查看原生工具支持的模型列表、推理强度与适配渠道',
-    '  hbus run [选项] <任务>                        单路派活（支持 --cli --role --topic --model --provider --stdin --file --async --reset --wait <秒>）',
-    '  hbus fanout --targets a,b [选项] <任务>       多路并行扇出并汇总对比（支持 --role --spec-file --stdin --file --wait <秒>）',
-    '  hbus tail <jobId|topic> [--mode tools|summary|full]   查看运行进度与工具轨迹',
+    '  hbus run [选项] <任务>                        单路派活（支持 --cwd --cli --role --topic --model --effort --provider --stdin --file --async --reset --wait <秒> --timeout <秒>）',
+    '  hbus fanout --targets a,b [选项] <任务>       多路并行扇出并汇总对比（支持 --cwd --role --model --effort --spec-file --stdin --file --wait <秒> --timeout <秒>）',
+    '  hbus tail <jobId|topic> [--cwd <dir>] [--mode tools|summary|full]   查看运行进度与工具轨迹',
     '  hbus wait [jobId...] [--timeout <秒>]         零延迟等待任一任务完成或静默预警',
-    '  hbus cancel <jobId|topic> [--remove]          取消运行中的任务，或清理废弃工作线',
+    '  hbus cancel <jobId|topic> [--cwd <dir>] [--remove]  取消运行中的任务，或清理废弃工作线',
     '',
     '初始化、观测与运维:',
     '  hbus init [--all] [--reset-routing] [--json]  一键体检本机工具、分发技能与选型参考并自检总线',
@@ -274,6 +274,9 @@ async function dispatchCli(positionals, flags, io) {
       ...(preData?.rows ?? []).map((r) => `  ${r.status !== 'missing' ? '✓' : '·'} ${String(r.type).padEnd(10)} ${r.status}${r.packages?.[0]?.version ? ` (${r.packages[0].version})` : ''}`),
       '技能安装状态:',
       ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
+      ...(process.platform === 'win32'
+        ? ['', 'Windows 驻留提示: 若在会自动回收子进程树的代理沙盒内高频调用短命令，建议在独立常驻终端启动 "hbus ui" 保持守护进程长驻，避免反复冷重启。']
+        : []),
     ];
     print(payload, lines.join('\n'));
     return 0;
@@ -287,7 +290,18 @@ async function dispatchCli(positionals, flags, io) {
         c.call('role.list', { cwd, ...callerMeta() }),
         c.call('provider.list', { ...callerMeta() }),
       ]);
-      return { clis: th.types, roles: rl.roles, workspaces: th.workspaces, providers: pv.providers };
+      const cliStatus = Array.isArray(th.clis) ? th.clis : null;
+      const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : th.types;
+      const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed).map((x) => x.type) : [];
+      return {
+        clis: th.types,
+        installedClis,
+        missingClis,
+        ...(cliStatus ? { cliStatus } : {}),
+        roles: rl.roles,
+        workspaces: th.workspaces,
+        providers: pv.providers,
+      };
     });
     print(data, formatList(data));
     return 0;
@@ -296,46 +310,69 @@ async function dispatchCli(positionals, flags, io) {
   if (cmd === 'models') {
     const cli = rest[0] || (flags.cli ? String(flags.cli) : '');
     const refresh = Boolean(flags.refresh);
-    const data = await withDaemon(async (c) => {
-      const [hello, pv] = await Promise.all([
-        c.call('hello', { ...callerMeta() }),
-        c.call('provider.list', { ...callerMeta() }),
-      ]);
+    let hintMap = null;
+    try {
+      const data = await withDaemon(async (c) => {
+        const [hello, pv] = await Promise.all([
+          c.call('hello', { ...callerMeta() }),
+          c.call('provider.list', { ...callerMeta() }),
+        ]);
+        const cliStatus = Array.isArray(hello.clis) ? hello.clis : null;
+        hintMap = cliStatus ? Object.fromEntries(cliStatus.filter((x) => x.authHint).map((x) => [x.type, x.authHint])) : null;
+        if (!cli) {
+          const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : (hello.types ?? []);
+          const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed).map((x) => x.type) : [];
+          return {
+            clis: hello.types ?? [],
+            installedClis,
+            missingClis,
+            ...(cliStatus ? { cliStatus } : {}),
+            providers: pv.providers ?? [],
+          };
+        }
+        if (!(hello.types ?? []).includes(cli)) {
+          throw new Error(`未知原生工具 "${cli}"；可选: ${(hello.types ?? []).join(', ')}`);
+        }
+        const catalog = await c.call('cli.models', { type: cli, refresh, ...callerMeta() });
+        let effort = catalog?.effort ?? null;
+        if (flags.model || flags.provider) {
+          effort = await c
+            .call('cli.effort', {
+              type: cli,
+              model: flags.model ? String(flags.model) : undefined,
+              refresh,
+              provider: flags.provider ? { id: String(flags.provider), model: flags.model ? String(flags.model) : '' } : undefined,
+              ...callerMeta(),
+            })
+            .catch(() => effort);
+        }
+        return { cli, catalog, effort, providers: pv.providers ?? [], authHint: hintMap?.[cli] ?? null };
+      });
       if (!cli) {
-        return { clis: hello.types ?? [], providers: pv.providers ?? [] };
+        const lines = [
+          '=== 可查询模型的原生工具 ===',
+          ...(data.cliStatus
+            ? [
+                `已就绪工具 (${data.installedClis.length}): ${data.installedClis.length ? data.installedClis.join(', ') : '(暂无)'}`,
+                ...(data.missingClis.length ? [`未安装工具 (${data.missingClis.length}): ${data.missingClis.join(', ')}`] : []),
+              ]
+            : [`原生工具: ${data.clis.join(', ')}`]),
+          '查看某一款的详细模型与推理强度: hbus models <cli> [--refresh]',
+          '',
+          `已配置第三方渠道 (${data.providers.length}):`,
+          ...data.providers.map((p) => `  - ${p.id} [${(p.types ?? []).join(',')}]: ${(p.models ?? []).join(', ') || '(未配置)'}`),
+        ];
+        print(data, lines.join('\n'));
+        return 0;
       }
-      if (!(hello.types ?? []).includes(cli)) {
-        throw new Error(`未知原生工具 "${cli}"；可选: ${(hello.types ?? []).join(', ')}`);
-      }
-      const catalog = await c.call('cli.models', { type: cli, refresh, ...callerMeta() });
-      let effort = catalog?.effort ?? null;
-      if (flags.model || flags.provider) {
-        effort = await c
-          .call('cli.effort', {
-            type: cli,
-            model: flags.model ? String(flags.model) : undefined,
-            refresh,
-            provider: flags.provider ? { id: String(flags.provider), model: flags.model ? String(flags.model) : '' } : undefined,
-            ...callerMeta(),
-          })
-          .catch(() => effort);
-      }
-      return { cli, catalog, effort, providers: pv.providers ?? [] };
-    });
-    if (!cli) {
-      const lines = [
-        '=== 可查询模型的原生工具 ===',
-        `原生工具: ${data.clis.join(', ')}`,
-        '查看某一款的详细模型与推理强度: hbus models <cli> [--refresh]',
-        '',
-        `已配置第三方渠道 (${data.providers.length}):`,
-        ...data.providers.map((p) => `  - ${p.id} [${(p.types ?? []).join(',')}]: ${(p.models ?? []).join(', ') || '(未配置)'}`),
-      ];
-      print(data, lines.join('\n'));
+      print(data, formatModels(data));
       return 0;
+    } catch (err) {
+      io.err(`模型探测失败: ${err.message}`);
+      const hint = authFixHint(cli, err.message, hintMap);
+      if (hint) io.err(hint);
+      return 1;
     }
-    print(data, formatModels(data));
-    return 0;
   }
 
   if (cmd === 'ps') {
@@ -430,6 +467,7 @@ async function dispatchCli(positionals, flags, io) {
           cli,
           ...(flags.role ? { role: String(flags.role) } : {}),
           ...(flags.model ? { model: String(flags.model) } : {}),
+          ...(flags.effort ? { effort: String(flags.effort) } : {}),
         }));
     }
     if (!targets.length) {
@@ -438,11 +476,13 @@ async function dispatchCli(positionals, flags, io) {
     }
     const waitSec = flags.wait !== undefined ? Number(flags.wait) : 180;
     const waitMs = Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : undefined;
+    const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
     const res = await withDaemon((c) =>
       c.call('fanout', {
         cwd,
         prompt: prompt || undefined,
         targets,
+        ...(timeoutMs ? { timeoutMs } : {}),
         ...(waitMs ? { waitMs } : {}),
         ...callerMeta(),
       }),
@@ -482,11 +522,12 @@ async function dispatchCli(positionals, flags, io) {
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
+    const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error)) : null;
     const summary =
       res.reason === 'done'
         ? `任务完成: ${res.jobId}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
-          ? `任务失败: ${res.jobId} — ${res.error}\n${formatTail(res.snapshot, 'tools')}`
+          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
             : res.reason === 'empty'

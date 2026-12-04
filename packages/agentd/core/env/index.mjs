@@ -1,21 +1,26 @@
 export {
   AGENTS,
+  AUTH_ERROR_RE,
   CANCEL_GRACE_MS,
   CONFIG,
   MAX_RUN_MS,
   PI_ADAPTER_PATH,
   START_ATTEMPTS,
+  authHintFor,
+  cliAvailability,
   defaultModelFor,
   driverOf,
   effortOf,
+  enrichAuthError,
   flattenOptions,
   forcedStopLimit,
   forcedStopWindowMs,
+  formatAuthHint,
   idleRunMs,
   isEffortOption,
   log,
   normPath,
   stuckToolMs,
 } from './config.mjs';
-export { CLIS_FILE, currentInstall, nodeBin, piPaths, readManifest } from './install.mjs';
+export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, nodeBin, piPaths, readManifest } from './install.mjs';
 export { acpMcpServers, cleanMcpServers, describeMcpServers, mcpServersOf, piMcpServers } from './mcp.mjs';

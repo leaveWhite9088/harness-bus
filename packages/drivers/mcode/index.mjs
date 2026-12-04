@@ -59,6 +59,7 @@ export default {
   type: 'mcode',
   label: 'MiniMax Code',
   description: 'MiniMax Code agent. Slower to start, strong at multi-step coding.',
+  authHint: '运行 "mcode" 登录 MiniMax 账号，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [{ name: PKG, version: '0.7.7' }],
   verified: {

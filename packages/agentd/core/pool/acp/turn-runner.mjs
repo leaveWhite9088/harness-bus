@@ -1,6 +1,6 @@
 import { MAX_RUN_MS, log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
-import { COMPACT_PROMPT, noteSession } from '../support/index.mjs';
+import { isCompactCommand, noteSession } from '../support/index.mjs';
 import { refusedRun } from './runs.mjs';
 
 const MAX_NUDGES = 2;
@@ -175,7 +175,7 @@ async function sendTurn(client, run, text, { timeoutMs, meta, display }) {
   }
 
   // Skip auto-nudge for slash commands (e.g. /compact legitimately ends without text).
-  const nudgeable = text !== COMPACT_PROMPT[client.type] && !String(text).trim().startsWith('/');
+  const nudgeable = !isCompactCommand(client.type, text) && !String(text).trim().startsWith('/');
   for (let n = 0; n < MAX_NUDGES; n += 1) {
     const why = nudgeable && client.child && client.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
     if (!why) break;
@@ -246,7 +246,9 @@ function completeTurn(client, run, text, res, meta) {
     sessionId: client.sessionId,
     metrics: client._finishRun(run),
   };
-  if (text !== COMPACT_PROMPT[client.type]) setTimeout(() => void client._maybeCompact(), 0);
+  if (isCompactCommand(client.type, text) && client.sessionId) {
+    client.primed.delete(client.sessionId);
+  }
   return out;
 }
 

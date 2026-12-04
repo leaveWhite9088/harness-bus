@@ -35,8 +35,6 @@ interface UiState {
   drawer: boolean;
   conn: 'connecting' | 'on' | 'off';
   conversationVersion: number;
-  viewing: Record<string, string>;
-  setViewing: (key: string, sessionId: string | null) => void;
   creatingSession: Record<string, boolean>;
   setCreatingSession: (key: string, busy: boolean) => void;
   select: (key: string) => void;
@@ -65,14 +63,6 @@ export const useUi = create<UiState>((set) => ({
   drawer: false,
   conn: 'connecting',
   conversationVersion: 0,
-  viewing: {},
-  setViewing: (key, sessionId) =>
-    set((s) => {
-      const viewing = { ...s.viewing };
-      if (sessionId) viewing[key] = sessionId;
-      else delete viewing[key];
-      return { viewing, conversationVersion: s.conversationVersion + 1 };
-    }),
   creatingSession: {},
   setCreatingSession: (key, busy) =>
     set((s) => {

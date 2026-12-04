@@ -90,7 +90,7 @@ export function WorkspaceTree() {
           <div className="grid gap-3">
             {filtered.map((ws) => {
               const isCollapsed = collapsed.has(ws.id);
-              const wsBusy = ws.threads.filter((t) => t.busy).length;
+              const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
                 <section key={ws.id} className="grid gap-0.5">
                   <button
@@ -106,10 +106,17 @@ export function WorkspaceTree() {
                     )}
                     <Folder className="size-3.5 shrink-0 text-muted" />
                     <span className="min-w-0 flex-1 truncate">{ws.label}</span>
-                    {wsBusy > 0 ? (
-                      <span className="rounded bg-accent/15 px-1.5 py-0.2 text-[10.5px] font-medium text-accent">{wsBusy}</span>
+                    {wsActive > 0 ? (
+                      <span
+                        className="shrink-0 rounded bg-accent/15 px-1.5 py-0.2 text-[10.5px] font-medium text-accent tabular-nums"
+                        title={`${wsActive} 条运行/排队中，共 ${ws.threads.length} 条工作线`}
+                      >
+                        {wsActive}/{ws.threads.length}
+                      </span>
                     ) : (
-                      <span className="text-[11px] text-muted">{ws.threads.length}</span>
+                      <span className="shrink-0 text-[11px] text-muted tabular-nums" title={`共 ${ws.threads.length} 条工作线`}>
+                        {ws.threads.length}
+                      </span>
                     )}
                   </button>
 
@@ -124,6 +131,7 @@ export function WorkspaceTree() {
                             <button
                               type="button"
                               onClick={() => select(t.key)}
+                              title={modelShort ? `${label} (${t.type} · ${modelShort})` : `${label} (${t.type})`}
                               className={cn(
                                 'group flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors',
                                 selected ? 'bg-hover text-ink' : 'text-ink-2 hover:bg-hover/60 hover:text-ink',
@@ -131,7 +139,10 @@ export function WorkspaceTree() {
                             >
                               <div className="flex items-center gap-1.5">
                                 <Dot state={dotStateOf(t)} />
-                                <span className={cn('min-w-0 flex-1 truncate text-[12.5px]', selected && 'font-medium text-ink')}>
+                                <span
+                                  title={label}
+                                  className={cn('min-w-0 flex-1 truncate text-[12.5px]', selected && 'font-medium text-ink')}
+                                >
                                   {label}
                                 </span>
                                 {t.ephemeral ? (
@@ -142,7 +153,11 @@ export function WorkspaceTree() {
                               <div className="flex items-center gap-1.5 pl-3.5 text-[11px] text-muted">
                                 <span className="font-mono text-ink-2">{t.type}</span>
                                 {t.role ? <span className="truncate">· {t.role}</span> : null}
-                                {modelShort ? <span className="ml-auto max-w-[110px] truncate opacity-80">{modelShort}</span> : null}
+                                {modelShort ? (
+                                  <span title={modelShort} className="ml-auto max-w-[110px] truncate opacity-80">
+                                    {modelShort}
+                                  </span>
+                                ) : null}
                                 {t.waiting > 0 ? <span className="shrink-0 text-accent">+{t.waiting}排队</span> : null}
                               </div>
                             </button>

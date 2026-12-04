@@ -15,7 +15,11 @@ let probeSeq = 0;
 
 export async function probeModels(type, { refresh = false } = {}) {
   if (!AGENTS[type]) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
-  if (modelCache.has(type) && !refresh) return modelCache.get(type);
+  const endpointOf = () => AGENTS[type]?.driver?.endpointInfo?.() ?? null;
+  if (modelCache.has(type) && !refresh) {
+    const endpoint = endpointOf();
+    return { ...modelCache.get(type), ...(endpoint ? { endpoint } : {}) };
+  }
   if (!refresh && modelInflight.has(type)) return modelInflight.get(type);
 
   const run = (async () => {
@@ -24,12 +28,14 @@ export async function probeModels(type, { refresh = false } = {}) {
     try {
       const d = await tmp.describeModels();
       const opt = d.configOptions.find((o) => o.id === 'model');
+      const endpoint = endpointOf();
       const out = {
         type,
         current: opt?.currentValue ?? null,
         default: defaultModelFor(type),
         models: (opt?.options ?? []).map((o) => ({ value: o.value, name: o.name ?? o.value })),
         effort: effortOf(d.configOptions),
+        ...(endpoint ? { endpoint } : {}),
       };
       // Never cache empty lists so transient startup hiccups recover on next probe.
       if (out.models.length > 0) modelCache.set(type, out);

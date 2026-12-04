@@ -16,27 +16,30 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 二、高频协作命令
 
-1. **查看可用工具、模型与工作线**
+1. **查看已就绪工具、模型与工作线**
    ```bash
-   hbus list                                      # 可用 CLI、角色与当前目录工作线
+   hbus list [--cwd <目录>]                        # 已就绪/未安装 CLI、角色与该目录工作线
    hbus models <cli> [--refresh] [--model <id>]   # 探测某工具实际可用模型、默认项、推理强度与适配渠道
    ```
+   - 派活前先核对 `hbus list` 中的**已就绪工具**，不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
 2. **单路派活（支持命名工作线续聊）**
    ```bash
-   hbus run --cli codex --role coder --topic auth "实现鉴权校验并跑通单测"
+   hbus run [--cwd <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--timeout <秒>] "实现鉴权校验并跑通单测"
    ```
-   - 长提示词、多行文本或代码片段**一律走 `--stdin` 或 `--file <路径>`**，避免终端引号转义损坏。
-   - 默认同步等待 90 秒；超时**不会取消后台任务**，而是返回 `jobId` 供后续跟进。可加 `--async` 立即返回，加 `--reset` 强制开新会话。
+   - **工作线分工与压缩**：同一模块持续开发/修补传固定 `--topic <名称>` 复用上下文（每个目录自动按最近使用滚动保留 **15 条**命名工作线，无需人工清理）；一次性问答、独立评审或临时评测直接**省略 `--topic`** 走临时任务，自动过期回收。阶段收口且列表/回执显示上下文占用偏高（如超过 75%）时，可直接向该工作线发送 `/compact` 穿透触发原生压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；若方向跑偏或切全新任务，加 `--reset` 重置上下文。
+   - **自然语言定根**：当用户口头指定某个子目录作为本次项目根目录（例如大目录下的具体子项目）时，后续所有 `hbus list` / `hbus run` / `hbus fanout` / `hbus tail` / `hbus cancel` **必须统一显式传 `--cwd <该目录>`**（或先进入该目录），确保它独立成组、不掉回外层父目录。
+   - **常用参数**：`--effort <low|medium|high|max>` 控制推理强度；`--timeout <秒>` 覆盖单步静默超时（默认 8 分钟，高推理档自动放宽到 10 分钟）；长提示词、多行文本或代码片段**一律走 `--stdin` 或 `--file <路径>`**，避免终端引号转义损坏。
+   - 默认同步等待 90 秒；超时**不会取消后台任务**，而是返回 `jobId` 供后续跟进。可加 `--async` 立即返回。
 3. **多路并行扇出（交叉评审 / 赛马对照）**
    ```bash
-   hbus fanout --targets claude,codex,dsh --role reviewer "并行评审刚修改的鉴权逻辑，各列高危问题"
+   hbus fanout [--cwd <目录>] --targets claude,codex,dsh --role reviewer "并行评审刚修改的鉴权逻辑，各列高危问题"
    ```
    - 给不同工具派不同任务时用 `--spec-file tasks.json`（写法见 `references/playbooks.md`）。
 4. **查看轨迹、零延迟等待与取消**
    ```bash
-   hbus tail <jobId|topic> --mode tools   # 只拉工具轨迹与报错，极省上下文
-   hbus wait <jobId1> [jobId2...]         # 任一任务完成、报错或静默预警立即返回
-   hbus cancel <jobId|topic> [--remove]   # 取消运行中的任务，或加 --remove 清理废弃工作线
+   hbus tail <jobId|topic> [--cwd <目录>] --mode tools   # 只拉工具轨迹与报错，极省上下文
+   hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
+   hbus cancel <jobId|topic> [--cwd <目录>] [--remove]   # 取消运行中的任务，或加 --remove 清理废弃工作线
    ```
 
 ## 三、官方内置角色（`--role <id>`，不传亦可）
@@ -50,7 +53,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 1. **任务书说清楚，别硬贴整份源码**：派活交代清目标、关键路径、只读/改码边界与验收标准；子代理自己能读文件。
 2. **同模块续聊复同名，独立审查开新线**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发工作线，避免写作偏见。
 3. **同一大目录只留一位写码者**：并发多路时仅一位负责写码，其余仅做只读审查、调研或分属不同子目录。
-4. **禁止死循环轮询**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇鉴权/配额报错直接提示修复或换渠道，不原地死磕重试。
+4. **禁止死循环轮询**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇未登录或凭证失效报错时，**直接把返回的具体登录指引转告用户**完成授权（或改用其他已就绪工具/渠道），绝不原地反复重试。
 5. **交卷必复核**：子代理回复“已完成”后，主控必须复核关键改动或亲自跑一遍验收再向用户汇报。
 
 ## 五、观测、运维与无痛更新

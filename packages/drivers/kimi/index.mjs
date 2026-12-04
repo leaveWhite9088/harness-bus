@@ -37,6 +37,7 @@ export default {
   type: 'kimi',
   label: 'Kimi Code',
   description: 'Moonshot AI coding agent; native ACP.',
+  authHint: '运行 "kimi" 登录 Kimi 账号，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [{ name: PKG, version: '2.6.3' }],
   verified: { on: '2026-11-18', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.6.3 (earlier 2.4.1)' },

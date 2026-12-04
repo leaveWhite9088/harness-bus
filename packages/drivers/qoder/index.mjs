@@ -6,6 +6,7 @@ export default {
   type: 'qoder',
   label: 'Qoder',
   description: 'Alibaba Qoder CLI; native ACP, uses its own qodercli login and model catalog.',
+  authHint: '运行 "qodercli login" 完成登录，或设置环境变量 QODER_PERSONAL_ACCESS_TOKEN',
 
   packages: [{ name: PKG, version: '1.1.105' }],
   verified: {

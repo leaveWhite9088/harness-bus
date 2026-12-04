@@ -1,4 +1,4 @@
-import { AGENTS } from '../../core/env/index.mjs';
+import { AGENTS, cliAvailability, enrichAuthError } from '../../core/env/index.mjs';
 import { getAgent, pool, probeEffort, probeModels } from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
@@ -13,6 +13,7 @@ export function systemOps(ctx) {
       startedAt: ctx.startedAt,
       threads: [...pool.keys()],
       types: Object.keys(AGENTS),
+      clis: cliAvailability(),
     }),
 
     'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
@@ -33,9 +34,15 @@ export function systemOps(ctx) {
 
     logs: ({ lines = 80 } = {}) => readDaemonLog(lines),
 
-    'cli.models': ({ type, refresh = false }) => probeModels(type, { refresh }),
+    'cli.models': ({ type, refresh = false }) =>
+      probeModels(type, { refresh }).catch((err) => {
+        throw enrichAuthError(type, err);
+      }),
 
-    'cli.effort': ({ type, model, refresh = false, provider } = {}) => probeEffort(type, model, { refresh, provider }),
+    'cli.effort': ({ type, model, refresh = false, provider } = {}) =>
+      probeEffort(type, model, { refresh, provider }).catch((err) => {
+        throw enrichAuthError(type, err);
+      }),
 
     'role.list': ({ cwd = null } = {}) => ({ roles: listRoles({ cwd }) }),
 

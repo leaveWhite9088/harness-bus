@@ -33,7 +33,58 @@ export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getD
 
 export const driverOf = getDriver;
 
-export const idleRunMs = () => Number(process.env.AGENTD_IDLE_RUN_MS) || (Number(CONFIG?.limits?.idleRunMin) > 0 ? Number(CONFIG.limits.idleRunMin) * 60_000 : 240_000);
+export const AUTH_ERROR_RE =
+  /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
+
+export function authHintFor(type) {
+  return AGENTS[type]?.driver?.authHint ?? null;
+}
+
+export function formatAuthHint(type, errMessage) {
+  if (!AUTH_ERROR_RE.test(String(errMessage ?? ''))) return null;
+  const hint = authHintFor(type);
+  if (hint) return `登录提示（${type}）：${hint}`;
+  const target = type || '该工具';
+  return `登录提示（${target}）：可能尚未登录或凭证已失效，请在终端完成登录授权或运行 "hbus ui" 配置第三方兼容渠道`;
+}
+
+export function enrichAuthError(type, err) {
+  if (!err) return err;
+  const msg = String(err.message ?? err);
+  if (msg.includes('登录提示（')) return err;
+  const hint = formatAuthHint(type, msg);
+  if (!hint) return err;
+  if (err instanceof Error) {
+    err.message = `${msg}\n${hint}`;
+    return err;
+  }
+  return new Error(`${msg}\n${hint}`);
+}
+
+export function cliAvailability(install = currentInstall()) {
+  return driverTypes.map((t) => {
+    const driver = getDriver(t);
+    const l = driver.launch(install, { piAdapterPath: PI_ADAPTER_PATH });
+    const missing = Array.isArray(l?.missing) ? l.missing : [];
+    return {
+      type: t,
+      label: driver.label,
+      installed: missing.length === 0,
+      missing,
+      authHint: driver.authHint ?? null,
+    };
+  });
+}
+
+const HIGH_EFFORT_RE = /^(high|xhigh|max)$/i;
+
+export const idleRunMs = (effort = null) => {
+  const envMs = Number(process.env.AGENTD_IDLE_RUN_MS);
+  if (envMs > 0) return envMs;
+  const cfgMin = Number(CONFIG?.limits?.idleRunMin);
+  if (cfgMin > 0) return cfgMin * 60_000;
+  return HIGH_EFFORT_RE.test(String(effort ?? '').trim()) ? 600_000 : 480_000;
+};
 export const stuckToolMs = () => Number(process.env.AGENTD_STUCK_TOOL_MS) || (Number(CONFIG?.limits?.stuckToolMin) > 0 ? Number(CONFIG.limits.stuckToolMin) * 60_000 : 300_000);
 export const MAX_RUN_MS = Number(process.env.AGENTD_MAX_RUN_MS) || 2 * 60 * 60_000;
 export const CANCEL_GRACE_MS = Number(process.env.AGENTD_CANCEL_GRACE_MS) || 15_000;

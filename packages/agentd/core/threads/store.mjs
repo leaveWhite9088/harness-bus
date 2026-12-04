@@ -4,6 +4,7 @@ import { PROJECT_SEP, WORKSPACES_DIR, atomicWriteJson, ensureDir } from '../base
 
 export const SEP = PROJECT_SEP;
 export const keyOf = (workspaceId, threadId) => `${workspaceId}${SEP}${threadId}`;
+export const NAMED_KEEP_MAX = 15;
 export const EPHEMERAL_KEEP_MAX = 20;
 export const EPHEMERAL_KEEP_MS = 24 * 3600 * 1000;
 
@@ -36,25 +37,45 @@ export function findWorkspaceByRoot(root) {
   return null;
 }
 
-export function pruneEphemeralList(list, { now = Date.now(), keepMax = EPHEMERAL_KEEP_MAX, keepMs = EPHEMERAL_KEEP_MS, busyIds = null } = {}) {
-  const persistent = [];
-  const ephemeral = [];
-  for (const t of list ?? []) {
-    if (!t.ephemeral) {
-      persistent.push(t);
-      continue;
-    }
-    const ts = Date.parse(t.lastActiveAt || t.createdAt || '') || now;
-    if (busyIds?.has(t.id) || now - ts <= keepMs) ephemeral.push(t);
-  }
-  ephemeral.sort((a, b) => Number(Boolean(busyIds?.has(b.id))) - Number(Boolean(busyIds?.has(a.id))) || String(b.lastActiveAt || b.createdAt || '').localeCompare(String(a.lastActiveAt || a.createdAt || '')));
-  const busyCount = busyIds ? ephemeral.filter((t) => busyIds.has(t.id)).length : 0;
-  return [...persistent, ...ephemeral.slice(0, Math.max(keepMax, busyCount))];
+function sortByRecency(entries, busyIds) {
+  entries.sort((a, b) => {
+    const busyDiff = Number(Boolean(busyIds?.has(b.item.id))) - Number(Boolean(busyIds?.has(a.item.id)));
+    if (busyDiff !== 0) return busyDiff;
+    const timeDiff = String(b.item.lastActiveAt || b.item.createdAt || '').localeCompare(String(a.item.lastActiveAt || a.item.createdAt || ''));
+    if (timeDiff !== 0) return timeDiff;
+    return a.idx - b.idx;
+  });
 }
 
-export function saveWorkspace(ws, { busyIds = null } = {}) {
+export function pruneThreadList(
+  list,
+  { now = Date.now(), namedKeepMax = NAMED_KEEP_MAX, keepMax = EPHEMERAL_KEEP_MAX, keepMs = EPHEMERAL_KEEP_MS, busyIds = null } = {},
+) {
+  const named = [];
+  const ephemeral = [];
+  (list ?? []).forEach((item, idx) => {
+    if (!item.ephemeral) {
+      named.push({ item, idx });
+      return;
+    }
+    const ts = Date.parse(item.lastActiveAt || item.createdAt || '') || now;
+    if (busyIds?.has(item.id) || now - ts <= keepMs) ephemeral.push({ item, idx });
+  });
+  sortByRecency(named, busyIds);
+  sortByRecency(ephemeral, busyIds);
+  const busyNamed = busyIds ? named.filter((e) => busyIds.has(e.item.id)).length : 0;
+  const busyEphemeral = busyIds ? ephemeral.filter((e) => busyIds.has(e.item.id)).length : 0;
+  return [
+    ...named.slice(0, Math.max(namedKeepMax, busyNamed)).map((e) => e.item),
+    ...ephemeral.slice(0, Math.max(keepMax, busyEphemeral)).map((e) => e.item),
+  ];
+}
+
+export const pruneEphemeralList = pruneThreadList;
+
+export function saveWorkspace(ws, { busyIds = null, namedKeepMax = NAMED_KEEP_MAX } = {}) {
   const before = Array.isArray(ws.threads) ? ws.threads : [];
-  const trimmed = pruneEphemeralList(before, { busyIds });
+  const trimmed = pruneThreadList(before, { busyIds, namedKeepMax });
   const keptIds = new Set(trimmed.map((t) => t.id));
   const dropped = before.filter((t) => !keptIds.has(t.id));
   ws.threads = trimmed;
@@ -111,7 +132,7 @@ export function loadWorkspacesFromDisk() {
         root: String(raw.root),
         label: String(raw.label || basename(String(raw.root)) || name),
         updatedAt: raw.updatedAt || new Date().toISOString(),
-        threads: pruneEphemeralList(loaded),
+        threads: pruneThreadList(loaded),
       };
       workspaces.set(ws.id, ws);
     } catch {

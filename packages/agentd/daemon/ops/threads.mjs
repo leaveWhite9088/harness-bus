@@ -1,4 +1,4 @@
-import { AGENTS } from '../../core/env/index.mjs';
+import { AGENTS, cliAvailability } from '../../core/env/index.mjs';
 import { aliveCount, getAgent, maxProcesses, pool } from '../../core/pool/index.mjs';
 import { readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
@@ -26,6 +26,7 @@ export function threadOps(ctx) {
         workspaces: onlyBusy ? workspaces.map((w) => ({ ...w, threads: w.threads.filter((t) => t.busy || t.waiting > 0) })).filter((w) => w.threads.length > 0) : workspaces,
         threads: filtered,
         types: Object.keys(AGENTS),
+        clis: cliAvailability(),
         limits: {
           alive: aliveCount(),
           maxProcesses: maxProcesses(),
@@ -88,6 +89,8 @@ export function threadOps(ctx) {
       const make = async () => {
         const sessionId = await a.newSession(args.cwd);
         if (args.label) a.renameSession(sessionId, args.label);
+        const found = threads.findThreadByKey(a.name);
+        publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
         return sessionId;
       };
       if (!a.inUse) return { thread: a.name, sessionId: await make(), cwd: a.cwd, label: args.label ?? null };

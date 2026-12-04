@@ -2,10 +2,10 @@ import { join } from 'node:path';
 import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
-import { assertProcessLimit, pool, withStartLock } from './registry.mjs';
+import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, markEphemeral, saved, savedAll } from './support/index.mjs';
 
-export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, compactAt = null, systemPrompt = null, mcpServers = [], provider = null, ephemeral = false }) {
+export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, mcpServers = [], provider = null, ephemeral = false }) {
   const base = AGENTS[type];
   if (!base) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (!cwd || typeof cwd !== 'string') throw new Error('an instance needs a directory (cwd)');
@@ -25,7 +25,6 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     effort,
     sessionId,
     onSession,
-    compactAt,
     systemPrompt,
     mcpServers,
     provider,
@@ -36,7 +35,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     defaultCwd: cwd,
     env,
   };
-  return new AcpClient(id, spec, { assertProcessLimit, withStartLock });
+  return new AcpClient(id, spec, { assertProcessLimit, ensureProcessSlot, withStartLock });
 }
 
 export function listInstances() {
@@ -83,7 +82,6 @@ export function listInstances() {
     unstable: a.unstable,
     lastError: a.child ? null : (a.lastError ?? null),
     context: contextOf(a),
-    compactAt: a.compactAt,
     canCompact: canCompact(a.type),
     compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,
     sessionId: a.sessionId,

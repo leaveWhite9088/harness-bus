@@ -1,4 +1,4 @@
-const AUTH_HINT_RE = /\b(401|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential)\b|未登录|认证失败|登录失效/i;
+const AUTH_HINT_RE = /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
 function isWideCodePoint(cp) {
   return (
@@ -49,6 +49,37 @@ export function padDisplay(str, targetWidth) {
   return out + ' '.repeat(Math.max(0, targetWidth - w));
 }
 
+export function padDisplayMiddle(str, targetWidth) {
+  const s = String(str ?? '');
+  const total = displayWidth(s);
+  if (total <= targetWidth) return s + ' '.repeat(Math.max(0, targetWidth - total));
+  if (targetWidth <= 3) return padDisplay(s, targetWidth);
+  const chars = [...s];
+  const budget = targetWidth - 1;
+  const tailBudget = Math.max(4, Math.min(8, Math.floor(budget * 0.42)));
+  const headBudget = budget - tailBudget;
+  let head = '';
+  let hw = 0;
+  for (const ch of chars) {
+    const cw = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (hw + cw > headBudget) break;
+    head += ch;
+    hw += cw;
+  }
+  const tailChars = [];
+  let tw = 0;
+  const remainForTail = budget - hw;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i];
+    const cw = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    if (tw + cw > remainForTail) break;
+    tailChars.unshift(ch);
+    tw += cw;
+  }
+  const out = `${head}…${tailChars.join('')}`;
+  return out + ' '.repeat(Math.max(0, targetWidth - (hw + 1 + tw)));
+}
+
 export function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
@@ -60,16 +91,27 @@ export function formatDuration(ms) {
   return `${m}m${rem}s`;
 }
 
-export function authFixHint(cli, errMessage) {
-  if (!AUTH_HINT_RE.test(String(errMessage ?? ''))) return null;
+export function authFixHint(cli, errMessage, hintMap = null) {
+  const msg = String(errMessage ?? '');
+  if (msg.includes('登录提示（')) return null;
+  if (!AUTH_HINT_RE.test(msg)) return null;
   const target = cli || '该工具';
+  const specific = cli && hintMap ? hintMap[cli] : null;
+  if (specific) return `登录提示（${target}）：${specific}`;
   return `提示：${target} 可能尚未登录或凭证已失效。请在终端运行对应官方登录命令完成授权，或运行 "hbus ui" / "hbus provider add" 配置第三方兼容渠道。`;
 }
 
-export function formatList({ clis = [], roles = [], workspaces = [], providers = [] }) {
+export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
   const lines = [];
   lines.push('=== Harness Bus 可用能力 ===');
-  lines.push(`原生工具: ${clis.length ? clis.join(', ') : '(无)'}`);
+  if (Array.isArray(cliStatus) && cliStatus.length) {
+    const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
+    const missing = cliStatus.filter((c) => !c.installed).map((c) => c.type);
+    lines.push(`已就绪工具 (${installed.length}): ${installed.length ? installed.join(', ') : '(暂无，请先安装至少一款受支持的原生 CLI)'}`);
+    if (missing.length) lines.push(`未安装工具 (${missing.length}): ${missing.join(', ')}`);
+  } else {
+    lines.push(`原生工具: ${clis.length ? clis.join(', ') : '(无)'}`);
+  }
   if (providers.length) {
     lines.push(`第三方渠道: ${providers.map((p) => `${p.id}(${(p.types ?? []).join('/')})`).join(', ')}`);
   }
@@ -91,7 +133,8 @@ export function formatList({ clis = [], roles = [], workspaces = [], providers =
       const label = t.topic ? `${t.topic}` : `(临时 ${t.id})`;
       const roleStr = t.role ? ` role=${t.role}` : '';
       const modelStr = t.model ? ` model=${t.model}` : '';
-      lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${roleStr} | key=${t.key}`);
+      const ctxStr = t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : '';
+      lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${roleStr}${ctxStr} | key=${t.key}`);
     }
   }
   return lines.join('\n');
@@ -121,7 +164,7 @@ export function formatPs({ workspaces = [] }) {
     const idle = t.busy ? formatDuration(t.activity?.idleMs) : '-';
     const tool = t.busy ? (t.activity?.openToolSummary || t.activity?.tool || '-') : (t.lastError ? `ERR: ${t.lastError.slice(0, 32)}` : '-');
     lines.push(
-      `${padDisplay(state, 12)} ${padDisplay(ws, 18)} ${padDisplay(name, 20)} ${padDisplay(t.type, 9)} ${padDisplay(phase, 10)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${String(tool).slice(0, 48)}`,
+      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplay(phase, 10)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${String(tool).slice(0, 48)}`,
     );
   }
   return lines.join('\n');
@@ -142,7 +185,8 @@ export function formatRunResult(res) {
   }
   const dur = formatDuration(res.metrics?.durationMs ?? res.metrics?.totalMs);
   const tools = res.metrics?.toolCalls ?? 0;
-  lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用)`);
+  const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
+  lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
   const body = res.reply?.text ?? res.text ?? '';
   if (body) {
     lines.push('');
@@ -165,8 +209,8 @@ export function formatFanoutResult(res) {
     if (!r.ok) {
       lines.push(`--- [${tag}] 失败 ---`);
       lines.push(r.error || 'unknown error');
-      const hint = authFixHint(r.cli ?? r.target?.cli, r.error);
-      if (hint) lines.push(hint);
+      const hint = r.authHint || authFixHint(r.cli ?? r.target?.cli, r.error);
+      if (hint && !String(r.error ?? '').includes(hint)) lines.push(hint);
       continue;
     }
     if (r.timedOut || r.async) {
@@ -206,13 +250,25 @@ export function formatTail(snap, mode = 'summary') {
   return lines.join('\n');
 }
 
-export function formatModels({ cli, catalog, effort = null, providers = [] }) {
+export function formatModels({ cli, catalog, effort = null, providers = [], authHint = null }) {
   const lines = [];
   lines.push(`=== ${cli} 可用模型 ===`);
+  const ep = catalog?.endpoint ?? null;
+  if (ep?.mode === 'custom') {
+    const parts = [];
+    if (ep.baseUrl) parts.push(`地址 ${ep.baseUrl}`);
+    if (ep.models && Object.keys(ep.models).length) {
+      parts.push(`本机别名映射 ${Object.entries(ep.models).map(([k, v]) => `${k}→${v}`).join(', ')}`);
+    }
+    lines.push(`接入来源: 本机自定义映射 (${parts.join(' | ')})`);
+  } else if (ep?.mode === 'official') {
+    lines.push('接入来源: 官方默认直连');
+  }
   if (catalog?.default) lines.push(`默认模型: ${catalog.default}`);
   const list = catalog?.models ?? [];
   if (!list.length) {
     lines.push('原生模型: (未探测到，可加 --refresh 重新探测，或确认该 CLI 已登录)');
+    if (authHint) lines.push(`登录指引: ${authHint}`);
   } else {
     lines.push(`原生模型 (${list.length}):`);
     for (const m of list) {

@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { AGENTS } from '../env/index.mjs';
+import { AGENTS, cliAvailability } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, listProviders } from '../providers/index.mjs';
@@ -38,11 +38,21 @@ function applyHooks(agent) {
   if (typeof threadHooks.onCompact === 'function') agent.onCompact = (info) => threadHooks.onCompact(agent, info);
 }
 
+function touchThread(ws, th, now = new Date().toISOString()) {
+  th.lastActiveAt = now;
+  ws.updatedAt = now;
+  const idx = ws.threads.indexOf(th);
+  if (idx > 0) {
+    ws.threads.splice(idx, 1);
+    ws.threads.unshift(th);
+  }
+}
+
 function persistWorkspace(ws) {
   const busyIds = new Set();
   for (const t of ws.threads) {
     const a = pool.get(keyOf(ws.id, t.id));
-    if (a && (a.busy || a.inUse)) busyIds.add(t.id);
+    if (a && (a.busy || a.inUse || a.inflight > 0)) busyIds.add(t.id);
   }
   const { dropped } = saveWorkspace(ws, { busyIds });
   for (const t of dropped) {
@@ -89,6 +99,10 @@ function normalizeProvider(provider, cli, model) {
 }
 
 function pickDefaultCli() {
+  const installed = new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
+  for (const t of DEFAULT_CLI_ORDER) {
+    if (installed.has(t)) return t;
+  }
   const avail = Object.keys(AGENTS);
   for (const t of DEFAULT_CLI_ORDER) {
     if (avail.includes(t)) return t;
@@ -116,8 +130,7 @@ function registerThread(ws, th) {
     ephemeral: Boolean(th.ephemeral),
     onSession: (sid) => {
       th.sessionId = sid;
-      th.lastActiveAt = new Date().toISOString();
-      ws.updatedAt = th.lastActiveAt;
+      touchThread(ws, th);
       persistWorkspace(ws);
     },
   });
@@ -260,33 +273,32 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       if (existing) {
         const key = keyOf(ws.id, existing.id);
         const requestedCli = cli || null;
+        const targetCli = requestedCli || existing.type;
+        const nextEffort = effort !== null && effort !== undefined ? cleanEffort(effort) : undefined;
+        let providerChanged = false;
+        if (provider !== undefined) {
+          const previewProv = normalizeProvider(provider, targetCli, model ?? existing.model);
+          providerChanged = JSON.stringify(existing.provider ?? null) !== JSON.stringify(previewProv ?? null);
+        }
         const wantsMutation =
-          (requestedCli && requestedCli !== existing.type) ||
-          (role !== null && role !== undefined && role !== existing.role) ||
-          (model !== null && model !== undefined && model !== existing.model) ||
-          (effort !== null && effort !== undefined && cleanEffort(effort) !== existing.effort) ||
-          provider !== undefined;
+          Boolean(requestedCli && requestedCli !== existing.type) ||
+          (role !== null && role !== undefined && (role || null) !== existing.role) ||
+          (model !== null && model !== undefined && (model || null) !== existing.model) ||
+          (nextEffort !== undefined && nextEffort !== existing.effort) ||
+          providerChanged;
         if (wantsMutation && !allowMutateExisting) {
           throw new Error(`managed child agent is not allowed to mutate existing thread "${cleanTopic}"`);
         }
-        if (requestedCli && requestedCli !== existing.type) {
+        if (wantsMutation) {
           await updateThread(key, {
-            type: requestedCli,
-            ...(role !== null && role !== undefined ? { role } : {}),
-            ...(model !== null && model !== undefined ? { model } : {}),
-            ...(effort !== null && effort !== undefined ? { effort } : {}),
-            ...(provider !== undefined ? { provider } : {}),
-          });
-        } else if (role !== null || model !== null || effort !== null || provider !== undefined) {
-          await updateThread(key, {
+            ...(requestedCli && requestedCli !== existing.type ? { type: requestedCli } : {}),
             ...(role !== null && role !== undefined ? { role } : {}),
             ...(model !== null && model !== undefined ? { model } : {}),
             ...(effort !== null && effort !== undefined ? { effort } : {}),
             ...(provider !== undefined ? { provider } : {}),
           });
         }
-        existing.lastActiveAt = now;
-        ws.updatedAt = now;
+        touchThread(ws, existing, now);
         persistWorkspace(ws);
         return { key, created: false, thread: getThreadView(key) };
       }
@@ -317,7 +329,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
         createdAt: now,
         lastActiveAt: now,
       };
-      ws.threads.push(th);
+      ws.threads.unshift(th);
       ws.updatedAt = now;
       registerThread(ws, th);
       persistWorkspace(ws);
@@ -344,7 +356,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       createdAt: now,
       lastActiveAt: now,
     };
-    ws.threads.push(th);
+    ws.threads.unshift(th);
     ws.updatedAt = now;
     registerThread(ws, th);
     persistWorkspace(ws);
@@ -395,8 +407,11 @@ export async function updateThread(key, { type, role, model, effort, provider } 
   }
 
   if (effort !== undefined) {
-    th.effort = cleanEffort(effort);
-    agent.preferEffort = th.effort;
+    const nextEffort = cleanEffort(effort);
+    if (nextEffort !== th.effort) {
+      th.effort = nextEffort;
+      await agent.chooseEffort(th.effort);
+    }
   }
 
   if (provider !== undefined) {
@@ -408,10 +423,17 @@ export async function updateThread(key, { type, role, model, effort, provider } 
     }
   }
 
-  th.lastActiveAt = new Date().toISOString();
-  ws.updatedAt = th.lastActiveAt;
+  touchThread(ws, th);
   persistWorkspace(ws);
   return getThreadView(key);
+}
+
+export function touchThreadByKey(key) {
+  const found = findThreadByKey(key);
+  if (!found) return null;
+  touchThread(found.ws, found.th);
+  persistWorkspace(found.ws);
+  return found.th;
 }
 
 export async function removeThread(key) {

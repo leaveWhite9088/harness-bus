@@ -24,6 +24,8 @@ for (const d of Object.values(drivers)) {
   const ok =
     typeof d.label === 'string' &&
     typeof d.description === 'string' &&
+    typeof d.authHint === 'string' &&
+    d.authHint.length > 0 &&
     Array.isArray(d.packages) &&
     (d.binaries === undefined || Array.isArray(d.binaries)) &&
     deps.length > 0 &&
@@ -280,6 +282,37 @@ check(
 );
 
 check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_BIN' && binaryEnvKey('my-cli') === 'MY_CLI_BIN');
+{
+  const prevClaudeCfg = process.env.CLAUDE_CONFIG_DIR;
+  const fakeClaudeDir = mkdtempSync(join(tmpdir(), 'drivers-claude-cfg-'));
+  process.env.CLAUDE_CONFIG_DIR = fakeClaudeDir;
+  check('claude: endpointInfo reports official when no settings.json exists', getDriver('claude').endpointInfo().mode === 'official');
+  writeFileSync(
+    join(fakeClaudeDir, 'settings.json'),
+    JSON.stringify({
+      env: {
+        ANTHROPIC_BASE_URL: 'https://relay.example.test/anthropic',
+        ANTHROPIC_AUTH_TOKEN: 'sk-test-secret-should-never-appear',
+        ANTHROPIC_MODEL: 'deepseek-reasoner',
+        ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-chat',
+      },
+    }),
+    'utf8',
+  );
+  const ep = getDriver('claude').endpointInfo();
+  const epStr = JSON.stringify(ep);
+  check(
+    'claude: endpointInfo surfaces custom base URL and alias mapping without ever exposing auth token',
+    ep.mode === 'custom' &&
+      ep.baseUrl === 'https://relay.example.test/anthropic' &&
+      ep.models?.default === 'deepseek-reasoner' &&
+      ep.models?.sonnet === 'deepseek-chat' &&
+      !epStr.includes('sk-test-secret'),
+    epStr,
+  );
+  if (prevClaudeCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = prevClaudeCfg;
+}
 {
   const winDirs = defaultBinDirs({ PATH: 'C:/bin', LOCALAPPDATA: 'C:/Local', APPDATA: 'C:/Roaming', USERPROFILE: 'C:/Users/u' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
   check('bin: defaultBinDirs includes Windows standard paths', winDirs.some((p) => p.endsWith('agy/bin')) && winDirs.some((p) => p.endsWith('.grok/bin')) && winDirs.some((p) => p.endsWith('.local/bin')) && winDirs.some((p) => p.endsWith('Roaming/npm')) && winDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(winDirs));

@@ -16,10 +16,30 @@ function settingsEnv() {
   }
 }
 
+function readEndpointInfo() {
+  const env = settingsEnv();
+  const baseUrl = String(env.ANTHROPIC_BASE_URL ?? '').trim() || null;
+  const models = {};
+  const map = [
+    ['default', env.ANTHROPIC_MODEL],
+    ['opus', env.ANTHROPIC_DEFAULT_OPUS_MODEL],
+    ['sonnet', env.ANTHROPIC_DEFAULT_SONNET_MODEL],
+    ['haiku', env.ANTHROPIC_DEFAULT_HAIKU_MODEL],
+  ];
+  for (const [alias, target] of map) {
+    const clean = String(target ?? '').trim();
+    if (clean) models[alias] = clean;
+  }
+  const hasModels = Object.keys(models).length > 0;
+  if (!baseUrl && !hasModels) return { mode: 'official' };
+  return { mode: 'custom', ...(baseUrl ? { baseUrl } : {}), ...(hasModels ? { models } : {}) };
+}
+
 export default {
   type: 'claude',
   label: 'Claude Code',
   description: 'Claude Code through the ACP adapter. Uses the endpoint and login configured in ~/.claude/settings.json.',
+  authHint: '运行 "claude" 完成官方登录，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [
     { name: ADAPTER, version: '0.108.0' },
@@ -41,6 +61,8 @@ export default {
   },
 
   envFn: settingsEnv,
+
+  endpointInfo: readEndpointInfo,
 
   provider: {
     protocol: 'anthropic',

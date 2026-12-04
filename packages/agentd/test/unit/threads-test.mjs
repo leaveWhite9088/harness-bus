@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const { pool } = await import('../../core/pool/index.mjs');
 const { removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
-const { initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, updateThread } = await import('../../core/threads/index.mjs');
+const { initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, touchThreadByKey, updateThread } = await import('../../core/threads/index.mjs');
 const { addClient, allocEvent, onEvent, publish, subscribe } = await import('../../daemon/events.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
 const { threadOps } = await import('../../daemon/ops/threads.mjs');
@@ -20,10 +20,21 @@ mkdirSync(ws1, { recursive: true });
 mkdirSync(ws2, { recursive: true });
 
 try {
-  // 1. Named thread with Chinese topic creates stably & reuses across calls
-  const r1 = await resolveThread({ cwd: ws1, topic: '鉴权模块', cli: 'codex', role: 'reviewer' });
-  const r2 = await resolveThread({ cwd: ws1, topic: '鉴权模块' });
-  check('Chinese topic creates a persistent named thread and reuses it on repeat calls', r1.created === true && r2.created === false && r1.key === r2.key && r2.thread.topic === '鉴权模块');
+  // 1. Named thread with Chinese topic creates stably & reuses across calls (including repeated/changed effort)
+  const r1 = await resolveThread({ cwd: ws1, topic: '鉴权模块', cli: 'codex', role: 'reviewer', effort: 'high' });
+  const r2 = await resolveThread({ cwd: ws1, topic: '鉴权模块', effort: 'high' });
+  const r3 = await resolveThread({ cwd: ws1, topic: '鉴权模块', effort: 'medium' });
+  check(
+    'Chinese topic creates a persistent named thread, ignores repeated effort cleanly, and updates effort without getter-only TypeError',
+    r1.created === true &&
+      r2.created === false &&
+      r1.key === r2.key &&
+      r2.thread.topic === '鉴权模块' &&
+      r2.thread.effort === 'high' &&
+      r3.thread.effort === 'medium' &&
+      pool.get(r1.key).preferEffort === 'medium',
+    JSON.stringify({ r2: r2.thread.effort, r3: r3.thread.effort, agentEffort: pool.get(r1.key).preferEffort }),
+  );
 
   // 2. Concurrent resolveThread for the same topic does not race or create duplicates
   const [c1, c2] = await Promise.all([
@@ -138,7 +149,14 @@ try {
   failRec.error = 'Authentication required';
   failAgent.runs.finish(failRec, (r) => ({ outcome: 'failed', error: r.error, durationMs: 40 }));
   const waitedFail = await ops.wait({ jobIds: [failedJobId], timeoutMs: 1000 });
-  check('wait() reports already-failed job as reason:"error"', waitedFail.reason === 'error' && /Authentication required/.test(waitedFail.error ?? ''), JSON.stringify(waitedFail));
+  check(
+    'wait() reports already-failed job as reason:"error" with driver-specific authHint',
+    waitedFail.reason === 'error' &&
+      /Authentication required/.test(waitedFail.error ?? '') &&
+      waitedFail.cli === 'claude' &&
+      Boolean(waitedFail.authHint && waitedFail.authHint.includes('claude')),
+    JSON.stringify(waitedFail),
+  );
 
   // 14. setThreadHooks wires live callbacks & queue.changed fires accurately
   let progressHookHit = false;
@@ -193,6 +211,68 @@ try {
   const leakThreads = listThreads({ cwd: wsLeak });
   check('pruning >20 ephemeral threads evicts dropped instances from pool', leakThreads.length === 20 && pool.size === beforePool + 20, `threads=${leakThreads.length}, poolDelta=${pool.size - beforePool}`);
   for (const t of [...leakThreads]) await removeThread(t.key);
+
+  // 17. Named threads apply per-workspace LRU cap (15), refreshing recency on reuse/touch and never evicting busy threads
+  const wsLru = join(tmp, 'app-named-lru');
+  mkdirSync(wsLru, { recursive: true });
+  const beforeLruPool = pool.size;
+  const createdKeys = [];
+  for (let i = 1; i <= 18; i += 1) {
+    const r = await resolveThread({ cwd: wsLru, topic: `mod-${String(i).padStart(2, '0')}`, cli: 'dsh' });
+    createdKeys.push(r.key);
+  }
+  const after18 = listThreads({ cwd: wsLru });
+  const topics18 = after18.map((t) => t.topic);
+  check(
+    'named threads cap at 15 per workspace (LRU) and evict oldest dropped threads from pool',
+    after18.length === 15 &&
+      pool.size === beforeLruPool + 15 &&
+      !topics18.includes('mod-01') &&
+      !topics18.includes('mod-03') &&
+      topics18.includes('mod-04') &&
+      topics18.includes('mod-18'),
+    JSON.stringify({ count: after18.length, poolDelta: pool.size - beforeLruPool, topics18 }),
+  );
+
+  // Touch oldest surviving thread (mod-04) so mod-05 becomes the least recently used
+  const key04 = createdKeys[3];
+  touchThreadByKey(key04);
+  await resolveThread({ cwd: wsLru, topic: 'mod-19', cli: 'dsh' });
+  const topics19 = listThreads({ cwd: wsLru }).map((t) => t.topic);
+  check(
+    'reusing or touching a named thread refreshes its LRU position so the true oldest idle thread is evicted next',
+    topics19.length === 15 && topics19.includes('mod-04') && topics19.includes('mod-19') && !topics19.includes('mod-05'),
+    JSON.stringify(topics19),
+  );
+
+  // Busy named thread is never evicted even when it is oldest
+  const busyThread = listThreads({ cwd: wsLru }).find((t) => t.topic === 'mod-06');
+  const busyAgent = pool.get(busyThread.key);
+  Object.defineProperty(busyAgent, 'run', {
+    value: { jobId: 'busy-lru-guard', startedAt: Date.now(), text: '', thoughtChars: 0, toolCalls: 0, toolTrace: [] },
+    configurable: true,
+  });
+  for (let i = 20; i <= 35; i += 1) {
+    await resolveThread({ cwd: wsLru, topic: `mod-${i}`, cli: 'dsh' });
+  }
+  const topicsBusy = listThreads({ cwd: wsLru }).map((t) => t.topic);
+  check(
+    'busy named thread is never evicted by LRU rollover',
+    topicsBusy.includes('mod-06') && topicsBusy.includes('mod-35'),
+    JSON.stringify(topicsBusy),
+  );
+  delete busyAgent.run;
+  for (const t of [...listThreads({ cwd: wsLru })]) await removeThread(t.key);
+
+  // 18. thread.list exposes live cli availability metadata
+  const listedWithClis = tOps['thread.list']({ cwd: ws1 });
+  check(
+    'thread.list returns clis availability array alongside types',
+    Array.isArray(listedWithClis.clis) &&
+      listedWithClis.clis.length === listedWithClis.types.length &&
+      listedWithClis.clis.every((c) => typeof c.type === 'string' && typeof c.installed === 'boolean' && typeof c.authHint === 'string'),
+    JSON.stringify(listedWithClis.clis?.slice(0, 2)),
+  );
 
   await removeThread(e1.key);
   await removeThread(e2.key);

@@ -72,7 +72,10 @@ hbus fanout --spec-file tasks.json
 | 异常现象 | 排查动作 | 推荐处理 |
 | --- | --- | --- |
 | 触发静默预警 / 长时间无输出 | 运行 `hbus tail <jobId> --mode tools` 查看当前进行中的工具与持续时长 | 若正在跑合法慢测试（编译/集成测试）可继续 `hbus wait`；若卡在常驻服务或交互命令，直接 `hbus cancel <jobId>` 并补强提示词重跑 |
-| 报错未登录 / Authentication required / 401 | 核对命令行返回的修复提示与 `hbus provider list` | 向用户明确指出需登录对应 CLI，或改用已配好的 `--provider <id>` 与备用工具；**不要原地盲目重复提交同一失败请求** |
+| 报错未登录 / Authentication required / 401 | 核对命令行返回的「登录提示」与 `hbus provider list` | **直接把具体登录命令转告用户完成授权**（例如 `qodercli login`、`grok login`、`codex login` 等），或改用已配好的 `--provider <id>` 与其他已就绪工具；**不要原地盲目重复提交同一失败请求** |
+| 子项目目录没独立成组 / 找不到刚建的工作线 | 检查是否在父目录执行且忘了传 `--cwd <子目录>` | 当用户口头指定某个子目录为工作根时，在 `hbus list` / `run` / `fanout` / `tail` / `cancel` 中统一显式传入 `--cwd <该子目录>` |
+| Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
+| 长期工作线上下文占用偏高（如 >75%） | 查看 `hbus list` 或任务完成回执中的 `ctx` 比例 | 在阶段验收收口时向原工作线直接发送 `/compact` 穿透触发原生压缩（`dsh` 依赖自身自动压缩）；若上下文已跑偏直接加 `--reset` |
 | 限流 / 配额不足 / 上游超时 | 查 `hbus models <cli>` 或 `references/routing.md` | 切换同档位替代模型、第三方渠道或另一款原生工具接力，保留已产出成果 |
 | 多次修改同一目录担心冲突 | 查 `hbus ps` 确认该目录活跃工作线 | 确保同一大目录同时只有一个写码工作线；其余并发工具仅做只读审查或不同子目录任务 |
 

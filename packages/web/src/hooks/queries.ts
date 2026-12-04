@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
-import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, Session, ThreadItem, ThreadsResponse } from '@/lib/types';
+import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { useUi } from '@/store';
 
 export const useThreadsQuery = () =>
@@ -66,14 +66,6 @@ export function useRefreshCatalog(type: string | undefined) {
   }, [qc, refreshing, type]);
   return { refresh, refreshing };
 }
-
-export const useThreadSessions = (key: string, enabled = true) =>
-  useQuery({
-    queryKey: ['sessions', key],
-    queryFn: async () => (await api<{ sessions: Session[] }>('GET', `/api/threads/${enc(key)}/sessions`)).sessions,
-    enabled: enabled && Boolean(key),
-    gcTime: 0,
-  });
 
 export const useProviders = (enabled = true) =>
   useQuery({

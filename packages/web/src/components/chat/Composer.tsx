@@ -62,7 +62,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         ref={box}
         rows={1}
         value={text}
-        placeholder={creating ? '正在初始化新会话，握手完成后即可发送…' : placeholder}
+        placeholder={creating ? '正在重置上下文，完成后即可发送…' : placeholder}
         aria-label="消息"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -78,7 +78,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
           {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
         </Button>
       ) : null}
-      <Button type="submit" variant="primary" size="none" className="size-8 disabled:opacity-20" title={creating ? '正在初始化新会话…' : '发送'} aria-label="发送" disabled={creating || !text.trim()}>
+      <Button type="submit" variant="primary" size="none" className="size-8 disabled:opacity-20" title={creating ? '正在重置上下文…' : '发送'} aria-label="发送" disabled={creating || !text.trim()}>
         {creating ? <Spinner /> : <ArrowUp className="size-4" />}
       </Button>
     </form>

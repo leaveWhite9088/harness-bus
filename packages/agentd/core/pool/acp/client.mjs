@@ -1,6 +1,6 @@
 import { CANCEL_GRACE_MS, CONFIG, idleRunMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
-import { entry, maybeCompact, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
+import { entry, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
 import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
@@ -20,14 +20,14 @@ export class AcpClient {
     this.shortId = spec.shortId ?? name;
     this.role = spec.role ?? CONFIG?.roles?.[spec.type ?? name] ?? null;
     this.onSession = spec.onSession ?? null;
-    this.compactAt = spec.compactAt ?? null;
     this.assertProcessLimit = opts.assertProcessLimit ?? spec.assertProcessLimit ?? (() => {});
+    this.ensureProcessSlot = opts.ensureProcessSlot ?? spec.ensureProcessSlot ?? null;
     this.withStartLock = opts.withStartLock ?? spec.withStartLock ?? ((_key, fn) => fn());
     this.onCompact = null;
-    this._compacting = false;
     this.lastActive = Date.now();
     this.stopping = false;
     this._shuttingDown = false;
+    this._initializing = false;
     this._lastDriverUsageAt = 0;
 
     this.transport = new AcpTransport({
@@ -66,7 +66,6 @@ export class AcpClient {
       name,
       getRun: () => this.run,
       getContextSize: () => this.configuredContextSize(),
-      isCompacting: () => this._compacting,
       onAutoCompact: (info) => this.onCompact?.(info),
     });
 
@@ -271,6 +270,9 @@ export class AcpClient {
   get preferEffort() {
     return this.sessions.preferEffort;
   }
+  set preferEffort(v) {
+    this.sessions.preferEffort = v;
+  }
   chooseModel(value) {
     return this.sessions.chooseModel(value);
   }
@@ -311,15 +313,11 @@ export class AcpClient {
     return this.startPrompt(text, opts).done;
   }
 
-  _maybeCompact() {
-    return maybeCompact(this);
-  }
-
   setProgressSink(fn) {
     this.tracker.sink = fn;
   }
 
-  startPrompt(text, { timeoutMs = idleRunMs(), cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs = idleRunMs(this.preferEffort), cwd, reset, sessionId, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,
