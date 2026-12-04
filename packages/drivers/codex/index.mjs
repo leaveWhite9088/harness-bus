@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, packageDir } from './lib.mjs';
+import { NO_RULES, packageDir } from '../shared/index.mjs';
 
 const PKG = '@agentclientprotocol/codex-acp';
 const FULL_ACCESS_MODE = 'agent-full-access';

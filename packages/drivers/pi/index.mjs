@@ -1,5 +1,5 @@
-import { NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
-import { modelProfileFor } from './pi-catalog.mjs';
+import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
 

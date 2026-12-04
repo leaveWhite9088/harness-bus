@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
+import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 

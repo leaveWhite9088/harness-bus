@@ -41,8 +41,8 @@ check('a provider with no model is refused', /at least one model/.test(throws(()
 saveProvider({ ...spec, apiKey: '', name: 'Acme 2' });
 check('saving again without a key keeps the old one', getProvider('acme').apiKey === KEY && getProvider('acme').name === 'Acme 2');
 
-check('by default a provider is enabled for all 7 provider-capable CLIs including mcode', JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(['claude', 'codex', 'dsh', 'kimi', 'mcode', 'opencode', 'pi']), getProvider('acme').types.join());
-check('the list says which CLIs there are to choose from', providerClis().length === 7 && providerClis().find((c) => c.type === 'mcode').scope === 'global');
+check('by default a provider is enabled for all 8 provider-capable CLIs including mcode and grok', JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(['claude', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'pi']), getProvider('acme').types.join());
+check('the list says which CLIs there are to choose from', providerClis().length === 8 && providerClis().find((c) => c.type === 'mcode').scope === 'global');
 check('a CLI that cannot take a provider is refused in the choice', /cannot take a provider/.test(throws(() => saveProvider({ ...spec, apiKey: '', types: ['nope'] })) ?? ''));
 saveProvider({ ...spec, apiKey: '', types: ['dsh'] });
 check('the choice is kept', getProvider('acme').types.join() === 'dsh');
@@ -50,10 +50,10 @@ saveProvider({ ...spec, apiKey: '' });
 check('saving without a choice keeps the one it had', getProvider('acme').types.join() === 'dsh');
 check('an executor of a CLI it is not enabled for is refused', /not enabled for opencode/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'opencode')) ?? ''));
 check('the support list says enabled or not', providerSupport(getProvider('acme')).find((s) => s.type === 'dsh').enabled === true && providerSupport(getProvider('acme')).find((s) => s.type === 'opencode').enabled === false);
-saveProvider({ ...spec, apiKey: '', types: ['claude', 'codex', 'dsh', 'kimi', 'mcode', 'opencode', 'pi'] });
+saveProvider({ ...spec, apiKey: '', types: ['claude', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'pi'] });
 
 const support = Object.fromEntries(providerSupport(getProvider('acme')).map((s) => [s.type, s]));
-check('support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode yes, claude no (needs anthropic), and agy never', support.opencode.supported && support.dsh.supported && support.codex.supported && support.pi.supported && support.kimi.supported && support.mcode.supported && !support.claude.supported && !support.agy.supported && /no way/.test(support.agy.reason), JSON.stringify(Object.entries(support).map(([k, v]) => `${k}:${v.supported}`)));
+check('support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode/grok yes, claude no (needs anthropic), and agy/qoder never', support.opencode.supported && support.dsh.supported && support.codex.supported && support.pi.supported && support.kimi.supported && support.mcode.supported && support.grok.supported && !support.claude.supported && !support.agy.supported && !support.qoder.supported && /no way/.test(support.agy.reason) && /no way/.test(support.qoder.reason), JSON.stringify(Object.entries(support).map(([k, v]) => `${k}:${v.supported}`)));
 check('a CLI that cannot take another provider is refused on an executor', /cannot use another provider/.test(throws(() => cleanInstanceProvider({ id: 'acme' }, 'agy')) ?? ''));
 check('an executor may be given it when its CLI can start with it', cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'opencode').model === 'm2');
 check('the first model is the default', cleanInstanceProvider({ id: 'acme' }, 'dsh').model === 'm1');

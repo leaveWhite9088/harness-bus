@@ -7,7 +7,7 @@
 ## 1. 模块分层与边界红线（由 `layers-test.mjs` / `ops-test.mjs` / `boot-purity-test.mjs` 静态与单测守卫）
 
 - **全仓子目录单入口 + 零循环**：每个功能子目录必配唯一 `index.mjs`/`index.ts` 出口，外部禁绕过出口直引内部文件；全仓导入图严禁静态循环。
-- **`packages/drivers`**：八款 CLI 一工具一文件，仅经 `index.mjs` 导出；零内部依赖，承接共享跨平台二进制探测；适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
+- **`packages/drivers`**：按厂商一工具一子目录（`<cli>/index.mjs` 唯一出口，持续扩展），共享跨平台二进制探测与公共辅助函数收口在 `shared/index.mjs`，对外仅经根 `index.mjs` 导出；零内部依赖，适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
 - **`packages/agentd/core`**：严格单向依赖——`base`；`records`、`prompts`、`pi`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`threads`（工作目录与按需自建命名工作线）。严禁反向依赖 `daemon/`、`client/`、`cli/`、`pi-adapter/`。
 - **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志读取与清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/`（`threads`、`run`、`providers`、`system`）互不导入；`cli/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
 - **零导入期副作用**：模块导入不得隐式读盘、填池或挂进程退出钩子，统一由 `daemon/agentd.mjs` 显式 `boot()` 按序装配。
@@ -17,6 +17,7 @@
 
 - **原生优先 + 代码即唯一真相**：后端、守护进程与 `hbus` CLI 用原生 ESM（`.mjs`），前端仪表盘用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验 `cli` / `web` ↔ `backend` ↔ `daemon` 全链路。
 - **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染 `~/.harness-bus` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
+- **分支开发纪律**：凡涉及代码逻辑变更、新增驱动/功能、架构重构或缺陷修复，一律从 `main` 切出独立短生命周期分支（如 `feat/*`、`fix/*`、`refactor/*`）开发与验证，严禁直接在 `main` 上堆砌未验完的改动；全部门禁与云端 CI 通过后经确认再合回 `main` 并清理分支。
 - **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`。提交采用 Conventional Commits。
 
 ## 3. 十条历史踩坑铁律

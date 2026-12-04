@@ -1,4 +1,4 @@
-import { binaryPath, NO_RULES } from './lib.mjs';
+import { binaryPath, NO_RULES } from '../shared/index.mjs';
 
 const BIN = 'agy';
 

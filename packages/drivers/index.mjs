@@ -1,13 +1,15 @@
-import agy from './agy.mjs';
-import claude from './claude.mjs';
-import codex from './codex.mjs';
-import dsh from './dsh.mjs';
-import kimi from './kimi.mjs';
-import mcode from './mcode.mjs';
-import opencode from './opencode.mjs';
-import pi from './pi.mjs';
+import agy from './agy/index.mjs';
+import claude from './claude/index.mjs';
+import codex from './codex/index.mjs';
+import dsh from './dsh/index.mjs';
+import grok from './grok/index.mjs';
+import kimi from './kimi/index.mjs';
+import mcode from './mcode/index.mjs';
+import opencode from './opencode/index.mjs';
+import pi from './pi/index.mjs';
+import qoder from './qoder/index.mjs';
 
-export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy };
+export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok };
 export const driverTypes = Object.keys(drivers);
 export const getDriver = (type) => drivers[type] ?? null;
 
@@ -37,6 +39,17 @@ export function wantedBinaries() {
   return [...byName.values()];
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs } from './bin.mjs';
-export { FAKE_MCP_PATH, PROBE_IDS, probeDriver } from './probes/index.mjs';
-export { applyProvider, checkEndpoint, discoverModels, providerProtocolOf, removeGlobalProvider, scrub, syncGlobalProvider, testProvider } from './probes/provider.mjs';
+export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs } from './shared/index.mjs';
+export {
+  FAKE_MCP_PATH,
+  PROBE_IDS,
+  applyProvider,
+  checkEndpoint,
+  discoverModels,
+  probeDriver,
+  providerProtocolOf,
+  removeGlobalProvider,
+  scrub,
+  syncGlobalProvider,
+  testProvider,
+} from './probes/index.mjs';

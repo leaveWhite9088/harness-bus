@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from './lib.mjs';
+import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 

@@ -1,6 +1,6 @@
 ---
 name: harness-bus
-description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Kimi、MiniMax、Antigravity、OpenCode、Pi）协同作业、并行评审与持续跟进工作线。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
+description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Kimi、MiniMax、Antigravity、Qoder、Grok Build、OpenCode、Pi）协同作业、并行评审与持续跟进工作线。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
 ---
 
 # Harness Bus（`hbus`）协作指南

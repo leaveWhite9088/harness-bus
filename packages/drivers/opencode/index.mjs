@@ -1,4 +1,4 @@
-import { exe, NO_RULES, RULES_IN_PROMPT, packageDir } from './lib.mjs';
+import { exe, NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = 'opencode-ai';
 

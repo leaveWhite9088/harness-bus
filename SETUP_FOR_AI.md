@@ -44,7 +44,7 @@ node -v
 hbus init --json
 ```
 该命令会自动完成：
-1. 只读离线体检本机八款原生工具（`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`agy`）并落盘清单；
+1. 只读离线体检本机已安装的原生编码工具（涵盖 `claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`agy`、`qoder`、`grok` 等）并落盘清单；
 2. 自动识别本机已存在的客户端及共享技能目录（`~/.agents/skills/harness-bus/` 等），幂等分发**一主两辅分层技能**：精简主入口 `SKILL.md`、官方实战排障手册 `references/playbooks.md`，以及可由用户自由编辑的个人选型手册 `references/routing.md`（再次执行 `hbus init` 或 `hbus upgrade` 时自动保留已修改的 `routing.md` 不被覆盖）；
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
 4. 按本机实际检测到的工具名生成破冰体验指令。

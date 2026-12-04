@@ -21,7 +21,7 @@ import {
   upsertWorkspace,
 } from './store.mjs';
 
-const DEFAULT_CLI_ORDER = ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'mcode', 'pi', 'agy'];
+const DEFAULT_CLI_ORDER = ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'mcode', 'pi', 'agy', 'qoder', 'grok'];
 
 let threadHooks = null;
 export function setThreadHooks(hooks) {

@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { zstdCompressSync } from 'node:zlib';
 import { applyProvider, binaryEnvKey, defaultBinDirs, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, wantedBinaries, wantedPackages } from '../index.mjs';
 
@@ -16,7 +17,7 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the eight CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy', driverTypes.join());
+check('the ten CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
@@ -51,9 +52,18 @@ check('pi: the scaffold adapter, told where pi is', /agentd[\\/]pi-adapter[\\/]a
 check('pi: paths() gives its cli.js for the dispatcher', getDriver('pi').paths(full).cli.endsWith('pi-coding-agent/dist/bundle/cli.js'));
 check('kimi: node main.mjs acp, with auto-update off and workspace trusted', L('kimi').cmd === 'N:/node.exe' && L('kimi').args.join(' ') === 'P:/modules/@moonshot-ai/kimi-code/dist/main.mjs acp' && L('kimi').env.KIMI_CODE_NO_AUTO_UPDATE === '1' && L('kimi').env.KIMI_CODE_TRUST_WORKSPACE === '1');
 check('agy: its own binary, acp with permissions skipped for headless runs', L('agy').cmd === 'B:/bin/agy.exe' && L('agy').args.join(' ') === 'acp --dangerously-skip-permissions');
+check('qoder: node bundle/qodercli.js --acp --yolo', L('qoder').cmd === 'N:/node.exe' && L('qoder').args.join(' ') === 'P:/modules/@qoder-ai/qodercli/bundle/qodercli.js --acp --yolo');
+check(
+  'grok: its own binary, agent --always-approve --no-leader stdio with telemetry/autoupdate/host-mcp disabled',
+  L('grok').cmd === 'B:/bin/grok.exe' &&
+    L('grok').args.join(' ') === 'agent --always-approve --no-leader stdio' &&
+    L('grok').env.GROK_DISABLE_AUTOUPDATER === '1' &&
+    L('grok').env.GROK_CLAUDE_MCPS_ENABLED === '0',
+);
 
 const R = (t, env = {}) => getDriver(t).rules({ text: 'RULES', file: 'R:/rules.md', env });
 check('mcode: a flag with the file', R('mcode').args.join() === '--append-system-prompt-file,R:/rules.md');
+check('qoder: a flag with the file', R('qoder').args.join() === '--append-system-prompt-file,R:/rules.md');
 check('pi: an environment variable with the file', R('pi').env.AGENTD_APPEND_SYSTEM_PROMPT_FILE === 'R:/rules.md');
 check('claude: _meta.systemPrompt.append', R('claude').meta.systemPrompt.append === 'RULES');
 check('codex: _meta.jetbrains.air.customInstructions', R('codex').meta.jetbrains.air.customInstructions === 'RULES');
@@ -65,6 +75,7 @@ check('opencode: keeps what the user already passes that way', (() => {
 })());
 check('dsh: no channel, the text goes in front of the first prompt', R('dsh').prefix === true && R('dsh').args.length === 0);
 check('kimi: no channel, the text goes in front of the first prompt', R('kimi').prefix === true && R('kimi').args.length === 0);
+check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('mcp: pi takes servers from the environment, the others in the session request', driverTypes.every((t) => getDriver(t).capabilities.mcp === (t === 'pi' ? 'env' : 'acp')));
@@ -109,10 +120,11 @@ check('dsh: non-ASCII becomes ~UTF16HEX', getDriver('dsh').folderName('D:\\a\\�
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
-check('providers: every CLI except agy takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi' && !getDriver('agy').provider);
+check('providers: every CLI except agy and qoder takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok' && !getDriver('agy').provider && !getDriver('qoder').provider);
 check('providers: applyProvider skips a CLI that takes none', (() => {
-  const r = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
-  return r.ok === false && /no way/.test(r.skipped ?? '');
+  const r1 = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
+  const r2 = applyProvider({ driver: getDriver('qoder'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
+  return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '');
 })());
 const applied = Object.fromEntries(withProvider.map((t) => [t, getDriver(t).provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', dir: 'C:/cfg', env: {} })]));
 check('providers: every CLI with one says which protocol it speaks and where the provider lives', withProvider.every((t) => ['anthropic', 'openai'].includes(getDriver(t).provider.protocol) && ['process', 'global'].includes(getDriver(t).provider.scope)));
@@ -172,6 +184,28 @@ check('providers: kimi refuses a model the provider does not list', (() => { try
 check('providers: mcode gives the commands to add and remove it, under its own prefix', applied.mcode.global.add.includes('speclock-mm') && applied.mcode.global.remove.includes('custom_provider:speclock-mm'));
 const mcodeOpenai = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://e.example/v1', model: 'm1', protocol: 'openai' });
 check('providers: mcode supports openai-completions as well as anthropic-messages', mcodeOpenai.global.add.includes('openai-completions') && applied.mcode.global.add.includes('anthropic-messages'));
+{
+  const grokToml = applied.grok.files[0].content;
+  check(
+    'providers: grok writes GROK_HOME config.toml using env_key and chat_completions without leaking key',
+    applied.grok.env.GROK_HOME === 'C:/cfg' &&
+      applied.grok.env.GROK_DEFAULT_MODEL === 'm1' &&
+      applied.grok.args.length === 0 &&
+      applied.grok.model === 'm1' &&
+      grokToml.includes('env_key = "SCAFFOLD_PROVIDER_KEY"') &&
+      grokToml.includes('api_backend = "chat_completions"') &&
+      !grokToml.includes('extra_headers'),
+    grokToml,
+  );
+  const grokOc = getDriver('grok').provider.apply({ provider: P, endpoint: 'https://opencode.ai/inference/go/openai/v1', model: 'm1', dir: 'C:/cfg/g1', env: {} });
+  check('providers: grok injects x-opencode-session extra_headers for opencode.ai endpoints', /extra_headers = \{ "x-opencode-session" = "ses_[0-9a-f]{24}" \}/.test(grokOc.files[0].content), grokOc.files[0].content);
+  const grokAnth = getDriver('grok').provider.apply({ provider: P, endpoint: 'https://e.example/anthropic', model: 'm1', dir: 'C:/cfg/g2', protocol: 'anthropic' });
+  check(
+    'providers: grok supports anthropic messages backend and normalizes trailing /v1',
+    grokAnth.files[0].content.includes('api_backend = "messages"') && grokAnth.files[0].content.includes('base_url = "https://e.example/anthropic/v1"'),
+    grokAnth.files[0].content,
+  );
+}
 const prevDshPerm = process.env.DSH_PERMISSION_MODE;
 delete process.env.DSH_PERMISSION_MODE;
 check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
@@ -237,16 +271,20 @@ else process.env.PLAYWRIGHT_BROWSERS_PATH = prevPwPath;
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
-check('eight npm packages in all', wanted.length === 8, String(wanted.length));
+check('nine npm packages in all', wanted.length === 9, String(wanted.length));
 const bins = wantedBinaries();
-check('standalone binaries are listed separately from npm packages', bins.length === 1 && bins[0].name === 'agy' && bins[0].types.join() === 'agy');
+check(
+  'standalone binaries are listed separately from npm packages',
+  bins.length === 2 && bins.map((b) => b.name).join() === 'agy,grok' && bins[1].types.join() === 'grok',
+  JSON.stringify(bins),
+);
 
 check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_BIN' && binaryEnvKey('my-cli') === 'MY_CLI_BIN');
 {
   const winDirs = defaultBinDirs({ PATH: 'C:/bin', LOCALAPPDATA: 'C:/Local', APPDATA: 'C:/Roaming', USERPROFILE: 'C:/Users/u' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
-  check('bin: defaultBinDirs includes Windows standard paths', winDirs.some((p) => p.endsWith('agy/bin')) && winDirs.some((p) => p.endsWith('.local/bin')) && winDirs.some((p) => p.endsWith('Roaming/npm')) && winDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(winDirs));
+  check('bin: defaultBinDirs includes Windows standard paths', winDirs.some((p) => p.endsWith('agy/bin')) && winDirs.some((p) => p.endsWith('.grok/bin')) && winDirs.some((p) => p.endsWith('.local/bin')) && winDirs.some((p) => p.endsWith('Roaming/npm')) && winDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(winDirs));
   const unixDirs = defaultBinDirs({ PATH: '/bin', HOME: '/home/u' }, 'linux').map((d) => d.path.replace(/\\/g, '/'));
-  check('bin: defaultBinDirs includes POSIX standard paths', unixDirs.includes('/opt/homebrew/bin') && unixDirs.includes('/usr/local/bin') && unixDirs.some((p) => p.endsWith('.local/bin')) && unixDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(unixDirs));
+  check('bin: defaultBinDirs includes POSIX standard paths', unixDirs.includes('/opt/homebrew/bin') && unixDirs.includes('/usr/local/bin') && unixDirs.some((p) => p.endsWith('.grok/bin')) && unixDirs.some((p) => p.endsWith('.local/bin')) && unixDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(unixDirs));
   const tmpBin = mkdtempSync(join(tmpdir(), 'drivers-bin-'));
   const exe = join(tmpBin, process.platform === 'win32' ? 'demo.exe' : 'demo');
   writeFileSync(exe, '');
@@ -311,6 +349,27 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   };
   removeGlobalProvider({ driver: fakeDriver, install: {}, piAdapterPath: '', providerId: 'never-registered' });
   check('removeGlobalProvider skips spawning CLI when isRegistered() returns false', launched === false);
+}
+
+// Structural barrel guard: every CLI lives in its own subdirectory with an index.mjs barrel; nothing loose at top level
+{
+  const driversRoot = dirname(dirname(fileURLToPath(import.meta.url)));
+  const topLooseMjs = readdirSync(driversRoot).filter((n) => n.endsWith('.mjs') && n !== 'index.mjs');
+  check('layout: no loose .mjs files sit at the top of packages/drivers', topLooseMjs.length === 0, topLooseMjs.join(', '));
+  const missingDirs = [...driverTypes, 'shared', 'probes'].filter((d) => !existsSync(join(driversRoot, d, 'index.mjs')));
+  check('layout: every CLI, shared, and probes directory has its own index.mjs barrel', missingDirs.length === 0, missingDirs.join(', '));
+  const badCross = [];
+  for (const t of driverTypes) {
+    const dir = join(driversRoot, t);
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.mjs'))) {
+      const code = readFileSync(join(dir, file), 'utf8');
+      for (const m of code.matchAll(/\bfrom\s+['"](\.[^'"]+)['"]/g)) {
+        const spec = m[1];
+        if (spec.startsWith('../') && spec !== '../shared/index.mjs') badCross.push(`${t}/${file} -> ${spec}`);
+      }
+    }
+  }
+  check('layout: driver subdirectories only import within themselves or ../shared/index.mjs', badCross.length === 0, badCross.join('; '));
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');

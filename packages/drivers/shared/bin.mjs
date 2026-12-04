@@ -26,11 +26,13 @@ export function defaultBinDirs(env = process.env, platform = process.platform) {
   if (platform === 'win32') {
     const profile = env.USERPROFILE || home;
     add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(profile, 'AppData', 'Local', 'agy', 'bin'));
+    add('local', join(profile, '.grok', 'bin'));
     add('local', join(profile, '.local', 'bin'));
     add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(profile, 'AppData', 'Roaming', 'npm'));
     add('local', join(profile, '.volta', 'bin'));
   } else {
     const unixHome = env.HOME || home;
+    add('local', join(unixHome, '.grok', 'bin'));
     add('local', join(unixHome, '.local', 'bin'));
     add('local', '/opt/homebrew/bin');
     add('local', '/usr/local/bin');

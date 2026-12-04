@@ -4,7 +4,7 @@
 
 ![Harness Bus 架构一览](assets/architecture.png)
 
-一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主两辅分层技能）**与**按需随开随关的轻量仪表盘（Web）**，向下通过原生协议（ACP / RPC 适配层）驱动**八款原生编码 Harness**。
+一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主两辅分层技能）**与**按需随开随关的轻量仪表盘（Web）**，向下通过可插拔原生协议驱动层（ACP / RPC）直连**多款原生编码 Harness（按厂商独立子目录持续扩展）**。
 
 ```
 ┌───────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
@@ -28,10 +28,10 @@
 │  · core/providers  第三方兼容渠道一次配置、跨多端透明注入、模型族思考格式推导与明文脱敏          │
 │  · core/records    会话转录 JSONL、预写日志（journal）、长回复头尾裁剪、审计与 Prometheus 指标  │
 │  · daemon/         精简 4 模块操作表（threads / run / providers / system）、受管子代理护栏、事件环│
-└────┬───────────┬───────────┬───────────┬───────────┬───────────┬───────────┬───────────┬──────┘
-     │ ACP       │ ACP       │ ACP       │ ACP       │ ACP       │ ACP→RPC   │ ACP       │ ACP
-     ▼           ▼           ▼           ▼           ▼           ▼           ▼           ▼
-   mcode        dsh       opencode    claude       codex        pi         kimi        agy
+└────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬───────┘
+     │ ACP    │ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC│ ACP    │ ACP    │ ACP    │ ACP    │ ...
+     ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼
+   mcode     dsh   opencode  claude   codex     pi      kimi     agy     qoder    grok    (持续扩展)
 ```
 
 ### 为什么采用「统一命令行 + 分层技能」直连单例守护进程
@@ -46,7 +46,7 @@
 
 | 包名 | 入口 | 职责边界 |
 | --- | --- | --- |
-| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖驱动层：八款原生 CLI 一工具一文件，封装启动命令、无头沙盒对齐、规则注入、第三方渠道配置生成、模型探活与用量读取 |
+| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖可插拔驱动层：按厂商一工具一子目录（`<cli>/index.mjs`），公共探测与辅助函数收口在 `shared/`，封装启动命令、无头沙盒对齐、规则注入、第三方渠道配置生成、模型探活与用量读取 |
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包与独立二进制版本 |
 | `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程、管道客户端、`hbus` 统一命令行、分层技能分发器与平滑升级器 |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关，执行 `Host`/`Origin` 校验、守护进程断线自动重连并支持单进程静态托管 `web/dist` |

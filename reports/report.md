@@ -22,7 +22,7 @@ Harness Bus 2.0 将八款异构原生编码 CLI 统一收编至同一个本地�
 - **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
 - **自动化测试与安全反例套件**：
   - `packages/agentd/test/unit/`（**29 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（45 项守护进程操作表 + `cli`/`web` ↔ `backend` ↔ `daemon` 全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、事件接线、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、7 端分层技能分发与每日缓存升级回归）、`security-audit-test.mjs`（越权、跨工作区拦截与注入反例）、`audit-fixes-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`queue-test.mjs`。
-  - `packages/backend/test/api-test.mjs`（18 项本地网关路由与安全测试）、`packages/drivers/test/drivers-test.mjs`（8 端驱动契约与探活防编号碰撞单测）、`packages/preflight/test/preflight-test.mjs`。
+  - `packages/backend/test/api-test.mjs`（18 项本地网关路由与安全测试）、`packages/drivers/test/drivers-test.mjs`（10 端驱动契约、子目录单入口守卫与探活防编号碰撞单测）、`packages/preflight/test/preflight-test.mjs`。
 - **压测、安全门禁、独立发包与容器编排**：
   - `scripts/build-release.mjs`（零运行时依赖单包 `harness-bus` 发行构建器）、`scripts/bench.mjs`（2.0 工作线接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`Dockerfile`、`docker-compose.yml`、`.github/workflows/ci.yml`。
 
@@ -37,7 +37,7 @@ Harness Bus 2.0 将八款异构原生编码 CLI 统一收编至同一个本地�
 | **1. 接口入口** | 参数必填项与类型是否校验？是否拦截非本地 `Host` 与跨站 `Origin`？受管子代理（`callerAgent`）是否走 fail-closed 白名单、工作区作用域与嵌套深度检查？返回体是否剔除敏感字段？ | `packages/backend/test/api-test.mjs`、`ops-test.mjs`、`security-audit-test.mjs`、`cli-test.mjs` | 缺必填参数返回 `400`；未知路由 `404`；非本地 `Host` / 跨站写请求 `403`；前后端 34 条路由与 45 项操作 100% 对齐；越权、跨工作区、超深度与自环委托一律拒绝 |
 | **2. 业务逻辑** | 按需命名工作线、多路并行扇出、软等待平滑转异步、原地换型兼容降级、单向核心依赖与零导入副作用是否完整？ | 对照 `ARCHITECTURE.md` + `layers-test.mjs`、`boot-purity-test.mjs`、`threads-test.mjs`、`cli-test.mjs` | `layers-test.mjs` 越界与静态循环均为 `0`；导入期零隐式读盘/填池；工作线与实时事件全绿 |
 | **3. 数据与持久化** | 落盘是否统一复用 `core/base/fs.mjs` 原子写盘或预写日志（`journal.mjs`）对账？`daemon/` 是否零业务磁盘读写？用户角色/选型手册是否与源码隔离且升级不覆盖？ | `atomic-fs-test.mjs`、`data-layout-test.mjs`、`audit-fixes-test.mjs`、`cli-test.mjs` | 原子落盘零残余临时文件；临时工作线超上限同步回收进程池无泄漏；`routing.md` 升级保留不覆盖；崩溃重启仅记 `interrupted` |
-| **4. 公共函数** | 进程树销毁（`killTree`）、共享客户端工具箱（`client/`）、跨平台二进制探测（`drivers/bin.mjs`）、跨平台 IPC 管道隔离与模型目录推导是否收敛且未吞异常？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | `cli/` 仅经 `client/index.mjs` 通信；Windows 隔离数据目录自动哈希命名管道；边界值与空输入单测全绿 |
+| **4. 公共函数** | 进程树销毁（`killTree`）、共享客户端工具箱（`client/`）、跨平台二进制探测（`drivers/shared/bin.mjs`）、跨平台 IPC 管道隔离与模型目录推导是否收敛且未吞异常？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | `cli/` 仅经 `client/index.mjs` 通信；Windows 隔离数据目录自动哈希命名管道；边界值与空输入单测全绿 |
 | **5. 错误处理** | CLI 启动重试、上游闪断退避续跑、僵尸会话锁重启自愈、双向审批防碰撞、工具卡死强停、探测失败无未捕获拒绝与在途停机保护是否闭环？ | `forced-stop-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`start-retry-test.mjs`、`audit-fixes-test.mjs`、`drivers-test.mjs` | 闪断/僵尸锁按上限退避或重启重挂；卡死触发强停与整树回收；探活层同步方法优先分流；探测失败零 `unhandledRejection` |
 | **6. 安全** | 是否防范跨工作区越权、受管代理篡改工作线/重启守护进程、符号链接逃逸与 `!` 前缀命令注入？凭证落盘与返回是否脱敏？漏洞与明文密钥是否清零？ | `npm run check:security`（`check-security.mjs` + `security-audit-test.mjs`） | 未登记高危漏洞 `0` 条；历史/产物/日志明文密钥 `0` 命中；接口仅返回掩码 `keyHint` |
 | **7. 性能** | 长对话与超长回复是否支持游标分页与 3000 字头尾裁剪（`core/records/reply.mjs`）？事件广播是否去重并清理完结任务订阅？进程池是否有上限与回执缓存？ | `reply-test.mjs`、`compaction-test.mjs`、`threads-test.mjs`、`scripts/bench.mjs` | 严格受 `maxProcesses()` 限制；订阅去重无双倍刷新；`GET /api/receipts` P95 `< 10 ms`、错误率 `0%` |

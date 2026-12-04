@@ -64,28 +64,47 @@ const wantedBins = wantedBinaries();
 const binDir = join(base, 'bins');
 mkdirSync(binDir, { recursive: true });
 const agyExe = join(binDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+const grokExe = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
 writeFileSync(agyExe, '');
-const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], { env: {}, readVersion: () => wantedBins[0].version });
-check('standalone binary at the verified version is ok', bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe);
+writeFileSync(grokExe, '');
+const binVerByName = Object.fromEntries(wantedBins.map((b) => [b.name, b.version]));
+const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], {
+  env: {},
+  readVersion: (f) => binVerByName[f.includes('grok') ? 'grok' : 'agy'],
+});
+check('standalone binary at the verified version is ok', bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe && bOk.grok.status === 'ok' && bOk.grok.dir === grokExe);
 const bMissing = detectBinaries(wantedBins, [{ label: 'PATH', path: join(base, 'empty') }], { env: {}, readVersion: () => null });
-check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null);
+check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null && bMissing.grok.status === 'missing' && bMissing.grok.dir === null);
 
-const rows = summarize(drivers, d, { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), PI_CODING_AGENT_DIR: join(base, 'no-pi'), KIMI_CODE_HOME: join(base, 'no-kimi'), AGY_CONFIG_DIR: join(base, 'no-agy') }, null, bOk);
+const rows = summarize(
+  drivers,
+  d,
+  {
+    CLAUDE_CONFIG_DIR: join(base, 'no-claude'),
+    PI_CODING_AGENT_DIR: join(base, 'no-pi'),
+    KIMI_CODE_HOME: join(base, 'no-kimi'),
+    AGY_CONFIG_DIR: join(base, 'no-agy'),
+    QODER_HOME: join(base, 'no-qoder'),
+    GROK_HOME: join(base, 'no-grok'),
+  },
+  null,
+  bOk,
+);
 const row = (t) => rows.find((r) => r.type === t);
-check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
-check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('mcode').hints.length === 0);
+check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
+check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('mcode').hints.length === 0);
 
 const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
 check('the manifest leaves out what was not found', Object.keys(manifest.packages).length === 0 && Object.keys(manifest.binaries).length === 0 && manifest.schema === 1 && manifest.node === 'N:/node.exe');
 const manifest2 = buildManifest({ node: 'N:/node.exe', detected: d, binaries: bOk });
-check('the manifest holds dir, version and source of what was found, and path of standalone binaries', manifest2.packages['@minimax-ai/code'].dir.endsWith('/scaffold/node_modules/@minimax-ai/code') && manifest2.packages['@minimax-ai/code'].source === 'scaffold' && !manifest2.packages['@minimax-ai/code'].dir.includes('\\') && manifest2.binaries.agy.path.endsWith(process.platform === 'win32' ? '/bins/agy.exe' : '/bins/agy') && !manifest2.binaries.agy.path.includes('\\'));
+check('the manifest holds dir, version and source of what was found, and path of standalone binaries', manifest2.packages['@minimax-ai/code'].dir.endsWith('/scaffold/node_modules/@minimax-ai/code') && manifest2.packages['@minimax-ai/code'].source === 'scaffold' && !manifest2.packages['@minimax-ai/code'].dir.includes('\\') && manifest2.binaries.agy.path.endsWith(process.platform === 'win32' ? '/bins/agy.exe' : '/bins/agy') && !manifest2.binaries.agy.path.includes('\\') && manifest2.binaries.grok.path.endsWith(process.platform === 'win32' ? '/bins/grok.exe' : '/bins/grok'));
 const file = join(base, 'global', 'clis.json');
 writeManifest(file, manifest2);
 check('the manifest is written as JSON (folders created)', JSON.parse(readFileSync(file, 'utf8')).packages['@minimax-ai/code'].version === want('@minimax-ai/code'));
 
 const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
-check('everything missing: all eight packages, pinned', all.packages.length === 8 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
+check('everything missing: all nine packages, pinned', all.packages.length === 9 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
 check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
 const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
 check('--type narrows it to the packages that CLI needs', onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent');

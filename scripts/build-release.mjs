@@ -110,7 +110,7 @@ writeFileSync(
 const releasePkg = {
   name: '@leavewhite9088/harness-bus',
   version,
-  description: 'Stay in your favorite AI coding CLI and summon other local native CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.',
+  description: 'Stay in your favorite AI coding CLI and summon other local native CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, Qoder, Grok Build, OpenCode, Pi) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.',
   type: 'module',
   author: 'leaveWhite9088',
   license: 'MIT',
@@ -138,6 +138,8 @@ const releasePkg = {
     'codex',
     'deepseek',
     'kimi',
+    'qoder',
+    'grok',
     'multi-agent',
     'coding-agent',
     'ai-coding',

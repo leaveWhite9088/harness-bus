@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { exe, NO_RULES, packageDir } from './lib.mjs';
+import { exe, NO_RULES, packageDir } from '../shared/index.mjs';
 
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';

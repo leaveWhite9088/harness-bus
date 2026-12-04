@@ -10,11 +10,11 @@
 | 任务场景 | 推荐 Harness | 推荐角色 (`--role`) | 选型理由与派活建议 |
 | --- | --- | --- | --- |
 | 架构设计、复杂方案权衡、模块边界拆分 | `claude` / `agy` | `architect` | 全局抽象与系统权衡强，先产出方案与接口草案再落地 |
-| 复杂功能实现、跨文件重构、疑难根因排障 | `codex` / `claude` | `coder` / `debugger` | 工程执行与命令行验证稳，长任务建议配 `--topic <模块名>` 连续跟进 |
-| 关键代码安全审查、边界缺陷挑刺 | `claude` + `codex`（或叠加 `dsh` / `mcode`） | `reviewer` | 用 `hbus fanout` 异构双端/三端并行审查，互补效果远胜单一模型 |
-| 独立测试编写、回归验证与挑毛病 | `codex` / `agy` | `tester` | 务必不复用开发工作线（开干净新会话），避免带着开发偏见漏测 |
-| 大代码库只读摸底、调用链梳理、资料整理 | `kimi` / `dsh` / `mcode` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再给证据 |
-| 开放模型、自定义中转或快速试跑 | `opencode` / `pi` / `dsh` / `mcode` | 按需指定 | 配合 `hbus provider list` 查看本地已配第三方渠道并透传 `--provider` 与 `--model` |
+| 复杂功能实现、跨文件重构、疑难根因排障 | `codex` / `claude` / `grok` | `coder` / `debugger` | 工程执行与命令行验证稳，长任务建议配 `--topic <模块名>` 连续跟进 |
+| 关键代码安全审查、边界缺陷挑刺 | `claude` + `codex`（或叠加 `dsh` / `mcode` / `grok`） | `reviewer` | 用 `hbus fanout` 异构双端/三端并行审查，互补效果远胜单一模型 |
+| 独立测试编写、回归验证与挑毛病 | `codex` / `agy` / `qoder` | `tester` | 务必不复用开发工作线（开干净新会话），避免带着开发偏见漏测 |
+| 大代码库只读摸底、调用链梳理、资料整理 | `kimi` / `dsh` / `mcode` / `qoder` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再给证据 |
+| 开放模型、自定义中转或快速试跑 | `opencode` / `pi` / `dsh` / `mcode` / `grok` | 按需指定 | 配合 `hbus provider list` 查看本地已配第三方渠道并透传 `--provider` 与 `--model` |
 
 ---
 

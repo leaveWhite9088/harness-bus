@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { behaviourOf } from './probe.mjs';
@@ -24,6 +24,23 @@ export function hintsFor(type, env = process.env) {
   if (type === 'agy') {
     const dir = env.AGY_CONFIG_DIR || join(home, '.gemini', 'antigravity-cli');
     return existsSync(join(dir, 'settings.json')) || existsSync(join(dir, 'jetski_state.pbtxt')) ? [] : [`agy has no login or settings in ${dir}`];
+  }
+  if (type === 'qoder') {
+    if (env.QODER_PERSONAL_ACCESS_TOKEN || env.QODER_SDK_ACCESS_TOKEN) return [];
+    const authDir = join(env.QODER_HOME || join(home, '.qoder'), '.auth');
+    let hasAuth = false;
+    try {
+      hasAuth = existsSync(authDir) && readdirSync(authDir).length > 0;
+    } catch {
+    }
+    return hasAuth ? [] : [`qoder has no login in ${authDir}: run "qodercli login" or set QODER_PERSONAL_ACCESS_TOKEN`];
+  }
+  if (type === 'grok') {
+    if (env.XAI_API_KEY || env.GROK_CODE_XAI_API_KEY) return [];
+    const dir = env.GROK_HOME || join(home, '.grok');
+    return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'credentials.json')) || existsSync(join(dir, 'config.toml'))
+      ? []
+      : [`grok has no login or config in ${dir}: run "grok login", set XAI_API_KEY, or bind a custom provider`];
   }
   return [];
 }

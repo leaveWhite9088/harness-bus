@@ -40,6 +40,10 @@
   --kimi-ink: #8a4162;
   --agy-bg: #dde3f6;
   --agy-ink: #3f5194;
+  --qoder-bg: #d6eef5;
+  --qoder-ink: #2c677a;
+  --grok-bg: #efe3d2;
+  --grok-ink: #7a5228;
   --other-bg: #e9e6dc;
   --other-ink: #6b6960;
 }
@@ -80,6 +84,10 @@
     --kimi-ink: #ebbad0;
     --agy-bg: #2e3552;
     --agy-ink: #b8c6f2;
+    --qoder-bg: #274049;
+    --qoder-ink: #9ed7e8;
+    --grok-bg: #46392a;
+    --grok-ink: #e8c79e;
     --other-bg: #3a3936;
     --other-ink: #b1aea4;
   }
@@ -165,6 +173,8 @@
   .cli-chip[data-cli='codex'] { background: var(--codex-bg); color: var(--codex-ink); }
   .cli-chip[data-cli='kimi'] { background: var(--kimi-bg); color: var(--kimi-ink); }
   .cli-chip[data-cli='agy'] { background: var(--agy-bg); color: var(--agy-ink); }
+  .cli-chip[data-cli='qoder'] { background: var(--qoder-bg); color: var(--qoder-ink); }
+  .cli-chip[data-cli='grok'] { background: var(--grok-bg); color: var(--grok-ink); }
   /* A block of text or code set off from the page, like the code blocks of the old Claude desktop: neutral by default, tinted
      green (.ok) or red (.bad) when it is a result that worked or one that did not. The letters stay dark: only the ground changes. */
   .tint-block { @apply m-0 max-h-64 overflow-auto rounded-md border border-line bg-code px-3 py-2 font-mono text-xs leading-[1.55] wrap-anywhere whitespace-pre-wrap text-ink-2; }

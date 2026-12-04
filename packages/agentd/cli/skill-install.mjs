@@ -37,6 +37,8 @@ export function skillTargets(home = homedir()) {
       fallbackDetectDir: join(home, '.local', 'share', 'opencode'),
     }),
     mk('pi', 'Pi Coding Agent', join(home, '.pi'), join(home, '.pi', 'agent', 'skills', SKILL_NAME)),
+    mk('qoder', 'Qoder', join(home, '.qoder'), join(home, '.qoder', 'skills', SKILL_NAME)),
+    mk('grok', 'Grok Build', join(home, '.grok'), join(home, '.grok', 'skills', SKILL_NAME)),
   ];
 }
 
