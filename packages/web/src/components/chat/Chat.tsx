@@ -1,36 +1,18 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpToLine, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
 import { useSelectedThread } from '@/hooks/queries';
 import { useConversation } from '@/hooks/useConversation';
 import { api, enc } from '@/lib/api';
-import type { Item } from '@/lib/types';
+import { DEFAULT_VISIBLE_BLOCKS, groupBlocks, sliceVisibleBlocks } from '@/lib/conversation';
 import { useUi } from '@/store';
 import { Composer } from './Composer';
 import { Message } from './Message';
 import { ThoughtBlock } from './ThoughtBlock';
 import { ToolGroup } from './ToolGroup';
 import { TurnStatus } from './TurnStatus';
-
-type Block =
-  | { kind: 'say'; item: Extract<Item, { kind: 'user' | 'assistant' | 'error' }> }
-  | { kind: 'thought'; item: Extract<Item, { kind: 'thought' }> }
-  | { kind: 'tools'; id: string; tools: Extract<Item, { kind: 'tool' }>[] };
-
-function blocks(items: Item[]): Block[] {
-  const out: Block[] = [];
-  for (const item of items) {
-    if (item.kind === 'thought') out.push({ kind: 'thought', item });
-    else if (item.kind !== 'tool') out.push({ kind: 'say', item });
-    else {
-      const last = out.at(-1);
-      if (last?.kind === 'tools') last.tools.push(item);
-      else out.push({ kind: 'tools', id: item.id, tools: [item] });
-    }
-  }
-  return out;
-}
 
 function EmptyState({ hasThread }: { hasThread: boolean }) {
   return (
@@ -49,11 +31,12 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
 
 export function Chat() {
   const { thread } = useSelectedThread();
-  const { items, loading, send, turn } = useConversation(thread);
+  const { items, loading, loadError, retry, send, turn } = useConversation(thread);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [away, setAway] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(DEFAULT_VISIBLE_BLOCKS);
   const qc = useQueryClient();
 
   useLayoutEffect(() => {
@@ -74,6 +57,7 @@ export function Chat() {
 
   useLayoutEffect(() => {
     stick.current = true;
+    setVisibleCount(DEFAULT_VISIBLE_BLOCKS);
   }, [thread?.key]);
 
   const onScroll = () => {
@@ -91,7 +75,21 @@ export function Chat() {
     s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
   };
 
-  const list = blocks(items);
+  const showOlder = () => {
+    const s = scroller.current;
+    const prevHeight = s?.scrollHeight ?? 0;
+    const prevTop = s?.scrollTop ?? 0;
+    stick.current = false;
+    setVisibleCount((n) => n + DEFAULT_VISIBLE_BLOCKS);
+    if (s) {
+      requestAnimationFrame(() => {
+        s.scrollTop = prevTop + (s.scrollHeight - prevHeight);
+      });
+    }
+  };
+
+  const list = groupBlocks(items);
+  const { visible, hiddenCount } = sliceVisibleBlocks(list, visibleCount);
   const waitingJobs = thread?.waitingJobs ?? [];
   const isBusy = Boolean(thread?.busy);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
@@ -133,10 +131,29 @@ export function Chat() {
         <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
           <div ref={content}>
             {list.length === 0 ? (
-              loading ? null : <EmptyState hasThread={Boolean(thread)} />
+              loading ? null : loadError ? (
+                <div className="mx-auto mt-[14vh] grid max-w-[520px] gap-2.5 px-6">
+                  <h2 className="m-0 text-[16px] font-semibold text-ink">加载对话记录失败</h2>
+                  <p className="m-0 text-[13px] text-muted">{loadError}</p>
+                  <div>
+                    <Button size="sm" onClick={() => void retry()}>
+                      重新加载
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <EmptyState hasThread={Boolean(thread)} />
+              )
             ) : (
               <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-3.5 px-6 pt-1.5 pb-3 *:min-w-0">
-                {list.map((b) =>
+                {hiddenCount > 0 ? (
+                  <div className="flex justify-center pb-1">
+                    <Button size="sm" variant="ghost" onClick={showOlder}>
+                      展开更早记录（还有 {hiddenCount} 段）
+                    </Button>
+                  </div>
+                ) : null}
+                {visible.map((b) =>
                   b.kind === 'say' ? (
                     <Message
                       key={b.item.id}

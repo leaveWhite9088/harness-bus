@@ -4,6 +4,8 @@ import { IconButton } from '@/components/ui/icon-button';
 import { Select, type SelectOption } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { useProviders } from '@/hooks/queries';
+import { formatEndpointHint } from '@/lib/conversation';
+import type { EndpointInfo } from '@/lib/types';
 
 export function useUsableProviders(type: string) {
   const providers = useProviders().data?.providers ?? [];
@@ -14,6 +16,7 @@ interface Props {
   type: string;
   providerId: string;
   providerModel: string;
+  endpoint?: EndpointInfo;
   onProvider: (id: string, model: string) => void;
   onProviderModel: (model: string) => void;
   base: {
@@ -27,10 +30,11 @@ interface Props {
   effort?: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean;  onOpen?: () => void };
 }
 
-export function RuntimeFields({ type, providerId, providerModel, onProvider, onProviderModel, base, effort }: Props) {
+export function RuntimeFields({ type, providerId, providerModel, endpoint, onProvider, onProviderModel, base, effort }: Props) {
   const usable = useUsableProviders(type);
   const chosen = usable.find((p) => p.id === providerId);
   const chosenScope = chosen?.support.find((s) => s.type === type)?.scope;
+  const endpointHint = !chosen ? formatEndpointHint(endpoint) : null;
   const modelOptions = chosen
     ? [...new Set([...chosen.models, ...(providerModel && !chosen.models.includes(providerModel) ? [providerModel] : [])])].map((m) => ({ value: m, label: m }))
     : base.options;
@@ -45,7 +49,15 @@ export function RuntimeFields({ type, providerId, providerModel, onProvider, onP
           />
           {chosen && chosenScope === 'global' ? (
             <small className="text-[11.5px] leading-snug text-muted">
-              启动时自动在工具配置中同步独立项（speclock-{chosen.id}），密钥走进程环境变量，不影响自带默认登录。
+              启动时自动在工具配置中同步独立隔离项，密钥走进程环境变量，不影响自带默认登录。
+            </small>
+          ) : null}
+          {endpointHint ? (
+            <small
+              className={endpointHint.isCustom ? 'truncate text-[11.5px] leading-snug text-accent' : 'text-[11.5px] leading-snug text-muted'}
+              title={endpointHint.detail ?? endpointHint.label}
+            >
+              {endpointHint.isCustom ? `${endpointHint.label}：${endpointHint.detail}` : `当前走${endpointHint.label}`}
             </small>
           ) : null}
         </div>

@@ -1,12 +1,13 @@
 import { Settings } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
 import { Logo } from '@/components/ui/logo';
 import { Resizer } from '@/components/ui/resizer';
 import { useThreadsQuery } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';
-import { SettingsDialog } from '../settings/SettingsDialog';
 import { WorkspaceTree } from './WorkspaceTree';
+
+const SettingsDialog = lazy(() => import('../settings/SettingsDialog').then((m) => ({ default: m.SettingsDialog })));
 
 function StatusBar() {
   const conn = useUi((s) => s.conn);
@@ -29,9 +30,16 @@ function StatusBar() {
 
 export function Sidebar() {
   const [settings, setSettings] = useState(false);
+  const [settingsMounted, setSettingsMounted] = useState(false);
   const conn = useUi((s) => s.conn);
   const width = useUi((s) => s.widths.side);
   const setWidth = useUi((s) => s.setWidth);
+
+  const openSettings = () => {
+    setSettingsMounted(true);
+    setSettings(true);
+  };
+
   return (
     <aside className="relative flex min-h-0 flex-col border-r border-line bg-side max-[620px]:max-h-[34vh]">
       <Resizer
@@ -46,12 +54,16 @@ export function Sidebar() {
       <WorkspaceTree />
       <div className="mt-auto flex min-w-0 items-center gap-1.5 border-t border-line px-3 py-2">
         <Logo state={conn} className="mr-0.5" />
-        <IconButton label="渠道与角色设置" className="shrink-0" onClick={() => setSettings(true)}>
+        <IconButton label="渠道与角色设置" className="shrink-0" onClick={openSettings}>
           <Settings />
         </IconButton>
         <StatusBar />
       </div>
-      <SettingsDialog open={settings} onOpenChange={setSettings} />
+      {settingsMounted ? (
+        <Suspense fallback={null}>
+          <SettingsDialog open={settings} onOpenChange={setSettings} />
+        </Suspense>
+      ) : null}
     </aside>
   );
 }

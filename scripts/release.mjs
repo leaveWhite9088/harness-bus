@@ -395,13 +395,15 @@ function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     if (!flags['skip-gates']) {
-      console.log('\n=== [1/4] 本地安全扫描与核心单测 (npm run check) ===');
+      console.log('\n=== [1/5] 本地安全扫描与核心单测 (npm run check) ===');
       runNpm(root, ['run', 'check']);
-      console.log('\n=== [2/4] 前端类型检查 ===');
+      console.log('\n=== [2/5] 前端类型检查 ===');
       runNpm(root, ['run', 'typecheck', '-w', '@harness-bus/web']);
-      console.log('\n=== [3/4] 后端接口测试 ===');
+      console.log('\n=== [3/5] 前端核心单元测试 ===');
+      runNpm(root, ['test', '-w', '@harness-bus/web']);
+      console.log('\n=== [4/5] 后端接口测试 ===');
       runNpm(root, ['test', '-w', '@harness-bus/backend']);
-      console.log('\n=== [4/4] 独立发版包构建与产物校验 ===');
+      console.log('\n=== [5/5] 独立发版包构建与产物校验 ===');
       runNpm(root, ['run', 'release:build']);
 
       const bundle = verifyReleaseBundle(root, targetVersion);

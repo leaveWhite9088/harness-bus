@@ -119,11 +119,26 @@ export interface Limits {
   idleMinutes: number;
 }
 
+export interface CliAvailability {
+  type: string;
+  label: string;
+  installed: boolean;
+  missing?: string[];
+  authHint: string;
+}
+
 export interface ThreadsResponse {
   workspaces: WorkspaceGroup[];
   threads: ThreadItem[];
   types: string[];
+  clis?: CliAvailability[];
   limits: Limits;
+}
+
+export interface EndpointInfo {
+  mode: 'official' | 'custom';
+  baseUrl?: string;
+  models?: Record<string, string>;
 }
 
 export interface ModelOption {
@@ -135,6 +150,7 @@ export interface ModelCatalog {
   models: ModelOption[];
   default: string | null;
   effort?: { id: string; current: string | null; options: { value: string; name: string }[] } | null;
+  endpoint?: EndpointInfo;
 }
 
 export interface Session {

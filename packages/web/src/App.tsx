@@ -1,13 +1,16 @@
+import { lazy, Suspense } from 'react';
 import { Chat } from '@/components/chat/Chat';
 import { ChatHeader } from '@/components/chat/ChatHeader';
-import { Drawer } from '@/components/drawer/Drawer';
 import { Sidebar } from '@/components/sidebar/Sidebar';
 import { useLiveEvents } from '@/hooks/useLiveEvents';
 import { useUi } from '@/store';
 
+const Drawer = lazy(() => import('@/components/drawer/Drawer').then((m) => ({ default: m.Drawer })));
+
 export default function App() {
   useLiveEvents();
   const side = useUi((s) => s.widths.side);
+  const drawerOpen = useUi((s) => s.drawer);
   return (
     <div
       style={{ '--side-w': `${side}px` } as React.CSSProperties}
@@ -18,7 +21,11 @@ export default function App() {
         <ChatHeader />
         <Chat />
       </main>
-      <Drawer />
+      {drawerOpen ? (
+        <Suspense fallback={null}>
+          <Drawer />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

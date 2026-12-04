@@ -15,6 +15,7 @@ interface Props {
 
 export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
   const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const creating = useUi((s) => Boolean(s.creatingSession[threadKey]));
@@ -27,14 +28,21 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
   }, [text]);
 
   const submit = async () => {
-    if (creating) return;
-    const t = text.trim();
+    if (creating || sending) return;
+    const raw = text;
+    const t = raw.trim();
     if (!t) return;
+    setSending(true);
     setText('');
     try {
       await onSend(t);
     } catch (e) {
+      // Restore draft when send fails so user input is never lost.
+      setText((cur) => (cur ? cur : raw));
       toast((e as Error).message);
+      box.current?.focus();
+    } finally {
+      setSending(false);
     }
   };
 
@@ -78,8 +86,16 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
           {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
         </Button>
       ) : null}
-      <Button type="submit" variant="primary" size="none" className="size-8 disabled:opacity-20" title={creating ? '正在重置上下文…' : '发送'} aria-label="发送" disabled={creating || !text.trim()}>
-        {creating ? <Spinner /> : <ArrowUp className="size-4" />}
+      <Button
+        type="submit"
+        variant="primary"
+        size="none"
+        className="size-8 disabled:opacity-20"
+        title={creating ? '正在重置上下文…' : sending ? '发送中…' : '发送'}
+        aria-label="发送"
+        disabled={creating || sending || !text.trim()}
+      >
+        {creating || sending ? <Spinner /> : <ArrowUp className="size-4" />}
       </Button>
     </form>
   );

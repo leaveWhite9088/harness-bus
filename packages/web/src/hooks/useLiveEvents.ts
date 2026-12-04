@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { createDebouncedTask } from '@/lib/conversation';
 import { emitLive, type LiveEvent, type LiveName } from '@/lib/events';
 import { useUi } from '@/store';
 
@@ -10,9 +11,19 @@ export function useLiveEvents() {
 
   useEffect(() => {
     const es = new EventSource('/api/events');
-    es.onopen = () => setConn('on');
+    let openedOnce = false;
+    const refreshNow = () => void qc.invalidateQueries({ queryKey: ['threads'] });
+    const debouncedRefresh = createDebouncedTask(refreshNow, 200);
+
+    es.onopen = () => {
+      setConn('on');
+      if (openedOnce) {
+        refreshNow();
+        emitLive({ name: 'reconnected' });
+      }
+      openedOnce = true;
+    };
     es.onerror = () => setConn('off');
-    const refresh = () => void qc.invalidateQueries({ queryKey: ['threads'] });
 
     const names: LiveName[] = [
       'threads.changed',
@@ -29,7 +40,12 @@ export function useLiveEvents() {
     ];
     for (const name of names) {
       es.addEventListener(name, (m) => {
-        const payload = JSON.parse((m as MessageEvent<string>).data) as Omit<LiveEvent, 'name'>;
+        let payload: Omit<LiveEvent, 'name'>;
+        try {
+          payload = JSON.parse((m as MessageEvent<string>).data) as Omit<LiveEvent, 'name'>;
+        } catch {
+          return;
+        }
         const key = payload.thread ?? payload.agent;
         if (name === 'progress' || name === 'job.started' || name === 'job.running' || name === 'job.done') {
           if (key) {
@@ -43,9 +59,12 @@ export function useLiveEvents() {
           if (name === 'progress') return;
         }
         emitLive({ name, ...payload });
-        refresh();
+        debouncedRefresh.trigger();
       });
     }
-    return () => es.close();
+    return () => {
+      debouncedRefresh.cancel();
+      es.close();
+    };
   }, [qc, setConn, setActivity]);
 }

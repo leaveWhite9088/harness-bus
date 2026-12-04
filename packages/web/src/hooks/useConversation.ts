@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
+import { settleOrphanedTools } from '@/lib/conversation';
 import { onLive } from '@/lib/events';
 import type { Item, Session, ThreadItem, TranscriptEntry, Turn } from '@/lib/types';
 import { useUi } from '@/store';
@@ -10,6 +11,7 @@ export function useConversation(thread: ThreadItem | undefined) {
   const version = useUi((s) => s.conversationVersion);
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
   const turnRef = useRef<Turn | null>(null);
   const putTurn = (t: Turn | null) => {
@@ -28,6 +30,9 @@ export function useConversation(thread: ThreadItem | undefined) {
   const echoed = useRef<string[]>([]);
   const starts = useRef(new Map<string, number>());
   const liveAt = useRef<number | null>(null);
+  const pullInflight = useRef(false);
+  const pullQueued = useRef(false);
+  const liveInflight = useRef(false);
   const threadRef = useRef(thread);
   threadRef.current = thread;
 
@@ -53,6 +58,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       `/api/threads/${enc(cur.key)}/sessions/${enc(sid)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`,
     );
     if (g !== gen.current) return false;
+    setLoadError(null);
     const entries = r.entries ?? [];
     if (entries.some((e) => e.role === 'assistant' || e.role === 'thought' || e.role === 'error')) dropLive();
 
@@ -134,14 +140,9 @@ export function useConversation(thread: ThreadItem | undefined) {
       }
     }
 
-    // If the thread is idle, settle any orphaned in_progress tool records whose CLI never emitted a closing frame.
     if (!cur.busy) {
-      for (let i = 0; i < itemsRef.current.length; i += 1) {
-        const it = itemsRef.current[i];
-        if (it.kind === 'tool' && it.state === 'run') {
-          itemsRef.current[i] = { ...it, state: 'done', endedAt: it.endedAt ?? it.startedAt };
-        }
-      }
+      const settled = settleOrphanedTools(itemsRef.current);
+      if (settled.changed) itemsRef.current = settled.items;
     }
 
     commit();
@@ -149,9 +150,21 @@ export function useConversation(thread: ThreadItem | undefined) {
   }, []);
 
   const pull = useCallback(async () => {
+    if (pullInflight.current) {
+      pullQueued.current = true;
+      return;
+    }
+    pullInflight.current = true;
     const g = gen.current;
-    while (await pullPage()) {
-      if (g !== gen.current) return;
+    try {
+      do {
+        pullQueued.current = false;
+        while (await pullPage()) {
+          if (g !== gen.current) return;
+        }
+      } while (pullQueued.current && g === gen.current);
+    } finally {
+      pullInflight.current = false;
     }
   }, [pullPage]);
 
@@ -164,7 +177,11 @@ export function useConversation(thread: ThreadItem | undefined) {
     starts.current.clear();
     liveAt.current = null;
     sessionId.current = null;
+    pullInflight.current = false;
+    pullQueued.current = false;
+    liveInflight.current = false;
     setItems([]);
+    setLoadError(null);
     putTurn(null);
     if (!cur) {
       setLoading(false);
@@ -181,6 +198,8 @@ export function useConversation(thread: ThreadItem | undefined) {
       sessionId.current = sid;
       if (!sid) return;
       await pull();
+    } catch (e) {
+      if (g === gen.current) setLoadError((e as Error).message || '加载对话记录失败');
     } finally {
       if (g === gen.current) setLoading(false);
     }
@@ -204,39 +223,42 @@ export function useConversation(thread: ThreadItem | undefined) {
   const busy = Boolean(thread?.busy);
   useEffect(() => {
     if (busy) return;
-    let changed = false;
-    for (let i = 0; i < itemsRef.current.length; i += 1) {
-      const it = itemsRef.current[i];
-      if (it.kind === 'tool' && it.state === 'run') {
-        itemsRef.current[i] = { ...it, state: 'done', endedAt: it.endedAt ?? it.startedAt };
-        changed = true;
-      }
+    const settled = settleOrphanedTools(itemsRef.current);
+    if (settled.changed) {
+      itemsRef.current = settled.items;
+      commit();
     }
-    if (changed) commit();
   }, [busy]);
+
   useEffect(() => {
     if (!busy || !threadKey) return;
     const refreshLive = async () => {
+      if (liveInflight.current) return;
       const cur = threadRef.current;
       if (!cur) return;
+      liveInflight.current = true;
       const g = gen.current;
-      await pull();
-      const tail = await api<{ running?: boolean; pendingText?: string; text?: string; pendingThought?: string }>(
-        'GET',
-        `/api/threads/${enc(cur.key)}/tail`,
-      );
-      if (g !== gen.current) return;
-      dropLive();
-      const thought = (tail.pendingThought ?? '').trim();
-      const text = (tail.running ? (tail.pendingText ?? tail.text ?? '') : '').trim();
-      if (tail.running && thought) itemsRef.current.push({ id: next(), kind: 'thought', text: thought, live: true });
-      if (text) {
-        liveAt.current ??= Date.now();
-        itemsRef.current.push({ id: next(), kind: 'assistant', text, who: cur.topic || cur.id, live: true, at: liveAt.current });
-      } else {
-        liveAt.current = null;
+      try {
+        await pull();
+        const tail = await api<{ running?: boolean; pendingText?: string; text?: string; pendingThought?: string }>(
+          'GET',
+          `/api/threads/${enc(cur.key)}/tail`,
+        );
+        if (g !== gen.current) return;
+        dropLive();
+        const thought = (tail.pendingThought ?? '').trim();
+        const text = (tail.running ? (tail.pendingText ?? tail.text ?? '') : '').trim();
+        if (tail.running && thought) itemsRef.current.push({ id: next(), kind: 'thought', text: thought, live: true });
+        if (text) {
+          liveAt.current ??= Date.now();
+          itemsRef.current.push({ id: next(), kind: 'assistant', text, who: cur.topic || cur.id, live: true, at: liveAt.current });
+        } else {
+          liveAt.current = null;
+        }
+        commit();
+      } finally {
+        liveInflight.current = false;
       }
-      commit();
     };
     void refreshLive().catch(() => {});
     const t = setInterval(() => void refreshLive().catch(() => {}), 1500);
@@ -252,6 +274,10 @@ export function useConversation(thread: ThreadItem | undefined) {
   useEffect(
     () =>
       onLive((ev) => {
+        if (ev.name === 'reconnected') {
+          if (threadKey) void pull().catch(() => {});
+          return;
+        }
         const target = ev.thread ?? ev.agent;
         if (!threadKey || target !== threadKey) return;
         if (ev.name === 'job.started') phaseOf('处理中');
@@ -291,5 +317,5 @@ export function useConversation(thread: ThreadItem | undefined) {
     [qc],
   );
 
-  return { items, loading, send, turn };
+  return { items, loading, loadError, retry: load, send, turn };
 }

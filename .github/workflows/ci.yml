@@ -34,9 +34,10 @@ jobs:
       - name: Run security & core quality gate (npm run check)
         run: npm run check
 
-      - name: Run web typecheck & backend API tests
+      - name: Run web typecheck, web unit tests & backend API tests
         run: |
           npm run typecheck -w @harness-bus/web
+          npm test -w @harness-bus/web
           npm test -w @harness-bus/backend
 
       - name: Build multi-stage Docker image tagged with commit SHA

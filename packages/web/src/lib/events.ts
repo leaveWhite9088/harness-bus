@@ -9,7 +9,8 @@ export type LiveName =
   | 'agent.forced-stop'
   | 'agent.recovered'
   | 'agent.compacted'
-  | 'progress';
+  | 'progress'
+  | 'reconnected';
 
 export interface LiveEvent {
   name: LiveName;

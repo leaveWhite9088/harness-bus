@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { readStorage, writeStorage } from '@/lib/storage';
 
 export interface Activity {
   startedAt: number;
@@ -14,7 +15,7 @@ export const WIDTH_LIMITS: Record<keyof Widths, [number, number]> = { side: [200
 
 function loadWidths(): Widths {
   try {
-    const saved = JSON.parse(localStorage.getItem('widths') ?? '{}') as Partial<Widths>;
+    const saved = JSON.parse(readStorage('widths', '{}')) as Partial<Widths>;
     const w = { ...DEFAULT_WIDTHS };
     for (const k of Object.keys(w) as (keyof Widths)[]) {
       const v = Number(saved[k]);
@@ -48,7 +49,7 @@ export const useUi = create<UiState>((set) => ({
   setWidth: (k, v) =>
     set((s) => {
       const widths = { ...s.widths, [k]: v ?? DEFAULT_WIDTHS[k] };
-      localStorage.setItem('widths', JSON.stringify(widths));
+      writeStorage('widths', JSON.stringify(widths));
       return { widths };
     }),
   activity: {},
@@ -59,7 +60,7 @@ export const useUi = create<UiState>((set) => ({
       else delete next[key];
       return { activity: next };
     }),
-  sel: localStorage.getItem('selectedThread') ?? '',
+  sel: readStorage('selectedThread', ''),
   drawer: false,
   conn: 'connecting',
   conversationVersion: 0,
@@ -72,7 +73,7 @@ export const useUi = create<UiState>((set) => ({
       return { creatingSession };
     }),
   select: (key) => {
-    localStorage.setItem('selectedThread', key);
+    writeStorage('selectedThread', key);
     set({ sel: key });
   },
   setDrawer: (open) => set({ drawer: open }),

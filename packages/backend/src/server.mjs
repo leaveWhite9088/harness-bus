@@ -231,7 +231,11 @@ function tryServeStatic(pathname, res) {
   if (!isInsideDist(target)) return false;
   if (!existsSync(target) || statSync(target).isDirectory()) target = join(WEB_DIST, 'index.html');
   if (!existsSync(target) || !isInsideDist(target)) return false;
-  res.writeHead(200, { 'content-type': MIME[extname(target)] || 'application/octet-stream' });
+  const isHashedAsset = pathname.startsWith('/assets/') && target !== join(WEB_DIST, 'index.html');
+  res.writeHead(200, {
+    'content-type': MIME[extname(target)] || 'application/octet-stream',
+    'cache-control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+  });
   res.end(readFileSync(target));
   return true;
 }

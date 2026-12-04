@@ -13,7 +13,7 @@
   "scripts": {
     "hbus": "node packages/agentd/cli/hbus.mjs",
     "restart-daemon": "npm run restart-daemon -w @harness-bus/agentd",
-    "test": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm test -w @harness-bus/agentd && npm test -w @harness-bus/backend",
+    "test": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm test -w @harness-bus/agentd && npm test -w @harness-bus/backend && npm test -w @harness-bus/web",
     "test:ci": "npm test -w @harness-bus/drivers && npm test -w @harness-bus/preflight && npm run test:unit -w @harness-bus/agentd",
     "check:security": "node scripts/check-security.mjs",
     "check": "npm run check:security && npm run test:ci",
