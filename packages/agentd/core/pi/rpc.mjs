@@ -136,7 +136,8 @@ export class PiRpc {
   }
 
   waitSettled(timeoutMs = 600_000) {
-    return new Promise((resolve, reject) => {
+    let cancel = () => {};
+    const promise = new Promise((resolve, reject) => {
       const timer = !timeoutMs ? null : setTimeout(() => {
         const i = this.settledWaiters.indexOf(done);
         if (i >= 0) this.settledWaiters.splice(i, 1);
@@ -147,8 +148,15 @@ export class PiRpc {
         if (settled === false) reject(new Error(`${this.label} pi rpc exited before the run settled`));
         else resolve();
       };
+      cancel = () => {
+        if (timer) clearTimeout(timer);
+        const i = this.settledWaiters.indexOf(done);
+        if (i >= 0) this.settledWaiters.splice(i, 1);
+      };
       this.settledWaiters.push(done);
     });
+    promise.cancel = cancel;
+    return promise;
   }
 
   state() {

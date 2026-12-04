@@ -1,11 +1,62 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openCodeHeaders, slash } from '../shared/index.mjs';
+import { openCodeHeaders, slash, spawnCommandSpec } from '../shared/index.mjs';
 import { AcpProcess } from './acp.mjs';
 
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const normalizeAnthropicBase = (base) => base.replace(/\/v1$/i, '');
+
+function runToolSync(cmd, args, opts) {
+  const spec = spawnCommandSpec(cmd, args);
+  return spawnSync(spec.cmd, spec.args, {
+    ...opts,
+    windowsVerbatimArguments: spec.windowsVerbatimArguments,
+  });
+}
+
+function runToolAsync(cmd, args, { env, timeout = 60_000 } = {}) {
+  const spec = spawnCommandSpec(cmd, args);
+  return new Promise((resolve) => {
+    const child = spawn(spec.cmd, spec.args, {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+    });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (status) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status, stdout, stderr });
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+      }
+      stderr += `\ntimed out after ${Math.round(timeout / 1000)}s`;
+      finish(1);
+    }, timeout);
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (d) => {
+      stdout += d;
+    });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (d) => {
+      stderr += d;
+    });
+    child.on('error', (err) => {
+      stderr += err.message;
+      finish(1);
+    });
+    child.on('close', (code) => finish(code ?? 1));
+  });
+}
 
 export const scrub = (text, secrets) =>
   [...secrets].filter((s) => s && String(s).length > 6).reduce((t, s) => t.split(String(s)).join('***'), String(text ?? ''));
@@ -14,7 +65,7 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
   const t0 = Date.now();
   const base = String(endpoint).replace(/\/+$/, '');
   const anthropic = protocol === 'anthropic';
-  const url = anthropic ? `${base}/v1/messages` : `${base}/chat/completions`;
+  const url = anthropic ? `${normalizeAnthropicBase(base)}/v1/messages` : `${base}/chat/completions`;
   const extra = openCodeHeaders(endpoint, `probe:${protocol}:${model}`);
   const headers = anthropic
     ? { 'content-type': 'application/json', 'user-agent': 'harness-bus/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
@@ -58,7 +109,7 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
       .map(async ([protocol, endpoint]) => {
         const base = String(endpoint).replace(/\/+$/, '');
         const anthropic = protocol === 'anthropic';
-        const url = anthropic ? `${base}/v1/models?limit=1000` : `${base}/models`;
+        const url = anthropic ? `${normalizeAnthropicBase(base)}/v1/models?limit=1000` : `${base}/models`;
         const headers = anthropic ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` };
         try {
           const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
@@ -126,7 +177,7 @@ export function syncGlobalProvider({ driver, install, piAdapterPath, applied, di
     return;
   }
   const runTool = (args) =>
-    spawnSync(launch.tool.cmd, [...launch.tool.args, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+    runToolSync(launch.tool.cmd, [...launch.tool.args, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
   if (g.remove) runTool(g.remove);
   const r = runTool(g.add);
   if (r.status !== 0) {
@@ -147,7 +198,7 @@ export function removeGlobalProvider({ driver, install, piAdapterPath, providerI
   if (typeof applied.global.isRegistered === 'function' && !applied.global.isRegistered()) return;
   const launch = driver.launch(install, { piAdapterPath });
   if (launch.missing?.length || !launch.tool) return;
-  spawnSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
+  runToolSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
     env: { ...process.env, ...applied.env },
     encoding: 'utf8',
     windowsHide: true,
@@ -183,14 +234,14 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
 
   const env = { ...base, ...ap.env };
   const g = ap.applied.global;
-  const tool = (args) => spawnSync(launch.tool.cmd, [...launch.tool.args, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  const tool = (args) => runToolAsync(launch.tool.cmd, [...launch.tool.args, ...args], { env, timeout: 60_000 });
   let proc = null;
   let added = false;
   try {
     if (g) {
       if (!launch.tool) return skip('this CLI cannot be driven from the command line here');
-      if (g.remove) tool(g.remove);
-      const r = tool(g.add);
+      if (g.remove) await tool(g.remove);
+      const r = await tool(g.add);
       added = r.status === 0;
       if (!added) return out(false, `adding the provider to the CLI failed: ${clip(r.stderr || r.stdout)}`);
       g.afterAdd?.();
@@ -217,6 +268,6 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     return out(false, e.message);
   } finally {
     await proc?.stop().catch(() => {});
-    if (g && added) tool(g.remove);
+    if (g && added) await tool(g.remove);
   }
 }

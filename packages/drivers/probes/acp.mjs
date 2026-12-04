@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { spawnCommandSpec } from '../shared/index.mjs';
 
 export class AcpProcess {
   constructor(child) {
@@ -25,7 +26,17 @@ export class AcpProcess {
   }
 
   static start({ cmd, args, env, cwd }) {
-    return new AcpProcess(spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true, env, cwd }));
+    const spec = spawnCommandSpec(cmd, args);
+    return new AcpProcess(
+      spawn(spec.cmd, spec.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
+        env,
+        cwd,
+      }),
+    );
   }
 
   _onData(chunk) {

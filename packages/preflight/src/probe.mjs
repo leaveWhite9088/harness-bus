@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,24 +30,40 @@ export function readProbes(file = probesPath()) {
 
 export function saveProbes(record, file = probesPath()) {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
-  renameSync(tmp, file);
+  const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
+  try {
+    writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+    }
+    throw err;
+  }
   return file;
 }
 
 export async function runProbes({ drivers, detected, binaries = {}, node, log = () => {}, probe = probeDriver, file = probesPath() }) {
   const install = installFrom(detected, node, binaries);
   const results = await Promise.all(
-    drivers.map((driver) =>
-      probe({
-        driver,
-        install,
-        piAdapterPath: piAdapterPath(),
-        workRoot: mkdtempSync(join(tmpdir(), `preflight-probe-${driver.type}-`)),
-        log: (line) => log(`[${driver.type}] ${line}`),
-      }),
-    ),
+    drivers.map(async (driver) => {
+      const workRoot = mkdtempSync(join(tmpdir(), `preflight-probe-${driver.type}-`));
+      try {
+        return await probe({
+          driver,
+          install,
+          piAdapterPath: piAdapterPath(),
+          workRoot,
+          log: (line) => log(`[${driver.type}] ${line}`),
+        });
+      } finally {
+        try {
+          rmSync(workRoot, { recursive: true, force: true });
+        } catch {
+        }
+      }
+    }),
   );
   const record = readProbes(file);
   for (const r of results) if (!r.skipped) record.results[r.type] = r;

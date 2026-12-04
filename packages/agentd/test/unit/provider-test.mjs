@@ -1,6 +1,6 @@
 import '../lib/isolate.mjs';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -152,8 +152,22 @@ server.close();
 const down = await checkEndpoint({ protocol: 'openai', endpoint: 'http://127.0.0.1:1/v1', apiKey: KEY, model: 'm1', timeoutMs: 3000 });
 check('an endpoint nobody listens on is reported, with no status', !down.ok && down.status === null && down.detail.length > 0, down.detail);
 
+const clisByType = Object.fromEntries(providerClis().map((c) => [c.type, c]));
+check(
+  'providerClis exposes full protocols array for multi-protocol drivers (mcode, grok)',
+  clisByType.mcode?.protocols?.join() === 'openai,anthropic' && clisByType.grok?.protocols?.join() === 'openai,anthropic' && clisByType.claude?.protocols?.join() === 'anthropic',
+  JSON.stringify([clisByType.mcode?.protocols, clisByType.grok?.protocols]),
+);
+
 removeProvider('ctx-demo');
 check('a provider can be removed', removeProvider('acme').removed && listProviders().length === 0);
+
+writeFileSync(process.env.AGENTD_PROVIDERS_FILE, '{corrupt-json', 'utf8');
+check(
+  'corrupt providers.json refuses saveProvider instead of silently wiping existing providers',
+  /unreadable|refusing to overwrite/.test(throws(() => saveProvider({ ...spec, id: 'safe-new' })) ?? ''),
+);
+writeFileSync(process.env.AGENTD_PROVIDERS_FILE, '{"schema":1,"providers":{}}\n', 'utf8');
 try {
   rmSync(dir, { recursive: true, force: true });
 } catch {

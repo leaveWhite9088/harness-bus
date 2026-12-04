@@ -1,8 +1,26 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
 export const binaryEnvKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
+
+function quoteCmdArg(arg) {
+  const s = String(arg ?? '');
+  if (!s) return '""';
+  const escaped = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  if (/[\s"&|<>^()%!]/.test(s)) return `"${escaped}"`;
+  return s;
+}
+
+export function spawnCommandSpec(cmd, args = [], platform = process.platform) {
+  const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
+  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
+    const cmdExe = process.env.ComSpec || 'cmd.exe';
+    const cmdLine = [quoteCmdArg(cmd), ...list.map(quoteCmdArg)].join(' ');
+    return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
+  }
+  return { cmd, args: list, windowsVerbatimArguments: false };
+}
 
 export function defaultBinDirs(env = process.env, platform = process.platform) {
   if (env.AGENTD_BIN_PATH !== undefined) {
@@ -45,7 +63,10 @@ export function findBinary(dir, name, platform = process.platform) {
   const names = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`, name] : [name];
   for (const n of names) {
     const file = join(dir, n);
-    if (existsSync(file)) return file;
+    try {
+      if (statSync(file).isFile()) return file;
+    } catch {
+    }
   }
   return null;
 }

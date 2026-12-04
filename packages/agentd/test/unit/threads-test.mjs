@@ -321,6 +321,52 @@ try {
     'P0-4b: updateThread leaves thread metadata untouched when validation fails mid-call',
     invalidRoleFailed && afterFailedView.model === null && pool.get(concurrentCreated.key).preferModel === beforeModel,
   );
+
+  // 21. P1: default role is cleanly null (no stale 1.0 English description pollution), and changing role clears primed & restarts arg/env child
+  check('P1-role-default: thread without explicit role defaults to null across CLIs', pool.get(concurrentCreated.key).role === null);
+  const dshRoleAgent = pool.get(concurrentCreated.key);
+  dshRoleAgent.primed.add('sess-prime-1');
+  await updateThread(concurrentCreated.key, { role: 'reviewer' });
+  check('P1-role-primed: changing role resets primed sessions so prompt-channel CLIs inject new rules', dshRoleAgent.primed.size === 0 && dshRoleAgent.role === 'reviewer');
+
+  const mcodeTh = await resolveThread({ cwd: wsRace, topic: 'mcode-role-restart', cli: 'mcode' });
+  const mcodeAgent = pool.get(mcodeTh.key);
+  let mcodeShutdownCount = 0;
+  Object.defineProperty(mcodeAgent, 'child', { value: { pid: 88888 }, configurable: true });
+  mcodeAgent.shutdown = async () => {
+    mcodeShutdownCount += 1;
+    delete mcodeAgent.child;
+  };
+  await updateThread(mcodeTh.key, { role: 'coder' });
+  check('P1-role-restart: changing role shuts down idle arg-channel process so next turn spawns with updated rules', mcodeShutdownCount === 1);
+
+  // 22. P1: fanout executes multiple targets in parallel and aggregates mixed results cleanly
+  const fo1 = await resolveThread({ cwd: wsRace, topic: 'fan-ok', cli: 'codex' });
+  const fo2 = await resolveThread({ cwd: wsRace, topic: 'fan-err', cli: 'dsh' });
+  pool.get(fo1.key).startPrompt = () => ({
+    jobId: `${fo1.key}-j1`,
+    ahead: 0,
+    done: Promise.resolve({ text: 'review ok', sessionId: 's1', metrics: { jobId: `${fo1.key}-j1`, outcome: 'done', durationMs: 12 } }),
+  });
+  pool.get(fo2.key).startPrompt = () => ({
+    jobId: `${fo2.key}-j2`,
+    ahead: 0,
+    done: Promise.reject(new Error('401 unauthorized')),
+  });
+  const fanRes = await ops.fanout({
+    cwd: wsRace,
+    prompt: 'review this module',
+    targets: [
+      { topic: 'fan-ok', cli: 'codex' },
+      { topic: 'fan-err', cli: 'dsh' },
+    ],
+  });
+  check(
+    'P1-fanout: aggregates parallel succeeded and failed targets with driver authHint',
+    fanRes.succeeded === 1 && fanRes.failed === 1 && fanRes.results.length === 2 && fanRes.results[0].ok === true && fanRes.results[1].ok === false && fanRes.results[1].error.includes('登录提示（dsh）'),
+    JSON.stringify(fanRes),
+  );
+
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
 
   await removeThread(e1.key);

@@ -30,6 +30,11 @@ export class RulesChannel {
     return meta ? { _meta: meta } : {};
   }
 
+  reset() {
+    this.primed.clear();
+    this._injection = null;
+  }
+
   withRules(text, sessionId) {
     if (!this.injection().prefix || !sessionId || this.primed.has(sessionId)) return text;
     this.primed.add(sessionId);

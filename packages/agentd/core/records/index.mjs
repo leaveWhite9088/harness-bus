@@ -5,4 +5,4 @@ export { appendAudit, appendReceipt, readAudits, readReceipts } from './receipts
 export { initRecords, recordInterruptedJobs, withInterrupted } from './recovery.mjs';
 export { REPLY_LIMIT, fitReply } from './reply.mjs';
 export { endRun, initTasks, planRun, recordRun } from './tasks.mjs';
-export { appendEntry, findJobSession, readTranscript } from './transcripts.mjs';
+export { appendEntry, findJobSession, forgetTranscripts, forgetTranscriptsForInstance, readTranscript } from './transcripts.mjs';

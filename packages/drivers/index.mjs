@@ -39,7 +39,7 @@ export function wantedBinaries() {
   return [...byName.values()];
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs } from './shared/index.mjs';
+export { binaryEnvKey, defaultBinDirs, findBinary, findBinaryInDirs, spawnCommandSpec } from './shared/index.mjs';
 export {
   FAKE_MCP_PATH,
   PROBE_IDS,

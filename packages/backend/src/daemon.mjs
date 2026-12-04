@@ -18,6 +18,11 @@ let client = null;
 let opening = null;
 let reconnectTimer = null;
 const listeners = new Set();
+let shouldReconnectFn = () => listeners.size > 0;
+
+export function setShouldReconnect(fn) {
+  shouldReconnectFn = typeof fn === 'function' ? fn : () => listeners.size > 0;
+}
 
 export function onLive(fn) {
   listeners.add(fn);
@@ -25,17 +30,18 @@ export function onLive(fn) {
 }
 
 function scheduleReconnect() {
-  if (reconnectTimer || listeners.size === 0) return;
+  if (reconnectTimer || !shouldReconnectFn()) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
-    if (listeners.size === 0) return;
-    daemon().catch(() => scheduleReconnect());
+    if (!shouldReconnectFn()) return;
+    // Passive reconnect must never respawn an intentionally stopped daemon.
+    daemon({ spawnOnDemand: false }).catch(() => scheduleReconnect());
   }, 1500);
   reconnectTimer.unref?.();
 }
 
-async function open() {
-  const c = await connect();
+async function open({ spawnOnDemand = true } = {}) {
+  const c = await connect({ spawnOnDemand });
   for (const name of LIVE_EVENTS) {
     c.on(name, (ev) => {
       for (const fn of listeners) fn(name, ev);
@@ -50,20 +56,36 @@ async function open() {
   return c;
 }
 
-export async function daemon() {
+export async function daemon({ spawnOnDemand = true } = {}) {
   if (client && !client.closed) return client;
-  opening ??= open().finally(() => {
-    opening = null;
-  });
-  return opening;
+  if (!opening) {
+    opening = open({ spawnOnDemand }).finally(() => {
+      opening = null;
+    });
+  }
+  try {
+    return await opening;
+  } catch (err) {
+    if (spawnOnDemand) {
+      opening = open({ spawnOnDemand: true }).finally(() => {
+        opening = null;
+      });
+      return opening;
+    }
+    throw err;
+  }
 }
 
 export async function call(op, args = {}, opts) {
-  const c = await daemon();
+  const c = await daemon({ spawnOnDemand: true });
   return c.call(op, args, opts);
 }
 
 export function close() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   client?.close();
   client = null;
 }

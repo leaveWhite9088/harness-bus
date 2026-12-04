@@ -27,7 +27,13 @@ export default {
         base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
       } catch {
       }
-      const models = Object.fromEntries((provider.models?.length ? provider.models : [model]).filter(Boolean).map((m) => [m, { name: m }]));
+      const models = Object.fromEntries(
+        (provider.models?.length ? provider.models : [model]).filter(Boolean).map((m) => {
+          const ctx = Number(provider.contexts?.[m]);
+          const limit = Number.isFinite(ctx) && ctx >= 1000 ? { limit: { context: Math.round(ctx), output: 65536 } } : {};
+          return [m, { name: m, ...limit }];
+        }),
+      );
       const config = {
         ...base,
         ...(model ? { model: `${provider.id}/${model}` } : {}),

@@ -36,7 +36,7 @@ export function spawnProcess(client) {
 }
 
 export async function initProcess(client) {
-  if (client.child && client.initPromise) return client.initPromise;
+  if (client.initPromise) return client.initPromise;
   // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
   client.initPromise = client.withStartLock(client.type, async () => {
     client._initializing = true;

@@ -94,8 +94,13 @@ export function dshSessions(cwd, { home = process.env.DSH_HOME || join(homedir()
     for (const id of readdirSync(dir)) {
       const file = pickSessionFile(join(dir, id));
       if (!file) continue;
-      const got = readDsh(file);
-      if (!got) return null;
+      let got = null;
+      try {
+        got = readDsh(file);
+      } catch {
+        continue;
+      }
+      if (!got) continue;
       if (got.header.cwd && norm(got.header.cwd) !== norm(cwd)) continue;
       out.push({
         sessionId: got.header.id,

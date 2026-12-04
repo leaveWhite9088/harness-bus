@@ -71,6 +71,9 @@ export function saveStore(name = null) {
 export function forgetProject(project) {
   dirty.delete(project);
   stores.delete(project);
+  for (const agent of [...ephemeralAgents]) {
+    if (projectIdOf(agent) === project) ephemeralAgents.delete(agent);
+  }
 }
 
 export function entry(agent, sessionId) {

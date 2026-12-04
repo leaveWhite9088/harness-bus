@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { AGENTS, cliAvailability } from '../env/index.mjs';
-import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool } from '../pool/index.mjs';
+import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, listProviders } from '../providers/index.mjs';
-import { forgetProject as forgetRecordsWorkspace, withInterrupted } from '../records/index.mjs';
+import { forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
 import { canonicalDir, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import {
   EPHEMERAL_KEEP_MS,
@@ -62,6 +62,8 @@ function persistWorkspace(ws) {
       pool.delete(k);
       a.shutdown({ clearQueue: false }).catch(() => {});
     }
+    unmarkEphemeral(k);
+    forgetTranscriptsForInstance(k);
   }
 }
 
@@ -408,8 +410,16 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider }
     agent = registerThread(ws, th);
   } else {
     if (role !== undefined) {
+      const roleChanged = nextRole !== th.role;
       th.role = nextRole;
       agent.role = th.role;
+      if (roleChanged) {
+        agent.resetRulesChannel?.();
+        const rulesVia = AGENTS[th.type]?.driver?.capabilities?.rules;
+        if ((rulesVia === 'arg' || rulesVia === 'env') && agent.child && !agent.inUse) {
+          await agent.shutdown({ clearQueue: false });
+        }
+      }
     }
     if (model !== undefined) {
       th.model = nextModel;
@@ -451,6 +461,8 @@ export async function removeThread(key) {
     if (!found) throw new Error(`unknown thread "${key}"`);
     const { ws, th, agent } = found;
     if (agent) pool.delete(key);
+    unmarkEphemeral(key);
+    forgetTranscriptsForInstance(key);
     ws.threads = ws.threads.filter((t) => t.id !== th.id);
     if (ws.threads.length === 0) {
       deleteWorkspace(ws.id);
@@ -500,6 +512,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
         const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
         if ((!a || (!a.busy && !a.inUse && !a.child)) && sweepNow - last > ephemeralKeepMs) {
           if (a) pool.delete(key);
+          unmarkEphemeral(key);
+          forgetTranscriptsForInstance(key);
           expiredIds.add(th.id);
         }
       }

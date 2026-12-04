@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { spawnCommandSpec } from '@harness-bus/drivers';
 import { CANCEL_GRACE_MS, log, stuckToolMs } from '../../env/index.mjs';
 import { killTree } from '../../base/index.mjs';
 
@@ -19,7 +20,14 @@ export class AcpTransport {
 
   spawn({ cmd, args, env }) {
     if (this.child) return;
-    const child = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32', env });
+    const spec = spawnCommandSpec(cmd, args);
+    const child = spawn(spec.cmd, spec.args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+      detached: process.platform !== 'win32',
+      env,
+    });
     this.child = child;
     this.buf = '';
 

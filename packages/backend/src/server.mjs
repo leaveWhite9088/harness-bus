@@ -2,7 +2,7 @@ import http from 'node:http';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { call, onLive } from './daemon.mjs';
+import { call, onLive, setShouldReconnect } from './daemon.mjs';
 
 const PORT = Number(process.env.BACKEND_PORT) || 8787;
 const HOST = process.env.BACKEND_HOST || '127.0.0.1';
@@ -170,6 +170,7 @@ function match(method, path) {
 }
 
 const sseClients = new Set();
+setShouldReconnect(() => sseClients.size > 0);
 
 function writeSse(res, frame) {
   if (res.destroyed || res.writableEnded) {

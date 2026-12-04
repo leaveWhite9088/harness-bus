@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -22,11 +22,16 @@ export const PROVIDERS_FILE = process.env.AGENTD_PROVIDERS_FILE || join(GLOBAL_D
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const PROTOCOLS = ['anthropic', 'openai'];
 
-function load() {
+function load({ strict = false } = {}) {
+  if (!existsSync(PROVIDERS_FILE)) return { schema: 1, providers: {} };
   try {
     const data = JSON.parse(readFileSync(PROVIDERS_FILE, 'utf8'));
-    return data && typeof data === 'object' && data.providers ? data : { schema: 1, providers: {} };
-  } catch {
+    if (data && typeof data === 'object' && data.providers) return data;
+    if (strict) throw new Error(`providers file "${PROVIDERS_FILE}" has invalid schema`);
+    return { schema: 1, providers: {} };
+  } catch (err) {
+    if (strict) throw new Error(`providers file "${PROVIDERS_FILE}" is unreadable (${err.message}); refusing to overwrite`);
+    process.stderr.write(`[providers] failed to read ${PROVIDERS_FILE}: ${err.message}\n`);
     return { schema: 1, providers: {} };
   }
 }
@@ -42,7 +47,13 @@ function view(p) {
 export const providerClis = () =>
   Object.values(drivers)
     .filter((d) => d.provider)
-    .map((d) => ({ type: d.type, label: d.label, protocol: d.provider.protocol, scope: d.provider.scope }));
+    .map((d) => ({
+      type: d.type,
+      label: d.label,
+      protocol: d.provider.protocol,
+      protocols: Array.isArray(d.provider.protocols) && d.provider.protocols.length ? [...d.provider.protocols] : [d.provider.protocol],
+      scope: d.provider.scope,
+    }));
 
 const defaultTypes = () => providerClis().map((c) => c.type);
 
@@ -71,7 +82,7 @@ const cleanUrl = (v, what) => {
 
 export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], contexts, types }) {
   if (!ID_RE.test(String(id ?? ''))) throw new Error('provider id: lowercase letters, digits and "-", at most 32, starting with a letter or digit');
-  const data = load();
+  const data = load({ strict: true });
   const old = data.providers[id];
   const key = String(apiKey ?? '').trim() || old?.apiKey;
   if (!key) throw new Error('an API key is required');
@@ -98,7 +109,7 @@ export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], co
 }
 
 export function removeProvider(id) {
-  const data = load();
+  const data = load({ strict: true });
   if (!data.providers[id]) throw new Error(`unknown provider "${id}"`);
   delete data.providers[id];
   persist(data);

@@ -1,4 +1,4 @@
-import { CANCEL_GRACE_MS, CONFIG, idleRunMs } from '../../env/index.mjs';
+import { CANCEL_GRACE_MS, idleRunMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
 import { entry, modelName, noteSession, runMetrics, saved } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
@@ -18,7 +18,7 @@ export class AcpClient {
     this.type = spec.type ?? name;
     this.project = spec.project ?? null;
     this.shortId = spec.shortId ?? name;
-    this.role = spec.role ?? CONFIG?.roles?.[spec.type ?? name] ?? null;
+    this.role = spec.role ?? null;
     this.onSession = spec.onSession ?? null;
     this.assertProcessLimit = opts.assertProcessLimit ?? spec.assertProcessLimit ?? (() => {});
     this.ensureProcessSlot = opts.ensureProcessSlot ?? spec.ensureProcessSlot ?? null;
@@ -98,6 +98,10 @@ export class AcpClient {
 
   _withRules(text) {
     return this.rulesChannel.withRules(text, this.sessionId);
+  }
+
+  resetRulesChannel() {
+    this.rulesChannel.reset();
   }
 
   _spawn() {

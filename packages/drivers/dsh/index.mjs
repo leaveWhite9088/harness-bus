@@ -45,7 +45,10 @@ export default {
         '        compat:',
         '          supportsDeveloperRole: false',
         '        models:',
-        ...models.flatMap((m) => [`          - id: ${JSON.stringify(m)}`, `            name: ${JSON.stringify(m)}`, '            contextWindow: 200000', ...REASONING_EFFORTS]),
+        ...models.flatMap((m) => {
+          const ctx = Number(provider.contexts?.[m]) >= 1000 ? Math.round(Number(provider.contexts[m])) : 200000;
+          return [`          - id: ${JSON.stringify(m)}`, `            name: ${JSON.stringify(m)}`, `            contextWindow: ${ctx}`, ...REASONING_EFFORTS];
+        }),
         '',
       ].join('\n');
       return {

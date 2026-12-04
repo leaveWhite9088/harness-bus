@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zstdCompressSync } from 'node:zlib';
-import { applyProvider, binaryEnvKey, defaultBinDirs, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, wantedBinaries, wantedPackages } from '../index.mjs';
+import { applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
+import { patchMcodeProviderYaml } from '../mcode/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -118,6 +119,13 @@ check('dsh: non-ASCII becomes ~UTF16HEX', getDriver('dsh').folderName('D:\\a\\ча
   const found = getDriver('dsh').sessions(work, { home: join(fakeDsh, 'home') });
   const byId = Object.fromEntries((found?.sessions ?? []).map((s) => [s.sessionId, s]));
   check('dsh: driver.sessions reads both v3 and v4 zstd session files and their titles', byId['s-v3']?.title === 'hello v3' && byId['s-v4']?.title === 'hello v4', JSON.stringify(found));
+
+  // A single corrupted session file must be skipped instead of dropping all valid sessions.
+  mkdirSync(join(baseDir, 's-corrupt'), { recursive: true });
+  writeFileSync(join(baseDir, 's-corrupt', 'session.v4.jsonl.zstd'), Buffer.from('not-zstd-garbage'));
+  const resilient = getDriver('dsh').sessions(work, { home: join(fakeDsh, 'home') });
+  check('dsh: driver.sessions skips corrupted session files while preserving valid siblings', (resilient?.sessions?.length ?? 0) === 2, JSON.stringify(resilient));
+  rmSync(fakeDsh, { recursive: true, force: true });
 }
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
@@ -319,9 +327,117 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   const unixDirs = defaultBinDirs({ PATH: '/bin', HOME: '/home/u' }, 'linux').map((d) => d.path.replace(/\\/g, '/'));
   check('bin: defaultBinDirs includes POSIX standard paths', unixDirs.includes('/opt/homebrew/bin') && unixDirs.includes('/usr/local/bin') && unixDirs.some((p) => p.endsWith('.grok/bin')) && unixDirs.some((p) => p.endsWith('.local/bin')) && unixDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(unixDirs));
   const tmpBin = mkdtempSync(join(tmpdir(), 'drivers-bin-'));
-  const exe = join(tmpBin, process.platform === 'win32' ? 'demo.exe' : 'demo');
-  writeFileSync(exe, '');
-  check('bin: findBinary and findBinaryInDirs locate executables', findBinary(tmpBin, 'demo') === exe && findBinaryInDirs('demo', [{ label: 'bin', path: tmpBin }]) === exe);
+  try {
+    const exe = join(tmpBin, process.platform === 'win32' ? 'demo.exe' : 'demo');
+    writeFileSync(exe, '');
+    check('bin: findBinary and findBinaryInDirs locate executables', findBinary(tmpBin, 'demo') === exe && findBinaryInDirs('demo', [{ label: 'bin', path: tmpBin }]) === exe);
+    mkdirSync(join(tmpBin, process.platform === 'win32' ? 'dircli.exe' : 'dircli'));
+    check('bin: findBinary rejects directories matching binary name', findBinary(tmpBin, 'dircli') === null);
+    const winCmd = spawnCommandSpec('C:\\My Tools\\tool.cmd', ['--flag', 'a b'], 'win32');
+    const unixBin = spawnCommandSpec('/usr/local/bin/tool', ['--flag', 'a b'], 'linux');
+    check(
+      'bin: spawnCommandSpec wraps Windows .cmd via cmd.exe /d /s /c with verbatim args and leaves POSIX untouched',
+      /cmd\.exe$/i.test(winCmd.cmd) && winCmd.windowsVerbatimArguments === true && winCmd.args[2] === '/c' && unixBin.cmd === '/usr/local/bin/tool' && unixBin.windowsVerbatimArguments === false,
+      JSON.stringify([winCmd, unixBin]),
+    );
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
+}
+
+// P1 driver parity: custom contexts for dsh & opencode, Anthropic /v1 dedup, mcode CRLF YAML, and codex/kimi/mcode endpointInfo
+{
+  const dshCtx = getDriver('dsh').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' });
+  check('providers: dsh forwards configured model contextWindow', dshCtx.files[0].content.includes('contextWindow: 512000'));
+  const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
+  check('providers: opencode forwards configured model limit.context', ocCtx.provider.mm.models.m1?.limit?.context === 512000 && !ocCtx.provider.mm.models.m2?.limit, JSON.stringify(ocCtx.provider.mm.models));
+
+  const seenUrls = [];
+  const fakeFetch = async (url) => {
+    seenUrls.push(url);
+    return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'm1' }] }) };
+  };
+  await checkEndpoint({ protocol: 'anthropic', endpoint: 'https://relay.example.test/anthropic/v1', apiKey: P.apiKey, model: 'm1', fetchImpl: fakeFetch });
+  await discoverModels({ endpoints: { anthropic: 'https://relay.example.test/anthropic/v1/' }, apiKey: P.apiKey, fetchImpl: fakeFetch });
+  check(
+    'probes/provider: Anthropic endpoint ending with /v1 does not duplicate /v1/v1',
+    seenUrls[0] === 'https://relay.example.test/anthropic/v1/messages' && seenUrls[1] === 'https://relay.example.test/anthropic/v1/models?limit=1000',
+    JSON.stringify(seenUrls),
+  );
+
+  const cfgTmp = mkdtempSync(join(tmpdir(), 'drivers-ep-'));
+  try {
+    // mcode CRLF YAML patch + isRegistered + endpointInfo
+    const mcodeFile = join(cfgTmp, 'config.yaml');
+    const crlfYaml = [
+      'default_model: "m:custom_provider%3Amyproxy:deepseek-r1:v:thinking"',
+      'custom_providers:',
+      '  myproxy:',
+      '    base_url: "https://relay.example.test/v1"',
+      '    models:',
+      '      old-model:',
+      '        reasoning: false',
+      '  speclock-mm:',
+      '    base_url: "https://api.acme.test/v1"',
+      '    models:',
+      '      placeholder:',
+      '        reasoning: false',
+      '',
+    ].join('\r\n');
+    writeFileSync(mcodeFile, crlfYaml, 'utf8');
+    const patched = patchMcodeProviderYaml({ name: 'speclock-mm', models: ['deepseek-v4'], contexts: { 'deepseek-v4': 300000 }, apiFormat: 'openai-completions', file: mcodeFile });
+    const afterYaml = readFileSync(mcodeFile, 'utf8');
+    const prevMcodeDir = process.env.MINIMAX_CONFIG_DIR;
+    process.env.MINIMAX_CONFIG_DIR = cfgTmp;
+    const isReg = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://api.acme.test/v1', model: 'm1' }).global.isRegistered();
+    const mcodeEp = getDriver('mcode').endpointInfo();
+    if (prevMcodeDir === undefined) delete process.env.MINIMAX_CONFIG_DIR;
+    else process.env.MINIMAX_CONFIG_DIR = prevMcodeDir;
+    check(
+      'mcode: patchMcodeProviderYaml and isRegistered work cleanly on Windows CRLF YAML',
+      patched && afterYaml.includes('\r\n') && afterYaml.includes('context: 300000') && afterYaml.includes('thinkingFormat: deepseek') && isReg,
+    );
+    check(
+      'mcode: endpointInfo detects custom_provider base_url and default model',
+      mcodeEp.mode === 'custom' && mcodeEp.baseUrl === 'https://relay.example.test/v1' && mcodeEp.models?.default === 'deepseek-r1',
+      JSON.stringify(mcodeEp),
+    );
+    check('mcode: endpointInfo reports official when config file does not exist', getDriver('mcode').endpointInfo({ file: join(cfgTmp, 'none.yaml') }).mode === 'official');
+
+    // codex endpointInfo
+    const codexFile = join(cfgTmp, 'codex.toml');
+    writeFileSync(
+      codexFile,
+      'model = "gpt-5.4"\nmodel_provider = "myrelay"\n\n[model_providers.myrelay]\nbase_url = "https://codex-relay.example.test/v1"\nenv_key = "SECRET_NEVER_SHOWN"\n',
+      'utf8',
+    );
+    const codexEp = getDriver('codex').endpointInfo({ file: codexFile });
+    check(
+      'codex: endpointInfo detects custom model_provider base_url and model without exposing secrets',
+      codexEp.mode === 'custom' && codexEp.baseUrl === 'https://codex-relay.example.test/v1' && codexEp.models?.default === 'gpt-5.4' && !JSON.stringify(codexEp).includes('SECRET'),
+      JSON.stringify(codexEp),
+    );
+    check('codex: endpointInfo reports official when no custom provider is configured', getDriver('codex').endpointInfo({ file: join(cfgTmp, 'missing.toml') }).mode === 'official');
+
+    // kimi endpointInfo
+    const kimiFile = join(cfgTmp, 'kimi.toml');
+    writeFileSync(
+      kimiFile,
+      'default_provider = "relay"\ndefault_model = "kimi-k2"\n\n[providers."relay"]\nbase_url = "https://kimi-relay.example.test/v1"\napi_key_env = "SECRET_NEVER_SHOWN"\n',
+      'utf8',
+    );
+    const kimiEp = getDriver('kimi').endpointInfo({ file: kimiFile });
+    check(
+      'kimi: endpointInfo detects custom provider base_url and default model',
+      kimiEp.mode === 'custom' && kimiEp.baseUrl === 'https://kimi-relay.example.test/v1' && kimiEp.models?.default === 'kimi-k2',
+      JSON.stringify(kimiEp),
+    );
+    const kimiOfficialFile = join(cfgTmp, 'kimi-official.toml');
+    writeFileSync(kimiOfficialFile, 'default_provider = "moonshot"\n\n[providers.moonshot]\nbase_url = "https://api.moonshot.cn/v1"\n', 'utf8');
+    check('kimi: endpointInfo treats official moonshot host as official', getDriver('kimi').endpointInfo({ file: kimiOfficialFile }).mode === 'official');
+  } finally {
+    rmSync(cfgTmp, { recursive: true, force: true });
+  }
 }
 
 // Probe ACP bidirectional JSON-RPC method-first routing (prevents id=1 collision)

@@ -18,6 +18,7 @@ export interface ProviderCli {
   type: string;
   label: string;
   protocol: 'anthropic' | 'openai';
+  protocols?: ('anthropic' | 'openai')[];
   scope: 'process' | 'global';
 }
 

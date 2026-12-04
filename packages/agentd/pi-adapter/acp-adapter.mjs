@@ -241,8 +241,8 @@ async function emitUsage(sessionId) {
   }
 }
 
-async function ensureSession(sessionId) {
-  rpc.ensureStarted();
+async function ensureSession(sessionId, cwd) {
+  rpc.ensureStarted(cwd);
 
   if (rpc.activeAcpId === sessionId && rpc.sessionFile) return;
 
@@ -302,7 +302,7 @@ async function handle(method, params, id) {
     }
 
     case 'session/resume': {
-      await ensureSession(params.sessionId);
+      await ensureSession(params.sessionId, params.cwd);
       reply(id, {
         sessionId: params.sessionId,
         configOptions: await buildConfigOptions(),
@@ -354,7 +354,8 @@ async function handle(method, params, id) {
         const settled = rpc.waitSettled(0);
         settled.catch(() => {}); // if pi dies before the command is answered, the failure surfaces there, not as an unhandled rejection
         const r = await rpc.command('prompt', { message: text });
-        if (r?.disposition !== 'handled') await settled;
+        if (r?.disposition === 'handled') settled.cancel?.();
+        else await settled;
 
         if (!map[sid]) {
           const st = await rpc.state();

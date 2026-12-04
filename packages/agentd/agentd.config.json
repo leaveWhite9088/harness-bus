@@ -1,13 +1,4 @@
 {
-  "roles": {
-    "mcode": "MiniMax Code: general coding agent",
-    "dsh": "DeepSeek Harness: general coding agent, good for long reads and reviews",
-    "pi": "pi worker: general coding agent",
-    "kimi": "Kimi Code: general coding agent",
-    "agy": "Antigravity: Google coding agent",
-    "qoder": "Qoder: Alibaba coding agent",
-    "grok": "Grok Build: xAI coding agent"
-  },
   "limits": {
     "maxProcesses": 12,
     "idleMinutes": 15

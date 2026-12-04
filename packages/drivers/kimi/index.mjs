@@ -4,6 +4,61 @@ import { join } from 'node:path';
 import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
+const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.com)(?:\/|$)/i;
+
+function unquoteToml(raw) {
+  const s = String(raw ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function readKimiEndpointInfo(opts = {}) {
+  const file = opts.file || join(process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code'), 'config.toml');
+  if (!existsSync(file)) return { mode: 'official' };
+  try {
+    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+    let section = '';
+    const root = {};
+    const providerUrls = {};
+    const modelMeta = {};
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/#.*$/, '').trim();
+      if (!line) continue;
+      const sec = /^\[([^\]]+)\]$/.exec(line);
+      if (sec) {
+        section = sec[1].trim();
+        continue;
+      }
+      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+      if (!kv) continue;
+      const key = kv[1];
+      const val = unquoteToml(kv[2]);
+      if (!section) {
+        root[key] = val;
+      } else {
+        const pm = /^providers\.(.+)$/.exec(section);
+        if (pm && key === 'base_url') {
+          providerUrls[unquoteToml(pm[1])] = val;
+        }
+        const mm = /^models\.(.+)$/.exec(section);
+        if (mm && (key === 'provider' || key === 'model')) {
+          const mid = unquoteToml(mm[1]);
+          modelMeta[mid] = { ...(modelMeta[mid] ?? {}), [key]: val };
+        }
+      }
+    }
+    const defaultModel = root.default_model || null;
+    const activeProvider = root.default_provider || (defaultModel ? modelMeta[defaultModel]?.provider : null) || null;
+    const baseUrl = activeProvider ? (providerUrls[activeProvider] || null) : null;
+    if (!baseUrl || OFFICIAL_KIMI_RE.test(baseUrl)) return { mode: 'official' };
+    const resolvedModel = (defaultModel && modelMeta[defaultModel]?.model) || defaultModel;
+    return { mode: 'custom', baseUrl, ...(resolvedModel ? { models: { default: resolvedModel } } : {}) };
+  } catch {
+    return { mode: 'official' };
+  }
+}
 
 function findWireFile(sessionId, env = {}) {
   if (!sessionId) return null;
@@ -53,6 +108,8 @@ export default {
       missing,
     };
   },
+
+  endpointInfo: readKimiEndpointInfo,
 
   provider: {
     protocol: 'openai',

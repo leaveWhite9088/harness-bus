@@ -77,18 +77,22 @@ export class AgentdClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this._refreshRef();
         reject(new Error(`agentd ${op} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
+          this._refreshRef();
           resolve(v);
         },
         reject: (e) => {
           clearTimeout(timer);
+          this._refreshRef();
           reject(e);
         },
       });
+      this._refreshRef();
       this.socket.write(JSON.stringify({ id, op, args }) + '\n');
     });
   }
@@ -100,18 +104,28 @@ export class AgentdClient {
   waitFor(event, predicate, timeoutMs = 300_000) {
     const already = (this.recent.get(event) ?? []).find(predicate);
     if (already) return Promise.resolve(already);
+    if (this.closed) return Promise.reject(new Error('agentd connection closed'));
 
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cleanup = () => {
+        clearTimeout(timer);
         off();
+        this.socket.off?.('close', onClose);
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error('agentd connection closed'));
+      };
+      const timer = setTimeout(() => {
+        cleanup();
         reject(new Error(`timed out waiting for ${event}`));
       }, timeoutMs);
       const off = this.on(event, (ev) => {
         if (!predicate(ev)) return;
-        clearTimeout(timer);
-        off();
+        cleanup();
         resolve(ev);
       });
+      this.socket.once?.('close', onClose);
     });
   }
 

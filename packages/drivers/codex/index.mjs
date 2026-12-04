@@ -1,10 +1,60 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NO_RULES, packageDir } from '../shared/index.mjs';
 
 const PKG = '@agentclientprotocol/codex-acp';
 const FULL_ACCESS_MODE = 'agent-full-access';
+const OFFICIAL_OPENAI_RE = /^https?:\/\/api\.openai\.com(?:\/|$)/i;
+
+function unquoteToml(raw) {
+  const s = String(raw ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function readCodexEndpointInfo(opts = {}) {
+  const file = opts.file || join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
+  if (!existsSync(file)) return { mode: 'official' };
+  try {
+    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+    let section = '';
+    const root = {};
+    const providerUrls = {};
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/#.*$/, '').trim();
+      if (!line) continue;
+      const sec = /^\[([^\]]+)\]$/.exec(line);
+      if (sec) {
+        section = sec[1].trim();
+        continue;
+      }
+      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+      if (!kv) continue;
+      const key = kv[1];
+      const val = unquoteToml(kv[2]);
+      if (!section) {
+        root[key] = val;
+      } else {
+        const pm = /^model_providers\.(.+)$/.exec(section);
+        if (pm && key === 'base_url') {
+          providerUrls[unquoteToml(pm[1])] = val;
+        }
+      }
+    }
+    const activeProvider = root.model_provider || null;
+    const baseUrl = (activeProvider ? providerUrls[activeProvider] : null) || root.openai_base_url || null;
+    const model = root.model || null;
+    const isCustomProvider = Boolean(activeProvider && !/^(?:openai|chatgpt)$/i.test(activeProvider));
+    const isCustomUrl = Boolean(baseUrl && !OFFICIAL_OPENAI_RE.test(baseUrl));
+    if (!isCustomProvider && !isCustomUrl) return { mode: 'official' };
+    return { mode: 'custom', ...(baseUrl ? { baseUrl } : {}), ...(model ? { models: { default: model } } : {}) };
+  } catch {
+    return { mode: 'official' };
+  }
+}
 
 function resolvePlaywrightBrowsersPath(env = process.env) {
   const explicit = String(env.PLAYWRIGHT_BROWSERS_PATH ?? '').trim();
@@ -77,6 +127,8 @@ export default {
     if (!model) return {};
     return { CODEX_CONFIG: JSON.stringify({ ...baseCodexConfig(), model }) };
   },
+
+  endpointInfo: readCodexEndpointInfo,
 
   provider: {
     protocol: 'openai',
