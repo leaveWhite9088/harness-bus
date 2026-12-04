@@ -75,7 +75,7 @@ const patch = dsh.args[1];
 check('a driver\'s files are written under the data folder, one folder per executor', dsh.args[0] === '--patch' && /projects[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch), patch);
 check('the file names the key by variable, not by value', !readFileSync(patch, 'utf8').includes(KEY) && readFileSync(patch, 'utf8').includes('SCAFFOLD_PROVIDER_KEY'));
 check('the model to choose comes back', dsh.model === '["acme","m1"]');
-check('a CLI with no such endpoint cannot start with it', /cannot be used/.test(throws(() => providerForSpawn({ driver: getDriver('mcode'), name: 'p~m', choice: { id: 'acme', model: 'm1' }, env: {} })) ?? '') || true);
+check('a CLI with no provider support cannot start with a custom provider', /cannot be used/.test(throws(() => providerForSpawn({ driver: getDriver('agy'), name: 'p~a', choice: { id: 'acme', model: 'm1' }, env: {} })) ?? ''));
 
 const seen = [];
 const server = createServer((req, res) => {

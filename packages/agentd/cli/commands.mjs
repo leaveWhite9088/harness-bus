@@ -199,6 +199,10 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'init') {
+    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
+      io.err('受管子代理不允许执行初始化或重置技能与个人规则。');
+      return 1;
+    }
     const pre = runPreflight(['write', '--json']);
     let preData = null;
     try {
@@ -829,6 +833,10 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'uninstall') {
+    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
+      io.err('受管子代理不允许卸载技能或停止守护进程。');
+      return 1;
+    }
     const removed = uninstallSkills({
       onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
     });

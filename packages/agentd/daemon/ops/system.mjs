@@ -6,12 +6,14 @@ import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.
 
 export function systemOps(ctx) {
   return {
-    hello: () => ({
+    hello: ({ _scopedWorkspaceId } = {}) => ({
       protocol: ctx.protocol,
       epoch: EPOCH,
       pid: process.pid,
       startedAt: ctx.startedAt,
-      threads: [...pool.keys()],
+      threads: _scopedWorkspaceId
+        ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
+        : [...pool.keys()],
       types: Object.keys(AGENTS),
       clis: cliAvailability(),
     }),
@@ -28,8 +30,11 @@ export function systemOps(ctx) {
         queues: [...pool.values()].map((a) => ({ agent: a.name, inflight: a.inflight ?? 0, waiting: a.waitingJobs?.().length ?? 0 })),
       }),
 
-    health: () => ({
-      threads: [...pool.keys()].map((name) => getAgent(name).status()),
+    health: ({ _scopedWorkspaceId } = {}) => ({
+      threads: (_scopedWorkspaceId
+        ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
+        : [...pool.keys()]
+      ).map((name) => getAgent(name).status()),
     }),
 
     logs: ({ lines = 80 } = {}) => readDaemonLog(lines),

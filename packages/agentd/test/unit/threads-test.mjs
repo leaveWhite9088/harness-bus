@@ -274,6 +274,55 @@ try {
     JSON.stringify(listedWithClis.clis?.slice(0, 2)),
   );
 
+  // 19. P0-4: sweepIdle awaiting a slow shutdown must not clobber concurrently created threads
+  const wsRace = join(tmp, 'ws-sweep-race');
+  mkdirSync(wsRace, { recursive: true });
+  const idleNamed = await resolveThread({ cwd: wsRace, topic: 'idle-named', cli: 'codex' });
+  const expiredEph = await resolveThread({ cwd: wsRace, cli: 'codex' });
+  const idleAgent = pool.get(idleNamed.key);
+  const ephAgent = pool.get(expiredEph.key);
+  idleAgent.lastActive = Date.now() - 20_000;
+  ephAgent.lastActive = Date.now() - 20_000;
+  const origIdleShutdown = idleAgent.shutdown.bind(idleAgent);
+  let releaseSlowShutdown;
+  const slowShutdownStarted = new Promise((r) => {
+    Object.defineProperty(idleAgent, 'child', { value: { pid: 99999 }, configurable: true });
+    idleAgent.shutdown = async () => {
+      r();
+      await new Promise((done) => {
+        releaseSlowShutdown = done;
+      });
+      delete idleAgent.child;
+    };
+  });
+  const sweepPromise = sweepIdle(1_000, { ephemeralKeepMs: 5_000 });
+  await slowShutdownStarted;
+  const concurrentCreated = await resolveThread({ cwd: wsRace, topic: 'concurrent-new', cli: 'dsh' });
+  releaseSlowShutdown();
+  await sweepPromise;
+  idleAgent.shutdown = origIdleShutdown;
+  const afterRaceTopics = listThreads({ cwd: wsRace }).map((t) => t.topic);
+  check(
+    'P0-4a: sweepIdle preserves concurrently created thread while dropping expired ephemeral thread',
+    afterRaceTopics.includes('concurrent-new') && afterRaceTopics.includes('idle-named') && !pool.has(expiredEph.key),
+    JSON.stringify(afterRaceTopics),
+  );
+
+  // 20. P0-4: updateThread validates all parameters before mutating state
+  const beforeModel = pool.get(concurrentCreated.key).preferModel;
+  let invalidRoleFailed = false;
+  try {
+    await updateThread(concurrentCreated.key, { model: 'should-not-stick', role: 'nonexistent-role-xyz' });
+  } catch (err) {
+    invalidRoleFailed = /unknown role/.test(err.message);
+  }
+  const afterFailedView = listThreads({ cwd: wsRace }).find((t) => t.key === concurrentCreated.key);
+  check(
+    'P0-4b: updateThread leaves thread metadata untouched when validation fails mid-call',
+    invalidRoleFailed && afterFailedView.model === null && pool.get(concurrentCreated.key).preferModel === beforeModel,
+  );
+  for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
+
   await removeThread(e1.key);
   await removeThread(e2.key);
   await removeThread(r1.key);

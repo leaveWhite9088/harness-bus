@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, unlinkSync } from 'node:fs';
 import net from 'node:net';
 import { dirname } from 'node:path';
 import { atomicWriteJson } from '../core/base/index.mjs';
@@ -31,8 +31,10 @@ function probeUnixSocket(pipe, timeoutMs = 500) {
   });
 }
 
-export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, onListening, log }) {
+export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, info, onListening, log }) {
   const stats = { connections: 0, lastActivity: Date.now() };
+  const isTcp = typeof port === 'number' && Number.isFinite(port) && port >= 0;
+  const bindHost = host || process.env.AGENTD_HOST || '127.0.0.1';
 
   const server = net.createServer((sock) => {
     stats.connections += 1;
@@ -84,30 +86,46 @@ export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, on
     sock.on('error', cleanup);
   });
 
-  server.on('error', (err) => {
-    if (err.code === 'EADDRINUSE') {
-      log('another agentd is already listening; exiting');
-      process.exit(0);
-    }
-    log('server error:', err.message);
-    process.exit(1);
-  });
-
-  const endpoint = port ? `127.0.0.1:${port}` : pipe;
-  const listen = () => {
-    server.listen(port ?? pipe, () => {
+  const onBound = () => {
+    if (!isTcp && process.platform !== 'win32') {
       try {
-        atomicWriteJson(endpointFile, { ...info, transport: port ? 'tcp' : 'pipe', path: port ? undefined : pipe, port: port ?? undefined, pid: process.pid, endpoint });
+        chmodSync(pipe, 0o600);
       } catch (err) {
-        log('could not publish endpoint file:', err.message);
+        log('could not restrict unix socket permissions:', err.message);
       }
-      onListening(endpoint);
-    });
+    }
+    const addr = server.address();
+    const boundPort = isTcp && typeof addr === 'object' && addr ? addr.port : port;
+    const boundHost = isTcp && typeof addr === 'object' && addr ? addr.address : bindHost;
+    const endpoint = isTcp ? `${boundHost}:${boundPort}` : pipe;
+    try {
+      atomicWriteJson(endpointFile, {
+        ...info,
+        transport: isTcp ? 'tcp' : 'pipe',
+        path: isTcp ? undefined : pipe,
+        host: isTcp ? boundHost : undefined,
+        port: isTcp ? boundPort : undefined,
+        pid: process.pid,
+        endpoint,
+      });
+    } catch (err) {
+      log('could not publish endpoint file:', err.message);
+    }
+    onListening(endpoint);
   };
 
-  if (!port && process.platform !== 'win32') {
-    mkdirSync(dirname(pipe), { recursive: true });
-    if (existsSync(pipe)) {
+  const listen = () => {
+    if (isTcp) {
+      server.listen(port, bindHost, onBound);
+    } else {
+      server.listen(pipe, onBound);
+    }
+  };
+
+  let retriedUnix = false;
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE' && !isTcp && process.platform !== 'win32' && !retriedUnix) {
+      retriedUnix = true;
       probeUnixSocket(pipe).then((alive) => {
         if (alive) {
           log('another agentd is already listening; exiting');
@@ -119,12 +137,20 @@ export function startServer({ ops, scopeArgs, pipe, port, endpointFile, info, on
         }
         listen();
       });
-    } else {
-      listen();
+      return;
     }
-  } else {
-    listen();
-  }
+    if (err.code === 'EADDRINUSE') {
+      log('another agentd is already listening; exiting');
+      process.exit(0);
+    }
+    log('server error:', err.message);
+    process.exit(1);
+  });
 
-  return { stats };
+  if (!isTcp && process.platform !== 'win32') {
+    mkdirSync(dirname(pipe), { recursive: true });
+  }
+  listen();
+
+  return { stats, server };
 }

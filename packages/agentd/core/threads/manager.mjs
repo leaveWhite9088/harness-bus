@@ -290,7 +290,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
           throw new Error(`managed child agent is not allowed to mutate existing thread "${cleanTopic}"`);
         }
         if (wantsMutation) {
-          await updateThread(key, {
+          await updateThreadUnlocked(key, {
             ...(requestedCli && requestedCli !== existing.type ? { type: requestedCli } : {}),
             ...(role !== null && role !== undefined ? { role } : {}),
             ...(model !== null && model !== undefined ? { model } : {}),
@@ -365,67 +365,76 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
   });
 }
 
-export async function updateThread(key, { type, role, model, effort, provider } = {}) {
+async function updateThreadUnlocked(key, { type, role, model, effort, provider } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
   let agent = found.agent ?? registerThread(ws, th);
   const retype = type !== undefined && type !== th.type;
 
+  // Validate all inputs before any state mutation or process shutdown.
   if (retype) {
     if (!AGENTS[type]) throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
     if (agent.inUse) throw new Error(`thread "${key}" is currently running; cancel it first or use a new topic`);
-    // Only pre-validate an explicitly supplied provider; an inherited provider is gracefully cleared below if incompatible.
-    if (provider !== undefined && provider) normalizeProvider(provider, type, model ?? null);
+  }
+  const nextType = retype ? type : th.type;
+  const nextRole = role !== undefined ? (role || null) : th.role;
+  if (role !== undefined && role && !getRole(role, { cwd: resolve(ws.root, th.dir || '.') })) {
+    throw new Error(`unknown role "${role}"`);
+  }
+  const nextModel = model !== undefined ? (model ? String(model).slice(0, 200) : null) : (retype ? null : th.model);
+  const nextEffort = effort !== undefined ? cleanEffort(effort) : (retype ? null : th.effort);
+
+  let nextProvider = th.provider;
+  if (provider !== undefined) {
+    nextProvider = normalizeProvider(provider, nextType, nextModel);
+  } else if (retype && th.provider) {
+    try {
+      nextProvider = normalizeProvider(th.provider, nextType, nextModel);
+    } catch {
+      nextProvider = null;
+    }
+  }
+
+  if (retype) {
     await agent.shutdown({ clearQueue: true });
     pool.delete(key);
-    th.type = type;
+    th.type = nextType;
     th.sessionId = null;
-    if (model === undefined) th.model = null;
-    if (effort === undefined) th.effort = null;
-    if (provider === undefined && th.provider) {
-      try {
-        th.provider = normalizeProvider(th.provider, type, th.model);
-      } catch {
-        th.provider = null;
-      }
-    }
+    th.role = nextRole;
+    th.model = nextModel;
+    th.effort = nextEffort;
+    th.provider = nextProvider;
     agent = registerThread(ws, th);
-  }
-
-  if (role !== undefined) {
-    if (role && !getRole(role, { cwd: resolve(ws.root, th.dir || '.') })) {
-      throw new Error(`unknown role "${role}"`);
+  } else {
+    if (role !== undefined) {
+      th.role = nextRole;
+      agent.role = th.role;
     }
-    th.role = role || null;
-    agent.role = th.role;
-  }
-
-  if (model !== undefined) {
-    th.model = model ? String(model).slice(0, 200) : null;
-    agent.preferModel = th.model;
-  }
-
-  if (effort !== undefined) {
-    const nextEffort = cleanEffort(effort);
-    if (nextEffort !== th.effort) {
+    if (model !== undefined) {
+      th.model = nextModel;
+      agent.preferModel = th.model;
+    }
+    if (effort !== undefined && nextEffort !== th.effort) {
       th.effort = nextEffort;
       await agent.chooseEffort(th.effort);
     }
-  }
-
-  if (provider !== undefined) {
-    const nextProv = normalizeProvider(provider, th.type, th.model);
-    const changed = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProv ?? null);
-    th.provider = nextProv;
-    if (changed && agent.child && !agent.inUse) {
-      await agent.shutdown({ clearQueue: false });
+    if (provider !== undefined) {
+      const changed = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProvider ?? null);
+      th.provider = nextProvider;
+      if (changed && agent.child && !agent.inUse) {
+        await agent.shutdown({ clearQueue: false });
+      }
     }
   }
 
   touchThread(ws, th);
   persistWorkspace(ws);
   return getThreadView(key);
+}
+
+export async function updateThread(key, opts = {}) {
+  return withResolveLock(() => updateThreadUnlocked(key, opts));
 }
 
 export function touchThreadByKey(key) {
@@ -437,21 +446,24 @@ export function touchThreadByKey(key) {
 }
 
 export async function removeThread(key) {
-  const found = findThreadByKey(key);
-  if (!found) throw new Error(`unknown thread "${key}"`);
-  const { ws, th, agent } = found;
-  if (agent) {
-    await agent.shutdown({ clearQueue: true }).catch(() => {});
-    pool.delete(key);
-  }
-  ws.threads = ws.threads.filter((t) => t.id !== th.id);
-  if (ws.threads.length === 0) {
-    deleteWorkspace(ws.id);
-    forgetPoolWorkspace(ws.id);
-    forgetRecordsWorkspace(ws.id);
-  } else {
-    ws.updatedAt = new Date().toISOString();
-    persistWorkspace(ws);
+  const agentToStop = await withResolveLock(async () => {
+    const found = findThreadByKey(key);
+    if (!found) throw new Error(`unknown thread "${key}"`);
+    const { ws, th, agent } = found;
+    if (agent) pool.delete(key);
+    ws.threads = ws.threads.filter((t) => t.id !== th.id);
+    if (ws.threads.length === 0) {
+      deleteWorkspace(ws.id);
+      forgetPoolWorkspace(ws.id);
+      forgetRecordsWorkspace(ws.id);
+    } else {
+      ws.updatedAt = new Date().toISOString();
+      persistWorkspace(ws);
+    }
+    return agent;
+  });
+  if (agentToStop) {
+    await agentToStop.shutdown({ clearQueue: true }).catch(() => {});
   }
   return { removed: key };
 }
@@ -459,35 +471,51 @@ export async function removeThread(key) {
 export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } = {}) {
   const now = Date.now();
   const stopped = [];
+  const toStop = [];
+
   for (const ws of allWorkspaces()) {
-    const keep = [];
-    let dropped = false;
-    for (const th of ws.threads) {
+    for (const th of [...ws.threads]) {
       const key = keyOf(ws.id, th.id);
       const a = pool.get(key);
-      if (a && a.child && !a.busy && now - a.lastActive > idleMs) {
-        await a.shutdown().catch(() => {});
-        stopped.push(key);
-      }
-      const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
-      if (th.ephemeral && (!a || (!a.busy && !a.child)) && now - last > ephemeralKeepMs) {
-        if (a) pool.delete(key);
-        dropped = true;
-        continue;
-      }
-      keep.push(th);
-    }
-    ws.threads = keep;
-    if (dropped) {
-      if (ws.threads.length === 0) {
-        deleteWorkspace(ws.id);
-        forgetPoolWorkspace(ws.id);
-        forgetRecordsWorkspace(ws.id);
-      } else {
-        persistWorkspace(ws);
+      if (a && a.child && !a.busy && !a.inUse && now - a.lastActive > idleMs) {
+        toStop.push({ key, agent: a });
       }
     }
   }
+
+  for (const { key, agent } of toStop) {
+    if (!agent.child || agent.busy || agent.inUse || Date.now() - agent.lastActive <= idleMs) continue;
+    await agent.shutdown().catch(() => {});
+    stopped.push(key);
+  }
+
+  await withResolveLock(async () => {
+    const sweepNow = Date.now();
+    for (const ws of allWorkspaces()) {
+      const expiredIds = new Set();
+      for (const th of ws.threads) {
+        if (!th.ephemeral) continue;
+        const key = keyOf(ws.id, th.id);
+        const a = pool.get(key);
+        const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
+        if ((!a || (!a.busy && !a.inUse && !a.child)) && sweepNow - last > ephemeralKeepMs) {
+          if (a) pool.delete(key);
+          expiredIds.add(th.id);
+        }
+      }
+      if (expiredIds.size > 0) {
+        ws.threads = ws.threads.filter((t) => !expiredIds.has(t.id));
+        if (ws.threads.length === 0) {
+          deleteWorkspace(ws.id);
+          forgetPoolWorkspace(ws.id);
+          forgetRecordsWorkspace(ws.id);
+        } else {
+          persistWorkspace(ws);
+        }
+      }
+    }
+  });
+
   return stopped;
 }
 

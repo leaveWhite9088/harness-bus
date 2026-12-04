@@ -1,6 +1,6 @@
 import { AGENTS, cliAvailability } from '../../core/env/index.mjs';
 import { aliveCount, getAgent, maxProcesses, pool } from '../../core/pool/index.mjs';
-import { readTranscript } from '../../core/records/index.mjs';
+import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
 
@@ -121,11 +121,14 @@ export function threadOps(ctx) {
           (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),
         );
         if (!owner) throw new Error(`unknown job "${jid}"`);
-        if (args?.callerAgent) {
-          const callerWs = threads.findThreadByKey(args.callerAgent)?.ws;
+        if (args?.callerAgent || args?.caller === 'managed') {
+          const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
           const ownerWs = threads.findThreadByKey(owner.name)?.ws;
           if (!callerWs || !ownerWs || callerWs.id !== ownerWs.id) {
-            throw new Error(`managed child agent "agent:${args.callerAgent}" cannot cancel job outside its workspace`);
+            const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
+            const detail = `managed child agent "${actor}" cannot cancel job outside its workspace`;
+            appendAudit({ actor, project: callerWs?.id ?? null, op: 'thread.cancel', target: jid, status: 'denied', detail });
+            throw new Error(detail);
           }
         }
         return owner.cancel(jid);

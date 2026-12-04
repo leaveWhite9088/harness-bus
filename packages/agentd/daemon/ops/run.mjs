@@ -1,6 +1,7 @@
+import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
-import { appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
+import { appendAudit, appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, onEvent, publish, subscribe } from '../events.mjs';
 
@@ -51,6 +52,12 @@ function findJobOwner(jobId) {
   );
 }
 
+function serverMaxDepth() {
+  const raw = process.env.AGENTD_MAX_DEPTH ?? CONFIG?.limits?.maxDepth ?? 1;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+}
+
 function checkCallChain(a, { callerAgent, maxDepth }) {
   let callDepth = 1;
   let callChain = [a.name];
@@ -64,14 +71,16 @@ function checkCallChain(a, { callerAgent, maxDepth }) {
   }
   const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
   const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
-  const limit = Number.isFinite(Number(maxDepth)) && Number(maxDepth) >= 1 ? Math.floor(Number(maxDepth)) : 1;
+  if (a.name === callerAgent || parentChain.includes(a.name)) {
+    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
+  }
+  const cap = serverMaxDepth();
+  const requested = Number(maxDepth);
+  const limit = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), cap) : cap;
   if (parentDepth >= limit) {
     throw new Error(
       `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
     );
-  }
-  if (a.name === callerAgent || parentChain.includes(a.name)) {
-    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
   }
   callDepth = parentDepth + 1;
   callChain = [...parentChain, a.name];
@@ -107,11 +116,11 @@ async function executeRun(params, sock) {
     throw new Error('prompt is required');
   }
 
+  const isManaged = Boolean(callerAgent) || caller === 'managed';
   let targetKey = thread ?? agent ?? null;
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
-    const isManaged = Boolean(callerAgent) || caller === 'managed';
     const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
     targetKey = res.key;
     resolvedMeta = res.thread;
@@ -137,7 +146,15 @@ async function executeRun(params, sock) {
     role: a.role ?? null,
   };
 
-  if (model && !resolvedMeta) await a.setConfigOption('model', model, sessionId);
+  if (model && !resolvedMeta) {
+    if (isManaged && String(model) !== String(found?.th?.model ?? '')) {
+      const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+      const detail = `managed child agent "${actor}" is not allowed to mutate model on existing thread "${a.name}"`;
+      appendAudit({ actor, project: found?.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail });
+      throw new Error(detail);
+    }
+    await a.setConfigOption('model', model, sessionId);
+  }
 
   const started = a.startPrompt(prompt, {
     timeoutMs,
@@ -310,14 +327,15 @@ export function runOps(_ctx) {
       return tailSnapshot(owner, jobId, mode);
     },
 
-    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000 } = {}) => {
+    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null } = {}) => {
       const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
+      const inScope = (agentName) => !_scopedWorkspaceId || String(agentName ?? '').startsWith(`${_scopedWorkspaceId}${threads.SEP}`);
 
       const checkImmediate = () => {
         if (watchSet) {
           for (const jid of watchSet) {
             const owner = findJobOwner(jid);
-            if (!owner) continue;
+            if (!owner || !inScope(owner.name)) continue;
             const snap = tailSnapshot(owner, jid, 'summary');
             if (snap && !snap.running) {
               const outcome = snap.metrics?.outcome ?? null;
@@ -336,14 +354,16 @@ export function runOps(_ctx) {
             }
           }
           const active = [...watchSet].filter((jid) => {
-            if (inflightJobs.has(jid)) return true;
+            const inf = inflightJobs.get(jid);
+            if (inf && inScope(inf)) return true;
             const o = findJobOwner(jid);
-            return o && (o.run?.jobId === jid || o.waitingJobs().some((w) => w.jobId === jid));
+            return o && inScope(o.name) && (o.run?.jobId === jid || o.waitingJobs().some((w) => w.jobId === jid));
           });
           if (active.length === 0) return { reason: 'empty', jobIds: [...watchSet] };
         } else {
-          const running = [...pool.values()].filter((a) => a.run);
-          if (running.length === 0 && inflightJobs.size === 0) return { reason: 'empty', jobIds: [] };
+          const running = [...pool.values()].filter((a) => a.run && inScope(a.name));
+          const scopedInflight = [...inflightJobs.values()].some((agentName) => inScope(agentName));
+          if (running.length === 0 && !scopedInflight) return { reason: 'empty', jobIds: [] };
         }
         return null;
       };
@@ -370,6 +390,7 @@ export function runOps(_ctx) {
           if (ev.event !== 'job.done') return;
           if (watchSet && !watchSet.has(ev.jobId)) return;
           const owner = findJobOwner(ev.jobId);
+          if (!inScope(ev.agent ?? owner?.name)) return;
           const cliName = ev.cli ?? owner?.type ?? null;
           const authHint = ev.error && !String(ev.error).includes('登录提示（') ? formatAuthHint(cliName, ev.error) : null;
           finish({
@@ -387,8 +408,8 @@ export function runOps(_ctx) {
         if (Number.isFinite(warnLimit) && warnLimit > 0) {
           pollTimer = setInterval(() => {
             const candidates = watchSet
-              ? [...watchSet].map((jid) => ({ jid, owner: findJobOwner(jid) })).filter((x) => x.owner?.run?.jobId === x.jid)
-              : [...pool.values()].filter((a) => a.run).map((owner) => ({ jid: owner.run.jobId, owner }));
+              ? [...watchSet].map((jid) => ({ jid, owner: findJobOwner(jid) })).filter((x) => x.owner?.run?.jobId === x.jid && inScope(x.owner.name))
+              : [...pool.values()].filter((a) => a.run && inScope(a.name)).map((owner) => ({ jid: owner.run.jobId, owner }));
             for (const { jid, owner } of candidates) {
               const snap = tailSnapshot(owner, jid, 'tools');
               if (snap && snap.running && Math.max(snap.idleMs ?? 0, snap.openToolMs ?? 0) >= warnLimit) {
@@ -403,7 +424,7 @@ export function runOps(_ctx) {
         const limit = Math.max(100, Number(timeoutMs) || 60_000);
         timeoutTimer = setTimeout(() => {
           const active = [...pool.values()]
-            .filter((a) => a.run && (!watchSet || watchSet.has(a.run.jobId)))
+            .filter((a) => a.run && inScope(a.name) && (!watchSet || watchSet.has(a.run.jobId)))
             .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
           finish({ reason: 'timeout', active });
         }, limit);

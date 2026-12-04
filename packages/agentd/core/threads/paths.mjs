@@ -1,25 +1,51 @@
 import { createHash } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 const isWin = process.platform === 'win32';
 const normCmp = (p) => (isWin ? p.toLowerCase() : p);
+const MAX_SYMLINK_HOPS = 40;
 
-function realAnchor(p) {
+function stripWinLongPrefix(p) {
+  return isWin ? p.replace(/^\\\\\?\\/, '') : p;
+}
+
+function realAnchor(p, hops = 0) {
+  if (hops > MAX_SYMLINK_HOPS) {
+    throw new Error(`too many symbolic link levels while resolving "${p}"`);
+  }
   let cur = resolve(p);
   const tail = [];
-  while (!existsSync(cur)) {
+  while (true) {
+    let st = null;
+    try {
+      st = lstatSync(cur);
+    } catch {
+      st = null;
+    }
+
+    if (st) {
+      if (st.isSymbolicLink()) {
+        const rawTarget = stripWinLongPrefix(readlinkSync(cur));
+        const linkAbs = isAbsolute(rawTarget) ? resolve(rawTarget) : resolve(dirname(cur), rawTarget);
+        const nextPath = tail.length ? resolve(linkAbs, ...tail) : linkAbs;
+        return realAnchor(nextPath, hops + 1);
+      }
+      let base = cur;
+      try {
+        base = realpathSync(cur);
+      } catch {
+      }
+      return tail.length ? resolve(base, ...tail) : base;
+    }
+
     const parent = dirname(cur);
-    if (parent === cur) break;
+    if (parent === cur) {
+      return tail.length ? resolve(cur, ...tail) : cur;
+    }
     tail.unshift(basename(cur));
     cur = parent;
   }
-  let base = cur;
-  try {
-    base = realpathSync(cur);
-  } catch {
-  }
-  return tail.length ? resolve(base, ...tail) : base;
 }
 
 export function canonicalDir(dir) {
