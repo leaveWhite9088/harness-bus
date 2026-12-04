@@ -6,23 +6,30 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   gate-and-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (full history for secret scan)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
 
       - name: Install workspace dependencies
         run: npm ci
+
+      - name: Verify workspace version consistency
+        run: npm run release:check
 
       - name: Run security & core quality gate (npm run check)
         run: npm run check

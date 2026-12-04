@@ -1,0 +1,20 @@
+name: 功能或新驱动建议
+description: 提出新能力想法、体验改进或希望接入的新原生 CLI 驱动
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景与痛点
+      description: 你想解决什么问题？目前哪里不够顺手？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望效果
+      description: 描述你希望的交互方式；若申请接入新 CLI，请附上官方仓库或安装方式。
+    validations:
+      required: true

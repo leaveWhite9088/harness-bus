@@ -1,6 +1,6 @@
 {
   "name": "@harness-bus/web",
-  "version": "1.0.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Dashboard: React + TypeScript + Vite, Tailwind, shadcn-style components. Dev server proxies /api to the backend.",

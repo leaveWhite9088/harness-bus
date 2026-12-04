@@ -10,7 +10,10 @@ const RAW_BASE = `https://raw.githubusercontent.com/${REPO_SLUG}/${REPO_BRANCH}`
 const BLOB_BASE = `https://github.com/${REPO_SLUG}/blob/${REPO_BRANCH}`;
 
 const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const version = rootPkg.version || '0.2.1';
+if (!rootPkg.version) {
+  throw new Error('Root package.json is missing "version"');
+}
+const version = rootPkg.version;
 
 const webDist = join(ROOT, 'packages', 'web', 'dist');
 if (!existsSync(join(webDist, 'index.html'))) {

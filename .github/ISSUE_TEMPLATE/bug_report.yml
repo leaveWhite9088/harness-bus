@@ -1,0 +1,38 @@
+name: 故障反馈
+description: 反馈 Harness Bus 运行异常、驱动适配或界面问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: 现象描述
+      description: 简述你遇到了什么问题，以及预期行为。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 执行了什么操作或命令
+        2. 看到了什么报错或异常表现
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境
+      description: 操作系统、Node.js 版本与 Harness Bus 版本
+      placeholder: 例如：Windows 11 / macOS 15，Node v22.x，hbus 0.2.1
+    validations:
+      required: true
+
+  - type: textarea
+    id: preflight
+    attributes:
+      label: 本机预检或报错输出（选填，注意脱敏）
+      description: 建议附上 `hbus preflight` 或相关错误日志，提交前请确认不包含任何密钥或隐私信息。
+      render: text

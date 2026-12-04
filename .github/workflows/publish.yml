@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
   id-token: write
@@ -14,39 +18,79 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository (full history for secret scan)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: 'npm'
 
-      - name: Verify tag matches package.json version
+      - name: Verify tag matches repository versions
+        id: version
         run: |
           TAG_VER="${GITHUB_REF_NAME#v}"
           PKG_VER="$(node -p "require('./package.json').version")"
           echo "Tag version: $TAG_VER | package.json version: $PKG_VER"
           test "$TAG_VER" = "$PKG_VER"
+          node scripts/release.mjs --check
+          echo "tag_ver=$TAG_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether version is already published on npm
+        id: registry
+        env:
+          TAG_VER: ${{ steps.version.outputs.tag_ver }}
+          PKG_NAME: '@leavewhite9088/harness-bus'
+        run: |
+          node --input-type=module - <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          const pkg = process.env.PKG_NAME;
+          const ver = process.env.TAG_VER;
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
+          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json' } });
+          let already = false;
+          if (res.status === 200) {
+            const data = await res.json();
+            already = Boolean(data?.versions && Object.prototype.hasOwnProperty.call(data.versions, ver));
+          } else if (res.status !== 404) {
+            throw new Error(`Unexpected npm registry status ${res.status} when checking ${pkg}@${ver}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `already_published=${already}\n`);
+          if (already) {
+            const msg = `Skipped publish: ${pkg}@${ver} is already published on npm.`;
+            console.log(msg);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Publish skipped (idempotent)\n\n${msg}\n`);
+            }
+          } else {
+            console.log(`${pkg}@${ver} is not yet published on npm; proceeding.`);
+          }
+          EOF
 
       - name: Install workspace dependencies
+        if: steps.registry.outputs.already_published != 'true'
         run: npm ci
 
       - name: Run security & core quality gate
+        if: steps.registry.outputs.already_published != 'true'
         run: npm run check
 
       - name: Run web typecheck & backend API tests
+        if: steps.registry.outputs.already_published != 'true'
         run: |
           npm run typecheck -w @harness-bus/web
           npm test -w @harness-bus/backend
 
       - name: Build standalone release package
+        if: steps.registry.outputs.already_published != 'true'
         run: npm run release:build
 
       - name: Upgrade npm CLI for OIDC Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
         run: npm install -g npm@latest
 
       - name: Publish @leavewhite9088/harness-bus to npm via Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
         run: npm publish ./dist-pkg --provenance --access public --registry=https://registry.npmjs.org

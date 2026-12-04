@@ -11,12 +11,14 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENTD_ROOT = dirname(HERE);
 const MONO_ROOT = dirname(dirname(AGENTD_ROOT));
 
+const FALLBACK_VERSION = '0.2.1';
+
 function readCurrentVersion() {
   try {
     const pkg = JSON.parse(readFileSync(join(AGENTD_ROOT, 'package.json'), 'utf8'));
-    return pkg.version || '0.2.1';
+    return pkg.version || FALLBACK_VERSION;
   } catch {
-    return '0.2.1';
+    return FALLBACK_VERSION;
   }
 }
 

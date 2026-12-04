@@ -23,6 +23,8 @@
     "backend": "npm start -w @harness-bus/backend",
     "web": "npm run dev -w @harness-bus/web",
     "preflight": "node packages/preflight/bin/preflight.mjs",
+    "release:check": "node scripts/release.mjs --check",
+    "release:prepare": "node scripts/release.mjs prepare",
     "release:build": "npm run build -w @harness-bus/web && node scripts/build-release.mjs",
     "release:pack": "npm run release:build && npm pack ./dist-pkg"
   }
