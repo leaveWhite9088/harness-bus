@@ -1,7 +1,7 @@
-# Harness + 模型选型推荐手册
+# Harness + 模型官方默认选型手册
 
-> 本文件位于 `harness-bus` 技能目录的 `references/routing.md`。主控在挑工具、挑模型或组织并行会审时按需参考；派活前请结合 `hbus models <cli>` 核对本机实际可用模型标识。  
-> **个人定制提示**：`hbus init` 与 `hbus upgrade` 升级技能时**不会覆盖**你已经修改过的本文件，放心在底部写上你自己的订阅与第三方渠道偏好。
+> 本文件位于 `harness-bus` 技能目录的 `references/routing.md`，由官方随版本维护，每次 `hbus init` 与 `hbus upgrade` 都会**自动覆盖刷新**。  
+> **个人定制提示**：如需记录你的订阅、主力模型、第三方渠道或覆盖默认路由规则，请编辑同目录的 **`references/custom.md`**（优先级更高，升级永不覆盖）。派活前请结合 `hbus models <cli>` 核对本机实际可用模型标识。
 
 ---
 
@@ -41,13 +41,3 @@
 1. **高稳交付流**：`architect` 定边界 → 单一 `coder`（绑定 `--topic`）落地并自测 → `hbus fanout` 异构双端 `reviewer` 交叉挑刺 → 回到原 `coder` 工作线定点修复。
 2. **卡壳急诊流**：主程卡在疑难 Bug 超过两轮时，立刻切另一家完全不同的原生 Harness 戴上 `debugger` 帽子独立定位根因（自带“新鲜视角”常一击命中）。
 3. **赛马对照流**：遇到拿不准的核心算法或交互方案，用 `hbus fanout` 同时给两款旗舰模型各自出方案，总控对比后拍板。
-
----
-
-## 四、我的个人偏好（自由编辑，升级不覆盖）
-
-<!-- 在此记录你本机的官方订阅、第三方渠道主力模型与分工习惯，例如：
-- 主力写码：codex（官方订阅）或 dsh + opencode-go (deepseek-v4.1-flash)
-- 压轴架构/审查：claude / agy
-- 便宜高速批量任务：mcode + minimax (MiniMax-M3.1-Flash)
--->

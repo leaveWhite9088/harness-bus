@@ -67,17 +67,17 @@ hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在�
 hbus fanout --targets claude,codex,dsh --role reviewer "并行会审"  # 多款原生工具并行会审并汇总对比
 hbus ps                                                           # 一眼看清全部活跃任务与实时阶段（加 --watch 实时刷新）
 hbus ui                                                           # 按需弹开轻量仪表盘（左树全展开 · 渠道密钥配置 · 人工接管）
-hbus upgrade                                                      # 一键平滑升级到最新 npm 版本（保留个人 routing.md 不覆盖）
+hbus upgrade                                                      # 一键平滑升级到最新 npm 版本（刷新官方技能，保留个人 custom.md）
 hbus uninstall                                                    # 一秒无痕卸载分发的技能并停止后台守护进程
 ```
 
-> 个人偏好可直接写在技能目录下的 `references/routing.md`（写清你习惯把哪类活交给哪个工具和模型），后续运行 `hbus upgrade` 或 `hbus init` 时会自动保留不被覆盖。
+> 个人偏好与覆盖规则可直接写在技能目录下的 `references/custom.md`（优先级高于官方默认选型 `references/routing.md`）；后续运行 `hbus upgrade` 或 `hbus init` 时会自动覆盖刷新官方文件，同时永远保留你的 `custom.md`。
 
 ## 架构一览
 
 ![Harness Bus 架构一览](assets/architecture.png)
 
-- **协作入口（零侵入）**：留在任意原生客户端里直接对话；「一主两辅」分层技能（`SKILL.md` + 可自定义 `references/routing.md` + 实战剧本 `references/playbooks.md`）按需触发，平时零上下文负担。
+- **协作入口（零侵入）**：留在任意原生客户端里直接对话；分层技能（随升级自动刷新的 `SKILL.md` + 官方默认选型 `references/routing.md` + 实战剧本 `references/playbooks.md`，以及最高优先级、永不覆盖的个人定制 `references/custom.md`）按需触发，平时零上下文负担。
 - **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名工作线、常驻协议进程池、内置角色与第三方渠道注入、权限防套娃门禁，以及 3000 字裁剪与预写日志账本。
 - **多款原生 Harness（原装实力 · 持续扩展）**：通过零内部依赖、按厂商独立子目录组织的可插拔驱动层，以原生协议（ACP / RPC）直连本机 **Claude Code、Codex、DeepSeek Harness、Antigravity、Kimi Code、MiniMax Code、Qoder、Grok Build、OpenCode、Pi** 等主流原生 CLI（并持续接入更多工具），自动对齐无头权限与思考格式。
 

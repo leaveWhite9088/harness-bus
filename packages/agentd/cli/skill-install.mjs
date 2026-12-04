@@ -7,6 +7,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const SKILL_SOURCE = join(HERE, 'skill', 'SKILL.md');
 export const ROUTING_SOURCE = join(HERE, 'skill', 'references', 'routing.md');
 export const PLAYBOOKS_SOURCE = join(HERE, 'skill', 'references', 'playbooks.md');
+export const CUSTOM_SOURCE = join(HERE, 'skill', 'references', 'custom.md');
 export const SKILL_NAME = 'harness-bus';
 
 function atomicWrite(file, content) {
@@ -25,6 +26,7 @@ export function skillTargets(home = homedir()) {
     skillFile: join(skillDir, 'SKILL.md'),
     routingFile: join(skillDir, 'references', 'routing.md'),
     playbooksFile: join(skillDir, 'references', 'playbooks.md'),
+    customFile: join(skillDir, 'references', 'custom.md'),
     ...extra,
   });
   return [
@@ -62,17 +64,21 @@ export function statusSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
       installed: existsSync(t.skillFile),
       routingInstalled: existsSync(t.routingFile),
       playbooksInstalled: existsSync(t.playbooksFile),
+      customInstalled: existsSync(t.customFile),
       skillFile: t.skillFile,
       routingFile: t.routingFile,
       playbooksFile: t.playbooksFile,
+      customFile: t.customFile,
     }));
 }
 
-export function installSkills({ homeDir = homedir(), onlyTargets = null, all = false, resetRouting = false } = {}) {
+export function installSkills({ homeDir = homedir(), onlyTargets = null, all = false, resetCustom = false, resetRouting = false } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
   const content = readFileSync(SKILL_SOURCE, 'utf8');
   const routingContent = existsSync(ROUTING_SOURCE) ? readFileSync(ROUTING_SOURCE, 'utf8') : null;
   const playbooksContent = existsSync(PLAYBOOKS_SOURCE) ? readFileSync(PLAYBOOKS_SOURCE, 'utf8') : null;
+  const customContent = existsSync(CUSTOM_SOURCE) ? readFileSync(CUSTOM_SOURCE, 'utf8') : null;
+  const shouldResetCustom = Boolean(resetCustom || resetRouting);
   const rows = [];
 
   for (const t of skillTargets(homeDir)) {
@@ -88,6 +94,7 @@ export function installSkills({ homeDir = homedir(), onlyTargets = null, all = f
         skillFile: t.skillFile,
         routingFile: t.routingFile,
         playbooksFile: t.playbooksFile,
+        customFile: t.customFile,
       });
       continue;
     }
@@ -102,11 +109,17 @@ export function installSkills({ homeDir = homedir(), onlyTargets = null, all = f
     let routingAction = 'none';
     if (routingContent) {
       const routingExisted = existsSync(t.routingFile);
-      if (!routingExisted || resetRouting) {
-        atomicWrite(t.routingFile, routingContent);
-        routingAction = routingExisted ? 'reset' : 'installed';
+      atomicWrite(t.routingFile, routingContent);
+      routingAction = routingExisted ? 'updated' : 'installed';
+    }
+    let customAction = 'none';
+    if (customContent) {
+      const customExisted = existsSync(t.customFile);
+      if (!customExisted || shouldResetCustom) {
+        atomicWrite(t.customFile, customContent);
+        customAction = customExisted ? 'reset' : 'installed';
       } else {
-        routingAction = 'kept';
+        customAction = 'kept';
       }
     }
     rows.push({
@@ -117,9 +130,11 @@ export function installSkills({ homeDir = homedir(), onlyTargets = null, all = f
       action: existed ? 'updated' : 'installed',
       playbooksAction,
       routingAction,
+      customAction,
       skillFile: t.skillFile,
       routingFile: t.routingFile,
       playbooksFile: t.playbooksFile,
+      customFile: t.customFile,
     });
   }
   return rows;

@@ -45,7 +45,7 @@ hbus init --json
 ```
 该命令会自动完成：
 1. 只读离线体检本机已安装的原生编码工具（涵盖 `claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`agy`、`qoder`、`grok` 等）并落盘清单；
-2. 自动识别本机已存在的客户端及共享技能目录（`~/.agents/skills/harness-bus/` 等），幂等分发**一主两辅分层技能**：精简主入口 `SKILL.md`、官方实战排障手册 `references/playbooks.md`，以及可由用户自由编辑的个人选型手册 `references/routing.md`（再次执行 `hbus init` 或 `hbus upgrade` 时自动保留已修改的 `routing.md` 不被覆盖）；
+2. 自动识别本机已存在的客户端及共享技能目录（`~/.agents/skills/harness-bus/` 等），幂等分发**分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（三份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，升级永不覆盖）；
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
 4. 按本机实际检测到的工具名生成破冰体验指令。
 
@@ -62,7 +62,7 @@ hbus init --json
 1. 运行 `hbus list --json` 确认守护进程正常返回可用工具列表与 6 个官方内置角色；
 2. 直接把 `hbus init` 输出的**破冰体验话术**转交给用户，并顺带提示两件事：
    - 随时可运行 `hbus models <cli>` 探测某款工具实际可用模型、推理强度与已适配渠道；
-   - 可随时在技能目录的 `references/routing.md` 中写下自己的派活偏好，后续升级会自动保留。
+   - 可随时在技能目录的 `references/custom.md` 中写下自己的派活偏好与覆盖规则（优先级高于官方默认 `routing.md`，升级永不覆盖）。
 
 ---
 
@@ -73,7 +73,7 @@ hbus init --json
 | 探测某款原生工具实际可用模型与推理强度 | `hbus models` / `hbus models <cli> [--refresh]` |
 | 一眼看清当前运行着几个子代理、有没有卡顿 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
 | 排查本机环境与技能安装状态 | `hbus doctor` |
-| 检查或一键平滑升级到最新公开版（保留个人选型手册） | `hbus upgrade --check` / `hbus upgrade` |
+| 检查或一键平滑升级到最新公开版（刷新官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启 | `hbus logs` / `hbus restart` |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |
 | 一秒无痕卸载（清理全部分发技能并停机） | `hbus uninstall`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |

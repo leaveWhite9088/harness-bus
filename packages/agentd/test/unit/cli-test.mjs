@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const {
+  CUSTOM_SOURCE,
   PLAYBOOKS_SOURCE,
   ROUTING_SOURCE,
   SKILL_SOURCE,
@@ -65,31 +66,36 @@ try {
   check('installed SKILL.md matches official source', readFileSync(join(fakeHome, '.claude', 'skills', 'harness-bus', 'SKILL.md'), 'utf8') === readFileSync(SKILL_SOURCE, 'utf8'));
   const claudeRouting = join(fakeHome, '.claude', 'skills', 'harness-bus', 'references', 'routing.md');
   const claudePlaybooks = join(fakeHome, '.claude', 'skills', 'harness-bus', 'references', 'playbooks.md');
-  check('installSkills deploys default references/routing.md alongside SKILL.md', existsSync(claudeRouting) && readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8'));
+  const claudeCustom = join(fakeHome, '.claude', 'skills', 'harness-bus', 'references', 'custom.md');
+  check('installSkills deploys official references/routing.md alongside SKILL.md', existsSync(claudeRouting) && readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8'));
   check('installSkills deploys official references/playbooks.md alongside SKILL.md', existsSync(claudePlaybooks) && readFileSync(claudePlaybooks, 'utf8') === readFileSync(PLAYBOOKS_SOURCE, 'utf8'));
+  check('installSkills deploys starter references/custom.md alongside SKILL.md', existsSync(claudeCustom) && readFileSync(claudeCustom, 'utf8') === readFileSync(CUSTOM_SOURCE, 'utf8'));
 
-  // Customize both reference files: re-running installSkills preserves routing.md while refreshing official playbooks.md
-  writeFileSync(claudeRouting, '# My Custom Routing\n', 'utf8');
+  // Re-running installSkills always refreshes official SKILL.md, routing.md & playbooks.md while preserving user references/custom.md
+  writeFileSync(claudeRouting, '# Stale Routing\n', 'utf8');
   writeFileSync(claudePlaybooks, '# Stale Playbooks\n', 'utf8');
+  writeFileSync(claudeCustom, '# My Personal Overrides\n', 'utf8');
   const second = installSkills({ homeDir: fakeHome });
   check(
-    'installSkills refreshes SKILL.md & playbooks.md while preserving customized references/routing.md',
+    'installSkills refreshes official SKILL.md, routing.md & playbooks.md while preserving user references/custom.md',
     second.filter((r) => r.action === 'updated').length === 3 &&
       second.filter((r) => r.playbooksAction === 'updated').length === 3 &&
-      second.filter((r) => r.routingAction === 'kept').length === 3 &&
-      readFileSync(claudeRouting, 'utf8') === '# My Custom Routing\n' &&
-      readFileSync(claudePlaybooks, 'utf8') === readFileSync(PLAYBOOKS_SOURCE, 'utf8'),
+      second.filter((r) => r.routingAction === 'updated').length === 3 &&
+      second.filter((r) => r.customAction === 'kept').length === 3 &&
+      readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8') &&
+      readFileSync(claudePlaybooks, 'utf8') === readFileSync(PLAYBOOKS_SOURCE, 'utf8') &&
+      readFileSync(claudeCustom, 'utf8') === '# My Personal Overrides\n',
   );
 
-  const resetRes = installSkills({ homeDir: fakeHome, resetRouting: true });
+  const resetRes = installSkills({ homeDir: fakeHome, resetCustom: true });
   check(
-    'installSkills with resetRouting restores default references/routing.md',
-    resetRes.filter((r) => r.routingAction === 'reset').length === 3 &&
-      readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8'),
+    'installSkills with resetCustom restores starter references/custom.md',
+    resetRes.filter((r) => r.customAction === 'reset').length === 3 &&
+      readFileSync(claudeCustom, 'utf8') === readFileSync(CUSTOM_SOURCE, 'utf8'),
   );
 
   const st = statusSkills({ homeDir: fakeHome });
-  check('statusSkills reports mounted clients, playbooks, and routing guide accurately', st.filter((r) => r.installed && r.routingInstalled && r.playbooksInstalled).length === 3);
+  check('statusSkills reports mounted clients, playbooks, routing, and custom override file accurately', st.filter((r) => r.installed && r.routingInstalled && r.playbooksInstalled && r.customInstalled).length === 3);
 
   const removed = uninstallSkills({ homeDir: fakeHome });
   check(

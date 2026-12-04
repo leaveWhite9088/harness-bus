@@ -31,6 +31,7 @@ const BOOL_FLAGS = new Set([
   'refresh',
   'remove',
   'reset',
+  'reset-custom',
   'reset-routing',
   'stdin',
   'version',
@@ -152,8 +153,8 @@ export function helpText() {
     '  hbus cancel <jobId|topic> [--cwd <dir>] [--remove]  取消运行中的任务，或清理废弃工作线',
     '',
     '初始化、观测与运维:',
-    '  hbus init [--all] [--reset-routing] [--json]  一键体检本机工具、分发技能与选型参考并自检总线',
-    '  hbus upgrade [--check] [--force]              检查或一键升级到最新 npm 版本（保留个人选型手册并平滑重启）',
+    '  hbus init [--all] [--reset-custom] [--json]   一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）并自检总线',
+    '  hbus upgrade [--check] [--force]              检查或一键升级到最新 npm 版本（刷新官方技能并保留个人 custom.md）',
     '  hbus ps [--watch] [--cwd <dir>] [--json]      查看全部活跃子代理数量与实时状态表',
     '  hbus ui [--port <port>] [--no-open]           启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus provider <list|add|test|remove>          查看或配置第三方兼容渠道（建议优先使用 hbus ui）',
@@ -205,7 +206,7 @@ async function dispatchCli(positionals, flags, io) {
     }
     const skillRows = installSkills({
       all: Boolean(flags.all),
-      resetRouting: Boolean(flags['reset-routing']),
+      resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
       onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
     });
     let hello = null;
@@ -242,10 +243,11 @@ async function dispatchCli(positionals, flags, io) {
           const tags = [r.action];
           if (r.playbooksAction && r.playbooksAction !== 'none') tags.push(`playbooks:${r.playbooksAction}`);
           if (r.routingAction && r.routingAction !== 'none') tags.push(`routing:${r.routingAction}`);
+          if (r.customAction && r.customAction !== 'none') tags.push(`custom:${r.customAction}`);
           return `  ✓ ${r.label.padEnd(24)} [${tags.join(', ')}] -> ${r.skillFile}`;
         }),
       '',
-      '模型与选型提示: 运行 "hbus models <cli>" 查看实际可用模型；可在技能目录的 references/routing.md 自定义个人推荐（升级不覆盖）。',
+      '模型与选型提示: 运行 "hbus models <cli>" 查看实际可用模型；官方选型表随升级自动刷新，个人偏好与覆盖请写在技能目录的 references/custom.md（最高优先级，升级不覆盖）。',
       '',
       daemonError ? `✗ 守护进程自检失败: ${daemonError}` : `✓ 守护进程就绪 (pid ${hello.pid})`,
       '',
@@ -766,10 +768,10 @@ async function dispatchCli(positionals, flags, io) {
     if (!explicitTarget) {
       const checkRes = await checkForUpdate({ currentVersion, force: true, timeoutMs: 4000 });
       if (checkRes.ok && !checkRes.hasUpdate && !flags.force) {
-        const skillRows = installSkills({ resetRouting: Boolean(flags['reset-routing']) });
+        const skillRows = installSkills({ resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']) });
         print(
           { ok: true, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows },
-          `当前已是最新版本 (${currentVersion})，已顺手同步主技能与实战手册（个人选型手册已保留）。`,
+          `当前已是最新版本 (${currentVersion})，已同步官方主技能、默认路由表与实战手册（个人 custom.md 已保留）。`,
         );
         return 0;
       }
@@ -801,14 +803,15 @@ async function dispatchCli(positionals, flags, io) {
     }
 
     const hbusBin = process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
-    const initArgs = ['init', ...(flags['reset-routing'] ? ['--reset-routing'] : [])];
+    const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
+    const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
     const initRun = spawnSync(hbusBin, initArgs, {
       stdio: 'inherit',
       shell: process.platform === 'win32',
       env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
     });
     if (initRun.status !== 0) {
-      installSkills({ resetRouting: Boolean(flags['reset-routing']) });
+      installSkills({ resetCustom: wantResetCustom });
     }
 
     if (daemonWasRunning) {
@@ -819,7 +822,7 @@ async function dispatchCli(positionals, flags, io) {
       });
     }
 
-    io.out(`✓ Harness Bus 已升级至 ${target}，主技能与实战手册已刷新，个人选型手册已保留。`);
+    io.out(`✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，个人 custom.md 已保留。`);
     return 0;
   }
 

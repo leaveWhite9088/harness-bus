@@ -35,7 +35,7 @@
 ```
 
 ### 为什么采用「统一命令行 + 分层技能」直连单例守护进程
-1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用，配合一主两辅渐进式技能（精简主导航 `SKILL.md` + 可自定义且升级不覆盖的 `references/routing.md` + 按需读取的 `references/playbooks.md`）按需触发；
+1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用，配合分层渐进式技能（随升级自动刷新的 `SKILL.md` + 官方默认选型 `references/routing.md` + 实战剧本 `references/playbooks.md`，以及最高优先级、升级永不覆盖的用户定制 `references/custom.md`）按需触发；
 2. **原生继承子进程环境与工作目录**：命令行子进程天然携带当前目录与 `HARNESS_BUS_MANAGED_AGENT` 标记，实现免建项委托、防套娃成环与受管子代理权限隔离；
 3. **超时自动体面转异步**：`hbus run` 默认短时同步等待（90s），超时绝不取消后台任务，体面退出并返回 `jobId` 与当前阶段，随后由 `hbus wait` / `hbus tail` 零延迟事件收结果；
 4. **单包零依赖发行与无打扰更新**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `@leavewhite9088/harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键升级与技能刷新。

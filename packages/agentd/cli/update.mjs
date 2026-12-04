@@ -187,7 +187,7 @@ export async function checkForUpdate({
 }
 
 export function formatUpdateNotice({ current, latest }) {
-  return `💡 发现 Harness Bus 新版本 ${latest}（当前 ${current}），运行 "hbus upgrade" 即可一键无痛更新（自动保留个人选型手册）。`;
+  return `💡 发现 Harness Bus 新版本 ${latest}（当前 ${current}），运行 "hbus upgrade" 即可一键无痛更新（刷新官方技能，自动保留个人 custom.md）。`;
 }
 
 const SKIP_NOTICE_COMMANDS = new Set(['upgrade', 'update', 'uninstall', 'stop', 'version', '__bg-update-check', 'ui']);
