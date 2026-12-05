@@ -1,17 +1,19 @@
 import '../lib/isolate.mjs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { resolveInside, resolveThread } = await import('../../core/threads/index.mjs');
-const { pool } = await import('../../core/pool/index.mjs');
-const { saveProvider } = await import('../../core/providers/index.mjs');
+const { listWorkspaces, removeThread, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
+const { issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
+const { removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
 const { appendReceipt, readAudits } = await import('../../core/records/index.mjs');
+const { addClient, allocEvent, dropClient, publish, subscribe } = await import('../../daemon/events.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { startServer } = await import('../../daemon/server.mjs');
+const { providerOps } = await import('../../daemon/ops/providers.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');
 const { threadOps } = await import('../../daemon/ops/threads.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
@@ -250,22 +252,220 @@ try {
   );
 
   const prevManagedEnv = process.env.HARNESS_BUS_MANAGED_AGENT;
+  const prevManagedTok = process.env.HARNESS_BUS_MANAGED_TOKEN;
   process.env.HARNESS_BUS_MANAGED_AGENT = resA.key;
+  delete process.env.HARNESS_BUS_MANAGED_TOKEN;
   const cliErrors = [];
   const io = { out: () => {}, err: (m) => cliErrors.push(m) };
   let initExit = 0;
   let uninstallExit = 0;
+  let uiExitByAgent = 0;
+  let stopExitByAgent = 0;
+  let uiExitByToken = 0;
+  let stopExitByToken = 0;
   try {
     initExit = await runCli(['init', '--reset-custom'], io);
     uninstallExit = await runCli(['uninstall'], io);
+    uiExitByAgent = await runCli(['ui', '--no-open'], io);
+    stopExitByAgent = await runCli(['stop'], io);
+    delete process.env.HARNESS_BUS_MANAGED_AGENT;
+    process.env.HARNESS_BUS_MANAGED_TOKEN = 'tok-cli-gate-check';
+    uiExitByToken = await runCli(['ui', '--no-open'], io);
+    stopExitByToken = await runCli(['stop'], io);
   } finally {
     if (prevManagedEnv === undefined) delete process.env.HARNESS_BUS_MANAGED_AGENT;
     else process.env.HARNESS_BUS_MANAGED_AGENT = prevManagedEnv;
+    if (prevManagedTok === undefined) delete process.env.HARNESS_BUS_MANAGED_TOKEN;
+    else process.env.HARNESS_BUS_MANAGED_TOKEN = prevManagedTok;
   }
   check(
-    'P0-2b: managed child agent is blocked from hbus init and hbus uninstall',
-    initExit === 1 && uninstallExit === 1 && cliErrors.length >= 2,
+    'P0-2b: managed child agent is blocked from hbus init, uninstall, ui, and stop via agent or token env',
+    initExit === 1 &&
+      uninstallExit === 1 &&
+      uiExitByAgent === 1 &&
+      stopExitByAgent === 1 &&
+      uiExitByToken === 1 &&
+      stopExitByToken === 1 &&
+      cliErrors.length >= 6,
   );
+
+  // Gate 2: Managed token attestation, forgery/invalid rejection, and zero token leakage
+  {
+    const { token: tokA } = issueManagedToken(resA.key);
+    const badTok = 'bad-managed-token-secret-999';
+    const bound = scopeArgs('thread.list', { callerToken: tokA, caller: 'user' });
+    const tokenBoundOk =
+      bound.callerAgent === resA.key &&
+      bound.caller === 'managed' &&
+      bound._scopedWorkspaceId === wsA &&
+      !('callerToken' in bound);
+
+    let mismatchDenied = false;
+    try {
+      scopeArgs('thread.list', { callerToken: tokA, callerAgent: resB.key });
+    } catch (err) {
+      mismatchDenied = /callerAgent mismatch with managed token/.test(err.message);
+    }
+
+    let invalidDenied = false;
+    try {
+      scopeArgs('thread.list', { callerToken: badTok, callerAgent: resA.key });
+    } catch (err) {
+      invalidDenied = /invalid managed agent token/.test(err.message);
+    }
+
+    revokeManagedTokens(resA.key);
+    let revokedDenied = false;
+    try {
+      scopeArgs('thread.list', { callerToken: tokA });
+    } catch (err) {
+      revokedDenied = /invalid managed agent token/.test(err.message);
+    }
+
+    const auditRaw = JSON.stringify(readAudits(200));
+    const zeroTokenLeak = !auditRaw.includes(tokA) && !auditRaw.includes(badTok);
+    check(
+      'Gate 2a: managed token attests identity, blocks mismatched/invalid/revoked tokens, and never leaks callerToken',
+      tokenBoundOk && mismatchDenied && invalidDenied && revokedDenied && resolveManagedToken(tokA) === null && zeroTokenLeak,
+      JSON.stringify({ tokenBoundOk, mismatchDenied, invalidDenied, revokedDenied, zeroTokenLeak }),
+    );
+  }
+
+  // Gate 2: Non-jobId events (threads.changed / queue.changed) must NOT be delivered to unsubscribed plain sockets
+  {
+    const plainEvents = [];
+    const subEvents = [];
+    const plainSock = { destroyed: false, writableLength: 0, write: (line) => plainEvents.push(JSON.parse(line)) };
+    const subSock = { destroyed: false, writableLength: 0, write: (line) => subEvents.push(JSON.parse(line)) };
+    addClient(plainSock);
+    addClient(subSock);
+    subscribe(subSock, '*');
+    try {
+      publish(allocEvent('threads.changed', { workspaceId: wsB, thread: resB.key }));
+      publish(allocEvent('queue.changed', { thread: resB.key, waiting: [{ jobId: 'jb1', text: 'secret wsB prompt' }] }));
+    } finally {
+      dropClient(plainSock);
+      dropClient(subSock);
+    }
+    check(
+      'Gate 2b: non-jobId events are delivered only to global subscribers, never unsubscribed plain sockets',
+      plainEvents.length === 0 &&
+        subEvents.length === 2 &&
+        subEvents[0].event === 'threads.changed' &&
+        subEvents[1].event === 'queue.changed',
+      JSON.stringify({ plain: plainEvents.length, sub: subEvents.length }),
+    );
+  }
+
+  // Gate 2: provider.list filters usedBy strictly to caller's workspace when called by a managed agent
+  {
+    const pOps = providerOps(ctx);
+    saveProvider({
+      id: 'sec-scoped-prov',
+      name: 'Scoped Prov',
+      endpoints: { openai: 'https://api.example.test/v1' },
+      apiKey: 'sk-test-scoped-provider-1234',
+      models: ['m-sec'],
+      types: ['codex'],
+    });
+    try {
+      await updateThread(resA2.key, { provider: 'sec-scoped-prov' });
+      await updateThread(resB.key, { provider: 'sec-scoped-prov' });
+      const unscoped = pOps['provider.list']().providers.find((p) => p.id === 'sec-scoped-prov');
+      const scoped = pOps['provider.list'](scopeArgs('provider.list', { callerAgent: resA.key })).providers.find((p) => p.id === 'sec-scoped-prov');
+      check(
+        'Gate 2c: provider.list filters usedBy to caller workspace for managed agents',
+        unscoped.usedBy.includes(resA2.key) &&
+          unscoped.usedBy.includes(resB.key) &&
+          scoped.usedBy.includes(resA2.key) &&
+          !scoped.usedBy.includes(resB.key),
+        JSON.stringify({ unscoped: unscoped?.usedBy, scoped: scoped?.usedBy }),
+      );
+    } finally {
+      await updateThread(resA2.key, { provider: null });
+      await updateThread(resB.key, { provider: null });
+      removeProvider('sec-scoped-prov');
+    }
+  }
+
+  // Gate 2: Refused managed run/fanout at maxDepth=1 must NOT create/persist an orphan thread
+  {
+    const beforeThreads = listWorkspaces({ cwd: rootA })[0].threads.length;
+    const beforePoolSize = pool.size;
+    let runRefused = false;
+    try {
+      await rOps.run(scopeArgs('run', { callerAgent: resA.key, cwd: rootA, topic: 'orphan-depth-test', cli: 'codex', prompt: 'recurse' }));
+    } catch (err) {
+      runRefused = /depth limit/.test(err.message);
+    }
+    const fanoutRes = await rOps.fanout(
+      scopeArgs('fanout', {
+        callerAgent: resA.key,
+        cwd: rootA,
+        prompt: 'fanout recurse',
+        targets: [{ cli: 'codex' }, { cli: 'dsh' }],
+      }),
+    );
+    const afterThreads = listWorkspaces({ cwd: rootA })[0].threads;
+    check(
+      'Gate 2d: refused managed run/fanout at maxDepth=1 creates zero orphan threads in workspace or pool',
+      runRefused &&
+        fanoutRes.succeeded === 0 &&
+        fanoutRes.failed === 2 &&
+        afterThreads.length === beforeThreads &&
+        pool.size === beforePoolSize &&
+        !afterThreads.some((t) => t.topic === 'orphan-depth-test'),
+      JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, beforeThreads, afterThreads: afterThreads.length, beforePoolSize, afterPoolSize: pool.size }),
+    );
+  }
+
+  // Gate 2: Managed agent calling thread.list / thread.resolve / run / fanout from a subdirectory stays bound to callerWs.root
+  {
+    const subDirA = join(rootA, 'packages', 'subapp');
+    const nestedDirA = join(subDirA, 'src');
+    mkdirSync(nestedDirA, { recursive: true });
+
+    const listFromSub = tOps['thread.list'](scopeArgs('thread.list', { callerAgent: resA.key, cwd: subDirA }));
+    const listSubOk = listFromSub.workspaces.length === 1 && listFromSub.workspaces[0].id === wsA;
+
+    const resolveSubArgs = scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: subDirA, topic: 'sub-worker', cli: 'codex' });
+    const subResolved = await tOps['thread.resolve'](resolveSubArgs);
+    const resolveSubOk =
+      resolveSubArgs.cwd === resA.thread.workspaceRoot &&
+      resolveSubArgs.dir === 'packages/subapp' &&
+      subResolved.thread.workspaceId === wsA &&
+      subResolved.thread.dir === 'packages/subapp' &&
+      listWorkspaces().length === 2;
+
+    const runSubArgs = scopeArgs('run', { callerAgent: resA.key, cwd: subDirA, dir: 'src', prompt: 'hi' });
+    const fanSubArgs = scopeArgs('fanout', {
+      callerAgent: resA.key,
+      cwd: subDirA,
+      prompt: 'hi',
+      targets: [{ cli: 'codex', dir: 'src' }, 'dsh'],
+    });
+    const composeOk =
+      runSubArgs.cwd === resA.thread.workspaceRoot &&
+      runSubArgs.dir === 'packages/subapp/src' &&
+      fanSubArgs.cwd === resA.thread.workspaceRoot &&
+      fanSubArgs.dir === 'packages/subapp' &&
+      fanSubArgs.targets[0].cwd === resA.thread.workspaceRoot &&
+      fanSubArgs.targets[0].dir === 'packages/subapp/src';
+
+    let subEscapeDenied = false;
+    try {
+      scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: subDirA, dir: '../../../outside', topic: 'esc' });
+    } catch (err) {
+      subEscapeDenied = /escapes workspace root/.test(err.message);
+    }
+
+    await removeThread(subResolved.key);
+    check(
+      'Gate 2e: managed calls from subdirectory normalize to callerWs.root + composed dir without spawning sub-workspaces',
+      listSubOk && resolveSubOk && composeOk && subEscapeDenied,
+      JSON.stringify({ listSubOk, resolveSubOk, composeOk, subEscapeDenied }),
+    );
+  }
 
   // P0-3: TCP mode binds strictly to 127.0.0.1 by default (never 0.0.0.0)
   const epTmp = mkdtempSync(join(tmpdir(), 'sec-srv-'));

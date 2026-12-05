@@ -1,4 +1,5 @@
-import { pool } from '../core/pool/index.mjs';
+import { isAbsolute, resolve } from 'node:path';
+import { pool, resolveManagedToken } from '../core/pool/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
 
@@ -62,6 +63,7 @@ const WORKSPACE_SCOPED_OPS = new Set([
   'receipts',
   'subscribe',
   'health',
+  'provider.list',
 ]);
 
 function deny(actor, project, op, target, detail) {
@@ -96,9 +98,35 @@ function findJobOwnerInPool(jobId) {
   );
 }
 
-function checkManagedCaller(op, args) {
-  const callerAgent = args?.callerAgent ? String(args.callerAgent).trim() : '';
-  const isManaged = Boolean(callerAgent) || args?.caller === 'managed';
+function checkManagedCaller(op, args, rawCallerToken) {
+  const providedCallerAgent = args?.callerAgent ? String(args.callerAgent).trim() : '';
+  const hasToken = rawCallerToken !== undefined && rawCallerToken !== null && rawCallerToken !== '';
+
+  let callerAgent = providedCallerAgent;
+  let isManaged = Boolean(providedCallerAgent) || args?.caller === 'managed';
+  const overrides = {};
+
+  if (hasToken) {
+    const rawActor = providedCallerAgent ? `agent:${providedCallerAgent}` : 'managed';
+    const target = args?.thread ?? args?.agent ?? args?.id ?? null;
+    if (typeof rawCallerToken !== 'string') {
+      deny(rawActor, null, op, target, 'invalid managed agent token');
+    }
+    const attestedAgent = resolveManagedToken(rawCallerToken);
+    if (!attestedAgent) {
+      deny(rawActor, null, op, target, 'invalid managed agent token');
+    }
+    const attestedActor = `agent:${attestedAgent}`;
+    if (providedCallerAgent && providedCallerAgent !== attestedAgent) {
+      const attestedWs = resolveCallerWorkspace(attestedAgent);
+      deny(attestedActor, attestedWs?.id ?? null, op, target, 'callerAgent mismatch with managed token');
+    }
+    callerAgent = attestedAgent;
+    isManaged = true;
+    overrides.callerAgent = attestedAgent;
+    overrides.caller = 'managed';
+  }
+
   if (!isManaged) return { isManaged: false, actor: args?.caller ?? 'user', callerWs: null, overrides: {} };
 
   const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
@@ -107,7 +135,6 @@ function checkManagedCaller(op, args) {
   }
 
   const callerWs = resolveCallerWorkspace(callerAgent);
-  const overrides = {};
 
   const requireCallerWs = (target) => {
     if (!callerWs) {
@@ -116,7 +143,7 @@ function checkManagedCaller(op, args) {
     return callerWs;
   };
 
-  const checkDirInsideCaller = (rawPath, label) => {
+  const checkDirInsideCaller = (rawPath, _label) => {
     if (!rawPath) return null;
     const ws = requireCallerWs(String(rawPath));
     try {
@@ -126,18 +153,30 @@ function checkManagedCaller(op, args) {
     }
   };
 
-  const checkCwdAndDir = (cwdVal, dirVal, labelPrefix = '') => {
+  const normalizeCwdAndDir = (cwdVal, dirVal, labelPrefix = '') => {
     const safeCwd = cwdVal ? checkDirInsideCaller(cwdVal, `${labelPrefix}cwd`) : null;
-    if (dirVal) {
+    if (dirVal !== undefined && dirVal !== null && String(dirVal).trim() !== '') {
       const ws = requireCallerWs(String(dirVal));
       const base = safeCwd || ws.root;
+      const rawDir = String(dirVal).trim();
       try {
-        const joined = threads.resolveInside(base, dirVal);
-        threads.resolveInside(ws.root, joined);
+        const candidate = isAbsolute(rawDir) ? resolve(rawDir) : resolve(base, rawDir);
+        const safeTarget = threads.resolveInside(ws.root, candidate);
+        const relDir = threads.relativeInside(ws.root, safeTarget);
+        return { cwd: safeCwd ? ws.root : undefined, dir: relDir };
       } catch (err) {
         deny(actor, ws.id, op, String(dirVal), err?.message ?? String(err));
       }
     }
+    if (safeCwd) {
+      const ws = requireCallerWs(String(cwdVal));
+      const relCwd = threads.relativeInside(ws.root, safeCwd);
+      if (relCwd !== '.') {
+        return { cwd: ws.root, dir: relCwd };
+      }
+      return { cwd: ws.root, dir: undefined };
+    }
+    return { cwd: undefined, dir: undefined };
   };
 
   const checkThreadBelongsToCaller = (targetKey) => {
@@ -194,11 +233,8 @@ function checkManagedCaller(op, args) {
   overrides._scopedWorkspaceId = ws.id;
 
   if (op === 'thread.list') {
-    if (args?.cwd) {
-      overrides.cwd = checkDirInsideCaller(args.cwd, 'cwd');
-    } else {
-      overrides.cwd = ws.root;
-    }
+    if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
+    overrides.cwd = ws.root;
     return { isManaged: true, actor, callerWs: ws, overrides };
   }
 
@@ -210,7 +246,7 @@ function checkManagedCaller(op, args) {
     return { isManaged: true, actor, callerWs: ws, overrides };
   }
 
-  if (op === 'health') {
+  if (op === 'health' || op === 'provider.list') {
     return { isManaged: true, actor, callerWs: ws, overrides };
   }
 
@@ -239,24 +275,49 @@ function checkManagedCaller(op, args) {
   if (args?.jobId) {
     checkJobBelongsToCaller(args.jobId);
   }
-  checkCwdAndDir(args?.cwd, args?.dir);
+
+  const isPathNormOp = op === 'thread.resolve' || op === 'run' || op === 'fanout';
+  const topNorm = normalizeCwdAndDir(args?.cwd, args?.dir);
+  if (isPathNormOp) {
+    if (topNorm.cwd !== undefined) overrides.cwd = topNorm.cwd;
+    if (topNorm.dir !== undefined) overrides.dir = topNorm.dir;
+  }
 
   if (op === 'fanout' && Array.isArray(args?.targets)) {
+    const safeTopCwd = args?.cwd ? checkDirInsideCaller(args.cwd, 'cwd') : null;
+    const normalizedTargets = [];
+    let targetsChanged = false;
     for (const item of args.targets) {
-      if (!item || typeof item !== 'object') continue;
+      if (!item || typeof item !== 'object') {
+        normalizedTargets.push(item);
+        continue;
+      }
       if (item.thread ?? item.agent) checkThreadBelongsToCaller(item.thread ?? item.agent);
-      checkCwdAndDir(item.cwd, item.dir, 'fanout target ');
+      const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
+      const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
+      if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined) {
+        const nextItem = { ...item };
+        if (itemNorm.cwd !== undefined) nextItem.cwd = itemNorm.cwd;
+        if (itemNorm.dir !== undefined) nextItem.dir = itemNorm.dir;
+        normalizedTargets.push(nextItem);
+        targetsChanged = true;
+      } else {
+        normalizedTargets.push(item);
+      }
     }
+    if (targetsChanged) overrides.targets = normalizedTargets;
   }
 
   return { isManaged: true, actor, callerWs: ws, overrides };
 }
 
 export function scopeArgs(op, args) {
-  const cleanArgs = args && typeof args === 'object' ? { ...args } : {};
+  const cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {};
   delete cleanArgs._scopedWorkspaceId;
+  const rawCallerToken = cleanArgs.callerToken;
+  delete cleanArgs.callerToken;
 
-  const { actor, overrides } = checkManagedCaller(op, cleanArgs);
+  const { actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
   const nextArgs = Object.keys(overrides).length ? { ...cleanArgs, ...overrides } : cleanArgs;
 
   const threadKey = nextArgs?.thread ?? nextArgs?.agent ?? null;

@@ -40,6 +40,8 @@ services:
       AGENTD_PIPE: /run/speclock/agentd.sock
       BACKEND_HOST: 0.0.0.0
       BACKEND_PORT: "8787"
+      BACKEND_SPAWN_DAEMON: "0"
+      BACKEND_ALLOW_GATEWAY_HOST: "1"
       SERVE_WEB_DIST: "1"
     volumes:
       - speclock-data:/data

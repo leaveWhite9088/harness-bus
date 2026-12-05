@@ -1,9 +1,15 @@
 import { pool } from '../../core/pool/index.mjs';
 import { discoverProviderModels, getProvider, listProviders, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from '../../core/providers/index.mjs';
 
-function usedBy(id, type) {
+function usedBy(id, type, scopedWorkspaceId = null) {
+  const prefix = scopedWorkspaceId ? `${scopedWorkspaceId}~` : null;
   return [...pool.values()]
-    .filter((a) => (typeof a.spec.provider === 'function' ? a.spec.provider() : a.spec.provider)?.id === id && (!type || a.type === type))
+    .filter(
+      (a) =>
+        (typeof a.spec.provider === 'function' ? a.spec.provider() : a.spec.provider)?.id === id &&
+        (!type || a.type === type) &&
+        (!prefix || a.name.startsWith(prefix)),
+    )
     .map((a) => a.name);
 }
 
@@ -11,10 +17,13 @@ const testing = new Map();
 
 export function providerOps(_ctx) {
   return {
-    'provider.list': () => ({
-      providers: listProviders().map((p) => ({ ...p, support: providerSupport(p), usedBy: usedBy(p.id) })),
-      clis: providerClis(),
-    }),
+    'provider.list': (args = {}) => {
+      const scopedWorkspaceId = args?._scopedWorkspaceId ?? null;
+      return {
+        providers: listProviders().map((p) => ({ ...p, support: providerSupport(p), usedBy: usedBy(p.id, null, scopedWorkspaceId) })),
+        clis: providerClis(),
+      };
+    },
 
     'provider.discover': (spec) => discoverProviderModels(spec),
 

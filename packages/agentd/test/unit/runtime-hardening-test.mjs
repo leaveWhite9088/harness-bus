@@ -1,7 +1,8 @@
 import '../lib/isolate.mjs';
 import { EventEmitter } from 'node:events';
-import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +10,13 @@ import { check } from '../lib/scheduler.mjs';
 
 const { killTree } = await import('../../core/base/index.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
-const { initProcess } = await import('../../core/pool/acp/process.mjs');
-const { saved } = await import('../../core/pool/support/index.mjs');
-const { AgentdClient } = await import('../../client/connection.mjs');
+const { handleProcessClose, initProcess, spawnProcess } = await import('../../core/pool/acp/process.mjs');
+const { resolveManagedToken, saved } = await import('../../core/pool/support/index.mjs');
+const { AgentdClient, createConnector } = await import('../../client/connection.mjs');
 const { PiRpc } = await import('../../core/pi/index.mjs');
 const { appendEntry, findJobSession, forgetTranscripts, forgetTranscriptsForInstance, readTranscript } = await import('../../core/records/index.mjs');
+const { buildOps } = await import('../../daemon/ops/index.mjs');
+const { startServer } = await import('../../daemon/server.mjs');
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 
@@ -282,6 +285,336 @@ console.log('\n=== runtime hardening & coverage ===\n');
       typeof client.chooseEffort === 'undefined' &&
       !('modelDirty' in client) &&
       !('switcher' in client.line),
+  );
+}
+
+// 7. Gate 3: daemon/server.mjs handles malformed frames & prototype op names cleanly without uncaughtException, and honors draining
+{
+  const nullProtoOk = Object.getPrototypeOf(buildOps({ protocol: 3, startedAt: 'now', idleInstanceMs: 1000 })) === null;
+  const srvTmp = mkdtempSync(join(tmpdir(), 'hardening-srv-'));
+  let uncaught = 0;
+  const onUncaught = () => {
+    uncaught += 1;
+  };
+  process.on('uncaughtException', onUncaught);
+  try {
+    const started = await new Promise((resolveReady) => {
+      const s = startServer({
+        ops: { ping: () => 'pong', run: () => 'ran' },
+        scopeArgs: (_op, a) => a,
+        pipe: null,
+        port: 0,
+        endpointFile: join(srvTmp, 'endpoint.json'),
+        info: { protocol: 3 },
+        onListening: () => resolveReady(s),
+        log: () => {},
+      });
+    });
+    const addr = started.server.address();
+    const sock = await new Promise((resolve, reject) => {
+      const s = net.connect(addr.port, '127.0.0.1', () => resolve(s));
+      s.once('error', reject);
+    });
+    const replies = [];
+    let buf = '';
+    sock.setEncoding('utf8');
+    sock.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) replies.push(JSON.parse(line));
+      }
+    });
+    const waitReplies = async (count) => {
+      const deadline = Date.now() + 3000;
+      while (replies.length < count && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
+    sock.write('null\n[]\n{"id":"1","op":"constructor"}\n{"id":"2","op":"__proto__"}\n{"id":"3","op":"ping"}\n');
+    await waitReplies(5);
+
+    started.setDraining(true);
+    sock.write('{"id":"4","op":"run","args":{}}\n{"id":"5","op":"ping"}\n');
+    await waitReplies(7);
+
+    sock.destroy();
+    await new Promise((r) => started.server.close(r));
+
+    check(
+      'Gate 3a: daemon/server handles null, [], constructor, __proto__ cleanly without uncaughtException and rejects mutating ops while draining',
+      nullProtoOk &&
+        uncaught === 0 &&
+        replies.length === 7 &&
+        replies[0].ok === false &&
+        replies[0].error === 'invalid request' &&
+        replies[1].ok === false &&
+        replies[1].error === 'invalid request' &&
+        replies[2].id === '1' &&
+        replies[2].ok === false &&
+        /unknown op/.test(replies[2].error) &&
+        replies[3].id === '2' &&
+        replies[3].ok === false &&
+        /unknown op/.test(replies[3].error) &&
+        replies[4].id === '3' &&
+        replies[4].ok === true &&
+        replies[4].result === 'pong' &&
+        replies[5].id === '4' &&
+        replies[5].ok === false &&
+        replies[5].error === 'agentd is shutting down' &&
+        replies[6].id === '5' &&
+        replies[6].ok === true,
+      JSON.stringify({ nullProtoOk, uncaught, replies }),
+    );
+  } finally {
+    process.off('uncaughtException', onUncaught);
+    rmSync(srvTmp, { recursive: true, force: true });
+  }
+}
+
+// 8. Gate 3: Concurrent second agentd hitting EADDRINUSE does NOT touch journal.jsonl, interrupted.json, or agentd.endpoint.json
+{
+  const isoDir = mkdtempSync(join(tmpdir(), 'hardening-singleton-'));
+  const pipe = process.platform === 'win32'
+    ? `\\\\.\\pipe\\hbus-singleton-${process.pid}-${Date.now()}`
+    : join(isoDir, 'agentd.sock');
+  const epFile = join(isoDir, 'agentd.endpoint.json');
+  const daemonEnv = { ...process.env, AGENTD_DATA_DIR: isoDir, AGENTD_PIPE: pipe };
+  delete daemonEnv.AGENTD_PORT;
+  delete daemonEnv.HARNESS_BUS_MANAGED_AGENT;
+  delete daemonEnv.HARNESS_BUS_MANAGED_TOKEN;
+
+  const d1 = spawn(process.execPath, [join(ROOT, 'daemon', 'agentd.mjs')], {
+    env: daemonEnv,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  try {
+    const deadline = Date.now() + 8000;
+    while (!existsSync(epFile) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const epBefore = readFileSync(epFile, 'utf8');
+    const epJsonBefore = JSON.parse(epBefore);
+
+    // Seed an active in-flight journal entry and sentinel interrupted.json while d1 is alive
+    const projDir = join(isoDir, 'projects', 'ws-live');
+    mkdirSync(projDir, { recursive: true });
+    const journalPath = join(projDir, 'journal.jsonl');
+    const interruptedPath = join(projDir, 'interrupted.json');
+    const journalSeed = JSON.stringify({ kind: 'start', jobId: 'ws-live~w1-j1', agent: 'ws-live~w1', project: 'ws-live', prompt: 'in-flight' }) + '\n';
+    const interruptedSeed = JSON.stringify({ sentinel: 'keep-me' });
+    writeFileSync(journalPath, journalSeed, 'utf8');
+    writeFileSync(interruptedPath, interruptedSeed, 'utf8');
+
+    // Launch concurrent second daemon on the exact same DATA_DIR and pipe
+    const d2 = spawn(process.execPath, [join(ROOT, 'daemon', 'agentd.mjs')], {
+      env: daemonEnv,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    const d2Code = await new Promise((resolve) => {
+      const t = setTimeout(() => {
+        killTree(d2);
+        resolve(-1);
+      }, 6000);
+      d2.once('exit', (code) => {
+        clearTimeout(t);
+        resolve(code);
+      });
+    });
+
+    const journalAfter = readFileSync(journalPath, 'utf8');
+    const interruptedAfter = readFileSync(interruptedPath, 'utf8');
+    const epExistsAfter = existsSync(epFile);
+    const epAfter = epExistsAfter ? readFileSync(epFile, 'utf8') : '';
+    let d1Alive = false;
+    try {
+      process.kill(d1.pid, 0);
+      d1Alive = true;
+    } catch {
+    }
+
+    check(
+      'Gate 3b: concurrent second agentd hitting EADDRINUSE exits 0 without touching journal.jsonl, interrupted.json, or live endpoint file',
+      epJsonBefore.pid === d1.pid &&
+        d2Code === 0 &&
+        d1Alive &&
+        epExistsAfter &&
+        epAfter === epBefore &&
+        journalAfter === journalSeed &&
+        interruptedAfter === interruptedSeed,
+      JSON.stringify({ d1Pid: d1.pid, epPid: epJsonBefore.pid, d2Code, d1Alive, epSame: epAfter === epBefore, journalSame: journalAfter === journalSeed, interruptedSame: interruptedAfter === interruptedSeed }),
+    );
+
+    // Also verify lifecycle.shutdown with ownsEndpoint() === false calls setDraining(true) & server.close() without unlinking endpointFile
+    const lcCheck = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { startLifecycle } from ${JSON.stringify(new URL('../../daemon/lifecycle.mjs', import.meta.url).href)};
+        let drained = false, closed = false;
+        const lc = startLifecycle({
+          endpointFile: ${JSON.stringify(epFile)},
+          socketPath: null,
+          server: { close: () => { closed = true; } },
+          setDraining: (v) => { drained = v; },
+          ownsEndpoint: () => false,
+          pool: new Map(),
+          sweepIdle: async () => [],
+          stats: { connections: 0, lastActivity: Date.now() },
+          idleMs: 60000,
+          idleInstanceMs: 60000,
+          log: () => {},
+        });
+        process.on('exit', () => { process.stdout.write(JSON.stringify({ drained, closed })); });
+        lc.shutdown(0);`,
+      ],
+      { encoding: 'utf8' },
+    );
+    const lcOut = lcCheck.status === 0 ? JSON.parse(lcCheck.stdout.trim()) : null;
+    check(
+      'Gate 3b2: non-owning lifecycle.shutdown sets draining and closes server without unlinking live endpointFile',
+      Boolean(lcOut?.drained && lcOut?.closed && existsSync(epFile) && readFileSync(epFile, 'utf8') === epBefore),
+      JSON.stringify({ status: lcCheck.status, lcOut, epStillExists: existsSync(epFile) }),
+    );
+  } finally {
+    killTree(d1);
+    await new Promise((r) => d1.once('exit', r));
+    try {
+      rmSync(isoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+    }
+  }
+}
+
+// 9. Gate 2/3: spawnProcess injects attested HARNESS_BUS_MANAGED_TOKEN and handleProcessClose revokes it
+{
+  let capturedEnv = null;
+  const acp = new AcpClient('ws-tok~child', {
+    type: 'codex',
+    defaultCwd: process.cwd(),
+    driver: {},
+    launch: () => ({ cmd: 'fake', args: [], env: {}, missing: [] }),
+  });
+  acp.transport.spawn = ({ env }) => {
+    capturedEnv = env;
+    acp.transport.child = { pid: 4242 };
+  };
+  spawnProcess(acp);
+  const tok = capturedEnv?.HARNESS_BUS_MANAGED_TOKEN;
+  const issuedOk = Boolean(tok && capturedEnv?.HARNESS_BUS_MANAGED_AGENT === 'ws-tok~child' && resolveManagedToken(tok) === 'ws-tok~child');
+  acp.transport.child = null;
+  handleProcessClose(acp, { code: 0, replaced: false });
+  const revokedOk = resolveManagedToken(tok) === null;
+  check(
+    'Gate 2f: spawnProcess issues per-spawn HARNESS_BUS_MANAGED_TOKEN and process close revokes it cleanly',
+    issuedOk && revokedOk,
+    JSON.stringify({ issuedOk, revokedOk }),
+  );
+}
+
+// 10. Gate 3: Client hardening (AgentdClient.call write/stringify cleanup, _onLine listener isolation, createConnector races, AGENTD_PORT=0)
+{
+  const fakeSock = new EventEmitter();
+  fakeSock.setEncoding = () => {};
+  fakeSock.write = () => {};
+  fakeSock.end = () => {};
+  fakeSock.ref = () => {};
+  fakeSock.unref = () => {};
+  const client = new AgentdClient(fakeSock);
+
+  // 10a. Circular payload throws during JSON.stringify without leaking pending/timers
+  const circ = {};
+  circ.self = circ;
+  let circRejected = false;
+  try {
+    await client.call('ping', circ, { timeoutMs: 5000 });
+  } catch {
+    circRejected = true;
+  }
+  const callCleanupOk = circRejected && client.pending.size === 0;
+
+  // 10b. Throwing event listener does not abort subsequent listeners or subsequent frames in same data chunk
+  const seen = [];
+  client.on('demo.ev', () => {
+    throw new Error('boom listener');
+  });
+  client.on('demo.ev', (m) => seen.push(m.seq));
+  fakeSock.emit('data', '{"event":"demo.ev","seq":1}\n{"event":"demo.ev","seq":2}\n');
+  const listenerIsoOk = seen.join(',') === '1,2';
+
+  // 10c. createConnector concurrent reconnect deduplicates connectImpl, and close() closes in-flight raw client
+  let connects = 0;
+  const createdClients = [];
+  const makeFakeClient = () => {
+    const c = {
+      id: ++connects,
+      closed: false,
+      closeCalls: 0,
+      close() {
+        this.closed = true;
+        this.closeCalls += 1;
+      },
+    };
+    createdClients.push(c);
+    return c;
+  };
+  let releasePending;
+  const conn = createConnector({
+    wrap: (c) => ({ wrappedId: c.id }), // intentionally omits .close()
+    connectImpl: () =>
+      new Promise((resolve) => {
+        if (connects === 0) {
+          resolve(makeFakeClient());
+        } else {
+          releasePending = () => resolve(makeFakeClient());
+        }
+      }),
+  });
+  const first = await conn.get();
+  createdClients[0].closed = true; // simulate dropped connection
+  const pA = conn.get();
+  const pB = conn.get();
+  await new Promise((r) => setTimeout(r, 10));
+  releasePending();
+  const [resA, resB] = await Promise.all([pA, pB]);
+  const dedupOk = first.wrappedId === 1 && resA.wrappedId === 2 && resB.wrappedId === 2 && connects === 2;
+
+  // Concurrent close() while a connectImpl() is in-flight must close the raw client once it resolves
+  createdClients[1].closed = true;
+  const pInflight = conn.get().catch(() => null);
+  await new Promise((r) => setTimeout(r, 10));
+  const closeP = conn.close();
+  releasePending();
+  await Promise.all([pInflight, closeP]);
+  const inflightCloseOk = createdClients.length === 3 && createdClients[2].closed === true && createdClients[2].closeCalls === 1;
+
+  // 10d. AGENTD_PORT=0 resolves as TCP port 0 (not falsy fallback to pipe)
+  const portZeroDir = mkdtempSync(join(tmpdir(), 'hardening-port0-'));
+  let portZeroOk = false;
+  try {
+    const r = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { resolveEndpoint, PORT } from ${JSON.stringify(new URL('../../client/protocol.mjs', import.meta.url).href)}; console.log(JSON.stringify({ PORT, ep: resolveEndpoint() }));`,
+      ],
+      { encoding: 'utf8', env: { ...process.env, AGENTD_DATA_DIR: portZeroDir, AGENTD_PORT: '0' } },
+    );
+    const out = r.status === 0 ? JSON.parse(r.stdout.trim()) : null;
+    portZeroOk = Boolean(out && out.PORT === 0 && out.ep?.port === 0 && out.ep?.host === '127.0.0.1');
+  } finally {
+    rmSync(portZeroDir, { recursive: true, force: true });
+  }
+
+  check(
+    'Gate 3c: client hardening passes call error cleanup, listener isolation, connector races, and AGENTD_PORT=0',
+    callCleanupOk && listenerIsoOk && dedupOk && inflightCloseOk && portZeroOk,
+    JSON.stringify({ callCleanupOk, listenerIsoOk, dedupOk, inflightCloseOk, portZeroOk }),
   );
 }
 

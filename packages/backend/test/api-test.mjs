@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,21 +15,29 @@ const check = (label, ok, detail = '') => {
 
 console.log('\n=== backend API ===\n');
 
+const wsRoot = mkdtempSync(join(tmpdir(), 'backend-ws-'));
+const fakeDist = mkdtempSync(join(tmpdir(), 'backend-dist-'));
+mkdirSync(join(fakeDist, 'assets'), { recursive: true });
+writeFileSync(join(fakeDist, 'index.html'), '<!doctype html><html><body>ok</body></html>', 'utf8');
+writeFileSync(join(fakeDist, 'assets', 'app.js'), 'console.log("ok");\n', 'utf8');
+
 const server = spawn(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
-  env: { ...process.env, BACKEND_PORT: String(PORT) },
+  env: { ...process.env, BACKEND_PORT: String(PORT), SERVE_WEB_DIST: '1', WEB_DIST_DIR: fakeDist },
   stdio: ['ignore', 'ignore', 'inherit'],
 });
 
 const api = async (method, path, body, headers = {}) => {
+  const upper = method.toUpperCase();
+  const hasJsonBody = upper === 'POST' || upper === 'PUT' || upper === 'PATCH';
+  const baseHeaders = { 'x-harness-bus': '1' };
+  if (hasJsonBody || body !== undefined) baseHeaders['content-type'] = 'application/json';
   const r = await fetch(BASE + path, {
-    method,
-    headers: { 'content-type': 'application/json', ...headers },
-    body: body ? JSON.stringify(body) : undefined,
+    method: upper,
+    headers: { ...baseHeaders, ...headers },
+    body: body !== undefined ? JSON.stringify(body) : hasJsonBody ? '{}' : undefined,
   });
-  return { status: r.status, body: await r.json().catch(() => null) };
+  return { status: r.status, body: await r.json().catch(() => null), headers: r.headers };
 };
-
-const wsRoot = mkdtempSync(join(tmpdir(), 'backend-ws-'));
 
 try {
   for (let i = 0; i < 40; i++) {
@@ -58,8 +66,72 @@ try {
   });
   check('non-local Host is refused', badHost === 403);
 
+  const gatewayHost = await new Promise((resolve) => {
+    http.get({ host: '127.0.0.1', port: PORT, path: '/api/threads', headers: { host: 'gateway:8787' } }, (r) => {
+      r.resume();
+      resolve(r.statusCode);
+    });
+  });
+  check('Host: gateway:8787 is rejected by default (403)', gatewayHost === 403, String(gatewayHost));
+
   const badOrigin = await api('POST', '/api/threads', { cwd: wsRoot, topic: 'csrf' }, { origin: 'https://evil.example.com' });
   check('cross-site POST is refused', badOrigin.status === 403);
+
+  const noBusHeaderPost = await fetch(BASE + '/api/threads', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ cwd: wsRoot, topic: 'no-header' }),
+  });
+  check('POST without X-Harness-Bus: 1 is refused (403)', noBusHeaderPost.status === 403, String(noBusHeaderPost.status));
+
+  const noBusHeaderDelete = await fetch(BASE + '/api/roles/custom-gw', { method: 'DELETE' });
+  check('DELETE without X-Harness-Bus: 1 is refused (403)', noBusHeaderDelete.status === 403, String(noBusHeaderDelete.status));
+
+  const textPlainPost = await fetch(BASE + '/api/threads', {
+    method: 'POST',
+    headers: { 'x-harness-bus': '1', 'content-type': 'text/plain' },
+    body: JSON.stringify({ cwd: wsRoot, topic: 'text-plain' }),
+  });
+  check('POST with Content-Type: text/plain is refused (415)', textPlainPost.status === 415, String(textPlainPost.status));
+
+  const missingCtPost = await fetch(BASE + '/api/threads', {
+    method: 'POST',
+    headers: { 'x-harness-bus': '1' },
+  });
+  check('POST without Content-Type is refused (415)', missingCtPost.status === 415, String(missingCtPost.status));
+
+  const crossSiteHealth = await fetch(BASE + '/api/health', { headers: { 'sec-fetch-site': 'cross-site' } });
+  check('GET /api/health with Sec-Fetch-Site: cross-site is refused (403)', crossSiteHealth.status === 403, String(crossSiteHealth.status));
+
+  const crossSiteModels = await fetch(BASE + '/api/models?type=codex', { headers: { 'sec-fetch-site': 'cross-site' } });
+  check('GET /api/models with Sec-Fetch-Site: cross-site is refused (403)', crossSiteModels.status === 403, String(crossSiteModels.status));
+
+  const crossSitePage = await fetch(BASE + '/', { headers: { 'sec-fetch-site': 'cross-site' } });
+  check(
+    'GET / with Sec-Fetch-Site: cross-site still serves dashboard HTML (200)',
+    crossSitePage.status === 200 && /text\/html/i.test(crossSitePage.headers.get('content-type') ?? ''),
+    `${crossSitePage.status} ${crossSitePage.headers.get('content-type')}`,
+  );
+
+  const okAsset = await fetch(BASE + '/assets/app.js');
+  check(
+    'GET /assets/app.js serves static asset with immutable cache',
+    okAsset.status === 200 && /javascript/i.test(okAsset.headers.get('content-type') ?? '') && /immutable/i.test(okAsset.headers.get('cache-control') ?? ''),
+  );
+
+  const missingAsset = await fetch(BASE + '/assets/missing-chunk.js');
+  check(
+    'GET /assets/missing-chunk.js returns 404 (not 200 text/html)',
+    missingAsset.status === 404 && !/text\/html/i.test(missingAsset.headers.get('content-type') ?? ''),
+    `${missingAsset.status} ${missingAsset.headers.get('content-type')}`,
+  );
+
+  const assetDir = await fetch(BASE + '/assets/');
+  check(
+    'GET /assets/ directory returns 404 (not 200 text/html)',
+    assetDir.status === 404 && !/text\/html/i.test(assetDir.headers.get('content-type') ?? ''),
+    `${assetDir.status} ${assetDir.headers.get('content-type')}`,
+  );
 
   const created = await api('POST', '/api/threads', { cwd: wsRoot, topic: 'api-check', cli: 'codex', role: 'reviewer' });
   check('POST /api/threads creates named thread on demand', created.status === 200 && created.body?.created === true && created.body?.thread?.topic === 'api-check');
@@ -103,9 +175,62 @@ try {
 
   const delTh = await api('DELETE', `/api/threads/${encodeURIComponent(key)}`);
   check('DELETE /api/threads/:key removes thread', delTh.status === 200);
+
+  // Verify BACKEND_ALLOW_GATEWAY_HOST=1, ALLOWED_ORIGIN CORS header, and BACKEND_SPAWN_DAEMON=0 -> 502.
+  const PORT2 = PORT + 1;
+  const deadPipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-dead-${Date.now().toString(36)}` : join(wsRoot, 'dead.sock');
+  const server2Env = {
+    ...process.env,
+    BACKEND_PORT: String(PORT2),
+    BACKEND_ALLOW_GATEWAY_HOST: '1',
+    BACKEND_SPAWN_DAEMON: '0',
+    ALLOWED_ORIGIN: 'http://127.0.0.1:5173',
+    AGENTD_DATA_DIR: join(wsRoot, 'no-daemon-data'),
+    AGENTD_PIPE: deadPipe,
+    AGENTD_PORT: '',
+  };
+  delete server2Env.AGENTD_PORT;
+  const server2 = spawn(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
+    env: server2Env,
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  try {
+    for (let i = 0; i < 30; i++) {
+      try {
+        await fetch(`http://127.0.0.1:${PORT2}/api/nope`);
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    const gwAllowed = await new Promise((resolve) => {
+      http.get({ host: '127.0.0.1', port: PORT2, path: '/api/nope', headers: { host: 'gateway:8787' } }, (r) => {
+        r.resume();
+        resolve(r.statusCode);
+      });
+    });
+    check('BACKEND_ALLOW_GATEWAY_HOST=1 permits Host: gateway:8787', gwAllowed === 404, String(gwAllowed));
+
+    const corsPreflight = await fetch(`http://127.0.0.1:${PORT2}/api/threads`, {
+      method: 'OPTIONS',
+      headers: { origin: 'http://127.0.0.1:5173', 'sec-fetch-site': 'cross-site' },
+    });
+    check(
+      'ALLOWED_ORIGIN preflight allows x-harness-bus header',
+      corsPreflight.status === 204 && /x-harness-bus/i.test(corsPreflight.headers.get('access-control-allow-headers') ?? ''),
+      `${corsPreflight.status} ${corsPreflight.headers.get('access-control-allow-headers')}`,
+    );
+
+    const noSpawnHealth = await fetch(`http://127.0.0.1:${PORT2}/api/health`);
+    check('BACKEND_SPAWN_DAEMON=0 fails with 502 instead of spawning agentd', noSpawnHealth.status === 502, String(noSpawnHealth.status));
+  } finally {
+    server2.kill();
+    await new Promise((r) => server2.once('exit', r));
+  }
 } finally {
   server.kill();
   rmSync(wsRoot, { recursive: true, force: true });
+  rmSync(fakeDist, { recursive: true, force: true });
 }
 
 console.log(failed ? '\n=> ✗ BACKEND BROKEN' : '\n=> ✓ BACKEND OK');

@@ -8,10 +8,18 @@ const PORT = Number(process.env.BACKEND_PORT) || 8787;
 const HOST = process.env.BACKEND_HOST || '127.0.0.1';
 const GIT_SHA = process.env.APP_GIT_SHA || 'dev';
 const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || '';
-const WEB_DIST = process.env.SERVE_WEB_DIST === '1' ? resolve(fileURLToPath(new URL('../../web/dist', import.meta.url))) : null;
+const WEB_DIST =
+  process.env.SERVE_WEB_DIST === '1' ? resolve(process.env.WEB_DIST_DIR || fileURLToPath(new URL('../../web/dist', import.meta.url))) : null;
 const MAX_BODY = 1_000_000;
+const MAX_SSE_BACKLOG = 8 * 1024 * 1024;
+const ALLOW_GATEWAY_HOST = process.env.BACKEND_ALLOW_GATEWAY_HOST === '1';
 
-const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\]|gateway)(:\d+)?$/;
+const LOCAL_HOST = ALLOW_GATEWAY_HOST
+  ? /^(localhost|127\.0\.0\.1|\[::1\]|gateway)(:\d+)?$/i
+  : /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const JSON_BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -50,14 +58,13 @@ async function readBody(req) {
 function guard(req, res) {
   if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'host not allowed');
   const origin = req.headers.origin;
-  if (origin && ALLOWED_ORIGIN && origin === ALLOWED_ORIGIN) {
+  const isAllowedOrigin = Boolean(origin && ALLOWED_ORIGIN && origin === ALLOWED_ORIGIN);
+  if (isAllowedOrigin) {
     res.setHeader('access-control-allow-origin', ALLOWED_ORIGIN);
     res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('access-control-allow-headers', 'content-type');
+    res.setHeader('access-control-allow-headers', 'content-type, x-harness-bus');
     res.setHeader('vary', 'Origin');
-    return;
-  }
-  if (origin && req.method !== 'GET' && req.method !== 'HEAD') {
+  } else if (origin && req.method !== 'GET' && req.method !== 'HEAD') {
     let o;
     try {
       o = new URL(origin);
@@ -65,6 +72,23 @@ function guard(req, res) {
       throw new HttpError(403, 'bad origin');
     }
     if (!LOCAL_HOST.test(o.host)) throw new HttpError(403, 'origin not allowed');
+  }
+
+  const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
+  if (req.url?.startsWith('/api') && secFetchSite === 'cross-site' && !isAllowedOrigin) {
+    throw new HttpError(403, 'cross-site API request blocked');
+  }
+
+  if (STATE_CHANGING_METHODS.has(req.method)) {
+    if (req.headers['x-harness-bus'] !== '1') {
+      throw new HttpError(403, 'missing required X-Harness-Bus header');
+    }
+    if (JSON_BODY_METHODS.has(req.method)) {
+      const contentType = String(req.headers['content-type'] ?? '').split(';', 1)[0].trim().toLowerCase();
+      if (contentType !== 'application/json') {
+        throw new HttpError(415, 'content-type must be application/json');
+      }
+    }
   }
 }
 
@@ -172,38 +196,53 @@ function match(method, path) {
 const sseClients = new Set();
 setShouldReconnect(() => sseClients.size > 0);
 
-function writeSse(res, frame) {
-  if (res.destroyed || res.writableEnded) {
-    sseClients.delete(res);
+function writeSse(entry, frame) {
+  const { res, cleanup } = entry;
+  if (res.destroyed || res.writableEnded || res.writableLength > MAX_SSE_BACKLOG) {
+    cleanup();
+    res.destroy();
     return;
   }
   try {
     res.write(frame);
   } catch {
-    sseClients.delete(res);
+    cleanup();
+    res.destroy();
   }
 }
 
 onLive((name, payload) => {
   if (!sseClients.size) return;
   const frame = `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const res of [...sseClients]) writeSse(res, frame);
+  for (const entry of [...sseClients]) writeSse(entry, frame);
 });
 
 async function events(req, res) {
   await call('hello');
+  if (req.destroyed || res.destroyed || res.writableEnded) return;
   res.writeHead(200, {
     'content-type': 'text/event-stream',
     'cache-control': 'no-store',
     connection: 'keep-alive',
   });
-  res.write('retry: 2000\n\n');
-  sseClients.add(res);
-  const ping = setInterval(() => writeSse(res, ': ping\n\n'), 20_000);
-  req.on('close', () => {
-    clearInterval(ping);
-    sseClients.delete(res);
-  });
+  let cleaned = false;
+  let ping = null;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (ping) {
+      clearInterval(ping);
+      ping = null;
+    }
+    sseClients.delete(entry);
+  };
+  const entry = { res, cleanup };
+  sseClients.add(entry);
+  ping = setInterval(() => writeSse(entry, ': ping\n\n'), 20_000);
+  ping.unref?.();
+  res.on('close', cleanup);
+  req.on('close', cleanup);
+  writeSse(entry, 'retry: 2000\n\n');
 }
 
 const MIME = {
@@ -229,7 +268,14 @@ function tryServeStatic(pathname, res) {
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let target = resolve(WEB_DIST, rel);
   if (!isInsideDist(target)) return false;
-  if (!existsSync(target) || statSync(target).isDirectory()) target = join(WEB_DIST, 'index.html');
+  if (!existsSync(target) || statSync(target).isDirectory()) {
+    if (pathname.startsWith('/assets/')) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      res.end('Not Found');
+      return true;
+    }
+    target = join(WEB_DIST, 'index.html');
+  }
   if (!existsSync(target) || !isInsideDist(target)) return false;
   const isHashedAsset = pathname.startsWith('/assets/') && target !== join(WEB_DIST, 'index.html');
   res.writeHead(200, {
@@ -264,7 +310,7 @@ const server = http.createServer(async (req, res) => {
     if (res.headersSent) return res.end();
     const isDaemonConnErr =
       err.code === 'ECONNREFUSED' ||
-      /agentd (?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(err.message ?? '');
+      /agentd (?:connection )?(?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(err.message ?? '');
     const status = err.status ?? (isDaemonConnErr ? 502 : 400);
     json(res, status, { error: err.message });
   }

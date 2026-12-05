@@ -41,9 +41,10 @@ try {
 
 if (c) {
   const callerAgent = process.env.HARNESS_BUS_MANAGED_AGENT || undefined;
+  const callerToken = process.env.HARNESS_BUS_MANAGED_TOKEN || undefined;
   const { pid } = await c.call('hello');
   try {
-    await c.call('daemon.shutdown', callerAgent ? { callerAgent } : {});
+    await c.call('daemon.shutdown', { ...(callerAgent ? { callerAgent } : {}), ...(callerToken ? { callerToken } : {}) });
   } catch (err) {
     const action = stopOnly ? 'stopped' : 'restarted';
     console.log(`not ${action}: ${err.message}; nothing was changed`);

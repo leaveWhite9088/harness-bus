@@ -1,5 +1,6 @@
 import { START_ATTEMPTS, log, mcpServersOf } from '../../env/index.mjs';
 import { providerForSpawn } from '../../providers/index.mjs';
+import { issueManagedToken, revokeManagedTokens } from '../support/index.mjs';
 
 export function spawnProcess(client) {
   if (client.child) return;
@@ -13,26 +14,34 @@ export function spawnProcess(client) {
   }
   const inj = client._inj();
   const driver = client.spec.driver;
-  let env = {
-    ...process.env,
-    ...l.env,
-    ...(client.spec.env ?? {}),
-    ...(client.spec.envFn?.() ?? {}),
-    ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, mcpServers: mcpServersOf(client.spec), model: client.preferModel }) ?? {}),
-    ...inj.env,
-    // Marks managed child processes so global Harness Bus MCP enforces delegation depth/cycle guards.
-    HARNESS_BUS_MANAGED_AGENT: client.name,
-  };
-  const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
-  let extraArgs = [];
-  if (choice) {
-    const prov = providerForSpawn({ driver, name: client.name, choice, env });
-    env = { ...env, ...prov.env };
-    extraArgs = prov.args;
-    if (prov.model) client.preferModel = prov.model;
+  revokeManagedTokens(client.name);
+  const { token: managedToken } = issueManagedToken(client.name);
+  try {
+    let env = {
+      ...process.env,
+      ...l.env,
+      ...(client.spec.env ?? {}),
+      ...(client.spec.envFn?.() ?? {}),
+      ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, mcpServers: mcpServersOf(client.spec), model: client.preferModel }) ?? {}),
+      ...inj.env,
+      // Marks managed child processes so Harness Bus daemon attests identity and enforces delegation guards.
+      HARNESS_BUS_MANAGED_AGENT: client.name,
+      HARNESS_BUS_MANAGED_TOKEN: managedToken,
+    };
+    const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
+    let extraArgs = [];
+    if (choice) {
+      const prov = providerForSpawn({ driver, name: client.name, choice, env });
+      env = { ...env, ...prov.env };
+      extraArgs = prov.args;
+      if (prov.model) client.preferModel = prov.model;
+    }
+    client.spawnedEnv = env;
+    client.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
+  } catch (err) {
+    revokeManagedTokens(client.name);
+    throw err;
   }
-  client.spawnedEnv = env;
-  client.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
 }
 
 export async function initProcess(client) {
@@ -81,6 +90,7 @@ export function handleProcessClose(client, { code, replaced }) {
     client.stopping = false;
     return;
   }
+  revokeManagedTokens(client.name);
   const wasRunning = Boolean(client.run);
   client.initPromise = null;
   client.sessions.forgetProcess();
@@ -97,6 +107,7 @@ export function handleProcessClose(client, { code, replaced }) {
 export function forceStopProcess(client, reason) {
   if (!client.child) return false;
   log(`[${client.name}] stopping the process: ${reason}`);
+  revokeManagedTokens(client.name);
   client.initPromise = null;
   client.sessions.forgetProcess();
   client.transport.abandon(() => {
@@ -115,6 +126,7 @@ export function forceStopProcess(client, reason) {
 
 export async function shutdownProcess(client, { clearQueue = false } = {}) {
   if (clearQueue) client.line.clearWaiting();
+  revokeManagedTokens(client.name);
   if (!client.child) return;
   client.stopping = true;
   client._shuttingDown = true;
@@ -125,6 +137,7 @@ export async function shutdownProcess(client, { clearQueue = false } = {}) {
   try {
     await client.transport.stop();
   } finally {
+    if (!client.child) revokeManagedTokens(client.name);
     client.stopping = false;
     client._shuttingDown = false;
   }

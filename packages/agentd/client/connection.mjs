@@ -13,6 +13,7 @@ const LOG = join(GLOBAL_DIR, 'agentd.log');
 
 const log = (...a) => process.stderr.write(`[agentd-client] ${a.join(' ')}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const noop = () => {};
 
 export class AgentdClient {
   constructor(socket) {
@@ -45,6 +46,7 @@ export class AgentdClient {
     socket.on('error', (err) => {
       if (!this.closed) log('socket error:', err.message);
     });
+    socket.off?.('error', noop);
   }
 
   _onLine(line) {
@@ -54,13 +56,20 @@ export class AgentdClient {
     } catch {
       return;
     }
+    if (!msg || typeof msg !== 'object') return;
     if (msg.event) {
       if (msg.id) this.lastEventId = msg.id;
       const ring = this.recent.get(msg.event) ?? [];
       ring.push(msg);
       while (ring.length > 100) ring.shift();
       this.recent.set(msg.event, ring);
-      for (const fn of this.listeners.get(msg.event) ?? []) fn(msg);
+      for (const fn of [...(this.listeners.get(msg.event) ?? [])]) {
+        try {
+          fn(msg);
+        } catch (err) {
+          log(`event listener error (${msg.event}):`, err?.message ?? String(err));
+        }
+      }
       return;
     }
     if (msg.id != null && this.pending.has(msg.id)) {
@@ -93,7 +102,15 @@ export class AgentdClient {
         },
       });
       this._refreshRef();
-      this.socket.write(JSON.stringify({ id, op, args }) + '\n');
+      try {
+        const line = JSON.stringify({ id, op, args }) + '\n';
+        this.socket.write(line);
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        this._refreshRef();
+        reject(err);
+      }
     });
   }
 
@@ -148,11 +165,11 @@ export class AgentdClient {
 
   close() {
     this.listeners.clear();
+    this.closed = true;
     try {
       this.socket.end();
     } catch {
     }
-    this.closed = true;
   }
 }
 
@@ -160,22 +177,35 @@ function tryConnect(timeoutMs = 800, endpoint = resolveEndpoint()) {
   return new Promise((resolve) => {
     const sock = net.createConnection(endpoint);
     let settled = false;
-    const done = (v) => {
+    const onConnect = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      sock.removeAllListeners('error');
-      resolve(v);
+      sock.off('error', onError);
+      sock.on('error', noop);
+      resolve(sock);
+    };
+    const onError = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.off('connect', onConnect);
+      sock.off('error', onError);
+      sock.on('error', noop);
+      sock.destroy();
+      resolve(null);
     };
     const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      sock.off('connect', onConnect);
+      sock.off('error', onError);
+      sock.on('error', noop);
       sock.destroy();
-      done(null);
+      resolve(null);
     }, timeoutMs);
-    sock.once('connect', () => done(sock));
-    sock.once('error', () => {
-      sock.destroy();
-      done(null);
-    });
+    sock.once('connect', onConnect);
+    sock.once('error', onError);
   });
 }
 
@@ -190,12 +220,18 @@ function spawnDaemon() {
   } catch {
   }
   log('starting agentd in the background');
+  const env = { ...process.env };
+  delete env.HARNESS_BUS_MANAGED_AGENT;
+  delete env.HARNESS_BUS_MANAGED_TOKEN;
+  delete env.HARNESS_BUS_MAX_DEPTH;
   try {
     const child = spawn(NODE_BIN, [DAEMON], {
       detached: true,
       stdio: ['ignore', out, out],
       windowsHide: true,
+      env,
     });
+    child.on('error', noop);
     child.unref();
     return child;
   } finally {
@@ -216,10 +252,23 @@ export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 1
   if (!sock) throw new Error('could not connect to agentd');
 
   const client = new AgentdClient(sock);
-  const hello = await client.call('hello');
+  let hello;
+  try {
+    hello = await client.call('hello', {}, { timeoutMs: 10_000 });
+  } catch (err) {
+    try {
+      client.close();
+      sock.destroy();
+    } catch {
+    }
+    throw err;
+  }
   client.epoch = hello.epoch ?? null;
   if (hello.protocol !== PROTOCOL) {
-    client.close();
+    try {
+      client.close();
+    } catch {
+    }
     throw new Error(
       `agentd protocol mismatch: daemon=${hello.protocol} client=${PROTOCOL}. ` +
         'Stop the daemon (or let it idle out) and retry.',
@@ -231,33 +280,54 @@ export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 1
 export async function isRunning() {
   const sock = await tryConnect(300);
   if (!sock) return null;
+  if (sock.listenerCount?.('error') === 0) sock.on('error', noop);
   sock.destroy();
   return true;
 }
 
-export function createConnector({ wrap } = {}) {
+export function createConnector({ wrap, connectImpl = connect } = {}) {
   let promise = null;
   let raw = null;
+  let gen = 0;
+
   const get = async () => {
-    if (promise) {
-      const existing = await promise.catch(() => null);
-      if (existing && raw && !raw.closed) return existing;
-      promise = null;
-      raw = null;
+    while (promise) {
+      const prev = promise;
+      const prevGen = gen;
+      const existing = await prev.catch(() => null);
+      if (promise === prev && gen === prevGen) {
+        if (existing && raw && !raw.closed) return existing;
+        promise = null;
+        raw = null;
+        break;
+      }
     }
-    promise = connect()
+    const myGen = gen;
+    const next = connectImpl()
       .then((c) => {
+        if (gen !== myGen) {
+          try {
+            c.close();
+          } catch {
+          }
+          throw new Error('connector closed while connecting');
+        }
         raw = c;
         return wrap ? wrap(c) : c;
       })
       .catch((err) => {
-        promise = null;
-        raw = null;
+        if (promise === next) {
+          promise = null;
+          raw = null;
+        }
         throw err;
       });
-    return promise;
+    promise = next;
+    return next;
   };
+
   const close = async () => {
+    gen += 1;
     const p = promise;
     const c = raw;
     promise = null;
@@ -272,5 +342,6 @@ export function createConnector({ wrap } = {}) {
     } catch {
     }
   };
+
   return { get, close };
 }

@@ -12,6 +12,7 @@ const listeners = new Set();
 const MAX_BACKLOG = 32 * 1024 * 1024;
 
 function writeAll(socks, payload) {
+  if (!socks.size) return;
   const line = JSON.stringify(payload) + '\n';
   for (const sock of socks) {
     try {
@@ -41,7 +42,7 @@ function deliverTargets(jobId) {
 }
 
 function deliver(ev) {
-  if (!ev.jobId) return writeAll(clients, ev);
+  if (!ev.jobId) return writeAll(allSubscribers, ev);
   const targets = deliverTargets(ev.jobId);
   if (targets.size) writeAll(targets, ev);
   if (ev.event === 'job.done' || ev.event === 'job.interrupted') {

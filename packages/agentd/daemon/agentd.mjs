@@ -15,26 +15,20 @@ export function boot() {
   const idleMs = Number(process.env.AGENTD_IDLE_MIN || 30) * 60_000;
   const idleInstanceMs = Number(process.env.AGENTD_INSTANCE_IDLE_MIN || cfg?.limits?.idleMinutes || CONFIG?.limits?.idleMinutes || 15) * 60_000;
   const startedAt = new Date().toISOString();
+  const isTcp = typeof PORT === 'number' && Number.isFinite(PORT) && PORT >= 0;
 
-  const pruned = pruneAllRunLogs();
-  if (pruned) log(`removed ${pruned} run logs older than 14 days`);
-
-  initRecords();
-  threads.setThreadHooks({
-    onProgress: (agent, jobId, payload) => publishEphemeral(jobId, { thread: agent.name, agent: agent.name, ...payload }),
-    onRunStart: (agent, info) => publishLive('job.running', { thread: agent.name, agent: agent.name, ...info }),
-    onExit: (agent, info) => publishLive('agent.exit', { thread: agent.name, agent: agent.name, ...info }),
-    onForcedStop: (agent, info) => publishLive('agent.forced-stop', { thread: agent.name, agent: agent.name, ...info }),
-    onCompact: (agent, info) => publishLive('agent.compacted', { thread: agent.name, agent: agent.name, ...info }),
-  });
-  threads.initThreads();
-
-  const lostJobs = recordInterruptedJobs();
-
+  let ownsEndpoint = false;
   let lifecycle;
-  const ops = buildOps({ protocol: PROTOCOL, startedAt, idleInstanceMs, shutdown: (code) => lifecycle.shutdown(code) });
+  let setDrainingRef = null;
+  const ops = buildOps({
+    protocol: PROTOCOL,
+    startedAt,
+    idleInstanceMs,
+    shutdown: (code) => lifecycle.shutdown(code),
+    setDraining: (v) => setDrainingRef?.(v),
+  });
 
-  const { stats } = startServer({
+  const { stats, server, setDraining } = startServer({
     ops,
     scopeArgs,
     pipe: PIPE_NAME,
@@ -42,6 +36,21 @@ export function boot() {
     endpointFile: ENDPOINT_FILE,
     info: { protocol: PROTOCOL, startedAt },
     onListening: (endpoint) => {
+      ownsEndpoint = true;
+      const pruned = pruneAllRunLogs();
+      if (pruned) log(`removed ${pruned} run logs older than 14 days`);
+
+      initRecords();
+      threads.setThreadHooks({
+        onProgress: (agent, jobId, payload) => publishEphemeral(jobId, { thread: agent.name, agent: agent.name, ...payload }),
+        onRunStart: (agent, info) => publishLive('job.running', { thread: agent.name, agent: agent.name, ...info }),
+        onExit: (agent, info) => publishLive('agent.exit', { thread: agent.name, agent: agent.name, ...info }),
+        onForcedStop: (agent, info) => publishLive('agent.forced-stop', { thread: agent.name, agent: agent.name, ...info }),
+        onCompact: (agent, info) => publishLive('agent.compacted', { thread: agent.name, agent: agent.name, ...info }),
+      });
+      threads.initThreads();
+
+      const lostJobs = recordInterruptedJobs();
       seedContexts(readReceipts(500));
       for (const j of lostJobs) publish(allocEvent('job.interrupted', { ...j }));
       if (lostJobs.length) log(`interrupted by the last shutdown: ${lostJobs.map((j) => `${j.agent}/${j.jobId}`).join(', ')}`);
@@ -50,8 +59,21 @@ export function boot() {
     },
     log,
   });
+  setDrainingRef = setDraining;
 
-  lifecycle = startLifecycle({ endpointFile: ENDPOINT_FILE, socketPath: PORT ? null : PIPE_NAME, pool, sweepIdle: threads.sweepIdle, stats, idleMs, idleInstanceMs, log });
+  lifecycle = startLifecycle({
+    endpointFile: ENDPOINT_FILE,
+    socketPath: isTcp ? null : PIPE_NAME,
+    server,
+    setDraining,
+    ownsEndpoint: () => ownsEndpoint,
+    pool,
+    sweepIdle: threads.sweepIdle,
+    stats,
+    idleMs,
+    idleInstanceMs,
+    log,
+  });
   return { stats, lifecycle };
 }
 

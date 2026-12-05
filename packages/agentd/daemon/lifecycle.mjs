@@ -2,18 +2,41 @@ import { rmSync } from 'node:fs';
 
 const SHUTDOWN_MS = 10_000;
 
-export function startLifecycle({ endpointFile, socketPath = null, pool, sweepIdle, stats, idleMs, idleInstanceMs, log }) {
+export function startLifecycle({
+  endpointFile,
+  socketPath = null,
+  server = null,
+  setDraining = null,
+  ownsEndpoint = () => true,
+  pool,
+  sweepIdle,
+  stats,
+  idleMs,
+  idleInstanceMs,
+  log,
+}) {
   let ending = null;
   function shutdown(code) {
     if (ending) return ending;
     try {
-      rmSync(endpointFile, { force: true });
+      setDraining?.(true);
     } catch {
     }
-    if (socketPath && process.platform !== 'win32') {
+    try {
+      server?.close?.();
+    } catch {
+    }
+    const owns = typeof ownsEndpoint === 'function' ? Boolean(ownsEndpoint()) : Boolean(ownsEndpoint);
+    if (owns) {
       try {
-        rmSync(socketPath, { force: true });
+        rmSync(endpointFile, { force: true });
       } catch {
+      }
+      if (socketPath && process.platform !== 'win32') {
+        try {
+          rmSync(socketPath, { force: true });
+        } catch {
+        }
       }
     }
     const force = setTimeout(() => {

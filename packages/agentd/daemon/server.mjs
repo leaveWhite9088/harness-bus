@@ -1,13 +1,34 @@
-import { chmodSync, mkdirSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { dirname } from 'node:path';
 import { atomicWriteJson } from '../core/base/index.mjs';
 import { addClient, dropClient } from './events.mjs';
 
 const MAX_LINE = 32 * 1024 * 1024;
+const MAX_BACKLOG = 32 * 1024 * 1024;
+const LOCK_STALE_MS = 10_000;
+
+const DRAIN_BLOCKED_OPS = new Set([
+  'run',
+  'fanout',
+  'thread.resolve',
+  'thread.update',
+  'thread.start',
+  'thread.probe',
+  'thread.new',
+  'thread.use',
+  'provider.save',
+  'provider.remove',
+  'role.save',
+  'role.remove',
+]);
 
 function safeWrite(sock, payload) {
   if (!sock || sock.destroyed || !sock.writable) return;
+  if (sock.writableLength > MAX_BACKLOG) {
+    sock.destroy();
+    return;
+  }
   try {
     sock.write(JSON.stringify(payload) + '\n');
   } catch {
@@ -27,14 +48,46 @@ function probeUnixSocket(pipe, timeoutMs = 500) {
     };
     const timer = setTimeout(() => finish(false), timeoutMs);
     sock.once('connect', () => finish(true));
-    sock.once('error', () => finish(false));
+    sock.on('error', () => finish(false));
   });
+}
+
+function tryAcquireLock(lockPath) {
+  try {
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
+    return true;
+  } catch (err) {
+    if (err?.code !== 'EEXIST') return false;
+    try {
+      const st = statSync(lockPath);
+      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+        unlinkSync(lockPath);
+        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
+        return true;
+      }
+    } catch {
+    }
+    return false;
+  }
+}
+
+async function acquireRecoveryLock(lockPath, timeoutMs = 3_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    if (tryAcquireLock(lockPath)) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 80));
+  }
 }
 
 export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, info, onListening, log }) {
   const stats = { connections: 0, lastActivity: Date.now() };
   const isTcp = typeof port === 'number' && Number.isFinite(port) && port >= 0;
   const bindHost = host || process.env.AGENTD_HOST || '127.0.0.1';
+  let draining = false;
+  const setDraining = (v = true) => {
+    draining = Boolean(v);
+  };
 
   const server = net.createServer((sock) => {
     stats.connections += 1;
@@ -62,14 +115,23 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
           safeWrite(sock, { ok: false, error: 'invalid json' });
           continue;
         }
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+          safeWrite(sock, { ok: false, error: 'invalid request' });
+          continue;
+        }
         stats.lastActivity = Date.now();
-        const op = ops[msg.op];
-        if (!op) {
+        const opName = typeof msg.op === 'string' ? msg.op : '';
+        if (!opName || !Object.hasOwn(ops, opName) || typeof ops[opName] !== 'function') {
           safeWrite(sock, { id: msg.id, ok: false, error: `unknown op: ${msg.op}` });
           continue;
         }
+        if (draining && DRAIN_BLOCKED_OPS.has(opName)) {
+          safeWrite(sock, { id: msg.id, ok: false, error: 'agentd is shutting down' });
+          continue;
+        }
+        const op = ops[opName];
         Promise.resolve()
-          .then(() => op(scopeArgs(msg.op, msg.args ?? {}), sock))
+          .then(() => op(scopeArgs(opName, msg.args ?? {}), sock))
           .then((result) => safeWrite(sock, { id: msg.id, ok: true, result }))
           .catch((err) => safeWrite(sock, { id: msg.id, ok: false, error: err?.message ?? String(err) }));
       }
@@ -86,7 +148,19 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
     sock.on('error', cleanup);
   });
 
+  let heldLockPath = null;
+  const releaseRecoveryLock = () => {
+    if (!heldLockPath) return;
+    const p = heldLockPath;
+    heldLockPath = null;
+    try {
+      unlinkSync(p);
+    } catch {
+    }
+  };
+
   const onBound = () => {
+    releaseRecoveryLock();
     if (!isTcp && process.platform !== 'win32') {
       try {
         chmodSync(pipe, 0o600);
@@ -126,19 +200,43 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE' && !isTcp && process.platform !== 'win32' && !retriedUnix) {
       retriedUnix = true;
-      probeUnixSocket(pipe).then((alive) => {
-        if (alive) {
-          log('another agentd is already listening; exiting');
-          process.exit(0);
+      const lockPath = `${pipe}.lock`;
+      (async () => {
+        const acquired = await acquireRecoveryLock(lockPath);
+        if (!acquired) {
+          if (await probeUnixSocket(pipe)) {
+            log('another agentd is already listening; exiting');
+            process.exit(0);
+          }
+          log('could not acquire unix socket recovery lock; exiting');
+          process.exit(1);
         }
+        heldLockPath = lockPath;
+        let retryingListen = false;
         try {
-          unlinkSync(pipe);
-        } catch {
+          const alive = await probeUnixSocket(pipe);
+          if (alive) {
+            log('another agentd is already listening; exiting');
+            releaseRecoveryLock();
+            process.exit(0);
+          }
+          try {
+            unlinkSync(pipe);
+          } catch {
+          }
+          retryingListen = true;
+          listen();
+        } finally {
+          if (!retryingListen) releaseRecoveryLock();
         }
-        listen();
+      })().catch((e) => {
+        releaseRecoveryLock();
+        log('unix socket recovery error:', e?.message ?? String(e));
+        process.exit(1);
       });
       return;
     }
+    releaseRecoveryLock();
     if (err.code === 'EADDRINUSE') {
       log('another agentd is already listening; exiting');
       process.exit(0);
@@ -152,5 +250,5 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   }
   listen();
 
-  return { stats, server };
+  return { stats, server, setDraining };
 }

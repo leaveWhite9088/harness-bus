@@ -107,10 +107,17 @@ async function resolvePromptText(positionals, flags) {
   return '';
 }
 
+const MANAGED_BLOCKED_COMMANDS = new Set(['ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop']);
+
 function callerMeta() {
   const callerAgent = process.env.HARNESS_BUS_MANAGED_AGENT || undefined;
+  const callerToken = process.env.HARNESS_BUS_MANAGED_TOKEN || undefined;
   const maxDepth = process.env.HARNESS_BUS_MAX_DEPTH ? Number(process.env.HARNESS_BUS_MAX_DEPTH) : undefined;
-  return { ...(callerAgent ? { callerAgent } : {}), ...(Number.isFinite(maxDepth) ? { maxDepth } : {}) };
+  return {
+    ...(callerAgent ? { callerAgent } : {}),
+    ...(callerToken ? { callerToken } : {}),
+    ...(Number.isFinite(maxDepth) ? { maxDepth } : {}),
+  };
 }
 
 async function withDaemon(fn, { start = true } = {}) {
@@ -198,11 +205,12 @@ async function dispatchCli(positionals, flags, io) {
     return 0;
   }
 
+  if ((process.env.HARNESS_BUS_MANAGED_AGENT || process.env.HARNESS_BUS_MANAGED_TOKEN) && MANAGED_BLOCKED_COMMANDS.has(cmd)) {
+    io.err(`受管子代理不允许执行 "hbus ${cmd}"，请由用户本人或宿主代理确认后执行。`);
+    return 1;
+  }
+
   if (cmd === 'init') {
-    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
-      io.err('受管子代理不允许执行初始化或重置技能与个人规则。');
-      return 1;
-    }
     const pre = runPreflight(['write', '--json']);
     let preData = null;
     try {
@@ -706,10 +714,6 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'restart') {
-    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
-      io.err('受管子代理不允许重启守护进程。');
-      return 1;
-    }
     const script = join(AGENTD_ROOT, 'scripts', 'restart-daemon.mjs');
     const r = spawnSync(process.execPath, [script], { stdio: 'inherit', env: process.env });
     return r.status ?? 0;
@@ -741,11 +745,6 @@ async function dispatchCli(positionals, flags, io) {
           : `当前已是最新版本 (${currentVersion})。`,
       );
       return 0;
-    }
-
-    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
-      io.err('受管子代理不允许执行全局升级，请由用户本人或宿主代理在确认后运行 "hbus upgrade"。');
-      return 1;
     }
 
     const isSourceCheckout = existsSync(join(MONO_ROOT, 'scripts', 'build-release.mjs'));
@@ -833,10 +832,6 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'uninstall') {
-    if (process.env.HARNESS_BUS_MANAGED_AGENT) {
-      io.err('受管子代理不允许卸载技能或停止守护进程。');
-      return 1;
-    }
     const removed = uninstallSkills({
       onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
     });

@@ -74,6 +74,7 @@ export function systemOps(ctx) {
     'daemon.shutdown': () => {
       const busy = [...pool.values()].filter((a) => a.busy || a.inflight > 0).map((a) => a.name);
       if (busy.length) throw new Error(`not stopping: still working on ${busy.join(', ')}`);
+      ctx.setDraining?.(true);
       setTimeout(() => void ctx.shutdown(0), 200);
       return { stopping: true, pid: process.pid };
     },

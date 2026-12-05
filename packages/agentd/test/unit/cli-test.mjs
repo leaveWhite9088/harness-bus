@@ -265,6 +265,7 @@ try {
 // 4. End-to-end isolated CLI invocations against live isolated agentd
 const isoEnv = { ...process.env };
 delete isoEnv.HARNESS_BUS_MANAGED_AGENT;
+delete isoEnv.HARNESS_BUS_MANAGED_TOKEN;
 const runHbus = (args, extraEnv = {}) =>
   spawnSync(process.execPath, [HBUS_BIN, ...args], {
     encoding: 'utf8',

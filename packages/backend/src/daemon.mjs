@@ -14,8 +14,11 @@ const LIVE_EVENTS = [
   'agent.compacted',
 ];
 
+const ALLOW_SPAWN_DAEMON = process.env.BACKEND_SPAWN_DAEMON !== '0' && process.env.AGENTD_NO_SPAWN !== '1';
+
 let client = null;
 let opening = null;
+let openingSpawn = false;
 let reconnectTimer = null;
 const listeners = new Set();
 let shouldReconnectFn = () => listeners.size > 0;
@@ -47,32 +50,47 @@ async function open({ spawnOnDemand = true } = {}) {
       for (const fn of listeners) fn(name, ev);
     });
   }
+  try {
+    await c.call('subscribe', { jobId: '*' });
+  } catch (err) {
+    c.close();
+    throw err;
+  }
+  if (c.closed) {
+    c.close();
+    throw new Error('agentd connection closed');
+  }
   c.socket.once('close', () => {
     if (client === c) client = null;
     scheduleReconnect();
   });
-  await c.call('subscribe', { jobId: '*' });
   client = c;
   return c;
 }
 
+function startOpening(wantSpawn) {
+  const p = open({ spawnOnDemand: wantSpawn }).finally(() => {
+    if (opening === p) {
+      opening = null;
+      openingSpawn = false;
+    }
+  });
+  opening = p;
+  openingSpawn = wantSpawn;
+  return p;
+}
+
 export async function daemon({ spawnOnDemand = true } = {}) {
   if (client && !client.closed) return client;
-  if (!opening) {
-    opening = open({ spawnOnDemand }).finally(() => {
-      opening = null;
-    });
-  }
+  const wantSpawn = Boolean(spawnOnDemand) && ALLOW_SPAWN_DAEMON;
+  const inFlight = opening ? { promise: opening, wasSpawn: openingSpawn } : { promise: startOpening(wantSpawn), wasSpawn: wantSpawn };
   try {
-    return await opening;
+    return await inFlight.promise;
   } catch (err) {
-    if (spawnOnDemand) {
-      opening = open({ spawnOnDemand: true }).finally(() => {
-        opening = null;
-      });
-      return opening;
-    }
-    throw err;
+    if (!wantSpawn || inFlight.wasSpawn) throw err;
+    if (client && !client.closed) return client;
+    const retry = opening ?? startOpening(true);
+    return await retry;
   }
 }
 

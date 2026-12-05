@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from 'node:path';
 import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
@@ -58,11 +59,7 @@ function serverMaxDepth() {
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
 }
 
-function checkCallChain(a, { callerAgent, maxDepth }) {
-  let callDepth = 1;
-  let callChain = [a.name];
-  if (!callerAgent) return { callDepth, callChain };
-
+function resolveDelegationContext({ callerAgent, maxDepth }) {
   let parent = null;
   try {
     parent = getAgent(callerAgent);
@@ -71,20 +68,27 @@ function checkCallChain(a, { callerAgent, maxDepth }) {
   }
   const parentDepth = parent?.run ? (parent.run.callDepth ?? 1) : 1;
   const parentChain = parent?.run?.callChain?.length ? parent.run.callChain : [callerAgent];
-  if (a.name === callerAgent || parentChain.includes(a.name)) {
-    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, a.name].join(' -> ')}`);
-  }
   const cap = serverMaxDepth();
   const requested = Number(maxDepth);
   const limit = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), cap) : cap;
+  return { parentDepth, parentChain, limit };
+}
+
+function checkCallChain(targetName, { callerAgent, maxDepth }) {
+  if (!callerAgent) return { callDepth: 1, callChain: targetName ? [targetName] : [] };
+  const { parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
+  if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
+    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`);
+  }
   if (parentDepth >= limit) {
     throw new Error(
       `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
     );
   }
-  callDepth = parentDepth + 1;
-  callChain = [...parentChain, a.name];
-  return { callDepth, callChain };
+  return {
+    callDepth: parentDepth + 1,
+    callChain: targetName ? [...parentChain, targetName] : [...parentChain],
+  };
 }
 
 async function executeRun(params, sock) {
@@ -118,6 +122,18 @@ async function executeRun(params, sock) {
 
   const isManaged = Boolean(callerAgent) || caller === 'managed';
   let targetKey = thread ?? agent ?? null;
+  if (callerAgent) {
+    let previewKey = targetKey;
+    if (!previewKey && cwd && topic) {
+      try {
+        previewKey = threads.findThread({ cwd, topic })?.key ?? null;
+      } catch {
+        previewKey = null;
+      }
+    }
+    checkCallChain(previewKey, { callerAgent, maxDepth });
+  }
+
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
@@ -128,11 +144,21 @@ async function executeRun(params, sock) {
   }
 
   const a = getAgent(targetKey);
-  const { callDepth, callChain } = checkCallChain(a, { callerAgent, maxDepth });
+  const { callDepth, callChain } = checkCallChain(a.name, { callerAgent, maxDepth });
 
   const found = threads.findThreadByKey(a.name);
   if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
-  const effectiveCwd = cwd ? (found ? threads.resolveInside(found.ws.root, cwd) : cwd) : undefined;
+  let effectiveCwd;
+  if (resolvedMeta) {
+    effectiveCwd = resolvedMeta.cwd;
+  } else if (cwd) {
+    if (found) {
+      const baseCwd = threads.resolveInside(found.ws.root, cwd);
+      effectiveCwd = dir ? threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir))) : baseCwd;
+    } else {
+      effectiveCwd = cwd;
+    }
+  }
   const plan = planRun({ agent: a.name, prompt, retryOf, counted: false });
   const task = {
     taskId: plan.taskId,
@@ -257,7 +283,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
 
@@ -275,7 +301,7 @@ export function runOps(_ctx) {
               model: item.model ?? null,
               effort: item.effort ?? null,
               provider: item.provider,
-              dir: item.dir ?? '.',
+              dir: item.dir ?? dir ?? '.',
               prompt: itemPrompt,
               timeoutMs: item.timeoutMs ?? timeoutMs,
               waitMs: item.waitMs ?? waitMs,

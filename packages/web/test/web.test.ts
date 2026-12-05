@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { api } from '../src/lib/api.ts';
 import {
   DEFAULT_VISIBLE_BLOCKS,
   createDebouncedTask,
@@ -162,4 +163,42 @@ test('live event bus dispatches reconnected and thread events and unsubscribes c
   off();
   emitLive({ name: 'threads.changed' });
   assert.deepEqual(seen, ['reconnected', 'job.done']);
+});
+
+test('api helper sends X-Harness-Bus on every call and JSON content-type on POST/PUT/PATCH', async () => {
+  const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    await api('GET', '/api/health');
+    await api('POST', '/api/threads/k/start');
+    await api('PATCH', '/api/threads/k', { role: 'coder' });
+    await api('PUT', '/api/roles/r1', { name: 'R1' });
+    await api('DELETE', '/api/threads/k');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  assert.equal(calls.length, 5);
+  assert.deepEqual(calls[0].init?.headers, { 'X-Harness-Bus': '1' });
+  assert.equal(calls[0].init?.body, undefined);
+
+  assert.deepEqual(calls[1].init?.headers, { 'X-Harness-Bus': '1', 'Content-Type': 'application/json' });
+  assert.equal(calls[1].init?.body, '{}');
+
+  assert.deepEqual(calls[2].init?.headers, { 'X-Harness-Bus': '1', 'Content-Type': 'application/json' });
+  assert.equal(calls[2].init?.body, JSON.stringify({ role: 'coder' }));
+
+  assert.deepEqual(calls[3].init?.headers, { 'X-Harness-Bus': '1', 'Content-Type': 'application/json' });
+  assert.equal(calls[3].init?.body, JSON.stringify({ name: 'R1' }));
+
+  assert.deepEqual(calls[4].init?.headers, { 'X-Harness-Bus': '1' });
+  assert.equal(calls[4].init?.body, undefined);
 });

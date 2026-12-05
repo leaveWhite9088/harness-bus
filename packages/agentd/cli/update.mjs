@@ -194,7 +194,7 @@ const SKIP_NOTICE_COMMANDS = new Set(['upgrade', 'update', 'uninstall', 'stop', 
 
 export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = false, now = Date.now(), spawnBg = true } = {}) {
   if (asJson || SKIP_NOTICE_COMMANDS.has(command)) return null;
-  if (process.env.HARNESS_BUS_MANAGED_AGENT) return null;
+  if (process.env.HARNESS_BUS_MANAGED_AGENT || process.env.HARNESS_BUS_MANAGED_TOKEN) return null;
 
   const info = getCachedUpdateNotice({ currentVersion, dataDir, now });
   const allowBg =
