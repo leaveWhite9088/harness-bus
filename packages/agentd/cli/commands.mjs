@@ -950,6 +950,7 @@ async function dispatchCli(positionals, flags, io) {
   if (cmd === 'uninstall') {
     const removed = uninstallSkills({
       onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
+      purgeCustom: Boolean(flags.force),
     });
     let stopped = false;
     if (await isRunning()) {
@@ -962,7 +963,13 @@ async function dispatchCli(positionals, flags, io) {
     const payload = { skills: removed, daemonStopped: stopped };
     const lines = [
       '=== Harness Bus 无痕清理完成 ===',
-      ...removed.filter((r) => r.removed).map((r) => `  ✓ 已移除技能: ${r.label} -> ${r.skillFile}`),
+      ...removed
+        .filter((r) => r.removed)
+        .map((r) =>
+          r.customPreserved
+            ? `  ✓ 已移除官方技能: ${r.label}（已保留个人偏好 ${r.customFile}；如需一并删除请加 --force）`
+            : `  ✓ 已移除技能: ${r.label} -> ${r.skillFile}`,
+        ),
       ...(removed.every((r) => !r.removed) ? ['  · 未发现已分发的技能文件'] : []),
       stopped ? '  ✓ 已停止后台守护进程' : '  · 后台守护进程未运行或存在忙碌任务',
     ];

@@ -140,18 +140,44 @@ export function installSkills({ homeDir = homedir(), onlyTargets = null, all = f
   return rows;
 }
 
-export function uninstallSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
+function hasCustomizedCustomFile(customFile, starterNorm) {
+  if (!existsSync(customFile)) return false;
+  try {
+    const cur = readFileSync(customFile, 'utf8').replace(/\r\n/g, '\n').trim();
+    return Boolean(cur) && cur !== starterNorm;
+  } catch {
+    return false;
+  }
+}
+
+export function uninstallSkills({ homeDir = homedir(), onlyTargets = null, purgeCustom = false } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
+  const starterNorm = existsSync(CUSTOM_SOURCE) ? readFileSync(CUSTOM_SOURCE, 'utf8').replace(/\r\n/g, '\n').trim() : '';
   const rows = [];
 
   for (const t of skillTargets(homeDir)) {
     if (allow && !allow.has(t.id)) continue;
     if (!existsSync(t.skillFile) && !existsSync(t.skillDir)) {
-      rows.push({ id: t.id, label: t.label, removed: false, action: 'not installed', skillFile: t.skillFile });
+      rows.push({ id: t.id, label: t.label, removed: false, customPreserved: false, action: 'not installed', skillFile: t.skillFile });
+      continue;
+    }
+    if (!purgeCustom && hasCustomizedCustomFile(t.customFile, starterNorm)) {
+      for (const f of [t.skillFile, t.routingFile, t.playbooksFile]) {
+        rmSync(f, { force: true });
+      }
+      rows.push({
+        id: t.id,
+        label: t.label,
+        removed: true,
+        customPreserved: true,
+        action: 'removed (kept custom.md)',
+        skillFile: t.skillFile,
+        customFile: t.customFile,
+      });
       continue;
     }
     rmSync(t.skillDir, { recursive: true, force: true });
-    rows.push({ id: t.id, label: t.label, removed: true, action: 'removed', skillFile: t.skillFile });
+    rows.push({ id: t.id, label: t.label, removed: true, customPreserved: false, action: 'removed', skillFile: t.skillFile });
   }
   return rows;
 }

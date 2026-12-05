@@ -206,7 +206,11 @@ export function useConversation(thread: ThreadItem | undefined) {
 
   const activeSid = thread?.sessionId ?? null;
   useEffect(() => {
-    if (!threadKey || !activeSid) return;
+    if (!threadKey) return;
+    if (!activeSid) {
+      if (sessionId.current) void load();
+      return;
+    }
     if (!sessionId.current) {
       sessionId.current = activeSid;
       void pull().catch(() => {});

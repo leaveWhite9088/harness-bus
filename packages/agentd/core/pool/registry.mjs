@@ -73,8 +73,8 @@ export function ensureProcessSlot(requester = null, spawnFn = null) {
 }
 
 export function getAgent(name) {
-  if (!name) throw new Error('an executor is required (<project>~<id>); there is no default one');
+  if (!name) throw new Error('a thread key is required (<workspace>~<thread>); there is no default one');
   const agent = pool.get(name);
-  if (!agent) throw new Error(`unknown agent "${name}"; available: ${[...pool.keys()].join(', ') || '(no executors yet: create a project and an executor first)'}`);
+  if (!agent) throw new Error(`unknown thread "${name}"; available: ${[...pool.keys()].join(', ') || '(no threads yet: create a workspace thread first)'}`);
   return agent;
 }

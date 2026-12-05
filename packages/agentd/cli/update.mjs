@@ -15,7 +15,7 @@ function resolveDataDir(dataDir) {
 }
 
 export function updateCacheFile(dataDir) {
-  return join(resolveDataDir(dataDir), 'update-check.json');
+  return join(resolveDataDir(dataDir), 'global', 'update-check.json');
 }
 
 function parseSemver(raw) {

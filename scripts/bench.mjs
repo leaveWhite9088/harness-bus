@@ -10,15 +10,13 @@ const VUS = Math.max(1, Number(process.env.VUS) || 20);
 const DURATION_MS = Math.max(1, Number(process.env.DURATION_SEC) || 4) * 1000;
 const SEED_COUNT = Math.max(100, Number(process.env.SEED_RECEIPTS) || 1200);
 
-const dataDir = mkdtempSync(join(tmpdir(), 'speclock-bench-data-'));
-const projRoot = mkdtempSync(join(tmpdir(), 'speclock-bench-proj-'));
+const dataDir = mkdtempSync(join(tmpdir(), 'hbus-bench-data-'));
+const projRoot = mkdtempSync(join(tmpdir(), 'hbus-bench-proj-'));
 const daemonPort = 21000 + Math.floor(Math.random() * 1000);
 const gwPort = 22000 + Math.floor(Math.random() * 1000);
 const base = `http://127.0.0.1:${gwPort}`;
 
-const projDir = join(dataDir, 'projects', 'bench');
 const wsDir = join(dataDir, 'workspaces', 'bench');
-mkdirSync(projDir, { recursive: true });
 mkdirSync(wsDir, { recursive: true });
 writeFileSync(
   join(wsDir, 'threads.json'),
@@ -44,13 +42,13 @@ for (let i = 0; i < SEED_COUNT; i++) {
     }),
   );
 }
-writeFileSync(join(projDir, 'receipts.jsonl'), lines.join('\n') + '\n', 'utf8');
+writeFileSync(join(wsDir, 'receipts.jsonl'), lines.join('\n') + '\n', 'utf8');
 
 const env = {
   ...process.env,
   AGENTD_DATA_DIR: dataDir,
   AGENTD_PORT: String(daemonPort),
-  AGENTD_PIPE: `\\\\.\\pipe\\speclock-bench-${process.pid}-${daemonPort}`,
+  AGENTD_PIPE: `\\\\.\\pipe\\hbus-bench-${process.pid}-${daemonPort}`,
   BACKEND_PORT: String(gwPort),
 };
 
@@ -122,7 +120,7 @@ try {
   const r1 = await runStage('POST /api/threads (工作线解析)', async () => {
     const res = await fetch(`${base}/api/threads`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', 'x-harness-bus': '1' },
       body: JSON.stringify({ cwd: projRoot, topic: 'bench-topic', cli: 'dsh' }),
     });
     await res.arrayBuffer();

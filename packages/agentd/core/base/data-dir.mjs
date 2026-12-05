@@ -29,7 +29,13 @@ export function workspacePath(name, ...parts) {
 
 export function workspaceIdsOnDisk() {
   try {
-    return readdirSync(WORKSPACES_DIR).filter((n) => statSync(join(WORKSPACES_DIR, n)).isDirectory());
+    return readdirSync(WORKSPACES_DIR).filter((n) => {
+      try {
+        return statSync(join(WORKSPACES_DIR, n)).isDirectory();
+      } catch {
+        return false;
+      }
+    });
   } catch {
     return [];
   }

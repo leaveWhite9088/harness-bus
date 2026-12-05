@@ -208,12 +208,6 @@ export class AcpClient {
   get queuedJobs() {
     return this.line.queuedJobs;
   }
-  get cancelledJobs() {
-    return this.line.cancelledJobs;
-  }
-  get earlyCancel() {
-    return this.line.earlyCancel;
-  }
 
   get sessionId() {
     return this.sessions.sessionId;

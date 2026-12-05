@@ -100,5 +100,25 @@ check('a recent log and a file that is not a log stay', existsSync(join(runsA, '
 check('every workspace is cleared', pruneAllRunLogs() === 1 && !existsSync(join(runsB, 'old.log')) && existsSync(join(runsB, 'new.log')));
 check('a missing folder is nothing to do', pruneRunLogs(join(runsA, 'nope')) === 0);
 
+// workspaceIdsOnDisk tolerates broken symlinks without dropping valid sibling workspaces
+{
+  const { symlinkSync, unlinkSync } = await import('node:fs');
+  const brokenLink = join(WORKSPACES_DIR, 'ws-dangling-link');
+  let linkMade = false;
+  try {
+    symlinkSync(join(DATA_DIR, 'does-not-exist-target'), brokenLink, process.platform === 'win32' ? 'junction' : 'dir');
+    linkMade = true;
+  } catch {
+  }
+  const ids = base.workspaceIdsOnDisk();
+  if (linkMade) {
+    try {
+      unlinkSync(brokenLink);
+    } catch {
+    }
+  }
+  check('workspaceIdsOnDisk tolerates broken symlinks and still lists valid workspaces', ids.includes('a') && ids.includes('b') && !ids.includes('ws-dangling-link'), JSON.stringify(ids));
+}
+
 console.log(process.exitCode ? '\n=> ✗ DATA LAYOUT BROKEN' : '\n=> ✓ DATA LAYOUT OK');
 process.exit(process.exitCode ?? 0);
