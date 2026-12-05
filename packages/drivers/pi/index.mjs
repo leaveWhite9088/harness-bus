@@ -3,16 +3,6 @@ import { modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
 
-export function piMcpServers(list = []) {
-  const toObj = (arr) => Object.fromEntries((arr ?? []).map((p) => [p.name, p.value]));
-  return Object.fromEntries(
-    list.map((s) => [
-      s.name,
-      s.type === 'http' ? { url: s.url, headers: toObj(s.headers) } : { command: s.command, args: s.args ?? [], env: toObj(s.env) },
-    ]),
-  );
-}
-
 export default {
   type: 'pi',
   label: 'Pi',
@@ -22,8 +12,8 @@ export default {
   authHint: '运行 "hbus ui" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证',
 
   packages: [{ name: PKG, version: '1.5.2' }],
-  verified: { on: '2026-11-18', note: 'rpc mode, -e builtin:mcp with registerMcpServer, rules, /compact and project dispatcher checked on 1.5.2 (earlier 1.3.0)' },
-  capabilities: { compact: '/compact', rules: 'env', mcp: 'env', mcpStart: 'eager' },
+  verified: { on: '2026-11-18', note: 'rpc mode, rules, /compact and project dispatcher checked on 1.5.2 (earlier 1.3.0)' },
+  capabilities: { compact: '/compact', rules: 'env' },
 
   launch(install, ctx) {
     const missing = [];
@@ -38,8 +28,6 @@ export default {
     };
   },
 
-  mcpServers: piMcpServers,
-
   paths(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
@@ -50,12 +38,8 @@ export default {
     return { PI_SESSION_DIR: sessionsDir };
   },
 
-  spawnEnv({ cwd, mcpServers = [] }) {
-    const servers = piMcpServers(mcpServers);
-    return {
-      ...(cwd ? { AGENTD_BASE_CWD: cwd } : {}),
-      AGENTD_MCP_SERVERS: Object.keys(servers).length ? JSON.stringify(servers) : '',
-    };
+  spawnEnv({ cwd }) {
+    return cwd ? { AGENTD_BASE_CWD: cwd } : {};
   },
 
   provider: {

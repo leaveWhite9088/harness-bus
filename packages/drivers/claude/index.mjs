@@ -46,7 +46,7 @@ export default {
     { name: CLI, version: '2.1.327' },
   ],
   verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on adapter 0.108.0 with Claude Code 2.1.327 (earlier 0.94.0 + 2.1.295)' },
-  capabilities: { compact: '/compact', rules: 'meta', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {
     const missing = [];

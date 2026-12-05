@@ -13,7 +13,7 @@ export default {
     on: '2026-12-04',
     note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.105',
   },
-  capabilities: { compact: '/compact', rules: 'arg', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'arg' },
 
   launch(install) {
     const missing = [];

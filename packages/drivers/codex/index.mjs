@@ -102,7 +102,7 @@ export default {
 
   packages: [{ name: PKG, version: '2.12.1' }],
   verified: { on: '2026-12-01', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.12.1 (codex 0.172.0)' },
-  capabilities: { compact: '/compact', rules: 'meta', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {
     const missing = [];

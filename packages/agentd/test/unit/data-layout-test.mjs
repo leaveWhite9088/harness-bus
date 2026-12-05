@@ -37,13 +37,14 @@ check('the named thread is written in workspaces/<wsId>/threads.json', existsSyn
 const agent = resolved.key;
 records.appendEntry(agent, 'S1', { role: 'user', text: 'hi' });
 check('a transcript is in transcripts/<threadId>/', existsSync(join(projectPath(agent, 'transcripts', resolved.thread.id), 'S1.jsonl')));
-const plan = records.planRun({ agent, prompt: 'do it' });
-records.recordRun(plan, `${agent}-j1`);
-check('the tasks are in tasks.json of the workspace', existsSync(join(projectDir(wsId), 'tasks.json')));
 records.journalStart({ jobId: `${agent}-j1`, agent, project: wsId, prompt: 'do it' });
 check('the journal is in the workspace', existsSync(join(projectDir(wsId), 'journal.jsonl')));
 appendReceipt(agent, { sessionId: 'S1', metrics: { jobId: `${agent}-j1`, outcome: 'done' } }, 'do it');
 check('the receipts are in the workspace, and are read back', existsSync(join(projectDir(wsId), 'receipts.jsonl')) && readReceipts(10, wsId).length === 1 && readReceipts(10).length === 1);
+check(
+  'removed legacy tasks.json and session-labels.json are never created',
+  !existsSync(join(projectDir(wsId), 'tasks.json')) && !existsSync(join(projectDir(wsId), 'session-labels.json')),
+);
 fitReply(`${agent}-j2`, 'x'.repeat(100), 10);
 check('a long reply is saved in results/ of the workspace', readdirSync(join(projectDir(wsId), 'results')).length === 1);
 check('and nothing was written at the top of the data directory except the folders', readdirSync(DATA_DIR).every((n) => ['global', 'projects', 'workspaces'].includes(n)), readdirSync(DATA_DIR).join());

@@ -1,4 +1,4 @@
-import { CONFIG, acpMcpServers, effortOf, flattenOptions, isEffortOption, log } from '../../env/index.mjs';
+import { CONFIG, effortOf, flattenOptions, isEffortOption, log } from '../../env/index.mjs';
 import { noteSession, saved } from '../support/index.mjs';
 
 const DEFAULT_MODEL_RETRY_DELAYS_MS = [500, 1500, 3000];
@@ -24,7 +24,6 @@ export class Sessions {
     this.enqueue = enqueue;
     this.rulesMeta = rulesMeta;
     this.modelRetryDelaysMs = resolveModelRetryDelays(modelRetryDelaysMs);
-    this.mcpServers = () => acpMcpServers(agent.spec);
     const spec = agent.spec;
     this.sessionId = null;
     this.cwd = spec.defaultCwd;
@@ -68,7 +67,7 @@ export class Sessions {
       const res = await this.request('session/resume', {
         sessionId: this.sessionId,
         cwd: this.cwd,
-        mcpServers: this.mcpServers(),
+        mcpServers: [],
         ...this.rulesMeta(),
       });
       this.models = res?.models ?? this.models;
@@ -178,9 +177,7 @@ export class Sessions {
     }
 
     const t0 = Date.now();
-    const servers = this.mcpServers();
-    const sess = await this.request('session/new', { cwd: wantCwd, mcpServers: servers, ...this.rulesMeta() });
-    if (servers.length && this.agent.child) await new Promise((r) => setTimeout(r, 300));
+    const sess = await this.request('session/new', { cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
     this.sessionId = sess?.sessionId;
     this.cwd = wantCwd;
     this.captureConfig(sess);
@@ -210,7 +207,7 @@ export class Sessions {
 
     let resumed = true;
     try {
-      const res = await this.request('session/resume', { sessionId, cwd: wantCwd, mcpServers: this.mcpServers(), ...this.rulesMeta() });
+      const res = await this.request('session/resume', { sessionId, cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
       this.sessionId = res?.sessionId ?? sessionId;
       this.cwd = wantCwd;
       this.models = res?.models ?? this.models;

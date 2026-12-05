@@ -19,7 +19,7 @@ export default {
     on: '2026-12-04',
     note: 'ACP v1 over stdio, --always-approve, --no-leader, /compact, MCP servers, session/resume and GROK_HOME custom provider checked on 1.0.50',
   },
-  capabilities: { compact: '/compact', rules: 'prompt', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'prompt' },
 
   launch(install) {
     const missing = [];

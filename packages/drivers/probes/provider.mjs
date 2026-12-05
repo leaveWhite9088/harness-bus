@@ -134,7 +134,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     ...launch.env,
     ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
     ...(driver.envFn?.() ?? {}),
-    ...(driver.spawnEnv?.({ cwd, mcpServers: [] }) ?? {}),
+    ...(driver.spawnEnv?.({ cwd }) ?? {}),
   };
   const ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
   if (!ap.ok) return skip(ap.skipped);

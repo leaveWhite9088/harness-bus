@@ -1,4 +1,4 @@
-import { START_ATTEMPTS, log, mcpServersOf } from '../../env/index.mjs';
+import { START_ATTEMPTS, log } from '../../env/index.mjs';
 import { providerForSpawn } from '../../providers/index.mjs';
 import { issueManagedToken, revokeManagedTokens } from '../support/index.mjs';
 
@@ -22,7 +22,7 @@ export function spawnProcess(client) {
       ...l.env,
       ...(client.spec.env ?? {}),
       ...(client.spec.envFn?.() ?? {}),
-      ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, mcpServers: mcpServersOf(client.spec), model: client.preferModel }) ?? {}),
+      ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, model: client.preferModel }) ?? {}),
       ...inj.env,
       // Marks managed child processes so Harness Bus daemon attests identity and enforces delegation guards.
       HARNESS_BUS_MANAGED_AGENT: client.name,

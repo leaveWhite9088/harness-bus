@@ -23,4 +23,3 @@ export {
   stuckToolMs,
 } from './config.mjs';
 export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, nodeBin, piPaths, readManifest } from './install.mjs';
-export { acpMcpServers, cleanMcpServers, describeMcpServers, mcpServersOf, piMcpServers } from './mcp.mjs';

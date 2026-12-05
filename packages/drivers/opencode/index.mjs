@@ -10,7 +10,7 @@ export default {
 
   packages: [{ name: PKG, version: '1.19.6' }],
   verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on 1.19.6 (earlier 1.19.1)' },
-  capabilities: { compact: '/compact', rules: 'env', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'env' },
 
   launch(install) {
     const missing = [];

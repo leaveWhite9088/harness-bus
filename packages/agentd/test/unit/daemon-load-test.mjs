@@ -60,22 +60,18 @@ check('a file that was replaced by a shorter one is read again from the start', 
 check('an unknown session says it was not recorded', readTranscript(inst, 'nope').recorded === false);
 
 const store = await import('../../core/pool/support/index.mjs');
-const path = join(projectDir('demo'), 'session-labels.json');
-store.noteSession(inst, 'probe', { label: 'p' });
-store.flushStore();
-check('the store file exists after a flush', existsSync(path), path);
-rmSync(path, { force: true });
+const legacyLabelsPath = join(projectDir('demo'), 'session-labels.json');
 for (let i = 0; i < 200; i += 1) store.noteSession(inst, 's1', { context: { used: i, size: 1000, percent: i / 10 } });
-check('200 changes in a row are not 200 writes: the file waits', !existsSync(path));
-store.flushStore();
-check('and one write has the last figure', JSON.parse(readFileSync(path, 'utf8'))[inst].s1.context.used === 199);
-rmSync(path, { force: true });
-store.noteSession(inst, 's1', { context: { used: 199, size: 1000, percent: 19.9 } });
-store.flushStore();
-check('a figure that did not change writes nothing', !existsSync(path));
-store.noteSession(inst, 's1', { label: 'Talk' });
-await sleep(700);
-check('a change is written by itself a little later', existsSync(path) && JSON.parse(readFileSync(path, 'utf8'))[inst].s1.label === 'Talk');
+check(
+  'in-memory session cache keeps latest context without writing session-labels.json',
+  store.saved(inst, 's1')?.context?.used === 199 && !existsSync(legacyLabelsPath) && typeof store.saveStore === 'undefined' && typeof store.flushStore === 'undefined',
+);
+store.forgetProject('demo');
+store.seedContexts([{ agent: inst, sessionId: 's1', context: { used: 400, size: 1000, percent: 40 } }]);
+check(
+  'seedContexts restores context usage into memory from receipts without touching disk',
+  store.saved(inst, 's1')?.context?.percent === 40 && !existsSync(legacyLabelsPath),
+);
 
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
 const log = join(projectPath(inst, 'runs'), 'job.log');

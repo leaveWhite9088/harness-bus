@@ -133,39 +133,3 @@ export function modelName(agent, value) {
   const opt = agent.configOptions?.find((o) => o.id === 'model');
   return flattenOptions(opt?.options).find((o) => o.value === value)?.name ?? null;
 }
-
-export function formatMetrics(m, agent) {
-  if (!m) return '';
-  const lines = ['---'];
-  lines.push(`agent: ${agent.name} (${agent.spec.label})   session: ${agent.sessionId}`);
-  lines.push(`model: ${m.modelName ?? m.model ?? '(unknown)'}`);
-  lines.push(
-    `duration: ${m.durationMs}ms` +
-      (m.timeToFirstTokenMs != null ? `   first token: ${m.timeToFirstTokenMs}ms` : ''),
-  );
-  if (m.tokens) {
-    const t = m.tokens;
-    lines.push(
-      `tokens: in ${t.input ?? '?'} / out ${t.output ?? '?'}` +
-        (t.cacheRead != null ? ` / cache-read ${t.cacheRead}` : '') +
-        (t.total != null ? ` / total ${t.total}` : ''),
-    );
-    if (m.tokensPerSecond != null) lines.push(`tps: ${m.tokensPerSecond} tok/s (output)`);
-  } else {
-    lines.push('tokens: not exposed by this agent over ACP');
-  }
-  if (m.charsPerSecond != null) {
-    lines.push(`throughput: ${m.charsPerSecond} chars/s, ${m.chars} chars in ${m.chunks} chunks`);
-  }
-  if (m.thinkingChars) lines.push(`thinking: ${m.thinkingChars} chars of reasoning`);
-  if (m.context) {
-    lines.push(
-      `context: ${m.context.used ?? '?'} / ${m.context.size ?? '?'}` +
-        (m.context.percent != null ? ` (${m.context.percent}%)` : ''),
-    );
-  }
-  if (m.cost) lines.push(`cost: ${m.cost.amount ?? '?'} ${m.cost.currency ?? ''}`.trim());
-  if (m.logFile) lines.push(`log: ${m.logFile}`);
-  lines.push(`spawns: ${agent.spawnCount}`);
-  return lines.join('\n');
-}

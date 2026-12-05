@@ -219,7 +219,7 @@ export default {
     on: '2026-11-18',
     note: 'rules channel and MCP servers checked on 0.7.7 (earlier verified on 0.7.6 and 0.6.12)',
   },
-  capabilities: { compact: '/compact', rules: 'arg', mcp: 'acp', mcpStart: 'lazy' },
+  capabilities: { compact: '/compact', rules: 'arg' },
 
   launch(install) {
     const missing = [];

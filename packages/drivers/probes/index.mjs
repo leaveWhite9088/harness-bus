@@ -1,14 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { AcpProcess } from './acp.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const FAKE_MCP = join(HERE, 'fake-mcp.mjs');
-export const FAKE_MCP_PATH = FAKE_MCP;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export const PROBE_IDS = ['start', 'rules.new', 'mcp.new', 'rules.resume', 'mcp.resume'];
+export const PROBE_IDS = ['start', 'rules.new', 'rules.resume'];
 
 export async function probeDriver({ driver, install, piAdapterPath, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
   const type = driver.type;
@@ -41,22 +37,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
   writeFileSync(rulesFile, rule);
   const inj = driver.rules({ text: rule, file: rulesFile, env: process.env });
 
-  const servers = (phase, token) => [
-    {
-      name: 'speclock',
-      command: process.execPath,
-      args: [FAKE_MCP],
-      env: [
-        { name: 'FAKE_MCP_LOG', value: join(workRoot, `mcp-${phase}.log`) },
-        { name: 'FAKE_MCP_TOKEN', value: token },
-      ],
-    },
-  ];
-  const logOf = (phase) => {
-    const f = join(workRoot, `mcp-${phase}.log`);
-    return existsSync(f) ? readFileSync(f, 'utf8') : '';
-  };
-  const start = (phase, token) =>
+  const start = () =>
     AcpProcess.start({
       cmd: launch.cmd,
       args: [...launch.args, ...inj.args],
@@ -66,53 +47,47 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
         ...launch.env,
         ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
         ...(driver.envFn?.() ?? {}),
-        ...(driver.spawnEnv?.({ cwd, mcpServers: servers(phase, token) }) ?? {}),
+        ...(driver.spawnEnv?.({ cwd }) ?? {}),
         ...inj.env,
       },
     });
   const meta = inj.meta ? { _meta: inj.meta } : {};
-  const ask = (n) =>
-    `Call the MCP tool speclock_ping (it may be named mcp__speclock__speclock_ping, speclock_speclock_ping or similar) and tell me exactly what text it returned. If you cannot see such a tool, reply with exactly: NO_TOOL`;
+  const ask = 'Do not call any tools. Reply briefly with OK.';
 
   let sessionId = null;
   let proc = null;
   try {
-    proc = start('new', 'T1');
+    proc = start();
     const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 120_000);
     add('start', !init.error, init.error ? `${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}` : `${init.result?.agentInfo?.name ?? '?'} ${init.result?.agentInfo?.version ?? ''}`.trim());
     if (init.error) return finish();
 
-    const sess = await proc.request('session/new', { cwd, mcpServers: servers('new', 'T1'), ...meta }, 120_000);
+    const sess = await proc.request('session/new', { cwd, mcpServers: [], ...meta }, 120_000);
     sessionId = sess.result?.sessionId ?? null;
     if (!sessionId) {
       add('rules.new', false, `session/new failed: ${sess.error?.message ?? 'no session id'}`);
-      add('mcp.new', false, 'no session');
       return finish();
     }
     await sleep(400);
-    const first = await proc.prompt(sessionId, `${inj.prefix ? `${rule}\n\n---\n\n` : ''}${ask()}`, promptTimeoutMs);
+    const first = await proc.prompt(sessionId, `${inj.prefix ? `${rule}\n\n---\n\n` : ''}${ask}`, promptTimeoutMs);
     add('rules.new', first.text.includes(marker), first.error ?? tail(first.text));
-    add('mcp.new', first.text.includes('PONG-T1') && /tools\/call/.test(logOf('new')), first.error ?? tail(first.text));
     await proc.stop();
     await sleep(1200);
 
-    proc = start('resume', 'T2');
+    proc = start();
     const init2 = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 120_000);
     if (init2.error) {
       add('rules.resume', false, `initialize failed: ${init2.error.message}`);
-      add('mcp.resume', false, 'no process');
       return finish();
     }
-    const res = await proc.request('session/resume', { sessionId, cwd, mcpServers: servers('resume', 'T2'), ...meta }, 120_000);
+    const res = await proc.request('session/resume', { sessionId, cwd, mcpServers: [], ...meta }, 120_000);
     if (res.error) {
       add('rules.resume', false, `session/resume failed: ${res.error.message}`);
-      add('mcp.resume', false, 'not resumed');
       return finish();
     }
     await sleep(400);
-    const second = await proc.prompt(res.result?.sessionId ?? sessionId, `Now do it again: ${ask()}`, promptTimeoutMs);
+    const second = await proc.prompt(res.result?.sessionId ?? sessionId, `Now do it again: ${ask}`, promptTimeoutMs);
     add('rules.resume', second.text.includes(marker), second.error ?? tail(second.text));
-    add('mcp.resume', second.text.includes('PONG-T2') && /tools\/call/.test(logOf('resume')), second.error ?? tail(second.text));
   } catch (e) {
     add('error', false, e.message);
   }

@@ -1,17 +1,14 @@
 import { initJournal, interruptedOf, reconcileJournal } from './journal.mjs';
 import { appendReceipt } from './receipts.mjs';
-import { endRun, initTasks } from './tasks.mjs';
 import { appendEntry, findJobSession } from './transcripts.mjs';
 
 export function initRecords() {
   initJournal();
-  initTasks();
 }
 
 export function recordInterruptedJobs() {
   const lostJobs = reconcileJournal();
   for (const j of lostJobs) {
-    endRun(j.jobId, 'interrupted');
     const error = 'the daemon stopped while this task was queued or running; the executor may have done part of it';
     appendReceipt(
       j.agent,

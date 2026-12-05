@@ -96,7 +96,7 @@ export default {
 
   packages: [{ name: PKG, version: '2.6.3' }],
   verified: { on: '2026-11-18', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.6.3 (earlier 2.4.1)' },
-  capabilities: { compact: '/compact', rules: 'prompt', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'prompt' },
 
   launch(install) {
     const missing = [];

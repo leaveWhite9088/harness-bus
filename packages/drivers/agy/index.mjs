@@ -11,7 +11,7 @@ export default {
   packages: [],
   binaries: [{ name: BIN, version: '1.5.9' }],
   verified: { on: '2026-11-14', note: 'ACP v1 over stdio, _meta.antigravity.systemPrompt.append, MCP servers and /compact checked on 1.5.9' },
-  capabilities: { compact: '/compact', rules: 'meta', mcp: 'acp', mcpStart: 'eager' },
+  capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {
     const missing = [];

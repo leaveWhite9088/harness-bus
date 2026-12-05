@@ -2,7 +2,7 @@ import { isAbsolute, resolve } from 'node:path';
 import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint } from '../../core/env/index.mjs';
 import { getAgent, pool } from '../../core/pool/index.mjs';
-import { appendAudit, appendReceipt, clearInterrupted, endRun, fitReply, journalEnd, journalStart, planRun, recordRun } from '../../core/records/index.mjs';
+import { appendAudit, appendReceipt, clearInterrupted, fitReply, journalEnd, journalStart } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, onEvent, publish, subscribe } from '../events.mjs';
 
@@ -110,7 +110,6 @@ async function executeRun(params, sock) {
     sessionId,
     async: isAsync,
     subscribe: wantSub,
-    retryOf,
     caller,
     callerAgent,
     maxDepth,
@@ -195,12 +194,9 @@ async function executeRun(params, sock) {
       effectiveCwd = cwd;
     }
   }
-  const plan = planRun({ agent: a.name, prompt, retryOf, counted: false });
+  const taskId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const task = {
-    taskId: plan.taskId,
-    attempt: plan.attempt,
-    retryOf: plan.retryOf,
-    maxAttempts: plan.maxAttempts,
+    taskId,
     caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
     thread: a.name,
     topic: found?.th?.topic ?? resolvedMeta?.topic ?? null,
@@ -214,10 +210,9 @@ async function executeRun(params, sock) {
     reset,
     callDepth,
     callChain,
-    meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },
+    meta: { taskId: task.taskId },
   });
 
-  recordRun(plan, started.jobId);
   inflightJobs.set(started.jobId, a.name);
   if (wantSub && sock) subscribe(sock, started.jobId);
 
@@ -238,7 +233,6 @@ async function executeRun(params, sock) {
   const finish = (result, error) => {
     inflightJobs.delete(started.jobId);
     journalEnd(started.jobId);
-    endRun(started.jobId, error ? (error.metrics?.outcome ?? 'failed') : (result?.metrics?.outcome ?? 'done'));
     let payloadResult = result;
     if (!error && result) {
       const reply = fitReply(started.jobId, result.text ?? '');

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
-const { entry, saveStore, saved } = await import('../../core/pool/support/index.mjs');
+const { entry, saved } = await import('../../core/pool/support/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 console.log('\n=== executor client: sessions and models ===\n');
@@ -80,14 +80,13 @@ check('one that cannot resume gets a fresh session, and the old one is forgotten
 failing.clear();
 
 {
-  // Thread preferModel / preferEffort is the single source of truth, even when legacy session-labels.json has stale config.
+  // Thread preferModel / preferEffort is the single source of truth; in-memory runtime store never persists config.
   const sLegacy = make({ name: 'sess-legacy-override', spec: { defaultCwd: 'C:/work/legacy', model: 'fast', effort: 'high' } });
   const legacySid = await sLegacy.ensureReady();
-  check('applyPreferredModel / applyPreferredEffort never write config into session-labels.json', !saved('sess-legacy-override', legacySid)?.config);
+  check('applyPreferredModel / applyPreferredEffort never write config into runtime session cache', !saved('sess-legacy-override', legacySid)?.config);
 
   const meta = entry('sess-legacy-override', legacySid);
   meta.config = { model: 'cli-default', effort: 'low' };
-  saveStore('sess-legacy-override');
 
   sLegacy.forgetProcess();
   calls.length = 0;
@@ -95,23 +94,22 @@ failing.clear();
   const modelSet = calls.find((c) => c.method === 'session/set_config_option' && c.params.configId === 'model');
   const effortSet = calls.find((c) => c.method === 'session/set_config_option' && c.params.configId === 'effort');
   check(
-    'thread preferModel/preferEffort overrides stale legacy session-labels.json config on resume',
+    'thread preferModel/preferEffort overrides stale runtime metadata on resume',
     sLegacy.currentModel() === 'fast' && modelSet?.params?.value === 'fast' && effortSet?.params?.value === 'high',
     JSON.stringify({ model: sLegacy.currentModel(), modelSet: modelSet?.params, effortSet: effortSet?.params }),
   );
 
-  // When thread config is null (CLI default), stale legacy session-labels.json config must NOT be ghost-reapplied.
+  // When thread config is null (CLI default), stale runtime metadata must NOT be ghost-reapplied.
   const sDefault = make({ name: 'sess-legacy-default', spec: { defaultCwd: 'C:/work/legacy-def' } });
   const defSid = await sDefault.ensureReady();
   const defMeta = entry('sess-legacy-default', defSid);
   defMeta.config = { model: 'fast', effort: 'high' };
-  saveStore('sess-legacy-default');
 
   sDefault.forgetProcess();
   calls.length = 0;
   await sDefault.ensureReady('C:/work/legacy-def');
   check(
-    'legacy session-labels.json config is ignored when thread config uses CLI defaults',
+    'stale runtime metadata is ignored when thread config uses CLI defaults',
     !calls.some((c) => c.method === 'session/set_config_option') && sDefault.currentModel() === 'cli-default',
     names(),
   );

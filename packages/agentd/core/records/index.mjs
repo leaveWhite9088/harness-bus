@@ -4,5 +4,4 @@ export { computeMetrics } from './metrics.mjs';
 export { appendAudit, appendReceipt, readAudits, readReceipts } from './receipts.mjs';
 export { initRecords, recordInterruptedJobs, withInterrupted } from './recovery.mjs';
 export { REPLY_LIMIT, fitReply } from './reply.mjs';
-export { endRun, initTasks, planRun, recordRun } from './tasks.mjs';
 export { appendEntry, findJobSession, forgetTranscripts, forgetTranscriptsForInstance, readTranscript } from './transcripts.mjs';

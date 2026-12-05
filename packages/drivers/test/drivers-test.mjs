@@ -31,7 +31,7 @@ for (const d of Object.values(drivers)) {
     deps.length > 0 &&
     deps.every((p) => p.name && /^\d+\.\d+\.\d+/.test(p.version)) &&
     d.verified?.on && d.verified?.note &&
-    d.capabilities && 'compact' in d.capabilities && d.capabilities.rules && d.capabilities.mcp &&
+    d.capabilities && 'compact' in d.capabilities && d.capabilities.rules && !('mcp' in d.capabilities) &&
     typeof d.launch === 'function' && typeof d.rules === 'function';
   check(`${d.type}: follows the contract`, Boolean(ok));
   const l = d.launch(full, ctx);
@@ -80,17 +80,18 @@ check('kimi: no channel, the text goes in front of the first prompt', R('kimi').
 check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
-check('mcp: pi takes servers from the environment, the others in the session request', driverTypes.every((t) => getDriver(t).capabilities.mcp === (t === 'pi' ? 'env' : 'acp')));
 check('only dsh lists its sessions from disk', driverTypes.every((t) => Boolean(getDriver(t).capabilities.sessionsOnDisk) === (t === 'dsh') && (typeof getDriver(t).diskSessions === 'function') === (t === 'dsh')));
 
 check('pi: the session folder is the one it is given, per instance', getDriver('pi').instanceEnv({ id: 'p~x', sessionsDir: 'C:/c/p/pi-sessions/x' }).PI_SESSION_DIR === 'C:/c/p/pi-sessions/x');
-const none = getDriver('pi').spawnEnv({ cwd: 'W:/w', mcpServers: [] });
-check('pi: no servers means an empty variable, so an inherited one cannot leak in', none.AGENTD_MCP_SERVERS === '' && none.AGENTD_BASE_CWD === 'W:/w');
-const stdio = { name: 's', command: 'speclock', args: ['mcp'], env: [{ name: 'K', value: 'v' }] };
-const withServers = getDriver('pi').spawnEnv({ cwd: null, mcpServers: [stdio, { type: 'http', name: 'h', url: 'https://e.com/mcp', headers: [{ name: 'A', value: 'b' }] }] });
-const parsed = JSON.parse(withServers.AGENTD_MCP_SERVERS);
-check('pi: servers become mcp.json entries', parsed.s.command === 'speclock' && parsed.s.env.K === 'v' && parsed.h.url === 'https://e.com/mcp' && parsed.h.headers.A === 'b' && !('AGENTD_BASE_CWD' in withServers));
-check('pi: driver.mcpServers is the same conversion', JSON.stringify(getDriver('pi').mcpServers([stdio]).s.args) === '["mcp"]');
+const piSpawnWithCwd = getDriver('pi').spawnEnv({ cwd: 'W:/w' });
+const piSpawnNoCwd = getDriver('pi').spawnEnv({ cwd: null });
+check(
+  'pi: spawnEnv sets AGENTD_BASE_CWD only and no longer exposes legacy MCP bridge hooks',
+  piSpawnWithCwd.AGENTD_BASE_CWD === 'W:/w' &&
+    !('AGENTD_MCP_SERVERS' in piSpawnWithCwd) &&
+    !('AGENTD_BASE_CWD' in piSpawnNoCwd) &&
+    typeof getDriver('pi').mcpServers === 'undefined',
+);
 
 check('dsh: folder name for a Windows path', getDriver('dsh').folderName('D:\\a\\b') === '--D-a-b--', getDriver('dsh').folderName('D:\\a\\b'));
 check('dsh: non-ASCII becomes ~UTF16HEX', getDriver('dsh').folderName('D:\\a\\研究') === '--D-a-~7814~7A76--', getDriver('dsh').folderName('D:\\a\\研究'));

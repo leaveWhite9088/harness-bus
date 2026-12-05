@@ -5,7 +5,6 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ACP_ADAPTER_PATH = fileURLToPath(import.meta.url);
-export const MCP_BRIDGE_PATH = join(dirname(ACP_ADAPTER_PATH), 'mcp-bridge.ts');
 
 const NODE_BIN = process.env.PI_NODE_BIN || process.execPath;
 const PI_CLI =
@@ -17,7 +16,6 @@ const SESSION_DIR =
   join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'global', 'pi-sessions');
 
 const MAP_FILE = join(SESSION_DIR, 'acp-session-map.json');
-const MCP_BRIDGE = MCP_BRIDGE_PATH;
 const DEFAULT_CWD = process.env.AGENTD_BASE_CWD || dirname(dirname(dirname(dirname(ACP_ADAPTER_PATH))));
 
 const log = (...a) => process.stderr.write(`[pi-acp] ${a.join(' ')}\n`);
@@ -89,10 +87,7 @@ class AdapterPi extends PiRpc {
     }
     this.cwd = cwd || DEFAULT_CWD;
 
-    const withMcp = Boolean(process.env.AGENTD_MCP_SERVERS);
-    const args = withMcp
-      ? [PI_CLI, '--mode', 'rpc', '--no-extensions', '-e', 'builtin:mcp', '-e', MCP_BRIDGE, '--session-dir', SESSION_DIR]
-      : [PI_CLI, '--mode', 'rpc', '--no-mcp', '--no-extensions', '--session-dir', SESSION_DIR];
+    const args = [PI_CLI, '--mode', 'rpc', '--no-mcp', '--no-extensions', '--session-dir', SESSION_DIR];
     if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) args.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
     log(`spawning pi rpc (cwd=${this.cwd})`);
     this.start({ cmd: NODE_BIN, args, cwd: this.cwd, env: process.env });

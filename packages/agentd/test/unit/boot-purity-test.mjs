@@ -26,19 +26,6 @@ writeFileSync(
   join(projDir, 'interrupted.json'),
   JSON.stringify({ 'ws-demo~worker': { jobId: 'lost-0', agent: 'ws-demo~worker', project: 'ws-demo', prompt: 'prev' } }),
 );
-writeFileSync(
-  join(projDir, 'tasks.json'),
-  JSON.stringify({
-    t1: {
-      id: 't1',
-      agent: 'ws-demo~worker',
-      hash: 'h1',
-      closed: false,
-      createdAt: Date.now(),
-      attempts: [{ jobId: 'j1', agent: 'ws-demo~worker', outcome: 'failed', at: Date.now() }],
-    },
-  }),
-);
 
 const exitBefore = process.listenerCount('exit');
 
@@ -68,18 +55,19 @@ const store = await import('../../core/pool/support/index.mjs');
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
 check('still zero exit listeners before first dirty write or log append', process.listenerCount('exit') === exitBefore);
 
-store.noteSession('ws-demo~worker', 's1', { label: 'L1' });
-const afterStore = process.listenerCount('exit');
-store.noteSession('ws-demo~worker', 's1', { label: 'L2' });
-check('store registers its exit hook lazily once on first dirty write', afterStore === exitBefore + 1 && process.listenerCount('exit') === afterStore);
-store.flushStore();
+store.noteSession('ws-demo~worker', 's1', { context: { used: 10, size: 100, percent: 10 } });
+store.noteSession('ws-demo~worker', 's1', { context: { used: 20, size: 100, percent: 20 } });
+check(
+  'in-memory session store registers zero exit hooks and writes no session-labels.json',
+  process.listenerCount('exit') === exitBefore && !existsSync(join(projDir, 'session-labels.json')),
+);
 
 const logFile = join(projDir, 'runs', 'test.log');
 mkdirSync(join(projDir, 'runs'), { recursive: true });
 appendLog(logFile, 'hello\n');
 const afterLog = process.listenerCount('exit');
 appendLog(logFile, 'world\n');
-check('log-writer registers its exit hook lazily once on first append', afterLog === afterStore + 1 && process.listenerCount('exit') === afterLog);
+check('log-writer registers its exit hook lazily once on first append', afterLog === exitBefore + 1 && process.listenerCount('exit') === afterLog);
 flushLogs(logFile);
 
 console.log(process.exitCode ? '\n=> ✗ BOOT PURITY BROKEN' : '\n=> ✓ BOOT PURITY OK');
