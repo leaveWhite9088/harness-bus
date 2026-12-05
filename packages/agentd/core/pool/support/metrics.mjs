@@ -36,6 +36,7 @@ export function runMetrics(agent, run) {
     stopReason,
     model: run.model,
     modelName: modelName(agent, run.model),
+    effort: run.effort ?? agent.currentEffort?.() ?? agent.preferEffort ?? null,
     tokens,
     tokensSource: tokens ? 'agent' : 'unavailable',
     tokensPerSecond: tps,

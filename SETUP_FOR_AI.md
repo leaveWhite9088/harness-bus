@@ -16,12 +16,12 @@
 
 ## 黄金 60 秒全自动安装流程
 
-### 第 1 步：核查 Node.js 环境
+### 第 1 步：核查 Node.js 与 npm 环境
 
 ```bash
-node -v
+node -v && npm -v
 ```
-- 要求 **Node.js 22+**。若未安装或版本过低，暂停并提醒用户先升级 Node.js 22+。
+- 要求 **Node.js 22+ 且 `npm` 命令可用**。若未安装、版本过低，或本机有 `node` 但缺少 `npm`（未加入 PATH），先暂停并提醒用户修复 Node.js / npm 环境后再继续。
 
 ### 第 2 步：安装公开 npm 包 `@leavewhite9088/harness-bus`（二选一）
 
@@ -72,7 +72,7 @@ hbus init --json
 | --- | --- |
 | 探测某款原生工具实际可用模型与推理强度 | `hbus models` / `hbus models <cli> [--refresh]` |
 | 一眼看清当前运行着几个子代理、有没有卡顿 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
-| 排查本机环境与技能安装状态 | `hbus doctor` |
+| 排查本机环境、平台二进制包与技能状态（加 `--probe` 实测适配器启动握手，不消耗额度） | `hbus doctor` / `hbus doctor --probe` |
 | 检查或一键平滑升级到最新公开版（刷新官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启 | `hbus logs` / `hbus restart` |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |

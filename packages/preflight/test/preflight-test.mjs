@@ -2,10 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
-import { dataDir, detectBinaries, detectPackages, readPackage } from '../src/detect.mjs';
+import { dataDir, detectBinaries, detectPackages, findMissingPlatformDeps, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
-import { behaviourOf, readProbes, runProbes } from '../src/probe.mjs';
+import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
 import { describeBehaviour, summarize, worst } from '../src/report.mjs';
 import { compareVersions } from '../src/version.mjs';
 
@@ -149,6 +149,94 @@ check('summarize carries the behaviour per CLI', summarize(drivers, d, {}, rec).
 
 delete process.env.AGENTD_DATA_DIR;
 check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dataDir() === join(homedir(), '.harness-bus'), dataDir());
+
+// Platform optional binary dependency detection (broken vs ok) & adapter initialize health check
+{
+  const platRoot = join(base, 'plat-nm', 'node_modules');
+  const codexAcpDir = join(platRoot, '@agentclientprotocol', 'codex-acp');
+  const codexPkgDir = join(platRoot, '@openai', 'codex');
+  mkdirSync(codexAcpDir, { recursive: true });
+  mkdirSync(codexPkgDir, { recursive: true });
+  writeFileSync(
+    join(codexAcpDir, 'package.json'),
+    JSON.stringify({ name: '@agentclientprotocol/codex-acp', version: want('@agentclientprotocol/codex-acp'), dependencies: { '@openai/codex': '^0.172.0' } }),
+  );
+  writeFileSync(
+    join(codexPkgDir, 'package.json'),
+    JSON.stringify({
+      name: '@openai/codex',
+      version: '0.172.0',
+      optionalDependencies: {
+        '@openai/codex-win32-x64': '0.172.0',
+        '@openai/codex-linux-x64': '0.172.0',
+        '@openai/codex-darwin-arm64': '0.172.0',
+      },
+    }),
+  );
+
+  const miss = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: {} });
+  check('findMissingPlatformDeps flags missing platform optional dep in direct dependency', miss.length === 1 && miss[0] === '@openai/codex-win32-x64', JSON.stringify(miss));
+
+  const fakeBin = join(base, 'custom-codex.exe');
+  writeFileSync(fakeBin, '');
+  const bypass = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_BINARY_PATH: fakeBin } });
+  check('findMissingPlatformDeps honors CODEX_BINARY_PATH override', bypass.length === 0, JSON.stringify(bypass));
+
+  // Detect on current host platform/arch: create a fake optionalDependency matching host platform+arch
+  const hostOptPkg = `@openai/codex-${process.platform}-${process.arch}`;
+  writeFileSync(
+    join(codexPkgDir, 'package.json'),
+    JSON.stringify({
+      name: '@openai/codex',
+      version: '0.172.0',
+      optionalDependencies: { [hostOptPkg]: '0.172.0' },
+    }),
+  );
+  const brokenDet = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [{ label: 'plat', path: platRoot }],
+  );
+  const brokenPkg = brokenDet['@agentclientprotocol/codex-acp'];
+  check('detectPackages marks package broken when current platform optional dep is missing', brokenPkg.status === 'broken' && brokenPkg.missingPlatformDeps?.includes(hostOptPkg), JSON.stringify(brokenPkg));
+  const brokenManifest = buildManifest({ node: 'N:/node.exe', detected: brokenDet, binaries: {} });
+  check('buildManifest excludes broken packages from manifest', Object.keys(brokenManifest.packages).length === 0);
+  const repairPlan = installPlan({ detected: brokenDet, prefix: join(base, 'repair-tools'), types: ['codex'] });
+  check('installPlan includes broken packages so install --yes can repair them', repairPlan.packages.length === 1 && repairPlan.packages[0].status === 'broken');
+  const brokenRow = summarize({ codex: drivers.codex }, brokenDet, {}, null, {})[0];
+  check('summarize surfaces broken status and missing platform package hint', brokenRow.status === 'broken' && brokenRow.hints.some((h) => h.includes(hostOptPkg)), JSON.stringify(brokenRow));
+
+  // Once the platform optional package is present, detectPackages returns ok
+  put(platRoot, hostOptPkg, '0.172.0');
+  const fixedDet = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [{ label: 'plat', path: platRoot }],
+  );
+  check('detectPackages returns ok once platform optional dep is installed', fixedDet['@agentclientprotocol/codex-acp'].status === 'ok');
+
+  // Adapter initialize health check (ok & failure)
+  const okAdapter = join(base, 'fake-acp-ok.mjs');
+  writeFileSync(
+    okAdapter,
+    `process.stdin.on('data', (d) => {
+      for (const l of String(d).split('\\n').filter(Boolean)) {
+        const m = JSON.parse(l);
+        if (m.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-acp', version: '1.0' } } }));
+      }
+    });`,
+  );
+  const badAdapter = join(base, 'fake-acp-bad.mjs');
+  writeFileSync(badAdapter, `console.error('missing platform binary'); process.exit(1);`);
+  const okHealth = await healthCheckDriver({
+    driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [okAdapter], env: {}, missing: [] }) },
+    install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
+  });
+  check('healthCheckDriver passes on valid ACP initialize handshake', okHealth.ok === true && okHealth.agent === 'fake-acp 1.0', JSON.stringify(okHealth));
+  const badHealth = await healthCheckDriver({
+    driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [badAdapter], env: {}, missing: [] }) },
+    install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
+  });
+  check('healthCheckDriver catches adapter startup failure cleanly', badHealth.ok === false && /missing platform binary|exited/i.test(badHealth.error), JSON.stringify(badHealth));
+}
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');
 process.exit(failed ? 1 : 0);

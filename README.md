@@ -45,7 +45,7 @@
 
 **已正式发布至 npm 官方仓库**：[`@leavewhite9088/harness-bus`](https://www.npmjs.com/package/@leavewhite9088/harness-bus)（零运行时依赖单包，无需克隆源码；装完后命令仍是简短的 `hbus`）。
 
-前置条件：[Node.js 22+](https://nodejs.org) 以及本机已登录的任意一款或多款原生编码 CLI。
+前置条件：[Node.js 22+](https://nodejs.org)（需确保 `node` 与 `npm` 均可用）以及本机已安装并登录的任意一款或多款原生编码 CLI。
 
 ```bash
 npm install -g @leavewhite9088/harness-bus   # 1. 全局安装公开 npm 包（若镜像源暂未同步，可加 --registry=https://registry.npmjs.org）

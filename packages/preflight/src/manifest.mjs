@@ -8,7 +8,7 @@ const slash = (p) => String(p).replace(/\\/g, '/');
 export function buildManifest({ node, detected, binaries = {}, now = new Date() }) {
   const packages = {};
   for (const d of Object.values(detected)) {
-    if (d.dir) packages[d.name] = { dir: slash(d.dir), version: d.version, source: d.source };
+    if (d.dir && d.status !== 'broken') packages[d.name] = { dir: slash(d.dir), version: d.version, source: d.source };
   }
   const bins = {};
   for (const b of Object.values(binaries)) {

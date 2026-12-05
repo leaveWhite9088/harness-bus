@@ -39,26 +39,97 @@ export function defaultRoots(node = process.execPath) {
   return roots;
 }
 
-export function readPackage(root, name) {
-  const dir = join(root, name);
+const OS_TOKENS = {
+  win32: ['win32', 'windows'],
+  darwin: ['darwin', 'macos'],
+  linux: ['linux'],
+};
+
+const ALL_OS_RE = /(?:^|[-_/@])(win32|windows|darwin|macos|linux)(?:$|[-_])/i;
+const ALL_ARCH_RE = /(?:^|[-_/@])(x64|arm64|ia32|amd64|aarch64)(?:$|[-_])/i;
+
+function matchesCurrentPlatform(pkgName, platform, arch) {
+  const osMatch = ALL_OS_RE.exec(pkgName);
+  if (!osMatch) return false;
+  const wantOs = OS_TOKENS[platform] ?? [platform];
+  if (!wantOs.includes(osMatch[1].toLowerCase())) return false;
+  const archMatch = ALL_ARCH_RE.exec(pkgName);
+  if (!archMatch) return true;
+  const a = archMatch[1].toLowerCase();
+  const norm = a === 'amd64' ? 'x64' : a === 'aarch64' ? 'arm64' : a;
+  return norm === arch;
+}
+
+function readJsonSafe(file) {
   try {
-    const json = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-    return { dir, version: typeof json.version === 'string' ? json.version : null };
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }
 }
 
-export function detectPackages(wanted, roots) {
+function isPkgPresent(pkgName, searchRoots) {
+  for (const r of searchRoots) {
+    if (r && existsSync(join(r, pkgName, 'package.json'))) return true;
+  }
+  return false;
+}
+
+export function findMissingPlatformDeps(pkgDir, rootDir = null, { platform = process.platform, arch = process.arch, env = process.env } = {}) {
+  const missing = [];
+  const checkOne = (dir, extraRoots) => {
+    const json = readJsonSafe(join(dir, 'package.json'));
+    if (!json || typeof json !== 'object') return json;
+    if (json.name === '@openai/codex' && env?.CODEX_BINARY_PATH && existsSync(env.CODEX_BINARY_PATH)) {
+      return json;
+    }
+    const optKeys = Object.keys(json.optionalDependencies ?? {});
+    const platformKeys = optKeys.filter((k) => ALL_OS_RE.test(k));
+    if (platformKeys.length > 0) {
+      const wantKeys = platformKeys.filter((k) => matchesCurrentPlatform(k, platform, arch));
+      if (wantKeys.length > 0) {
+        const searchRoots = [join(dir, 'node_modules'), ...extraRoots];
+        if (!wantKeys.some((k) => isPkgPresent(k, searchRoots))) {
+          missing.push(...wantKeys);
+        }
+      }
+    }
+    return json;
+  };
+
+  const baseRoots = [join(pkgDir, 'node_modules'), rootDir].filter(Boolean);
+  const top = checkOne(pkgDir, baseRoots);
+  if (top?.dependencies && typeof top.dependencies === 'object') {
+    for (const dep of Object.keys(top.dependencies)) {
+      const depDir = [join(pkgDir, 'node_modules', dep), rootDir ? join(rootDir, dep) : null].find(
+        (p) => p && existsSync(join(p, 'package.json')),
+      );
+      if (depDir) checkOne(depDir, [join(depDir, 'node_modules'), ...baseRoots]);
+    }
+  }
+  return [...new Set(missing)];
+}
+
+export function readPackage(root, name) {
+  const dir = join(root, name);
+  const json = readJsonSafe(join(dir, 'package.json'));
+  if (!json) return null;
+  return { dir, version: typeof json.version === 'string' ? json.version : null };
+}
+
+export function detectPackages(wanted, roots, opts = {}) {
   const out = {};
   for (const w of wanted) {
-    const found = roots.map((r) => ({ ...readPackage(r.path, w.name), source: r.label })).filter((f) => f.dir);
+    const found = roots.map((r) => ({ ...readPackage(r.path, w.name), rootPath: r.path, source: r.label })).filter((f) => f.dir);
     const exact = found.find((f) => f.version === w.version);
     const pick = exact ?? found[0] ?? null;
     let status = 'missing';
+    let missingPlatformDeps = [];
     if (pick) {
       const c = compareVersions(pick.version, w.version);
       status = c === 0 ? 'ok' : c === 1 ? 'newer' : c === -1 ? 'older' : 'unknown';
+      missingPlatformDeps = findMissingPlatformDeps(pick.dir, pick.rootPath, opts);
+      if (missingPlatformDeps.length > 0) status = 'broken';
     }
     out[w.name] = {
       name: w.name,
@@ -68,6 +139,7 @@ export function detectPackages(wanted, roots) {
       dir: pick?.dir ?? null,
       version: pick?.version ?? null,
       source: pick?.source ?? null,
+      ...(missingPlatformDeps.length > 0 ? { missingPlatformDeps } : {}),
       others: found.filter((f) => f !== pick).map((f) => ({ dir: f.dir, version: f.version, source: f.source })),
     };
   }

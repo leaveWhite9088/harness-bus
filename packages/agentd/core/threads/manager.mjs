@@ -201,6 +201,7 @@ function viewThread(ws, th, liveByKey) {
     model: live?.model ?? th.model ?? null,
     preferModel: th.model ?? null,
     effort: th.effort ?? null,
+    activeEffort: live?.effort ?? th.effort ?? null,
     provider: th.provider ?? null,
     sessionId: live?.sessionId ?? th.sessionId ?? null,
     createdAt: th.createdAt,

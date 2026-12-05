@@ -45,7 +45,11 @@ export async function probeModels(type, { refresh = false } = {}) {
         type,
         current: opt?.currentValue ?? null,
         default: defaultModelFor(type),
-        models: (opt?.options ?? []).map((o) => ({ value: o.value, name: o.name ?? o.value })),
+        models: (opt?.options ?? []).map((o) => ({
+          value: o.value,
+          name: o.name ?? o.value,
+          ...(o.description ? { description: o.description } : {}),
+        })),
         effort: effortOf(d.configOptions),
         ...(endpoint ? { endpoint } : {}),
       };

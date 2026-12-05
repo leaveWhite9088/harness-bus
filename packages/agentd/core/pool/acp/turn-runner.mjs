@@ -31,6 +31,7 @@ async function prepareTurn(client, run, { reset, cwd }) {
   client.tracker.textMark = 0;
   run.sessionId = client.sessionId;
   run.model = client.currentModel();
+  run.effort = client.currentEffort() ?? client.preferEffort ?? null;
   run.spawnsAtStart = client.spawnCount;
 }
 

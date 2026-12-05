@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 export function installPlan({ detected, prefix, types = null, pin = false }) {
   const wanted = Object.values(detected).filter((d) => {
     if (types && !d.types.some((t) => types.includes(t))) return false;
-    return d.status === 'missing' || (pin && d.status !== 'ok');
+    return d.status === 'missing' || d.status === 'broken' || (pin && d.status !== 'ok');
   });
   const specs = wanted.map((d) => `${d.name}@${d.wanted}`);
   return {

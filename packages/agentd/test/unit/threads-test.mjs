@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const { pool } = await import('../../core/pool/index.mjs');
 const { removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
-const { initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, touchThreadByKey, updateThread } = await import('../../core/threads/index.mjs');
+const { findThreadByKey, initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, touchThreadByKey, updateThread } = await import('../../core/threads/index.mjs');
 const { addClient, allocEvent, onEvent, publish, subscribe } = await import('../../daemon/events.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
 const { threadOps } = await import('../../daemon/ops/threads.mjs');
@@ -577,6 +577,62 @@ try {
   );
 
   removeProvider('cfg-restart-prov');
+
+  // thread.remove resolves owning thread by jobId (live job in pool AND stripped jobId suffix fallback)
+  {
+    const rmByJob = await resolveThread({ cwd: wsRace, cli: 'codex', model: 'gpt-6-sol', effort: 'high' });
+    const rmAgent = pool.get(rmByJob.key);
+    const liveJobId = `${rmByJob.key}-m1x2-ab34`;
+    rmAgent.jobs.set(liveJobId, {
+      jobId: liveJobId,
+      agent: rmByJob.key,
+      model: 'gpt-6-sol',
+      effort: 'high',
+      startedAt: Date.now() - 2000,
+      endedAt: null,
+      text: '',
+      chunks: 0,
+      thoughtChars: 42,
+      thought: 'deep checking',
+      thoughtTailBuf: 'deep checking',
+      lastThoughtAt: Date.now() - 500,
+      thoughtEvents: [{ at: Date.now() - 500, chars: 42 }],
+      tools: new Map(),
+      toolTrace: [],
+      toolCalls: 0,
+      lastSignalAt: Date.now() - 500,
+      lastKind: 'thought',
+      openToolCount: 0,
+      flushed: 0,
+      flushedThought: 0,
+    });
+    const toolsSnap = rOps.tail({ jobId: liveJobId, mode: 'tools' });
+    check(
+      'tail mode=tools surfaces cli, model, effort, and thinking activity metrics',
+      toolsSnap?.cli === 'codex' &&
+        toolsSnap?.model === 'gpt-6-sol' &&
+        toolsSnap?.effort === 'high' &&
+        toolsSnap?.thinkingChars === 42 &&
+        toolsSnap?.thinkingRecent60s === 42 &&
+        toolsSnap?.thoughtTail === 'deep checking',
+      JSON.stringify(toolsSnap),
+    );
+    const removedRes = await tOps['thread.remove']({ jobId: liveJobId });
+    check(
+      'thread.remove accepts jobId and removes owning thread cleanly',
+      removedRes?.removed === rmByJob.key && !findThreadByKey(rmByJob.key),
+      JSON.stringify(removedRes),
+    );
+
+    const rmByStrip = await resolveThread({ cwd: wsRace, cli: 'codex' });
+    const syntheticOldJob = `${rmByStrip.key}-m9zz-9a8b`;
+    const removedStrip = await tOps['thread.remove']({ jobId: syntheticOldJob });
+    check(
+      'thread.remove falls back to jobId thread prefix when job aged out of pool',
+      removedStrip?.removed === rmByStrip.key && !findThreadByKey(rmByStrip.key),
+      JSON.stringify(removedStrip),
+    );
+  }
 
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
 

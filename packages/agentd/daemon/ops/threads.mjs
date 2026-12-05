@@ -4,6 +4,15 @@ import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
 
+function findJobOwner(jobId) {
+  const jid = String(jobId);
+  return (
+    [...pool.values()].find(
+      (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),
+    ) ?? null
+  );
+}
+
 function resolveKey(args) {
   const direct = args?.thread;
   if (direct) return direct;
@@ -12,6 +21,19 @@ function resolveKey(args) {
     if (found) return found.key;
   }
   throw new Error('thread key (or cwd + topic) is required');
+}
+
+function resolveRemoveKey(args) {
+  if (args?.thread) return args.thread;
+  if (args?.jobId) {
+    const jid = String(args.jobId);
+    const owner = findJobOwner(jid);
+    if (owner) return owner.name;
+    const stripped = jid.replace(/-[0-9a-z]+-[0-9a-z]{4}$/, '');
+    if (stripped !== jid && threads.findThreadByKey(stripped)) return stripped;
+    throw new Error(`unknown job "${jid}"`);
+  }
+  return resolveKey(args);
 }
 
 export function threadOps(ctx) {
@@ -50,7 +72,7 @@ export function threadOps(ctx) {
     },
 
     'thread.remove': async (args) => {
-      const key = resolveKey(args);
+      const key = resolveRemoveKey(args);
       const res = await threads.removeThread(key);
       publish(allocEvent('threads.changed', { thread: key, removed: true }));
       return res;
@@ -100,9 +122,7 @@ export function threadOps(ctx) {
     'thread.cancel': (args) => {
       if (!args?.thread && args?.jobId) {
         const jid = String(args.jobId);
-        const owner = [...pool.values()].find(
-          (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),
-        );
+        const owner = findJobOwner(jid);
         if (!owner) throw new Error(`unknown job "${jid}"`);
         if (args?.callerAgent || args?.caller === 'managed') {
           const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;

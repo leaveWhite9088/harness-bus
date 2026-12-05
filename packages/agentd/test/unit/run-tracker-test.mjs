@@ -26,8 +26,9 @@ t.begin();
 say('Looking. ');
 think('hmm ');
 say('Done.');
-check('text and reasoning add up on the run', run.text === 'Looking. Done.' && run.thought === 'hmm ' && run.thoughtChars === 4 && run.chunks === 2);
-check('the caller gets the whole text', t.streamedText === 'Looking. Done.');
+check('text and reasoning add up on the run with paragraph separation across thought', run.text === 'Looking. \n\nDone.' && run.thought === 'hmm ' && run.thoughtChars === 4 && run.chunks === 2, JSON.stringify(run.text));
+check('the caller gets the whole text separated cleanly across blocks', t.streamedText === 'Looking. \n\nDone.', JSON.stringify(t.streamedText));
+check('thought activity records lastThoughtAt, 60s window events, and tail buffer', run.lastThoughtAt > 0 && run.thoughtEvents?.length === 1 && run.thoughtTailBuf === 'hmm ');
 
 run = newRun();
 t.begin();
@@ -114,6 +115,27 @@ try {
   threw = true;
 }
 check('updates that arrive with no run going are ignored', !threw);
+
+// RunLog.tail exposes thinking activity window (60s delta, lastThoughtMs, thoughtTail) & model/effort
+{
+  const { RunLog } = await import('../../core/pool/acp/runs.mjs');
+  const logStore = new RunLog({ name: 'ws-t~th', ephemeral: true });
+  const r = logStore.begin('job-th-1', { sessionId: 'S-TH', model: 'gpt-6-sol', effort: 'high' });
+  const tracker2 = new RunTracker({ name: 'ws-t~th', getRun: () => r });
+  tracker2.begin();
+  tracker2.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: 'first line\nchecking timeout handler' } });
+  const snap = logStore.tail('job-th-1', () => ({ outcome: null }));
+  check(
+    'RunLog.tail surfaces model, effort, recent 60s thought delta, lastThoughtMs, and thoughtTail',
+    snap.model === 'gpt-6-sol' &&
+      snap.effort === 'high' &&
+      snap.thinkingChars === 35 &&
+      snap.thinkingRecent60s === 35 &&
+      snap.lastThoughtMs != null &&
+      snap.thoughtTail === 'checking timeout handler',
+    JSON.stringify(snap),
+  );
+}
 
 console.log(process.exitCode ? '\n=> ✗ RUN TRACKER BROKEN' : '\n=> ✓ RUN TRACKER OK');
 process.exit(process.exitCode ?? 0);

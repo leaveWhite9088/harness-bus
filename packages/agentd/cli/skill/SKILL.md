@@ -19,28 +19,28 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 1. **查看已就绪工具、模型与工作线**
    ```bash
-   hbus list [--cwd <目录>]                        # 已就绪/未安装 CLI、角色与该目录工作线
-   hbus models <cli> [--refresh] [--model <id>]   # 探测某工具实际可用模型、默认项、推理强度与适配渠道
+   hbus list [-C <目录>]                          # 已就绪/未安装 CLI、角色与该目录工作线
+   hbus models <cli> [--refresh] [--model <id>]   # 探测某工具实际可用模型（含 [默认] 标记）、推理强度与适配渠道
    ```
    - 派活前先核对 `hbus list` 中的**已就绪工具**，不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
 2. **单路派活（支持命名工作线续聊）**
    ```bash
-   hbus run [--cwd <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--timeout <秒>] "实现鉴权校验并跑通单测"
+   hbus run [-C <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"
    ```
-   - **工作线分工与压缩**：同一模块持续开发/修补传固定 `--topic <名称>` 复用上下文（每个目录自动按最近使用滚动保留 **15 条**命名工作线，无需人工清理）；一次性问答、独立评审或临时评测直接**省略 `--topic`** 走临时任务，自动过期回收。阶段收口且列表/回执显示上下文占用偏高（如超过 75%）时，可直接向该工作线发送 `/compact` 穿透触发原生压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；若方向跑偏或切全新任务，加 `--reset` 重置上下文。
-   - **自然语言定根**：当用户口头指定某个子目录作为本次项目根目录（例如大目录下的具体子项目）时，后续所有 `hbus list` / `hbus run` / `hbus fanout` / `hbus tail` / `hbus cancel` **必须统一显式传 `--cwd <该目录>`**（或先进入该目录），确保它独立成组、不掉回外层父目录。
-   - **常用参数**：`--effort <low|medium|high|max>` 控制推理强度；`--timeout <秒>` 覆盖单步静默超时（默认 8 分钟，高推理档自动放宽到 10 分钟）；长提示词、多行文本或代码片段**一律走 `--stdin` 或 `--file <路径>`**，避免终端引号转义损坏。
-   - 默认同步等待 90 秒；超时**不会取消后台任务**，而是返回 `jobId` 供后续跟进。可加 `--async` 立即返回。
+   - **长任务书首选 `--stdin <<'EOF'`（免临时文件、免引号转义）**：多行提示词、含代码块或特殊引号时，直接用 `--stdin <<'EOF' ... EOF` 传入标准输入，**不要每次先落临时文件再传 `--file`**（仅当任务书本身已是现成文件时才用 `--file <路径>`）。
+   - **工作线分工与压缩**：同一模块持续开发/修补传固定 `--topic <名称>` 复用上下文（每个目录自动按最近使用滚动保留 **15 条**命名工作线，无需人工清理）；一次性问答、独立评审或临时评测直接**省略 `--topic`** 走临时任务，结束后在 `hbus ps` 自动折叠并过期回收。阶段收口且列表/回执显示上下文占用偏高（如超过 75%）时，可直接向该工作线发送 `/compact` 穿透触发原生压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；若方向跑偏或切全新任务，待工作线**空闲**后加 `--reset` 重置上下文（忙碌或排队时拒绝改配与重置）。
+   - **自然语言定根与省参技巧**：当用户口头指定某个子目录作为本次项目根目录时，统一使用短参数 `-C <该目录>`（等价 `--cwd`），或提前设置环境变量 `HBUS_CWD=<该目录>` 避免每条命令重复传长路径；只传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录参数。
+   - **同步等待上限 vs 后台静默超时**：`hbus run` 默认**硬同步等待 90 秒**（可用 `--sync-wait <秒>` 或 `--wait <秒>` 覆盖，设 `0` 或 `--async` 立即转后台；超时**不会取消任务**，仅返回 `jobId` 交回主控）；`--timeout <秒>` 控制的是**后台任务单步静默超时**（默认 8 分钟，高推理档 10 分钟）。
 3. **多路并行扇出（交叉评审 / 赛马对照）**
    ```bash
-   hbus fanout [--cwd <目录>] --targets claude,codex,dsh --role reviewer "并行评审刚修改的鉴权逻辑，各列高危问题"
+   hbus fanout [-C <目录>] --targets claude,codex,dsh --role reviewer "并行评审刚修改的鉴权逻辑，各列高危问题"
    ```
-   - 给不同工具派不同任务时用 `--spec-file tasks.json`（写法见 `references/playbooks.md`）。
+   - 默认硬同步等待 180 秒（可用 `--sync-wait <秒>` 调整）；给不同工具派不同任务时用 `--spec-file tasks.json`（写法见 `references/playbooks.md`）。
 4. **查看轨迹、零延迟等待与取消**
    ```bash
-   hbus tail <jobId|topic> [--cwd <目录>] --mode tools   # 只拉工具轨迹与报错，极省上下文
+   hbus tail <jobId|topic> [-C <目录>] --mode tools      # 只拉单行截断的工具轨迹、思考活跃度与报错（加 --full 看完整命令）
    hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
-   hbus cancel <jobId|topic> [--cwd <目录>] [--remove]   # 取消运行中的任务，或加 --remove 清理废弃工作线
+   hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属工作线
    ```
 
 ## 三、官方内置角色（`--role <id>`，不传亦可）
@@ -60,7 +60,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 五、观测、运维与无痛更新
 
-- `hbus ps`（加 `--watch` 实时刷新）：查看全部活跃子代理数量、运行阶段与静默时长；
+- `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段与静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道）；
-- `hbus init` / `hbus provider list|add|test|remove` / `hbus doctor` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`（安全提示：配置第三方密钥优先引导用户用 `hbus ui` 表单，对话中代配绝不回显明文密钥）；
+- `hbus init` / `hbus provider list|add|test|remove` / `hbus doctor [--probe [cli]]` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`（安全提示：配置第三方密钥优先引导用户用 `hbus ui` 表单，对话中代配绝不回显明文密钥）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方技能与默认选型/实战手册，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。

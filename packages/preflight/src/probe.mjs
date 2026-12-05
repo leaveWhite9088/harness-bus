@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { probeDriver } from '@harness-bus/drivers';
+import { AcpProcess, probeDriver } from '@harness-bus/drivers';
 import { dataDir } from './detect.mjs';
 
 export const probesPath = () => process.env.AGENTD_PROBES_FILE || join(dataDir(), 'global', 'clis-probes.json');
@@ -70,6 +70,78 @@ export async function runProbes({ drivers, detected, binaries = {}, node, log = 
   record.schema = 1;
   saveProbes(record, file);
   return results;
+}
+
+export async function healthCheckDriver({ driver, install, piAdapterPath: adapter = piAdapterPath(), workRoot = null, timeoutMs = 15_000 }) {
+  const t0 = Date.now();
+  const launch = driver.launch(install, { piAdapterPath: adapter });
+  if (launch.missing?.length) {
+    return { type: driver.type, ok: false, skipped: `not installed: ${launch.missing.join(', ')}`, ms: 0 };
+  }
+  const ownRoot = !workRoot;
+  const rootDir = workRoot || mkdtempSync(join(tmpdir(), `preflight-health-${driver.type}-`));
+  const cwd = join(rootDir, 'work');
+  mkdirSync(cwd, { recursive: true });
+  let proc = null;
+  try {
+    proc = AcpProcess.start({
+      cmd: launch.cmd,
+      args: [...launch.args],
+      cwd,
+      env: {
+        ...process.env,
+        ...launch.env,
+        ...(driver.instanceEnv?.({ id: `health-${driver.type}`, sessionsDir: join(rootDir, 'conv') }) ?? {}),
+        ...(driver.envFn?.() ?? {}),
+        ...(driver.spawnEnv?.({ cwd }) ?? {}),
+      },
+    });
+    const init = await proc.request(
+      'initialize',
+      { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      timeoutMs,
+    );
+    const ms = Date.now() - t0;
+    if (init.error) {
+      const stderr = proc.stderr.slice(-3).join(' | ');
+      return { type: driver.type, ok: false, ms, error: `${init.error.message}${stderr ? ` | ${stderr}` : ''}` };
+    }
+    const info = init.result?.agentInfo;
+    return {
+      type: driver.type,
+      ok: true,
+      ms,
+      agent: [info?.name, info?.version].filter(Boolean).join(' ') || driver.type,
+    };
+  } catch (err) {
+    const stderr = proc?.stderr?.slice(-3).join(' | ') ?? '';
+    return { type: driver.type, ok: false, ms: Date.now() - t0, error: `${err?.message ?? String(err)}${stderr ? ` | ${stderr}` : ''}` };
+  } finally {
+    await proc?.stop().catch(() => {});
+    if (ownRoot) {
+      try {
+        rmSync(rootDir, { recursive: true, force: true });
+      } catch {
+      }
+    }
+  }
+}
+
+export async function runHealthChecks({ drivers, detected, binaries = {}, node, timeoutMs = 15_000 }) {
+  const install = installFrom(detected, node, binaries);
+  return Promise.all(
+    drivers.map(async (driver) => {
+      const workRoot = mkdtempSync(join(tmpdir(), `preflight-health-${driver.type}-`));
+      try {
+        return await healthCheckDriver({ driver, install, workRoot, timeoutMs });
+      } finally {
+        try {
+          rmSync(workRoot, { recursive: true, force: true });
+        } catch {
+        }
+      }
+    }),
+  );
 }
 
 export function behaviourOf(record, type, packages) {

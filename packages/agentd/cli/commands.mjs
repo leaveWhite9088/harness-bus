@@ -27,9 +27,11 @@ const BOOL_FLAGS = new Set([
   'async',
   'check',
   'force',
+  'full',
   'help',
   'json',
   'no-open',
+  'probe',
   'refresh',
   'remove',
   'reset',
@@ -77,12 +79,23 @@ export function parseArgv(argv) {
     }
     if (a === '-h') flags.help = true;
     else if (a === '-v') flags.version = true;
-    else if (a === '-n' && argv[i + 1] !== undefined) {
+    else if (a === '-C' && argv[i + 1] !== undefined) {
+      flags.cwd = argv[i + 1];
+      i += 1;
+    } else if (a.startsWith('-C=')) {
+      flags.cwd = a.slice(3);
+    } else if (a === '-n' && argv[i + 1] !== undefined) {
       flags.n = argv[i + 1];
       i += 1;
     } else positionals.push(a);
   }
   return { positionals, flags };
+}
+
+function resolveCwd(flags, { fallbackNull = false } = {}) {
+  const raw = flags.cwd || process.env.HBUS_CWD;
+  if (raw) return resolve(String(raw));
+  return fallbackNull ? null : process.cwd();
 }
 
 async function readStdinText() {
@@ -153,22 +166,25 @@ export function helpText() {
     'hbus (Harness Bus) — 本地原生 Harness 协作总线',
     '',
     '高频协作:',
-    '  hbus list [--cwd <dir>] [--json]              查看已就绪/未安装原生工具、推荐角色与当前目录工作线',
-    '  hbus models [cli] [--refresh] [--model <id>]  查看原生工具支持的模型列表、推理强度与适配渠道',
-    '  hbus run [选项] <任务>                        单路派活（支持 --cwd --cli --role --topic --model --effort --provider --stdin --file --async --reset --wait <秒> --timeout <秒>）',
-    '  hbus fanout --targets a,b [选项] <任务>       多路并行扇出并汇总对比（支持 --cwd --role --model --effort --spec-file --stdin --file --wait <秒> --timeout <秒>）',
-    '  hbus tail <jobId|topic> [--cwd <dir>] [--mode tools|summary|full]   查看运行进度与工具轨迹',
-    '  hbus wait [jobId...] [--timeout <秒>]         零延迟等待任一任务完成或静默预警',
-    '  hbus cancel <jobId|topic> [--cwd <dir>] [--remove]  取消运行中的任务，或清理废弃工作线',
+    '  hbus list [-C|--cwd <dir>] [--json]             查看已就绪/未安装原生工具、推荐角色与当前目录工作线',
+    '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
+    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --cli --role --topic --model --effort --provider --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --role --model --effort --spec-file --stdin --file --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
+    '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
+    '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属工作线',
     '',
     '初始化、观测与运维:',
-    '  hbus init [--all] [--reset-custom] [--json]   一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）并自检总线',
-    '  hbus upgrade [--check] [--force]              检查或一键升级到最新 npm 版本（刷新官方技能并保留个人 custom.md）',
-    '  hbus ps [--watch] [--cwd <dir>] [--json]      查看全部活跃子代理数量与实时状态表',
-    '  hbus ui [--port <port>] [--no-open]           启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
-    '  hbus provider <list|add|test|remove>          查看或配置第三方兼容渠道（建议优先使用 hbus ui）',
-    '  hbus role <list|show|remove>                  查看或管理角色模板',
-    '  hbus doctor | logs | restart | stop | uninstall',
+    '  hbus init [--all] [--reset-custom] [--json]     一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）并自检总线',
+    '  hbus upgrade [--check] [--force]                检查或一键升级到最新 npm 版本（刷新官方技能并保留个人 custom.md）',
+    '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名工作线（默认折叠已结束临时线，加 --all 显示全部）',
+    '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
+    '  hbus provider <list|add|test|remove>            查看或配置第三方兼容渠道（建议优先使用 hbus ui）',
+    '  hbus role <list|show|remove>                    查看或管理角色模板',
+    '  hbus doctor [--probe [cli]] | logs | restart | stop | uninstall',
+    '',
+    '环境变量:',
+    '  HBUS_CWD=<目录>   设置默认工作目录，避免在同一子项目下反复传 -C / --cwd',
   ].join('\n');
 }
 
@@ -231,23 +247,43 @@ async function dispatchCli(positionals, flags, io) {
       daemonError = e.message;
     }
 
-    const readyClis = (preData?.rows ?? []).filter((r) => r.status && r.status !== 'missing').map((r) => r.type);
-    const missingClis = (preData?.rows ?? []).filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
-    const sampleCli = readyClis[1] || readyClis[0] || 'codex';
-    const icebreaker = `用 hbus 查看本机可用工具，顺便让 ${sampleCli} 帮我快速扫一眼当前项目结构。`;
+    const rows = preData?.rows ?? [];
+    const readyClis = rows.filter((r) => r.status && r.status !== 'missing' && r.status !== 'broken').map((r) => r.type);
+    const brokenRows = rows.filter((r) => r.status === 'broken');
+    const brokenClis = brokenRows.map((r) => r.type);
+    const missingClis = rows.filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
+    const sampleCli = readyClis[1] || readyClis[0] || null;
+    const icebreaker = sampleCli ? `用 hbus 查看本机可用工具，顺便让 ${sampleCli} 帮我快速扫一眼当前项目结构。` : null;
 
     const payload = {
       ok: !daemonError,
       readyClis,
+      brokenClis,
       missingClis,
       skills: skillRows,
       daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
       icebreaker,
     };
 
+    const nextStepLines = icebreaker
+      ? [`破冰一试 —— 回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
+      : [
+          '下一步 —— 当前尚无已就绪的可派活原生 CLI，请先安装并登录至少一款再运行 "hbus init"：',
+          '  - Codex:       npm install -g @openai/codex @agentclientprotocol/codex-acp && codex login',
+          '  - Claude Code: npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp && claude',
+          '  - OpenCode:    npm install -g opencode-ai',
+          '  安装或修复完成后，运行 "hbus init && hbus doctor --probe" 确认适配器实际握手通过。',
+        ];
+
     const lines = [
       '=== Harness Bus 初始化完成 ===',
-      `已就绪原生工具 (${readyClis.length}): ${readyClis.length ? readyClis.join(', ') : '(暂未检测到，请至少安装并登录一款支持的编码 CLI)'}`,
+      `已就绪原生工具 (${readyClis.length}): ${readyClis.length ? readyClis.join(', ') : '(暂未检测到可用工具，请按下方指引先安装并登录至少一款支持的编码 CLI)'}`,
+      ...(brokenRows.length
+        ? [
+            `安装不完整工具 (${brokenRows.length}): ${brokenClis.join(', ')}`,
+            ...brokenRows.flatMap((r) => (r.hints ?? []).map((h) => `  ✗ ${r.type}: ${h}`)),
+          ]
+        : []),
       ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}`] : []),
       '',
       '技能分发结果:',
@@ -266,7 +302,7 @@ async function dispatchCli(positionals, flags, io) {
       daemonError ? `✗ 守护进程自检失败: ${daemonError}` : `✓ 守护进程就绪 (pid ${hello.pid})`,
       '',
       '如需配置第三方中转渠道，随时运行 "hbus ui" 在浏览器安全录入（也支持 "hbus provider add"）。',
-      `破冰一试 —— 回到你常用的客户端，直接对它说：\n  “${icebreaker}”`,
+      ...nextStepLines,
     ];
     print(payload, lines.join('\n'));
     return daemonError ? 1 : 0;
@@ -280,14 +316,46 @@ async function dispatchCli(positionals, flags, io) {
     } catch {
       preData = { rows: [], raw: pre.stdout };
     }
+    let healthData = null;
+    if (flags.probe) {
+      const targetCli = rest[0] || (flags.cli ? String(flags.cli) : null);
+      const hArgs = ['health', '--json', ...(targetCli ? ['--type', targetCli] : [])];
+      const hRes = runPreflight(hArgs);
+      try {
+        healthData = JSON.parse(hRes.stdout);
+      } catch {
+        healthData = { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' };
+      }
+    }
     const skills = statusSkills();
     const running = await isRunning();
-    const payload = { daemonRunning: running, preflight: preData, skills };
+    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), skills };
+    const cliLines = (preData?.rows ?? []).flatMap((r) => {
+      const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
+      const ver = r.packages?.[0]?.version ? ` (${r.packages[0].version})` : '';
+      const rowLine = `  ${mark} ${String(r.type).padEnd(10)} ${r.status}${ver}`;
+      if (r.status === 'broken' && Array.isArray(r.hints) && r.hints.length) {
+        return [rowLine, ...r.hints.map((h) => `      ${h}`)];
+      }
+      return [rowLine];
+    });
+    const healthLines = healthData
+      ? [
+          '适配器实测握手 (--probe):',
+          ...(healthData.results ?? []).map((r) => {
+            if (r.skipped) return `  · ${String(r.type).padEnd(10)} skipped (${r.skipped})`;
+            if (r.ok) return `  ✓ ${String(r.type).padEnd(10)} ready (${r.agent}, ${r.ms}ms)`;
+            return `  ✗ ${String(r.type).padEnd(10)} failed (${r.ms}ms): ${r.error}`;
+          }),
+          ...(healthData.error ? [`  ✗ ${healthData.error}`] : []),
+        ]
+      : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
     const lines = [
       '=== Harness Bus Doctor ===',
       `守护进程: ${running ? '运行中' : '未启动（按需自动拉起）'}`,
       '原生 CLI 探测:',
-      ...(preData?.rows ?? []).map((r) => `  ${r.status !== 'missing' ? '✓' : '·'} ${String(r.type).padEnd(10)} ${r.status}${r.packages?.[0]?.version ? ` (${r.packages[0].version})` : ''}`),
+      ...cliLines,
+      ...healthLines,
       '技能安装状态:',
       ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
       ...(process.platform === 'win32'
@@ -295,11 +363,14 @@ async function dispatchCli(positionals, flags, io) {
         : []),
     ];
     print(payload, lines.join('\n'));
+    if (healthData && ((healthData.results ?? []).some((r) => !r.skipped && !r.ok) || healthData.error)) {
+      return 1;
+    }
     return 0;
   }
 
   if (cmd === 'list') {
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
+    const cwd = resolveCwd(flags);
     const data = await withDaemon(async (c) => {
       const [th, rl, pv] = await Promise.all([
         c.call('thread.list', { cwd, ...callerMeta() }),
@@ -392,7 +463,8 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'ps') {
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : null;
+    const cwd = resolveCwd(flags, { fallbackNull: true });
+    const psOpts = { all: Boolean(flags.all) };
     const renderOnce = async () => {
       const running = await isRunning();
       const data = running
@@ -402,7 +474,7 @@ async function dispatchCli(positionals, flags, io) {
     };
     if (!flags.watch) {
       const data = await renderOnce();
-      print(data, formatPs(data));
+      print(data, formatPs(data, psOpts));
       return 0;
     }
     const interval = Math.max(500, Number(flags.interval) || 1500);
@@ -411,7 +483,7 @@ async function dispatchCli(positionals, flags, io) {
         try {
           const data = await renderOnce();
           process.stdout.write('\x1b[2J\x1b[H');
-          io.out(`${formatPs(data)}\n\n(每 ${interval / 1000}s 刷新，按 Ctrl+C 退出)`);
+          io.out(`${formatPs(data, psOpts)}\n\n(每 ${interval / 1000}s 刷新，按 Ctrl+C 退出)`);
         } catch (e) {
           io.err(`ps refresh error: ${e.message}`);
         }
@@ -434,29 +506,36 @@ async function dispatchCli(positionals, flags, io) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
-    const waitSec = flags.wait !== undefined ? Number(flags.wait) : 90;
-    const waitMs = flags.async ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : undefined);
+    const cwd = resolveCwd(flags);
+    const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
+    const waitSec = rawWait !== undefined ? Number(rawWait) : 90;
+    const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
+    const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : 90_000);
     const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+    const rpcTimeoutMs = Math.max(900_000, (waitMs ?? 0) + 30_000);
     try {
       const res = await withDaemon((c) =>
-        c.call('run', {
-          cwd,
-          ...(flags.thread ? { thread: String(flags.thread) } : {}),
-          ...(flags.topic ? { topic: String(flags.topic) } : {}),
-          ...(flags.cli ? { cli: String(flags.cli) } : {}),
-          ...(flags.role ? { role: String(flags.role) } : {}),
-          ...(flags.model ? { model: String(flags.model) } : {}),
-          ...(flags.effort ? { effort: String(flags.effort) } : {}),
-          ...(flags.provider ? { provider: String(flags.provider) } : {}),
-          ...(flags.dir ? { dir: String(flags.dir) } : {}),
-          ...(flags.reset ? { reset: true } : {}),
-          ...(flags.async ? { async: true } : {}),
-          ...(waitMs ? { waitMs } : {}),
-          ...(timeoutMs ? { timeoutMs } : {}),
-          prompt,
-          ...callerMeta(),
-        }),
+        c.call(
+          'run',
+          {
+            cwd,
+            ...(flags.thread ? { thread: String(flags.thread) } : {}),
+            ...(flags.topic ? { topic: String(flags.topic) } : {}),
+            ...(flags.cli ? { cli: String(flags.cli) } : {}),
+            ...(flags.role ? { role: String(flags.role) } : {}),
+            ...(flags.model ? { model: String(flags.model) } : {}),
+            ...(flags.effort ? { effort: String(flags.effort) } : {}),
+            ...(flags.provider ? { provider: String(flags.provider) } : {}),
+            ...(flags.dir ? { dir: String(flags.dir) } : {}),
+            ...(flags.reset ? { reset: true } : {}),
+            ...(effectiveAsync ? { async: true } : {}),
+            ...(waitMs ? { waitMs } : {}),
+            ...(timeoutMs ? { timeoutMs } : {}),
+            prompt,
+            ...callerMeta(),
+          },
+          { timeoutMs: rpcTimeoutMs },
+        ),
       );
       print(res, formatRunResult(res));
       return 0;
@@ -469,7 +548,7 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'fanout') {
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
+    const cwd = resolveCwd(flags);
     const prompt = await resolvePromptText(rest, flags);
     let targets = [];
     if (flags['spec-file']) {
@@ -490,18 +569,24 @@ async function dispatchCli(positionals, flags, io) {
       io.err('缺少并行目标：请指定 --targets claude,codex 或 --spec-file <json>。');
       return 2;
     }
-    const waitSec = flags.wait !== undefined ? Number(flags.wait) : 180;
+    const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
+    const waitSec = rawWait !== undefined ? Number(rawWait) : 180;
     const waitMs = Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : undefined;
     const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+    const rpcTimeoutMs = Math.max(900_000, (waitMs ?? 0) + 30_000);
     const res = await withDaemon((c) =>
-      c.call('fanout', {
-        cwd,
-        prompt: prompt || undefined,
-        targets,
-        ...(timeoutMs ? { timeoutMs } : {}),
-        ...(waitMs ? { waitMs } : {}),
-        ...callerMeta(),
-      }),
+      c.call(
+        'fanout',
+        {
+          cwd,
+          prompt: prompt || undefined,
+          targets,
+          ...(timeoutMs ? { timeoutMs } : {}),
+          ...(waitMs ? { waitMs } : {}),
+          ...callerMeta(),
+        },
+        { timeoutMs: rpcTimeoutMs },
+      ),
     );
     print(res, formatFanoutResult(res));
     return res.failed > 0 && res.succeeded === 0 && res.running === 0 ? 1 : 0;
@@ -513,8 +598,8 @@ async function dispatchCli(positionals, flags, io) {
       io.err('请指定 jobId、工作线主题名或 thread key。');
       return 2;
     }
-    const mode = String(flags.mode || 'summary');
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
+    const mode = String(flags.mode || (flags.full ? 'full' : 'summary'));
+    const cwd = resolveCwd(flags);
     const snap = await withDaemon(async (c) => {
       // Real jobIds always include '~' (workspace~thread-ts-rand), so check jobId first before thread key.
       const byJob = await c.call('tail', { jobId: target, mode, ...callerMeta() });
@@ -528,7 +613,7 @@ async function dispatchCli(positionals, flags, io) {
       }
       return c.call('tail', { cwd, topic: target, mode, ...callerMeta() }).catch(() => null);
     });
-    print(snap, formatTail(snap, mode));
+    print(snap, formatTail(snap, mode, { full: Boolean(flags.full) }));
     return snap ? 0 : 1;
   }
 
@@ -559,10 +644,23 @@ async function dispatchCli(positionals, flags, io) {
       io.err('请指定要取消的任务或工作线名称。');
       return 2;
     }
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
+    const cwd = resolveCwd(flags);
     const res = await withDaemon(async (c) => {
       if (flags.remove) {
-        return c.call('thread.remove', String(target).includes('~') ? { thread: target, ...callerMeta() } : { cwd, topic: target, ...callerMeta() });
+        if (String(target).includes('~')) {
+          try {
+            return await c.call('thread.remove', { thread: target, ...callerMeta() });
+          } catch (err) {
+            if (!/unknown thread/i.test(err?.message ?? '')) throw err;
+            return c.call('thread.remove', { jobId: target, ...callerMeta() });
+          }
+        }
+        try {
+          return await c.call('thread.remove', { cwd, topic: target, ...callerMeta() });
+        } catch (err) {
+          if (!/thread key|unknown thread/i.test(err?.message ?? '')) throw err;
+          return c.call('thread.remove', { jobId: target, ...callerMeta() });
+        }
       }
       // Try cancelling by exact jobId first (covers real jobIds with '~', waitingJobs, and cross-cwd tasks).
       try {
@@ -579,7 +677,7 @@ async function dispatchCli(positionals, flags, io) {
       const isJob = found.activity?.jobId === target || (found.waitingJobs ?? []).some((w) => w.jobId === target);
       return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
     });
-    print(res, flags.remove ? `已移除工作线: ${target}` : `已发送取消信号: ${target}`);
+    print(res, flags.remove ? `已移除工作线: ${res?.removed || target}` : `已发送取消信号: ${target}`);
     return 0;
   }
 
@@ -649,7 +747,7 @@ async function dispatchCli(positionals, flags, io) {
 
   if (cmd === 'role') {
     const sub = rest[0] || 'list';
-    const cwd = flags.cwd ? resolve(String(flags.cwd)) : process.cwd();
+    const cwd = resolveCwd(flags);
     if (sub === 'list') {
       const res = await withDaemon((c) => c.call('role.list', { cwd, ...callerMeta() }));
       const lines = res.roles.map((r) => `  - ${r.id.padEnd(12)} ${r.name} [${r.source}] (${r.type || 'auto'}): ${r.role}`);

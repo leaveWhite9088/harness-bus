@@ -103,4 +103,5 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
 
 const tail = (t) => JSON.stringify(String(t).replace(/\s+/g, ' ').trim().slice(-90));
 
+export { AcpProcess } from './acp.mjs';
 export { applyProvider, checkEndpoint, discoverModels, providerProtocolOf, scrub, testProvider } from './provider.mjs';

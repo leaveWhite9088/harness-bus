@@ -37,7 +37,7 @@ export class RunLog {
     return this.ephemeral ? join(GLOBAL_DIR, 'probe', 'runs') : workspacePath(this.name, 'runs');
   }
 
-  begin(jobId, { sessionId, model, callDepth = 1, callChain = null }) {
+  begin(jobId, { sessionId, model, effort = null, callDepth = 1, callChain = null }) {
     const runsDir = this._runsDir();
     const run = {
       jobId,
@@ -51,6 +51,9 @@ export class RunLog {
       chunks: 0,
       thoughtChars: 0,
       thought: '',
+      thoughtTailBuf: '',
+      lastThoughtAt: null,
+      thoughtEvents: [],
       tools: new Map(),
       toolTrace: [],
       toolCalls: 0,
@@ -66,6 +69,7 @@ export class RunLog {
       thoughtAt: null,
       sessionId,
       model,
+      effort,
       context: null,
       cost: null,
       tokens: null,
@@ -109,9 +113,20 @@ export class RunLog {
     const openToolSummary = oldestOpen
       ? `${oldestOpen.title || oldestOpen.kind || oldestOpen.id}${oldestOpen.input ? `: ${String(oldestOpen.input).slice(0, 80)}` : ''}`
       : null;
+    const cutoff = now - 60_000;
+    const thinkingRecent60s = (run.thoughtEvents ?? []).reduce((sum, e) => (e.at >= cutoff ? sum + e.chars : sum), 0);
+    const lastThoughtMs = run.lastThoughtAt != null ? Math.max(0, now - run.lastThoughtAt) : null;
+    const rawThoughtTail = String(run.thoughtTailBuf || run.thought || '');
+    const thoughtLines = rawThoughtTail
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const thoughtTail = thoughtLines.length ? thoughtLines.at(-1).slice(0, 120) : null;
     return {
       jobId: run.jobId,
       agent: run.agent,
+      model: run.model ?? null,
+      effort: run.effort ?? null,
       running: !run.endedAt,
       elapsedMs: (run.endedAt ?? now) - run.startedAt,
       idleMs: !run.endedAt ? Math.max(0, now - (run.lastSignalAt ?? run.startedAt)) : 0,
@@ -127,6 +142,9 @@ export class RunLog {
       chars: run.text.length,
       chunks: run.chunks,
       thinkingChars: run.thoughtChars,
+      thinkingRecent60s,
+      lastThoughtMs,
+      thoughtTail,
       ...(run.endedAt ? { text: run.text, ...(run.reply ? { reply: run.reply } : {}) } : {}),
       pendingText: run.text.slice(run.flushed),
       pendingThought: run.thought.slice(run.flushedThought).slice(-3000),

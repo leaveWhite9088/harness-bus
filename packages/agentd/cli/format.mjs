@@ -80,6 +80,22 @@ export function padDisplayMiddle(str, targetWidth) {
   return out + ' '.repeat(Math.max(0, targetWidth - (hw + 1 + tw)));
 }
 
+export function oneLineClip(str, max = 120) {
+  const flat = String(str ?? '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  if (flat.length <= max) return flat;
+  return `${flat.slice(0, Math.max(1, max - 1))}…`;
+}
+
+export function formatModelTag(model, effort) {
+  const m = model ? String(model).trim() : '';
+  const e = effort ? String(effort).trim() : '';
+  if (m && e) return `${m}(${e})`;
+  if (m) return m;
+  if (e) return `(${e})`;
+  return '';
+}
+
 export function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
@@ -132,7 +148,8 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
       const label = t.topic ? `${t.topic}` : `(临时 ${t.id})`;
       const roleStr = t.role ? ` role=${t.role}` : '';
-      const modelStr = t.model ? ` model=${t.model}` : '';
+      const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
+      const modelStr = mTag ? ` model=${mTag}` : '';
       const ctxStr = t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : '';
       lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${roleStr}${ctxStr} | key=${t.key}`);
     }
@@ -140,45 +157,64 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   return lines.join('\n');
 }
 
-export function formatPs({ workspaces = [] }) {
-  const all = workspaces.flatMap((w) =>
+export function formatPs({ workspaces = [] }, { all = false } = {}) {
+  const rows = workspaces.flatMap((w) =>
     (w.threads ?? []).map((t) => ({
       ws: w.label || w.id,
       thread: t,
     })),
   );
-  const running = all.filter((x) => x.thread.busy || x.thread.waiting > 0);
+  const running = rows.filter((x) => x.thread.busy || x.thread.waiting > 0);
+  const isFinishedEphemeral = (t) => Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0);
+  const visible = all ? rows : rows.filter((x) => !isFinishedEphemeral(x.thread));
+  const folded = rows.length - visible.length;
   const lines = [];
-  lines.push(`Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${all.length} 条工作线`);
-  if (!all.length) {
-    lines.push('  (当前无活跃或已登记工作线)');
+  lines.push(
+    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 条工作线${folded > 0 ? `（已折叠 ${folded} 条已结束临时线）` : ''}`,
+  );
+  if (!visible.length) {
+    lines.push(
+      folded > 0
+        ? `  (当前无运行中任务或命名工作线；已折叠 ${folded} 条已结束的一次性临时线，加 --all 查看全部)`
+        : '  (当前无活跃或已登记工作线)',
+    );
     return lines.join('\n');
   }
   lines.push('');
-  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       PHASE      ELAPSED  IDLE     LAST TOOL');
-  for (const { ws, thread: t } of all) {
+  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                PHASE      ELAPSED  IDLE     LAST TOOL');
+  for (const { ws, thread: t } of visible) {
     const state = t.busy ? 'RUNNING' : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
     const name = t.topic || t.id;
+    const modelStr = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
     const phase = t.busy ? (t.activity?.phase ?? 'running') : t.unstable ? 'unstable' : '-';
     const elapsed = t.busy ? formatDuration(t.activity?.elapsedMs) : '-';
     const idle = t.busy ? formatDuration(t.activity?.idleMs) : '-';
-    const tool = t.busy ? (t.activity?.openToolSummary || t.activity?.tool || '-') : (t.lastError ? `ERR: ${t.lastError.slice(0, 32)}` : '-');
+    const tool = t.busy
+      ? oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
+      : t.lastError
+        ? `ERR: ${oneLineClip(t.lastError, 32)}`
+        : '-';
     lines.push(
-      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplay(phase, 10)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${String(tool).slice(0, 48)}`,
+      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplayMiddle(modelStr, 20)} ${padDisplay(phase, 10)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
     );
+  }
+  if (folded > 0) {
+    lines.push('');
+    lines.push(`(已折叠 ${folded} 条已结束的一次性临时线，加 --all 查看全部)`);
   }
   return lines.join('\n');
 }
 
 export function formatRunResult(res) {
   const lines = [];
-  const head = `[${res.cli ?? 'agent'}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
+  const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
+  const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
     const why = res.timedOut ? '已超出同步等待时限，任务仍在后台继续运行' : '任务已在后台异步启动';
     lines.push(`${head} — ${why}`);
     if (res.tail) {
       lines.push(`当前阶段: ${res.tail.phase ?? 'starting'} | 已用时 ${formatDuration(res.tail.elapsedMs)} | 工具调用 ${res.tail.toolCalls ?? 0} 次`);
-      if (res.tail.openToolSummary) lines.push(`进行中工具: ${res.tail.openToolSummary}`);
+      if (res.tail.openToolSummary) lines.push(`进行中工具: ${oneLineClip(res.tail.openToolSummary, 120)}`);
     }
     lines.push(`后续收结果: hbus wait ${res.jobId}  或查看轨迹: hbus tail ${res.jobId} --mode tools`);
     return lines.join('\n');
@@ -204,7 +240,8 @@ export function formatFanoutResult(res) {
     `=== 并行扇出汇总 (${formatDuration(res.totalMs)}) — 完成 ${res.succeeded} · 运行中 ${res.running} · 失败 ${res.failed} ===`,
   );
   for (const r of res.results ?? []) {
-    const tag = `${r.cli ?? r.target?.cli ?? 'auto'}${r.role ? `/${r.role}` : ''}${r.topic ? `/${r.topic}` : ''}`;
+    const mTag = formatModelTag(r.model ?? r.metrics?.model ?? r.target?.model, r.effort ?? r.metrics?.effort ?? r.target?.effort);
+    const tag = [r.cli ?? r.target?.cli ?? 'auto', mTag, r.role, r.topic].filter(Boolean).join('/');
     lines.push('');
     if (!r.ok) {
       lines.push(`--- [${tag}] 失败 ---`);
@@ -225,17 +262,38 @@ export function formatFanoutResult(res) {
   return lines.join('\n');
 }
 
-export function formatTail(snap, mode = 'summary') {
+export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   if (!snap) return '未找到对应任务或工作线运行记录。';
   const lines = [];
+  const keepFullTools = full || mode === 'full';
+  const mTag = formatModelTag(snap.model ?? snap.metrics?.model, snap.effort ?? snap.metrics?.effort);
+  const tagParts = [snap.cli, mTag, snap.topic].filter(Boolean);
+  const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
-  lines.push(`job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
-  if (snap.openToolSummary) lines.push(`进行中工具: ${snap.openToolSummary} (已持续 ${formatDuration(snap.openToolMs)})`);
+  lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
+  if (snap.running && (snap.phase === 'thought' || (snap.thinkingChars ?? 0) > 0)) {
+    const recent = snap.thinkingRecent60s ?? 0;
+    const total = snap.thinkingChars ?? 0;
+    const lastAge = snap.lastThoughtMs != null ? `${formatDuration(snap.lastThoughtMs)}前` : null;
+    const status =
+      recent > 0
+        ? `活跃产出（近60s +${recent}字${lastAge ? `，最近${lastAge}` : ''}）`
+        : total > 0
+          ? `近60s无新增（${lastAge ? `最近${lastAge}` : '较早'}）`
+          : '尚未收到思考流（近60s +0字）';
+    lines.push(`思考活跃度: 累计 ${total} 字 · ${status}`);
+    if (snap.thoughtTail) lines.push(`最近思考末尾: ${oneLineClip(snap.thoughtTail, 120)}`);
+  }
+  if (snap.openToolSummary) {
+    const summary = keepFullTools ? snap.openToolSummary : oneLineClip(snap.openToolSummary, 120);
+    lines.push(`进行中工具: ${summary} (已持续 ${formatDuration(snap.openToolMs)})`);
+  }
   if (snap.recentTools?.length) {
     lines.push('最近工具轨迹:');
     for (const t of snap.recentTools.slice(-12)) {
       const st = t.status ?? 'ok';
-      const title = t.title || t.kind || t.id;
+      const rawTitle = t.title || t.kind || t.id;
+      const title = keepFullTools ? rawTitle : oneLineClip(rawTitle, 120);
       lines.push(`  - [${st}] ${title}`);
     }
   }
@@ -264,7 +322,8 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
   } else if (ep?.mode === 'official') {
     lines.push('接入来源: 官方默认直连');
   }
-  if (catalog?.default) lines.push(`默认模型: ${catalog.default}`);
+  const defaultModel = catalog?.default || catalog?.current || null;
+  if (defaultModel) lines.push(`默认模型: ${defaultModel}`);
   const list = catalog?.models ?? [];
   if (!list.length) {
     lines.push('原生模型: (未探测到，可加 --refresh 重新探测，或确认该 CLI 已登录)');
@@ -272,9 +331,10 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
   } else {
     lines.push(`原生模型 (${list.length}):`);
     for (const m of list) {
-      const def = m.value === catalog.default ? ' [默认]' : '';
+      const def = defaultModel && m.value === defaultModel ? ' [默认]' : '';
       const label = m.name && m.name !== m.value ? ` (${m.name})` : '';
-      lines.push(`  - ${m.value}${label}${def}`);
+      const desc = m.description ? ` — ${oneLineClip(m.description, 80)}` : '';
+      lines.push(`  - ${m.value}${label}${def}${desc}`);
     }
   }
   const eff = effort ?? catalog?.effort ?? null;

@@ -11,6 +11,7 @@ import {
   manifestPath,
   ownPrefix,
   readProbes,
+  runHealthChecks,
   runInstall,
   runProbes,
   summarize,
@@ -25,7 +26,7 @@ const value = (n) => {
 };
 const command = args.find((a) => !a.startsWith('--') && a !== value('type')) ?? 'check';
 
-if (flag('help') || flag('h') || !['check', 'write', 'install', 'probe'].includes(command)) {
+if (flag('help') || flag('h') || !['check', 'write', 'install', 'probe', 'health'].includes(command)) {
   console.log(readHelp());
   process.exit(flag('help') || flag('h') ? 0 : 2);
 }
@@ -74,6 +75,21 @@ if (command === 'install') {
   }
 }
 
+if (command === 'health') {
+  const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
+  const results = await runHealthChecks({ drivers: chosen, detected, binaries, node });
+  if (flag('json')) {
+    console.log(JSON.stringify({ node, results }, null, 2));
+  } else {
+    for (const r of results) {
+      if (r.skipped) console.log(`· ${r.type.padEnd(9)} skipped (${r.skipped})`);
+      else if (r.ok) console.log(`✓ ${r.type.padEnd(9)} ready (${r.agent}, ${r.ms}ms)`);
+      else console.log(`✗ ${r.type.padEnd(9)} failed (${r.ms}ms): ${r.error}`);
+    }
+  }
+  process.exit(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
+}
+
 if (command === 'probe') {
   const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
   console.log(`probing ${chosen.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)
@@ -98,18 +114,19 @@ if (flag('json')) {
   console.log(JSON.stringify({ node, roots, rows }, null, 2));
 } else {
   console.log((command === 'check' ? '' : '\n') + formatReport({ node, roots, rows }));
-  if (rows.some((r) => r.status === 'missing') && command === 'check') {
-    console.log('\nmissing CLIs can be installed at their verified versions: preflight install --yes   (only into ~/.harness-bus/global/tools, not globally)');
+  if (rows.some((r) => r.status === 'missing' || r.status === 'broken') && command === 'check') {
+    console.log('\nmissing/broken CLIs can be installed at their verified versions: preflight install --yes   (only into ~/.harness-bus/global/tools, not globally)');
   }
 }
 
-process.exit(flag('strict') && rows.some((r) => r.status === 'missing') ? 1 : process.exitCode ?? 0);
+process.exit(flag('strict') && rows.some((r) => r.status === 'missing' || r.status === 'broken') ? 1 : process.exitCode ?? 0);
 
 function readHelp() {
   return [
-    'preflight [check|write|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict]',
+    'preflight [check|write|health|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict]',
     '  check    report only (default)',
     '  write    report, and write the manifest the daemon reads',
+    '  health   start each installed adapter and verify ACP initialize handshake (zero model cost)',
     '  probe    run the behaviour probes (real models; opt-in)',
     '  install  show what would be installed; with --yes install the verified versions of what is missing into ~/.harness-bus/global/tools',
   ].join('\n');

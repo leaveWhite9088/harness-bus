@@ -87,5 +87,6 @@ export function listInstances() {
     sessionId: a.sessionId,
     provider: typeof a.spec.provider === 'function' ? a.spec.provider() : (a.spec.provider ?? null),
     model: a.child ? a.currentModel() : null,
+    effort: a.child ? a.currentEffort() : null,
   }));
 }

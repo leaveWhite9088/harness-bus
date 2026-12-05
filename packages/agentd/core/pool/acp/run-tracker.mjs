@@ -6,6 +6,14 @@ import { entry, inputText, noteSession, outputText, saved } from '../support/ind
 const finished = (status) =>
   status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
 
+function paragraphSeparator(prev, next) {
+  if (!prev || !next) return '';
+  const trailing = prev.endsWith('\n\n') ? 2 : prev.endsWith('\n') ? 1 : 0;
+  const leading = next.startsWith('\n\n') ? 2 : next.startsWith('\n') ? 1 : 0;
+  const need = 2 - (trailing + leading);
+  return need > 0 ? '\n'.repeat(need) : '';
+}
+
 export class RunTracker {
   constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null }) {
     this.name = name;
@@ -64,6 +72,7 @@ export class RunTracker {
 
   onUpdate(u, sessionId = null) {
     this._noteSignal(u);
+    const prevKind = this.lastKind;
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.lastKind = 'text';
     else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) this.lastKind = 'thought';
     else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') this.lastKind = 'tool';
@@ -111,8 +120,9 @@ export class RunTracker {
     }
 
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
-      this.streamedText += u.content.text;
-      this._text(u.content.text);
+      const sep = prevKind !== 'text' ? paragraphSeparator(this.streamedText, u.content.text) : '';
+      this.streamedText += sep + u.content.text;
+      this._text(u.content.text, sep);
       return;
     }
     if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) {
@@ -220,11 +230,20 @@ export class RunTracker {
     }
   }
 
-  _text(text) {
+  _text(text, sep = '') {
     const run = this.getRun();
     if (!run) return;
     if (run.firstChunkAt == null) run.firstChunkAt = Date.now();
     if (run.segAt == null) run.segAt = Date.now();
+    if (sep && run.text.length > 0) {
+      const runSep = paragraphSeparator(run.text, text);
+      if (runSep) {
+        const wasFlushed = run.flushed === run.text.length;
+        run.text += runSep;
+        if (wasFlushed) run.flushed = run.text.length;
+        if (run.logFile) appendLog(run.logFile, runSep);
+      }
+    }
     run.text += text;
     run.chunks += 1;
     if (run.logFile) appendLog(run.logFile, text);
@@ -234,9 +253,18 @@ export class RunTracker {
   _thought(text) {
     const run = this.getRun();
     if (!run) return;
-    if (run.firstChunkAt == null) run.firstChunkAt = Date.now();
-    if (run.thoughtAt == null) run.thoughtAt = Date.now();
+    const now = Date.now();
+    if (run.firstChunkAt == null) run.firstChunkAt = now;
+    if (run.thoughtAt == null) run.thoughtAt = now;
     run.thoughtChars += text.length;
+    run.lastThoughtAt = now;
+    run.thoughtEvents ??= [];
+    run.thoughtEvents.push({ at: now, chars: text.length });
+    const cutoff = now - 60_000;
+    while (run.thoughtEvents.length > 0 && run.thoughtEvents[0].at < cutoff) {
+      run.thoughtEvents.shift();
+    }
+    run.thoughtTailBuf = `${run.thoughtTailBuf ?? ''}${text}`.slice(-512);
     if (run.thought.length < 20_000) run.thought += text;
     this.progress(run);
   }

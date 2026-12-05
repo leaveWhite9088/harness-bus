@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { behaviourOf } from './probe.mjs';
 
-const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, missing: 4 };
+const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
 
 export const worst = (statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
@@ -51,23 +51,38 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
     const bins = (d.binaries ?? []).map((b) => binaries[b.name] ?? { name: b.name, wanted: b.version, version: null, status: 'missing', source: null, dir: null });
     const items = [...pkgs, ...bins];
     const status = worst(items.map((p) => p.status));
+    const missingPlatformHints = pkgs
+      .filter((p) => p?.missingPlatformDeps?.length)
+      .map(
+        (p) =>
+          `${p.name} 缺少当前平台二进制可选包 (${p.missingPlatformDeps.join(' / ')})，通常是 npm 下载可选依赖失败导致；请重新安装对应包或检查网络/镜像源`,
+      );
     return {
       type: d.type,
       status,
-      packages: items.map((p) => ({ name: p.name, wanted: p.wanted, version: p.version, status: p.status, source: p.source, dir: p.dir })),
+      packages: items.map((p) => ({
+        name: p.name,
+        wanted: p.wanted,
+        version: p.version,
+        status: p.status,
+        source: p.source,
+        dir: p.dir,
+        ...(p.missingPlatformDeps?.length ? { missingPlatformDeps: p.missingPlatformDeps } : {}),
+      })),
       verified: d.verified,
-      hints: hintsFor(d.type, env),
+      hints: [...missingPlatformHints, ...hintsFor(d.type, env)],
       behaviour: behaviourOf(probes, d.type, items),
     };
   });
 }
 
-const MARK = { ok: '✓', newer: '~', unknown: '?', older: '!', missing: '✗' };
+const MARK = { ok: '✓', newer: '~', unknown: '?', older: '!', broken: '✗', missing: '✗' };
 const NOTE = {
   ok: 'at the verified version',
   newer: 'newer than verified: not checked by us (run the probes)',
   older: 'older than verified',
   unknown: 'version could not be read',
+  broken: 'installed but missing platform binary package',
   missing: 'not installed',
 };
 
@@ -92,7 +107,7 @@ export function formatReport({ node, roots, rows }) {
 const day = (iso) => String(iso).slice(0, 10);
 
 export function describeBehaviour(b) {
-  if (b.state === 'verified') return `rules and MCP verified at these versions (${day(b.at)})`;
+  if (b.state === 'verified') return `rules and resume verified at these versions (${day(b.at)})`;
   if (b.state === 'failed') return `FAILED at these versions (${day(b.at)}): ${b.failed.join(', ')}`;
   if (b.state === 'stale') return `last probed at other versions (${day(b.at)}); not verified at these: run preflight probe`;
   return 'never probed: preflight probe';

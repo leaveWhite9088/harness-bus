@@ -81,14 +81,14 @@ check('the second tool call follows in order', es[5].role === 'tool' && es[5].ti
 const last = es.at(-1);
 check('the final entry holds only what was left, and how the run ended', last.role === 'assistant' && !last.piece && last.text === 'All done.' && last.stopReason === 'end_turn', brief(es.slice(-1)));
 check('every piece says when it began', es.filter((e) => e.role === 'assistant').every((e) => Date.parse(e.startedAt) > 0));
-check('the caller still gets the whole reply', r.text === "I'll start by looking around. Now step two. All done.", JSON.stringify(r.text));
+check('the caller still gets the whole reply with paragraph breaks between tool steps', r.text === "I'll start by looking around. \n\nNow step two. \n\nAll done.", JSON.stringify(r.text));
 
 const p = a.startPrompt('slow', { timeoutMs: 20_000 });
 await new Promise((res) => setTimeout(res, 400));
 const tail = a.tail(p.jobId);
 await p.done;
 const doneTail = a.tail(p.jobId);
-check('the live tail offers only what is not in the transcript yet (full text only once finished)', tail.pendingText === 'second part so far' && !('text' in tail) && doneTail.text === 'first part. second part so far', JSON.stringify(tail.pendingText));
+check('the live tail offers only what is not in the transcript yet (full text only once finished)', tail.pendingText === 'second part so far' && !('text' in tail) && doneTail.text === 'first part. \n\nsecond part so far', JSON.stringify({ pending: tail.pendingText, done: doneTail.text }));
 
 const e1 = await run('ends-on-tool');
 const f1 = entries(e1.sessionId).filter((e) => e.role !== 'user' && e.text !== 'first part.' ).slice(-3);

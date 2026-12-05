@@ -15,11 +15,27 @@ function tailSnapshot(a, jobId, mode = 'summary') {
     const rec = a.jobs.get(snap.jobId);
     if (rec) rec.reply = reply;
   }
-  const base = { ...snap, thread: a.name, agent: a.name, reply };
+  const found = threads.findThreadByKey(a.name);
+  const resolvedModel = snap.model ?? snap.metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? null;
+  const resolvedEffort = snap.effort ?? snap.metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? a.preferEffort ?? null;
+  const base = {
+    ...snap,
+    thread: a.name,
+    agent: a.name,
+    cli: a.type ?? null,
+    topic: found?.th?.topic ?? null,
+    model: resolvedModel,
+    effort: resolvedEffort,
+    reply,
+  };
   if (mode === 'tools') {
     return {
       jobId: base.jobId,
       thread: base.thread,
+      cli: base.cli,
+      topic: base.topic,
+      model: base.model,
+      effort: base.effort,
       running: base.running,
       phase: base.phase,
       elapsedMs: base.elapsedMs,
@@ -30,6 +46,10 @@ function tailSnapshot(a, jobId, mode = 'summary') {
       openToolSummary: base.openToolSummary,
       lastTool: base.lastTool,
       recentTools: base.recentTools,
+      thinkingChars: base.thinkingChars ?? 0,
+      thinkingRecent60s: base.thinkingRecent60s ?? 0,
+      lastThoughtMs: base.lastThoughtMs ?? null,
+      thoughtTail: base.thoughtTail ?? null,
       error: base.metrics?.error ?? null,
       outcome: base.metrics?.outcome ?? null,
     };
@@ -92,6 +112,7 @@ function checkCallChain(targetName, { callerAgent, maxDepth }) {
 }
 
 async function executeRun(params, sock) {
+  const runEntryAt = Date.now();
   const {
     thread,
     cwd,
@@ -229,6 +250,11 @@ async function executeRun(params, sock) {
     }),
   );
 
+  const modelMeta = (metrics = null) => ({
+    model: metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null,
+    effort: metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? resolvedMeta?.effort ?? a.preferEffort ?? null,
+  });
+
   const finish = (result, error) => {
     inflightJobs.delete(started.jobId);
     journalEnd(started.jobId);
@@ -239,9 +265,11 @@ async function executeRun(params, sock) {
       if (rec) rec.reply = reply;
       payloadResult = { ...result, reply };
     }
+    const mm = modelMeta(error ? error.metrics : payloadResult?.metrics);
     const ev = allocEvent('job.done', {
       jobId: started.jobId,
       ...task,
+      ...mm,
       agent: a.name,
       ...(error
         ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
@@ -253,7 +281,7 @@ async function executeRun(params, sock) {
         error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
         prompt,
         ev.id,
-        task,
+        { ...task, ...mm },
       );
     }
     publish(ev);
@@ -266,16 +294,17 @@ async function executeRun(params, sock) {
   );
 
   if (isAsync) {
-    return { jobId: started.jobId, async: true, running: true, ...task };
+    return { jobId: started.jobId, async: true, running: true, ...task, ...modelMeta() };
   }
 
   const softWait = Number(waitMs);
   if (Number.isFinite(softWait) && softWait > 0) {
+    const remainingWait = Math.max(1, softWait - (Date.now() - runEntryAt));
     let timer = null;
     const outcome = await Promise.race([
       settled,
       new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ timedOut: true }), softWait);
+        timer = setTimeout(() => resolve({ timedOut: true }), remainingWait);
       }),
     ]);
     if (timer) clearTimeout(timer);
@@ -285,16 +314,19 @@ async function executeRun(params, sock) {
         running: true,
         timedOut: true,
         ...task,
+        ...modelMeta(),
         tail: tailSnapshot(a, started.jobId, 'tools'),
       };
     }
     if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
-    return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
+    const finalRes = outcome.ev.result ?? outcome.result;
+    return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
   }
 
   const outcome = await settled;
   if (!outcome.ok) throw enrichAuthError(a.type, outcome.error);
-  return { ...(outcome.ev.result ?? outcome.result), jobId: started.jobId, ...task, receipt: outcome.ev.receipt };
+  const finalRes = outcome.ev.result ?? outcome.result;
+  return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
 }
 
 export function runOps(_ctx) {

@@ -14,10 +14,12 @@ const {
   checkForUpdate,
   compareSemver,
   displayWidth,
+  formatFanoutResult,
   formatList,
   formatModels,
   formatPs,
   formatRunResult,
+  formatTail,
   installSkills,
   maybeNotifyUpdate,
   padDisplay,
@@ -52,6 +54,21 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   );
   const shortN = parseArgv(['logs', '-n', '5']);
   check('parseArgv parses -n <count> short flag for logs', shortN.flags.n === '5', JSON.stringify(shortN));
+  const shortC = parseArgv(['run', '-C', '/tmp/sub', '--sync-wait', '45', '--cli', 'codex', 'hello']);
+  const shortCEq = parseArgv(['list', '-C=/tmp/sub2']);
+  const tailFull = parseArgv(['tail', 'job-1', '--mode', 'tools', '--full']);
+  const docProbe = parseArgv(['doctor', '--probe', 'codex']);
+  check(
+    'parseArgv supports -C / -C=, --sync-wait, --full, and --probe without eating positionals',
+    shortC.flags.cwd === '/tmp/sub' &&
+      shortC.flags['sync-wait'] === '45' &&
+      shortC.positionals.join('|') === 'run|hello' &&
+      shortCEq.flags.cwd === '/tmp/sub2' &&
+      tailFull.flags.full === true &&
+      docProbe.flags.probe === true &&
+      docProbe.positionals.join('|') === 'doctor|codex',
+    JSON.stringify({ shortC, shortCEq, tailFull, docProbe }),
+  );
 }
 
 // 2. Skill distribution: idempotent install, selective client detection, spotless uninstall
@@ -116,14 +133,61 @@ try {
       {
         id: 'ws-demo',
         label: 'demo',
-        threads: [{ id: 'auth', topic: 'auth', type: 'codex', busy: true, waiting: 0, activity: { phase: 'tool', elapsedMs: 12_400, idleMs: 400, openToolSummary: 'read src/auth.ts' } }],
+        threads: [
+          {
+            id: 'auth',
+            topic: 'auth',
+            type: 'codex',
+            model: 'gpt-6-sol',
+            activeEffort: 'medium',
+            busy: true,
+            waiting: 0,
+            activity: { phase: 'tool', elapsedMs: 12_400, idleMs: 400, openToolSummary: 'read src/auth.ts' },
+          },
+          {
+            id: 'run-codex-aaa111',
+            topic: null,
+            ephemeral: true,
+            type: 'codex',
+            model: 'gpt-6-sol',
+            busy: false,
+            waiting: 0,
+            alive: true,
+          },
+        ],
       },
     ],
   });
-  check('formatPs renders clear non-blocking summary table with counts and active phase', psText.includes('1 个运行/排队中') && psText.includes('RUNNING') && psText.includes('read src/auth.ts'));
+  const psAllText = formatPs(
+    {
+      workspaces: [
+        {
+          id: 'ws-demo',
+          label: 'demo',
+          threads: [
+            { id: 'run-codex-aaa111', topic: null, ephemeral: true, type: 'codex', model: 'gpt-6-sol', busy: false, waiting: 0, alive: true },
+          ],
+        },
+      ],
+    },
+    { all: true },
+  );
+  check(
+    'formatPs shows model(effort), folds finished ephemeral threads by default, and reveals them with --all',
+    psText.includes('1 个运行/排队中') &&
+      psText.includes('RUNNING') &&
+      psText.includes('gpt-6-sol(medium)') &&
+      psText.includes('read src/auth.ts') &&
+      !psText.includes('run-codex-aaa111') &&
+      psText.includes('已折叠 1 条') &&
+      psAllText.includes('run-codex-aaa111'),
+    `${psText}\n---\n${psAllText}`,
+  );
 
   const timedText = formatRunResult({
     cli: 'codex',
+    model: 'gpt-6-sol',
+    effort: 'medium',
     topic: 'auth',
     jobId: 'job-99',
     thread: 'ws-demo~auth',
@@ -131,7 +195,70 @@ try {
     running: true,
     tail: { phase: 'tool', elapsedMs: 90_000, toolCalls: 4, openToolSummary: 'npm test' },
   });
-  check('formatRunResult reports graceful async transition with follow-up wait/tail commands', timedText.includes('job-99') && timedText.includes('hbus wait job-99') && timedText.includes('hbus tail job-99'));
+  check(
+    'formatRunResult prints [cli / model(effort) / topic] and follow-up wait/tail commands',
+    timedText.includes('[codex / gpt-6-sol(medium) / auth]') && timedText.includes('job-99') && timedText.includes('hbus wait job-99') && timedText.includes('hbus tail job-99'),
+    timedText,
+  );
+
+  const fanoutText = formatFanoutResult({
+    totalMs: 4200,
+    succeeded: 1,
+    running: 0,
+    failed: 0,
+    results: [
+      { ok: true, cli: 'codex', model: 'gpt-6-sol', effort: 'high', role: 'reviewer', jobId: 'j-f1', metrics: { durationMs: 4000, toolCalls: 2 }, reply: { text: 'LGTM' } },
+    ],
+  });
+  check('formatFanoutResult displays model(effort) in each branch header', fanoutText.includes('[codex/gpt-6-sol(high)/reviewer]'), fanoutText);
+
+  const longScript = `node --input-type=module <<'NODE'\n${'console.log(1234567890);\n'.repeat(10)}NODE`;
+  const toolsTail = formatTail(
+    {
+      jobId: 'j-t1',
+      thread: 'ws-demo~rev',
+      cli: 'codex',
+      model: 'gpt-6.2-sol',
+      effort: 'high',
+      running: true,
+      phase: 'thought',
+      elapsedMs: 246_000,
+      idleMs: 120_000,
+      toolCalls: 1,
+      thinkingChars: 4200,
+      thinkingRecent60s: 380,
+      lastThoughtMs: 4_000,
+      thoughtTail: 'verifying edge case in scheduler timeout',
+      openToolSummary: longScript,
+      openToolMs: 5_000,
+      recentTools: [{ id: 't1', status: 'completed', title: longScript }],
+    },
+    'tools',
+  );
+  const fullToolsTail = formatTail(
+    {
+      jobId: 'j-t1',
+      thread: 'ws-demo~rev',
+      running: false,
+      elapsedMs: 1000,
+      idleMs: 0,
+      toolCalls: 1,
+      recentTools: [{ id: 't1', status: 'completed', title: longScript }],
+    },
+    'tools',
+    { full: true },
+  );
+  check(
+    'formatTail clips multiline commands in tools mode, shows thinking activity, and keeps full commands with --full',
+    toolsTail.includes('[codex / gpt-6.2-sol(high)]') &&
+      toolsTail.includes('思考活跃度: 累计 4200 字') &&
+      toolsTail.includes('近60s +380字') &&
+      toolsTail.includes('verifying edge case in scheduler timeout') &&
+      !toolsTail.includes('\nconsole.log(1234567890);') &&
+      toolsTail.includes('…') &&
+      fullToolsTail.includes('\nconsole.log(1234567890);'),
+    toolsTail,
+  );
 
   const truncText = formatRunResult({
     cli: 'codex',
@@ -215,6 +342,24 @@ try {
       modelsText.includes('--provider my-gw'),
     modelsText,
   );
+
+  const currentDefaultModels = formatModels({
+    cli: 'codex',
+    catalog: {
+      default: null,
+      current: 'gpt-6-sol',
+      models: [
+        { value: 'gpt-6-sol', name: 'gpt-6-sol', description: 'Fast balanced coding model' },
+        { value: 'gpt-6.2-sol', name: 'gpt-6.2-sol' },
+      ],
+    },
+  });
+  check(
+    'formatModels falls back to catalog.current for [默认] marker and displays native model description',
+    currentDefaultModels.includes('默认模型: gpt-6-sol') &&
+      currentDefaultModels.includes('gpt-6-sol [默认] — Fast balanced coding model'),
+    currentDefaultModels,
+  );
 }
 
 // 3b. Daily cached version check & update notice
@@ -280,9 +425,13 @@ try {
 
   const helpRes = runHbus(['--help']);
   check(
-    'hbus --help exits 0 with subcommand reference including effort, timeout, models, and upgrade',
+    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, effort, timeout, models, and upgrade',
     helpRes.status === 0 &&
       helpRes.stdout.includes('hbus run') &&
+      helpRes.stdout.includes('-C') &&
+      helpRes.stdout.includes('HBUS_CWD') &&
+      helpRes.stdout.includes('--sync-wait') &&
+      helpRes.stdout.includes('--probe') &&
       helpRes.stdout.includes('--effort') &&
       helpRes.stdout.includes('--timeout') &&
       helpRes.stdout.includes('hbus models') &&
@@ -339,6 +488,37 @@ try {
 
   const psRes = runHbus(['ps']);
   check('hbus ps exits 0 immediately with snapshot table', psRes.status === 0 && psRes.stdout.includes('Harness Bus 状态'));
+
+  // hbus init with zero installed CLIs must not emit a fake Codex icebreaker
+  const emptyInitEnv = {
+    AGENTD_NODE_MODULES: join(process.env.AGENTD_DATA_DIR, 'empty-nm'),
+    AGENTD_BIN_PATH: '',
+    AGY_BIN: '',
+    GROK_BIN: '',
+    QODERCLI_BIN: '',
+    HOME: join(process.env.AGENTD_DATA_DIR, 'empty-home'),
+    USERPROFILE: join(process.env.AGENTD_DATA_DIR, 'empty-home'),
+    APPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-appdata'),
+    LOCALAPPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-localappdata'),
+  };
+  mkdirSync(emptyInitEnv.HOME, { recursive: true });
+  const initZero = runHbus(['init', '--json'], emptyInitEnv);
+  const initZeroJson = initZero.status === 0 ? JSON.parse(initZero.stdout) : null;
+  check(
+    'hbus init emits icebreaker=null instead of fake codex prompt when zero CLIs are ready',
+    Boolean(initZeroJson && Array.isArray(initZeroJson.readyClis) && initZeroJson.readyClis.length === 0 && initZeroJson.icebreaker === null),
+    initZero.stdout + initZero.stderr,
+  );
+
+  // HBUS_CWD env var scopes list/ps cleanly without requiring repeated --cwd
+  const subDir = mkdtempSync(join(tmpdir(), 'hbus-cwd-'));
+  try {
+    const envList = runHbus(['list', '--json'], { HBUS_CWD: subDir });
+    const envListJson = envList.status === 0 ? JSON.parse(envList.stdout) : null;
+    check('HBUS_CWD environment variable works with hbus list without --cwd flag', envList.status === 0 && Array.isArray(envListJson?.workspaces), envList.stderr);
+  } finally {
+    rmSync(subDir, { recursive: true, force: true });
+  }
 
   // Provider add via CLI (dialogue-direct capability) never echoes raw secret
   const addProv = runHbus([

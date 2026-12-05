@@ -251,6 +251,9 @@ export class AcpClient {
   currentModel() {
     return this.sessions.currentModel();
   }
+  currentEffort() {
+    return this.sessions.currentEffort();
+  }
   get preferEffort() {
     return this.sessions.preferEffort;
   }
@@ -302,6 +305,7 @@ export class AcpClient {
     const run = this.runs.begin(jobId, {
       sessionId: this.sessionId,
       model: this.currentModel(),
+      effort: this.currentEffort() ?? this.preferEffort ?? null,
       callDepth: opts.callDepth ?? 1,
       callChain: opts.callChain ?? null,
     });
@@ -336,6 +340,7 @@ export class AcpClient {
       sessionId: this.sessionId,
       model: this.currentModel(),
       modelName: this._modelName(this.currentModel()),
+      effort: this.currentEffort() ?? this.preferEffort ?? null,
       cwd: this.cwd,
       defaultCwd: this.spec.defaultCwd ?? null,
       spawns: this.spawnCount,

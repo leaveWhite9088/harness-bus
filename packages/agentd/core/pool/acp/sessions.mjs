@@ -50,6 +50,11 @@ export class Sessions {
     return this.configOptions?.find((o) => o.id === 'model')?.currentValue ?? null;
   }
 
+  currentEffort() {
+    if (!this.sessionId) return null;
+    return effortOf(this.configOptions)?.current ?? null;
+  }
+
   _modelSwitchError(want, detail) {
     const actual = this.currentModel() ?? '(unknown)';
     const err = new Error(
