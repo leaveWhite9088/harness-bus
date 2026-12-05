@@ -42,7 +42,7 @@ jobs:
 
       - name: Build multi-stage Docker image tagged with commit SHA
         run: |
-          docker build --build-arg GIT_SHA=${{ github.sha }} -t harness-bus:${{ github.sha }} .
+          docker build -f docker/Dockerfile --build-arg GIT_SHA=${{ github.sha }} -t harness-bus:${{ github.sha }} .
           REV=$(docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' harness-bus:${{ github.sha }})
           echo "Image revision label: $REV"
           test "$REV" = "${{ github.sha }}"
@@ -51,10 +51,10 @@ jobs:
         env:
           GIT_SHA: ${{ github.sha }}
         run: |
-          docker compose up -d --wait
-          docker compose ps
+          docker compose -f docker/docker-compose.yml up -d --wait
+          docker compose -f docker/docker-compose.yml ps
           HEALTH=$(curl -fsS http://127.0.0.1:8080/api/health)
           echo "Health response: $HEALTH"
           echo "$HEALTH" | grep -q "${{ github.sha }}"
           curl -fsS "http://127.0.0.1:8080/api/metrics?format=prom" | head -n 15
-          docker compose down -v
+          docker compose -f docker/docker-compose.yml down -v

@@ -24,7 +24,7 @@ Harness Bus 2.0 将八款异构原生编码 CLI 统一收编至同一个本地�
   - `packages/agentd/test/unit/`（**29 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（45 项守护进程操作表 + `cli`/`web` ↔ `backend` ↔ `daemon` 全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、事件接线、队列与防套娃/防成环回归）、`cli-test.mjs`（`hbus` 全子命令、7 端分层技能分发与每日缓存升级回归）、`security-audit-test.mjs`（越权、跨工作区拦截与注入反例）、`audit-fixes-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`queue-test.mjs`。
   - `packages/backend/test/api-test.mjs`（18 项本地网关路由与安全测试）、`packages/drivers/test/drivers-test.mjs`（10 端驱动契约、子目录单入口守卫与探活防编号碰撞单测）、`packages/preflight/test/preflight-test.mjs`。
 - **压测、安全门禁、独立发包与容器编排**：
-  - `scripts/build-release.mjs`（零运行时依赖单包 `harness-bus` 发行构建器）、`scripts/bench.mjs`（2.0 工作线接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`Dockerfile`、`docker-compose.yml`、`.github/workflows/ci.yml`。
+  - `scripts/build-release.mjs`（零运行时依赖单包 `harness-bus` 发行构建器）、`scripts/bench.mjs`（2.0 工作线接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`docker/`（`Dockerfile`、`Dockerfile.dockerignore`、`docker-compose.yml`、`nginx.conf`）、`.github/workflows/ci.yml`。
 
 ---
 
@@ -144,18 +144,18 @@ Harness Bus 2.0 将八款异构原生编码 CLI 统一收编至同一个本地�
 ## 6. 容器交付、CI 流水线、观测告警与演示清单
 
 ### 6.1 多阶段容器构建与三服务就绪链
-- **编排文件**：`Dockerfile`、`.dockerignore`、`docker-compose.yml`、`docker/nginx.conf`
-- **构建与零密钥隔离**：`Stage 1 (web-builder)` 基于 `node:22-alpine` 编译静态前端产物；`Stage 2 (runtime)` 仅拷入零第三方运行时依赖的四个后端包与静态产物，以非特权用户 `node` 运行。`.dockerignore` 排除 `.git`、`.env*` 与本地数据目录，凭证仅在运行期经环境变量或卷挂载注入。
+- **编排文件**：`docker/Dockerfile`、`docker/Dockerfile.dockerignore`、`docker/docker-compose.yml`、`docker/nginx.conf`
+- **构建与零密钥隔离**：`Stage 1 (web-builder)` 基于 `node:22-alpine` 编译静态前端产物；`Stage 2 (runtime)` 仅拷入零第三方运行时依赖的四个后端包与静态产物，以非特权用户 `node` 运行。`docker/Dockerfile.dockerignore` 排除 `.git`、`.env*` 与本地数据目录，凭证仅在运行期经环境变量或卷挂载注入。
 - **Compose 健康探针依赖链**：`agentd`（`hello` 协议握手探针）→ `gateway`（`depends_on: service_healthy`，探针校验 `/api/health`）→ `web`（Nginx 非特权入口，在 `127.0.0.1:8080` 暴露看板与 `/api` 流式反代）。
 - **干净环境一键启动命令**：
   ```bash
-  GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --wait
+  GIT_SHA=$(git rev-parse --short HEAD) docker compose -f docker/docker-compose.yml up -d --wait
   curl -fsS http://127.0.0.1:8080/api/health
   # 返回 {"agents":[],"ok":true,"gitSha":"<当前提交号>"}
   ```
 
 ### 6.2 持续集成流水线与提交号反查（`.github/workflows/ci.yml`）
-每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `make check` 质量总门禁（含全部 29 套核心单测）→ ③ `web` 类型检查与 `backend` 网关单测 → ④ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑤ `docker compose up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
+每次推送 `main` 或发起 `pull_request` 自动顺序执行：① 全量历史检出（`fetch-depth: 0` 供历史密钥扫描）→ ② `make check` 质量总门禁（含全部 29 套核心单测）→ ③ `web` 类型检查与 `backend` 网关单测 → ④ 构建镜像写入 OCI 标签 `org.opencontainers.image.revision=${{ github.sha }}` → ⑤ `docker compose -f docker/docker-compose.yml up -d --wait` 拉起整栈并断言 `/api/health` 返回的 `gitSha` 与当前提交号严格一致，同时校验 `/api/metrics?format=prom` 抓取正常。持久化字段演进统一采用向后兼容扩展步（Expand），读写双侧兼容历史存量记录。
 
 ### 6.3 运行观测指标与三段式告警验证
 观测指标由 `core/records/metrics.mjs` 聚合自 `receipts.jsonl`、`audit.jsonl` 与执行者池实时队列（`GET /api/metrics` 与 `GET /api/metrics?format=prom`），由 `security-audit-test.mjs` 常驻核验：
