@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check } from '../lib/scheduler.mjs';
 
-const { projectDir } = await import('../../core/base/index.mjs');
+const { workspaceDir } = await import('../../core/base/index.mjs');
 const {
   appendEntry,
   clearInterrupted,
@@ -35,7 +35,7 @@ appendEntry(agentLost, 'sess-lost-1', { role: 'user', jobId: lostJobId, text: 'r
 journalStart({ jobId: lostJobId, agent: agentLost, project, prompt: 'refactor auth module', taskId: 't-lost', attempt: 1 });
 
 // Inject a corrupted/truncated trailing line into journal.jsonl (simulating sudden power loss).
-const journalPath = join(projectDir(project), 'journal.jsonl');
+const journalPath = join(workspaceDir(project), 'journal.jsonl');
 appendFileSync(journalPath, '{"kind":"start","broken-json\n', 'utf8');
 
 const recovered = recordInterruptedJobs();
@@ -58,7 +58,7 @@ check(
   transcript.entries.some((item) => item.role === 'error' && item.interrupted === true && item.jobId === lostJobId),
 );
 
-const interruptedFile = join(projectDir(project), 'interrupted.json');
+const interruptedFile = join(workspaceDir(project), 'interrupted.json');
 check(
   'persists interrupted state to disk and exposes it via interruptedOf / withInterrupted',
   existsSync(interruptedFile) &&

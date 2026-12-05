@@ -1,9 +1,9 @@
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { instanceIdOf, projectDir, projectPath } from '../base/index.mjs';
+import { instanceIdOf, workspaceDir, workspacePath } from '../base/index.mjs';
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._~-]/g, '_');
-const dirFor = (instance) => projectPath(instance, 'transcripts', safe(instanceIdOf(instance)));
+const dirFor = (instance) => workspacePath(instance, 'transcripts', safe(instanceIdOf(instance)));
 const fileFor = (instance, sessionId) => join(dirFor(instance), `${safe(sessionId)}.jsonl`);
 
 export function findJobSession(instance, jobId) {
@@ -115,7 +115,7 @@ export function readTranscript(instance, sessionId, { afterSeq = 0, limit = 200,
 }
 
 export function forgetTranscripts(project) {
-  const prefix = projectDir(project);
+  const prefix = workspaceDir(project);
   const prefixWithSep = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
   for (const key of indexes.keys()) {
     if (key === prefix || key.startsWith(prefixWithSep)) indexes.delete(key);

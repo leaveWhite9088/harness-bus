@@ -54,7 +54,7 @@ export class AcpClient {
       rulesMeta: () => this.rulesChannel.meta(),
     });
 
-    this.runs = new RunLog({ name });
+    this.runs = new RunLog({ name, ephemeral: Boolean(spec.ephemeral) });
     this.tracker = new RunTracker({
       name,
       getRun: () => this.run,

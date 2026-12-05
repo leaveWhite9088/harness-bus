@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { projectPath } from '../../base/index.mjs';
+import { GLOBAL_DIR, workspacePath } from '../../base/index.mjs';
 import { flushLogs } from './log-writer.mjs';
 
 const KEEP_RUNS = 30;
@@ -25,14 +25,20 @@ export function refusedRun(jobId, kind, message, { health, text, neverStarted = 
 }
 
 export class RunLog {
-  constructor({ name }) {
+  constructor({ name, ephemeral = false }) {
     this.name = name;
+    this.ephemeral = Boolean(ephemeral);
     this.run = null;
     this.jobs = new Map();
     this.durationHistory = [];
   }
 
+  _runsDir() {
+    return this.ephemeral ? join(GLOBAL_DIR, 'probe', 'runs') : workspacePath(this.name, 'runs');
+  }
+
   begin(jobId, { sessionId, model, callDepth = 1, callChain = null }) {
+    const runsDir = this._runsDir();
     const run = {
       jobId,
       agent: this.name,
@@ -66,10 +72,10 @@ export class RunLog {
       stopReason: null,
       error: null,
       spawnsAtStart: null,
-      logFile: join(projectPath(this.name, 'runs'), `${jobId}.log`),
+      logFile: join(runsDir, `${jobId}.log`),
     };
     try {
-      mkdirSync(projectPath(this.name, 'runs'), { recursive: true });
+      mkdirSync(runsDir, { recursive: true });
       writeFileSync(run.logFile, '', 'utf8');
     } catch {
       run.logFile = null;

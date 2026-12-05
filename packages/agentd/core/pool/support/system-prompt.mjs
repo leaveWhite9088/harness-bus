@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDriver } from '@harness-bus/drivers';
-import { instanceIdOf, projectPath } from '../../base/index.mjs';
+import { instanceIdOf, workspacePath } from '../../base/index.mjs';
 import { log } from '../../env/index.mjs';
 
 const safe = (s) => String(s).replace(/[^A-Za-z0-9._~-]/g, '_');
@@ -10,7 +10,7 @@ export function injectionFor(type, text, name) {
   const none = { args: [], env: {}, meta: null, prefix: false, file: null };
   if (!text?.trim()) return none;
 
-  const dir = projectPath(name, 'rules');
+  const dir = workspacePath(name, 'rules');
   let file = join(dir, `${safe(instanceIdOf(name))}.md`);
   try {
     mkdirSync(dir, { recursive: true });

@@ -1,8 +1,8 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, projectDir, projectIdOf, projectIdsOnDisk } from '../base/index.mjs';
+import { GLOBAL_DIR, projectIdOf, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
 
-const fileOf = (project) => join(projectDir(project), 'receipts.jsonl');
+const fileOf = (project) => join(workspaceDir(project), 'receipts.jsonl');
 const auditFile = () => join(GLOBAL_DIR, 'audit.jsonl');
 const log = (...a) => process.stderr.write(`[agentd] ${a.join(' ')}\n`);
 
@@ -48,7 +48,7 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
   };
   try {
     const project = projectIdOf(agent);
-    mkdirSync(projectDir(project), { recursive: true });
+    mkdirSync(workspaceDir(project), { recursive: true });
     const f = fileOf(project);
     appendFileSync(f, JSON.stringify(receipt) + '\n', 'utf8');
     receiptCache.delete(project);
@@ -87,7 +87,7 @@ export function readReceipts(limit = 50, project = null) {
     }
   };
   if (project) return tail(project);
-  return projectIdsOnDisk()
+  return workspaceIdsOnDisk()
     .flatMap(tail)
     .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
     .slice(-limit);

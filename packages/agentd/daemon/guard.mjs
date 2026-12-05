@@ -103,7 +103,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
 
   if (hasToken) {
     const rawActor = providedCallerAgent ? `agent:${providedCallerAgent}` : 'managed';
-    const target = args?.thread ?? args?.agent ?? args?.id ?? null;
+    const target = args?.thread ?? args?.id ?? null;
     if (typeof rawCallerToken !== 'string') {
       deny(rawActor, null, op, target, 'invalid managed agent token');
     }
@@ -126,7 +126,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
 
   const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
   if (!MANAGED_AGENT_ALLOWED.has(op)) {
-    deny(actor, null, op, args?.thread ?? args?.agent ?? args?.id ?? null, `managed child agent "${actor}" is not allowed to call "${op}"`);
+    deny(actor, null, op, args?.thread ?? args?.id ?? null, `managed child agent "${actor}" is not allowed to call "${op}"`);
   }
 
   const callerWs = resolveCallerWorkspace(callerAgent);
@@ -224,7 +224,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return { isManaged: true, actor, callerWs, overrides };
   }
 
-  const ws = requireCallerWs(args?.thread ?? args?.agent ?? args?.jobId ?? args?.workspace ?? args?.cwd ?? null);
+  const ws = requireCallerWs(args?.thread ?? args?.jobId ?? args?.workspace ?? args?.cwd ?? null);
   overrides._scopedWorkspaceId = ws.id;
 
   if (op === 'thread.list') {
@@ -257,7 +257,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return { isManaged: true, actor, callerWs: ws, overrides };
   }
 
-  const targetKey = args?.thread ?? args?.agent ?? null;
+  const targetKey = args?.thread ?? null;
   if (targetKey) {
     checkThreadBelongsToCaller(targetKey);
     if (op === 'run' && args?.model) {
@@ -287,7 +287,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
         normalizedTargets.push(item);
         continue;
       }
-      if (item.thread ?? item.agent) checkThreadBelongsToCaller(item.thread ?? item.agent);
+      if (item.thread) checkThreadBelongsToCaller(item.thread);
       const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
       const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
       if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined) {
@@ -315,7 +315,7 @@ export function scopeArgs(op, args) {
   const { actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
   const nextArgs = Object.keys(overrides).length ? { ...cleanArgs, ...overrides } : cleanArgs;
 
-  const threadKey = nextArgs?.thread ?? nextArgs?.agent ?? null;
+  const threadKey = nextArgs?.thread ?? null;
   if (!threadKey || !THREAD_ARG_OPS.has(op)) return nextArgs;
 
   const found = threads.findThreadByKey(threadKey);

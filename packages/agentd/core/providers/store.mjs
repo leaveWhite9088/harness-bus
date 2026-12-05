@@ -11,7 +11,7 @@ import {
   scrub,
   testProvider,
 } from '@harness-bus/drivers';
-import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, projectPath } from '../base/index.mjs';
+import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { PI_ADAPTER_PATH, currentInstall, piPaths } from '../env/index.mjs';
 
 export { checkEndpoint };
@@ -161,10 +161,11 @@ export function cleanInstanceProvider(value, type) {
   return { id: p.id, model: model.slice(0, 200) };
 }
 
-export function providerForSpawn({ driver, name, choice, env }) {
+export function providerForSpawn({ driver, name, choice, env, ephemeral = false }) {
   const p = getProvider(choice.id);
   if (!env?.PI_CLI && driver.type === 'pi') env = { ...env, PI_CLI: piPaths().cli };
-  const dir = projectPath(name, 'provider-config', String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_'));
+  const safeInst = String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
+  const dir = ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
   return { env: r.env, args: r.args, model: r.model };

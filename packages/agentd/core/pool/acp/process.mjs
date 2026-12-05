@@ -31,7 +31,7 @@ export function spawnProcess(client) {
     const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
     let extraArgs = [];
     if (choice) {
-      const prov = providerForSpawn({ driver, name: client.name, choice, env });
+      const prov = providerForSpawn({ driver, name: client.name, choice, env, ephemeral: Boolean(client.spec.ephemeral) });
       env = { ...env, ...prov.env };
       extraArgs = prov.args;
       if (prov.model) client.preferModel = prov.model;

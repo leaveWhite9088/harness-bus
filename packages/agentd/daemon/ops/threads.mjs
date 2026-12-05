@@ -4,10 +4,8 @@ import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
 
-const keyArg = (args) => args?.thread ?? args?.agent;
-
 function resolveKey(args) {
-  const direct = keyArg(args);
+  const direct = args?.thread;
   if (direct) return direct;
   if (args?.cwd && args?.topic) {
     const found = threads.findThread({ cwd: args.cwd, topic: args.topic });
@@ -100,7 +98,7 @@ export function threadOps(ctx) {
     },
 
     'thread.cancel': (args) => {
-      if (!keyArg(args) && args?.jobId) {
+      if (!args?.thread && args?.jobId) {
         const jid = String(args.jobId);
         const owner = [...pool.values()].find(
           (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),

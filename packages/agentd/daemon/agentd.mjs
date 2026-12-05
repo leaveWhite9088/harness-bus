@@ -1,4 +1,4 @@
-import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig } from '../core/base/index.mjs';
+import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir } from '../core/base/index.mjs';
 import { pool, seedContexts } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
@@ -37,6 +37,8 @@ export function boot() {
     info: { protocol: PROTOCOL, startedAt },
     onListening: (endpoint) => {
       ownsEndpoint = true;
+      const mig = migrateLegacyProjectsDir();
+      if (mig.migrated) log(`migrated ${mig.migrated} legacy projects/ workspace folder(s) into workspaces/`);
       const pruned = pruneAllRunLogs();
       if (pruned) log(`removed ${pruned} run logs older than 14 days`);
 

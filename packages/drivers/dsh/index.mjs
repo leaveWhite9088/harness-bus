@@ -1,4 +1,3 @@
-import { dshFolderName, dshSessions } from './sessions.mjs';
 import { RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 
 const PKG = '@deepseek-ai/dsh';
@@ -12,8 +11,8 @@ export default {
   authHint: '运行 "dsh" 完成登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [{ name: PKG, version: '0.2.2-rc.1' }],
-  verified: { on: '2026-11-18', note: 'rules, MCP servers and session.v4.jsonl.zstd on-disk format checked on 0.2.2-rc.1 (earlier 0.1.5-rc.2)' },
-  capabilities: { compact: null, rules: 'prompt', sessionsOnDisk: true },
+  verified: { on: '2026-11-18', note: 'rules and ACP runtime checked on 0.2.2-rc.1 (earlier 0.1.5-rc.2)' },
+  capabilities: { compact: null, rules: 'prompt' },
 
   launch(install) {
     const missing = [];
@@ -63,8 +62,4 @@ export default {
   rules() {
     return RULES_IN_PROMPT;
   },
-
-  folderName: dshFolderName,
-  sessions: dshSessions,
-  diskSessions: (cwd) => dshSessions(cwd),
 };

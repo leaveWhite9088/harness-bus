@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, projectPath } from '../base/index.mjs';
+import { GLOBAL_DIR } from '../base/index.mjs';
 import { AGENTS, defaultModelFor, effortOf } from '../env/index.mjs';
 import { cleanInstanceProvider } from '../providers/index.mjs';
 import { buildInstance } from './instances.mjs';
@@ -16,7 +16,7 @@ let probeSeq = 0;
 function cleanupProbeArtifacts(type, probeId) {
   for (const dir of [
     join(PROBE_DIR, `${type}-sessions`, probeId),
-    projectPath(probeId, 'provider-config', probeId),
+    join(PROBE_DIR, 'provider-config', probeId),
   ]) {
     try {
       rmSync(dir, { recursive: true, force: true });

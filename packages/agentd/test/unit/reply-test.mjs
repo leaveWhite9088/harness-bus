@@ -2,7 +2,7 @@ import '../lib/isolate.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const { projectDir, PROJECTS_DIR } = await import('../../core/base/index.mjs');
+const { workspaceDir, WORKSPACES_DIR } = await import('../../core/base/index.mjs');
 const { REPLY_LIMIT, fitReply } = await import('../../core/records/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
@@ -17,7 +17,7 @@ const defB = fitReply('shop~e-job-def-b', defaultLong);
 check('a reply over the 3000-char default is trimmed and saved', defB.omitted > 1000 && Boolean(defB.file) && defB.text.startsWith('HEAD-') && defB.text.endsWith('-TAIL'));
 
 const short = 'x'.repeat(5000);
-const RESULTS = join(projectDir('shop'), 'results');
+const RESULTS = join(workspaceDir('shop'), 'results');
 const a = fitReply('shop~e-job-a', short, 6000);
 check('a short reply passes through', a.text === short && a.file === null && a.omitted === 0);
 
@@ -37,8 +37,8 @@ for (let i = 0; i < 205; i++) fitReply(`shop~e-many-${i}`, 'q'.repeat(7000), 600
 check('saved replies are pruned', readdirSync(RESULTS).length <= 200, `${readdirSync(RESULTS).length} files`);
 check('the newest ones are kept', existsSync(join(RESULTS, 'shop_e-many-204.md')));
 
-mkdirSync(PROJECTS_DIR, { recursive: true });
-writeFileSync(projectDir('blocked'), 'not a folder');
+mkdirSync(WORKSPACES_DIR, { recursive: true });
+writeFileSync(workspaceDir('blocked'), 'not a folder');
 const d = fitReply('blocked~e-job-d', long, 6000);
 check('an unwritable folder still trims', d.file === null && d.text.length < 7000 && d.text.endsWith('-END'));
 

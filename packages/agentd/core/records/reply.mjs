@@ -1,8 +1,8 @@
 import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { projectPath } from '../base/index.mjs';
+import { workspacePath } from '../base/index.mjs';
 
-const resultsDirOf = (jobId) => projectPath(jobId, 'results');
+const resultsDirOf = (jobId) => workspacePath(jobId, 'results');
 export const REPLY_LIMIT = Number(process.env.AGENTD_REPLY_CHARS) || 3000;
 const KEEP_FILES = 200;
 

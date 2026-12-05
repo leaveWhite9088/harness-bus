@@ -8,10 +8,8 @@ console.log('\n=== boot purity ===\n');
 const dataDir = process.env.AGENTD_DATA_DIR;
 const demoRoot = join(dataDir, 'demo-work');
 const wsDir = join(dataDir, 'workspaces', 'ws-demo');
-const projDir = join(dataDir, 'projects', 'ws-demo');
 mkdirSync(demoRoot, { recursive: true });
 mkdirSync(wsDir, { recursive: true });
-mkdirSync(projDir, { recursive: true });
 writeFileSync(
   join(wsDir, 'threads.json'),
   JSON.stringify({
@@ -23,7 +21,7 @@ writeFileSync(
   }),
 );
 writeFileSync(
-  join(projDir, 'interrupted.json'),
+  join(wsDir, 'interrupted.json'),
   JSON.stringify({ 'ws-demo~worker': { jobId: 'lost-0', agent: 'ws-demo~worker', project: 'ws-demo', prompt: 'prev' } }),
 );
 
@@ -59,11 +57,11 @@ store.noteSession('ws-demo~worker', 's1', { context: { used: 10, size: 100, perc
 store.noteSession('ws-demo~worker', 's1', { context: { used: 20, size: 100, percent: 20 } });
 check(
   'in-memory session store registers zero exit hooks and writes no session-labels.json',
-  process.listenerCount('exit') === exitBefore && !existsSync(join(projDir, 'session-labels.json')),
+  process.listenerCount('exit') === exitBefore && !existsSync(join(wsDir, 'session-labels.json')),
 );
 
-const logFile = join(projDir, 'runs', 'test.log');
-mkdirSync(join(projDir, 'runs'), { recursive: true });
+const logFile = join(wsDir, 'runs', 'test.log');
+mkdirSync(join(wsDir, 'runs'), { recursive: true });
 appendLog(logFile, 'hello\n');
 const afterLog = process.listenerCount('exit');
 appendLog(logFile, 'world\n');

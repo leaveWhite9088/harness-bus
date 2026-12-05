@@ -8,10 +8,10 @@ console.log('\n=== daemon load ===\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const { appendEntry, readTranscript } = await import('../../core/records/transcripts.mjs');
-const { projectPath, projectDir } = await import('../../core/base/index.mjs');
+const { workspacePath, workspaceDir } = await import('../../core/base/index.mjs');
 const inst = 'demo~worker';
 const sid = 's1';
-const file = join(projectPath(inst, 'transcripts', 'worker'), `${sid}.jsonl`);
+const file = join(workspacePath(inst, 'transcripts', 'worker'), `${sid}.jsonl`);
 const naive = (afterSeq = 0, limit = 200, tail = false) => {
   const max = Math.min(Math.max(Number(limit) || 200, 1), 1000);
   const all = [];
@@ -60,7 +60,7 @@ check('a file that was replaced by a shorter one is read again from the start', 
 check('an unknown session says it was not recorded', readTranscript(inst, 'nope').recorded === false);
 
 const store = await import('../../core/pool/support/index.mjs');
-const legacyLabelsPath = join(projectDir('demo'), 'session-labels.json');
+const legacyLabelsPath = join(workspaceDir('demo'), 'session-labels.json');
 for (let i = 0; i < 200; i += 1) store.noteSession(inst, 's1', { context: { used: i, size: 1000, percent: i / 10 } });
 check(
   'in-memory session cache keeps latest context without writing session-labels.json',
@@ -74,7 +74,7 @@ check(
 );
 
 const { appendLog, flushLogs } = await import('../../core/pool/acp/log-writer.mjs');
-const log = join(projectPath(inst, 'runs'), 'job.log');
+const log = join(workspacePath(inst, 'runs'), 'job.log');
 mkdirSync(dirname(log), { recursive: true });
 writeFileSync(log, '');
 for (let i = 0; i < 500; i += 1) appendLog(log, `piece ${i}\n`);

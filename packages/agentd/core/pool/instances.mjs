@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
+import { GLOBAL_DIR, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
@@ -15,7 +15,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
         id,
         sessionsDir: ephemeral
           ? join(GLOBAL_DIR, 'probe', `${type}-sessions`, id)
-          : projectPath(id, `${type}-sessions`, instanceIdOf(id)),
+          : workspacePath(id, `${type}-sessions`, instanceIdOf(id)),
       })
     : {};
   const spec = {
@@ -27,6 +27,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     onSession,
     systemPrompt,
     provider,
+    ephemeral: Boolean(ephemeral),
     project,
     shortId,
     role,

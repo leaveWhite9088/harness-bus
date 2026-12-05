@@ -86,6 +86,9 @@ class AdapterPi extends PiRpc {
       return;
     }
     this.cwd = cwd || DEFAULT_CWD;
+    this.sessionId = null;
+    this.sessionFile = null;
+    this.activeAcpId = null;
 
     const args = [PI_CLI, '--mode', 'rpc', '--no-mcp', '--no-extensions', '--session-dir', SESSION_DIR];
     if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) args.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
@@ -264,7 +267,7 @@ async function handle(method, params, id) {
         protocolVersion: 1,
         agentInfo: { name: 'pi', title: 'pi (RPC adapter)', version: '0.1.0' },
         agentCapabilities: {
-          sessionCapabilities: { list: {}, resume: {}, close: {} },
+          sessionCapabilities: { resume: {} },
           promptCapabilities: { image: false, audio: false, embeddedContext: false },
         },
       });
@@ -285,14 +288,6 @@ async function handle(method, params, id) {
         sessionId: acpId,
         configOptions: await buildConfigOptions(),
       });
-      return;
-    }
-
-    case 'session/list': {
-      const sessions = Object.entries(map)
-        .filter(([, file]) => file && existsSync(file))
-        .map(([sessionId, file]) => ({ sessionId, cwd: rpc.cwd, _file: file }));
-      reply(id, { sessions });
       return;
     }
 
@@ -361,22 +356,7 @@ async function handle(method, params, id) {
           }
         }
 
-        try {
-          const stats = await rpc.command('get_session_stats', {}, 30_000);
-          const ctx = stats?.contextUsage;
-          notify('session/update', {
-            sessionId: sid,
-            update: {
-              sessionUpdate: 'usage_update',
-              used: ctx?.tokens ?? null,
-              size: ctx?.contextWindow ?? null,
-              tokens: stats?.tokens ?? null,
-              cost: stats?.cost != null ? { amount: stats.cost, currency: 'USD' } : null,
-            },
-          });
-        } catch (err) {
-          log(`stats unavailable: ${err.message}`);
-        }
+        await emitUsage(sid);
 
         if (rpc.modelError && !cancelling.has(sid)) {
           const msg = rpc.modelError;
@@ -411,13 +391,6 @@ async function handle(method, params, id) {
       }
 
       reply(id, { configOptions: await buildConfigOptions() });
-      return;
-    }
-
-    case 'session/close': {
-      delete map[params.sessionId];
-      saveMap();
-      reply(id, {});
       return;
     }
 

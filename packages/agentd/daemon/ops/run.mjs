@@ -94,7 +94,6 @@ function checkCallChain(targetName, { callerAgent, maxDepth }) {
 async function executeRun(params, sock) {
   const {
     thread,
-    agent,
     cwd,
     topic,
     cli,
@@ -123,7 +122,7 @@ async function executeRun(params, sock) {
   }
 
   const isManaged = Boolean(callerAgent) || caller === 'managed';
-  let targetKey = thread ?? agent ?? null;
+  let targetKey = thread ?? null;
   if (callerAgent) {
     let previewKey = targetKey;
     if (!previewKey && cwd && topic) {
@@ -360,8 +359,8 @@ export function runOps(_ctx) {
       };
     },
 
-    tail: ({ thread, agent, jobId, cwd, topic, mode = 'summary' } = {}) => {
-      let key = thread ?? agent ?? null;
+    tail: ({ thread, jobId, cwd, topic, mode = 'summary' } = {}) => {
+      let key = thread ?? null;
       if (!key && cwd && topic) {
         key = threads.findThread({ cwd, topic })?.key ?? null;
       }

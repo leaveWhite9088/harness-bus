@@ -2,7 +2,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { zstdCompressSync } from 'node:zlib';
 import { applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
 
 let failed = 0;
@@ -80,7 +79,7 @@ check('kimi: no channel, the text goes in front of the first prompt', R('kimi').
 check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
-check('only dsh lists its sessions from disk', driverTypes.every((t) => Boolean(getDriver(t).capabilities.sessionsOnDisk) === (t === 'dsh') && (typeof getDriver(t).diskSessions === 'function') === (t === 'dsh')));
+check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
 
 check('pi: the session folder is the one it is given, per instance', getDriver('pi').instanceEnv({ id: 'p~x', sessionsDir: 'C:/c/p/pi-sessions/x' }).PI_SESSION_DIR === 'C:/c/p/pi-sessions/x');
 const piSpawnWithCwd = getDriver('pi').spawnEnv({ cwd: 'W:/w' });
@@ -92,41 +91,6 @@ check(
     !('AGENTD_BASE_CWD' in piSpawnNoCwd) &&
     typeof getDriver('pi').mcpServers === 'undefined',
 );
-
-check('dsh: folder name for a Windows path', getDriver('dsh').folderName('D:\\a\\b') === '--D-a-b--', getDriver('dsh').folderName('D:\\a\\b'));
-check('dsh: non-ASCII becomes ~UTF16HEX', getDriver('dsh').folderName('D:\\a\\研究') === '--D-a-~7814~7A76--', getDriver('dsh').folderName('D:\\a\\研究'));
-{
-  const fakeDsh = mkdtempSync(join(tmpdir(), 'fake-dsh-'));
-  const work = join(fakeDsh, 'proj');
-  mkdirSync(work, { recursive: true });
-  const baseDir = join(fakeDsh, 'home', 'sessions', getDriver('dsh').folderName(work));
-  mkdirSync(join(baseDir, 's-v3'), { recursive: true });
-  mkdirSync(join(baseDir, 's-v4'), { recursive: true });
-  writeFileSync(
-    join(baseDir, 's-v3', 'session.v3.jsonl.zstd'),
-    Buffer.concat([
-      zstdCompressSync(Buffer.from(JSON.stringify({ type: 'session', version: 3, id: 's-v3', cwd: work }) + '\n')),
-      zstdCompressSync(Buffer.from(JSON.stringify({ type: 'agent/inbox/spliced', data: { inserted: [{ role: 'user', content: [{ type: 'text', text: 'hello v3' }] }] } }) + '\n')),
-    ]),
-  );
-  writeFileSync(
-    join(baseDir, 's-v4', 'session.v4.jsonl.zstd'),
-    Buffer.concat([
-      zstdCompressSync(Buffer.from(JSON.stringify({ type: 'session', version: 4, id: 's-v4', cwd: work }) + '\n')),
-      zstdCompressSync(Buffer.from(JSON.stringify({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'hello v4' }] } }) + '\n')),
-    ]),
-  );
-  const found = getDriver('dsh').sessions(work, { home: join(fakeDsh, 'home') });
-  const byId = Object.fromEntries((found?.sessions ?? []).map((s) => [s.sessionId, s]));
-  check('dsh: driver.sessions reads both v3 and v4 zstd session files and their titles', byId['s-v3']?.title === 'hello v3' && byId['s-v4']?.title === 'hello v4', JSON.stringify(found));
-
-  // A single corrupted session file must be skipped instead of dropping all valid sessions.
-  mkdirSync(join(baseDir, 's-corrupt'), { recursive: true });
-  writeFileSync(join(baseDir, 's-corrupt', 'session.v4.jsonl.zstd'), Buffer.from('not-zstd-garbage'));
-  const resilient = getDriver('dsh').sessions(work, { home: join(fakeDsh, 'home') });
-  check('dsh: driver.sessions skips corrupted session files while preserving valid siblings', (resilient?.sessions?.length ?? 0) === 2, JSON.stringify(resilient));
-  rmSync(fakeDsh, { recursive: true, force: true });
-}
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);

@@ -144,11 +144,14 @@ console.log('\n=== runtime hardening & coverage ===\n');
     mkdirSync(sessDir, { recursive: true });
     mkdirSync(targetCwd, { recursive: true });
     const sessFile = join(sessDir, '2026-12-04_demo-sid.jsonl');
+    const cwdFile = join(tmp, 'spawned-cwd.txt');
     writeFileSync(sessFile, JSON.stringify({ type: 'session', id: 'demo-sid' }) + '\n', 'utf8');
     writeFileSync(
       fakePi,
       `
+      import { writeFileSync } from 'node:fs';
       import readline from 'node:readline';
+      writeFileSync(${JSON.stringify(cwdFile)}, process.cwd(), 'utf8');
       const rl = readline.createInterface({ input: process.stdin });
       rl.on('line', (line) => {
         const msg = JSON.parse(line);
@@ -205,11 +208,15 @@ console.log('\n=== runtime hardening & coverage ===\n');
       await rpcReq(1, 'initialize', { protocolVersion: 1 });
       const res = await rpcReq(2, 'session/resume', { sessionId: 'demo-sid', cwd: targetCwd });
       const listed = await rpcReq(3, 'session/list', {});
-      const resumedCwd = listed?.result?.sessions?.[0]?.cwd ?? '';
+      const closed = await rpcReq(4, 'session/close', { sessionId: 'demo-sid' });
+      const resumedCwd = existsSync(cwdFile) ? readFileSync(cwdFile, 'utf8').trim() : '';
       check(
-        'pi-adapter session/resume passes params.cwd through to ensureStarted',
-        res?.result?.sessionId === 'demo-sid' && resumedCwd.toLowerCase() === targetCwd.toLowerCase(),
-        JSON.stringify({ res: res?.result, resumedCwd, targetCwd }),
+        'pi-adapter session/resume passes params.cwd through to ensureStarted and rejects removed session/list & session/close',
+        res?.result?.sessionId === 'demo-sid' &&
+          resumedCwd.toLowerCase() === targetCwd.toLowerCase() &&
+          listed?.error?.code === -32601 &&
+          closed?.error?.code === -32601,
+        JSON.stringify({ res: res?.result, resumedCwd, targetCwd, listedErr: listed?.error, closedErr: closed?.error }),
       );
     } finally {
       adapter.stdin.end();
@@ -400,7 +407,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
     const epJsonBefore = JSON.parse(epBefore);
 
     // Seed an active in-flight journal entry and sentinel interrupted.json while d1 is alive
-    const projDir = join(isoDir, 'projects', 'ws-live');
+    const projDir = join(isoDir, 'workspaces', 'ws-live');
     mkdirSync(projDir, { recursive: true });
     const journalPath = join(projDir, 'journal.jsonl');
     const interruptedPath = join(projDir, 'interrupted.json');

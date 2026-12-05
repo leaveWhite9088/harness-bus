@@ -1,17 +1,17 @@
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { atomicWriteFile, atomicWriteJson, projectDir, projectIdOf, projectIdsOnDisk } from '../base/index.mjs';
+import { atomicWriteFile, atomicWriteJson, projectIdOf, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
 
 const log = (...a) => process.stderr.write(`[journal] ${a.join(' ')}\n`);
 
-const fileOf = (project) => join(projectDir(project), 'journal.jsonl');
-const interruptedFileOf = (project) => join(projectDir(project), 'interrupted.json');
+const fileOf = (project) => join(workspaceDir(project), 'journal.jsonl');
+const interruptedFileOf = (project) => join(workspaceDir(project), 'interrupted.json');
 
 const projectOfJob = new Map();
 
 function append(project, rec) {
   try {
-    mkdirSync(projectDir(project), { recursive: true });
+    mkdirSync(workspaceDir(project), { recursive: true });
     appendFileSync(fileOf(project), JSON.stringify({ ts: new Date().toISOString(), ...rec }) + '\n', 'utf8');
   } catch (err) {
     log('could not write the journal:', err.message);
@@ -36,7 +36,7 @@ let loaded = false;
 
 export function initJournal() {
   for (const key of Object.keys(interrupted)) delete interrupted[key];
-  for (const project of projectIdsOnDisk()) {
+  for (const project of workspaceIdsOnDisk()) {
     try {
       Object.assign(interrupted, JSON.parse(readFileSync(interruptedFileOf(project), 'utf8')) ?? {});
     } catch {
@@ -79,7 +79,7 @@ export function forgetProject(project) {
 export function reconcileJournal() {
   ensureLoaded();
   const lost = [];
-  for (const project of projectIdsOnDisk()) {
+  for (const project of workspaceIdsOnDisk()) {
     const open = new Map();
     try {
       for (const line of readFileSync(fileOf(project), 'utf8').split('\n')) {

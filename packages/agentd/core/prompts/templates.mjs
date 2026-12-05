@@ -4,10 +4,11 @@ import { GLOBAL_DIR, atomicWriteFile, atomicWriteJson } from '../base/index.mjs'
 import { CONTEXTS, executorRules, stripComments } from './rules.mjs';
 
 const BUILTIN_DIR = join(CONTEXTS, 'templates');
-const userDir = () => process.env.AGENTD_TEMPLATES_DIR || join(GLOBAL_DIR, 'templates');
-const userRolesDir = () => join(GLOBAL_DIR, 'roles');
+const userRolesDir = () => process.env.AGENTD_ROLES_DIR || join(GLOBAL_DIR, 'roles');
+const legacyTemplatesDir = () => process.env.AGENTD_TEMPLATES_DIR || join(GLOBAL_DIR, 'templates');
 const workspaceRolesDir = (cwd) => (cwd ? join(cwd, '.harness-bus', 'roles') : null);
-const deletedFile = () => join(userDir(), '.deleted.json');
+const deletedFile = () => join(userRolesDir(), '.deleted.json');
+const legacyDeletedFile = () => join(legacyTemplatesDir(), '.deleted.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const KEYS = ['name', 'role', 'dir', 'type', 'model'];
 
@@ -42,16 +43,26 @@ function render(t) {
 }
 
 function readDeleted() {
-  try {
-    const data = JSON.parse(readFileSync(deletedFile(), 'utf8'));
-    return new Set(Array.isArray(data) ? data.map(String) : []);
-  } catch {
-    return new Set();
+  const out = new Set();
+  for (const f of [legacyDeletedFile(), deletedFile()]) {
+    try {
+      const data = JSON.parse(readFileSync(f, 'utf8'));
+      if (Array.isArray(data)) for (const id of data) out.add(String(id));
+    } catch {
+    }
   }
+  return out;
 }
 
 function writeDeleted(set) {
   const file = deletedFile();
+  const legacy = legacyDeletedFile();
+  if (legacy !== file && existsSync(legacy)) {
+    try {
+      rmSync(legacy, { force: true });
+    } catch {
+    }
+  }
   if (set.size === 0) {
     try {
       rmSync(file, { force: true });
@@ -78,8 +89,8 @@ function read(id, { cwd = null, deleted = readDeleted() } = {}) {
   if (ws) return ws;
   const userRole = readFrom(userRolesDir(), id, 'user');
   if (userRole) return userRole;
-  const user = readFrom(userDir(), id, 'user');
-  if (user) return user;
+  const legacy = readFrom(legacyTemplatesDir(), id, 'user');
+  if (legacy) return legacy;
   if (deleted.has(id)) return null;
   return readFrom(BUILTIN_DIR, id, 'builtin');
 }
@@ -99,7 +110,7 @@ export function listRoles({ cwd = null } = {}) {
   const deleted = readDeleted();
   const ids = new Set();
   collectIds(BUILTIN_DIR, ids, deleted);
-  collectIds(userDir(), ids);
+  collectIds(legacyTemplatesDir(), ids);
   collectIds(userRolesDir(), ids);
   collectIds(workspaceRolesDir(cwd), ids);
   return [...ids]
@@ -127,13 +138,13 @@ export function saveRole({ id, name, role, dir, type, model, prompt }) {
   if (/^(\/|[A-Za-z]:|\\)/.test(t.dir) || t.dir.split(/[\\/]/).includes('..')) {
     throw new Error('a role directory must stay inside the workspace: "." or a relative path');
   }
-  const file = join(userDir(), `${id}.md`);
+  const file = join(userRolesDir(), `${id}.md`);
   atomicWriteFile(file, render(t));
-  // Clear any legacy global/roles/<id>.md shadow file so the newly saved role takes effect immediately.
-  const altRoleFile = join(userRolesDir(), `${id}.md`);
-  if (altRoleFile !== file && existsSync(altRoleFile)) {
+  // Clear any legacy global/templates/<id>.md file once superseded by global/roles/<id>.md.
+  const legacyFile = join(legacyTemplatesDir(), `${id}.md`);
+  if (legacyFile !== file && existsSync(legacyFile)) {
     try {
-      rmSync(altRoleFile, { force: true });
+      rmSync(legacyFile, { force: true });
     } catch {
     }
   }
@@ -144,14 +155,14 @@ export function saveRole({ id, name, role, dir, type, model, prompt }) {
 
 export function removeRole(id) {
   checkId(id);
-  const userFile = join(userDir(), `${id}.md`);
-  const altRoleFile = join(userRolesDir(), `${id}.md`);
-  const hasUser = existsSync(userFile) || existsSync(altRoleFile);
+  const roleFile = join(userRolesDir(), `${id}.md`);
+  const legacyFile = join(legacyTemplatesDir(), `${id}.md`);
+  const hasUser = existsSync(roleFile) || existsSync(legacyFile);
   const builtIn = hasBuiltIn(id);
   const deleted = readDeleted();
   if (!hasUser && (!builtIn || deleted.has(id))) throw new Error(`unknown role "${id}"`);
-  if (existsSync(userFile)) rmSync(userFile, { force: true });
-  if (existsSync(altRoleFile)) rmSync(altRoleFile, { force: true });
+  if (existsSync(roleFile)) rmSync(roleFile, { force: true });
+  if (existsSync(legacyFile)) rmSync(legacyFile, { force: true });
   if (builtIn) {
     deleted.add(id);
     writeDeleted(deleted);
@@ -165,8 +176,3 @@ export function executorRulesFor(roleId, { cwd = null, baseRules = null } = {}) 
   const extra = r ? stripComments(r.prompt) : '';
   return [base, extra].filter(Boolean).join('\n\n---\n\n');
 }
-
-export const listTemplates = listRoles;
-export const getTemplate = getRole;
-export const saveTemplate = saveRole;
-export const removeTemplate = removeRole;

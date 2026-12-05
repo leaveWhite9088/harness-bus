@@ -71,8 +71,6 @@ export function pruneThreadList(
   ];
 }
 
-export const pruneEphemeralList = pruneThreadList;
-
 export function saveWorkspace(ws, { busyIds = null, namedKeepMax = NAMED_KEEP_MAX } = {}) {
   const before = Array.isArray(ws.threads) ? ws.threads : [];
   const trimmed = pruneThreadList(before, { busyIds, namedKeepMax });
@@ -109,8 +107,12 @@ export function upsertWorkspace({ id, root, label }) {
 
 export function deleteWorkspace(id) {
   workspaces.delete(id);
+  const dir = join(WORKSPACES_DIR, id);
   try {
-    rmSync(join(WORKSPACES_DIR, id), { recursive: true, force: true });
+    rmSync(workspaceFile(id), { force: true });
+    if (existsSync(dir) && readdirSync(dir).length === 0) {
+      rmSync(dir, { recursive: true, force: true });
+    }
   } catch {
   }
 }

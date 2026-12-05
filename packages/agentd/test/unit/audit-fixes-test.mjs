@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { GLOBAL_DIR, PROJECTS_DIR } = await import('../../core/base/index.mjs');
+const { GLOBAL_DIR, WORKSPACES_DIR } = await import('../../core/base/index.mjs');
 const { AGENTS } = await import('../../core/env/index.mjs');
 const { pool, probeModels } = await import('../../core/pool/index.mjs');
 const { getRole, listRoles, removeRole, saveRole } = await import('../../core/prompts/index.mjs');
@@ -69,8 +69,8 @@ try {
     AGENTS.agy.launch = origLaunch;
     process.off('unhandledRejection', onUnhandled);
   }
-  const probeDirs = existsSync(PROJECTS_DIR) ? readdirSync(PROJECTS_DIR).filter((d) => d.startsWith('probe-')) : [];
-  check('H4: ephemeral probes create zero data/projects/probe-* directories', probeDirs.length === 0, probeDirs.join(','));
+  const probeDirs = existsSync(WORKSPACES_DIR) ? readdirSync(WORKSPACES_DIR).filter((d) => d.startsWith('probe-')) : [];
+  check('H4: ephemeral probes create zero data/workspaces/probe-* directories', probeDirs.length === 0, probeDirs.join(','));
   check('H4b: failed probeModels emits zero unhandledRejection events', unhandled.length === 0, String(unhandled.length));
 
   // H5: cli.effort passes model & provider cleanly (validates unknown provider)
@@ -86,38 +86,46 @@ try {
   await updateThread(key, { role: '' });
   check('M8: clearing role updates in-memory agent.role to null', pool.get(key).role === null);
 
-  // P1-2: user roles persist strictly inside AGENTD_DATA_DIR without mutating built-in contexts/templates
+  // P1-2: user roles persist strictly inside AGENTD_DATA_DIR/global/roles without mutating built-in contexts/templates
   const builtInDir = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'contexts', 'templates');
   const builtInTesterFile = join(builtInDir, 'tester.md');
   const builtInTesterBefore = readFileSync(builtInTesterFile, 'utf8');
   saveRole({ id: 'p1-custom', name: 'P1 Custom', prompt: 'custom rules' });
-  const userTplDir = join(GLOBAL_DIR, 'templates');
+  const userRolesDir = join(GLOBAL_DIR, 'roles');
   check(
-    'P1-2: saving custom role writes only into AGENTD_DATA_DIR and never touches contexts/templates',
-    existsSync(join(userTplDir, 'p1-custom.md')) && !existsSync(join(builtInDir, 'p1-custom.md')) && getRole('p1-custom')?.prompt === 'custom rules',
+    'P1-2: saving custom role writes only into global/roles and never touches contexts/templates',
+    existsSync(join(userRolesDir, 'p1-custom.md')) && !existsSync(join(builtInDir, 'p1-custom.md')) && getRole('p1-custom')?.prompt === 'custom rules',
   );
   saveRole({ id: 'tester', name: 'Overridden Tester', prompt: 'overridden tester rules' });
   check(
-    'P1-2: overriding built-in role overlays in DATA_DIR while built-in file stays untouched',
+    'P1-2: overriding built-in role overlays in global/roles while built-in file stays untouched',
     getRole('tester')?.prompt === 'overridden tester rules' && readFileSync(builtInTesterFile, 'utf8') === builtInTesterBefore,
   );
   removeRole('tester');
   check(
-    'P1-2: deleting built-in role tombstones in DATA_DIR without deleting built-in source file',
+    'P1-2: deleting built-in role tombstones in global/roles without deleting built-in source file',
     getRole('tester') === null && !listRoles().some((t) => t.id === 'tester') && existsSync(builtInTesterFile) && readFileSync(builtInTesterFile, 'utf8') === builtInTesterBefore,
   );
   saveRole({ id: 'tester', name: 'Restored Tester', prompt: 'restored rules' });
   check('P1-2: re-saving a deleted built-in role clears its tombstone', getRole('tester')?.prompt === 'restored rules' && listRoles().some((t) => t.id === 'tester'));
   removeRole('p1-custom');
-  check('P1-2: deleting custom role removes its file from DATA_DIR', !existsSync(join(userTplDir, 'p1-custom.md')) && getRole('p1-custom') === null);
+  check('P1-2: deleting custom role removes its file from global/roles', !existsSync(join(userRolesDir, 'p1-custom.md')) && getRole('p1-custom') === null);
 
-  // P1-2b: saveRole clears legacy global/roles/<id>.md shadow file so saved update takes effect immediately
-  const shadowDir = join(GLOBAL_DIR, 'roles');
-  mkdirSync(shadowDir, { recursive: true });
-  writeFileSync(join(shadowDir, 'shadow-role.md'), '---\nname: Shadow\n---\nOLD SHADOW\n', 'utf8');
-  const savedShadow = saveRole({ id: 'shadow-role', name: 'Fresh Role', prompt: 'FRESH BODY' });
-  check('P1-2b: saveRole supersedes legacy global/roles/<id>.md shadow file', savedShadow.name === 'Fresh Role' && getRole('shadow-role')?.prompt === 'FRESH BODY');
-  removeRole('shadow-role');
+  // P1-2b: legacy global/templates/<id>.md is readable as fallback and superseded/removed on saveRole
+  const legacyDir = join(GLOBAL_DIR, 'templates');
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(join(legacyDir, 'legacy-role.md'), '---\nname: Legacy\n---\nOLD LEGACY\n', 'utf8');
+  const readLegacy = getRole('legacy-role');
+  const savedFresh = saveRole({ id: 'legacy-role', name: 'Fresh Role', prompt: 'FRESH BODY' });
+  check(
+    'P1-2b: legacy global/templates/<id>.md reads as fallback and is superseded into global/roles on saveRole',
+    readLegacy?.prompt === 'OLD LEGACY' &&
+      savedFresh.name === 'Fresh Role' &&
+      getRole('legacy-role')?.prompt === 'FRESH BODY' &&
+      existsSync(join(userRolesDir, 'legacy-role.md')) &&
+      !existsSync(join(legacyDir, 'legacy-role.md')),
+  );
+  removeRole('legacy-role');
 
   // P1-3: resolveInside validates ancestor symlinks so no path escapes workspace root
   const outsideDir = join(tmp, 'outside-target');

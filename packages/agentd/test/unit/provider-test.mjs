@@ -72,14 +72,14 @@ const claude = providerForSpawn({ driver: getDriver('claude'), name: 'p~w', choi
 check('a process gets the driver\'s environment', claude.env.ANTHROPIC_BASE_URL === 'https://api.acme.test/anthropic' && claude.env.ANTHROPIC_AUTH_TOKEN === KEY);
 const dsh = providerForSpawn({ driver: getDriver('dsh'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });
 const patch = dsh.args[1];
-check('a driver\'s files are written under the data folder, one folder per executor', dsh.args[0] === '--patch' && /projects[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch), patch);
+check('a driver\'s files are written under the data folder, one folder per executor', dsh.args[0] === '--patch' && /workspaces[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch), patch);
 check('the file names the key by variable, not by value', !readFileSync(patch, 'utf8').includes(KEY) && readFileSync(patch, 'utf8').includes('SCAFFOLD_PROVIDER_KEY'));
 check('the model to choose comes back', dsh.model === '["acme","m1"]');
 const mcode = providerForSpawn({ driver: getDriver('mcode'), name: 'p~m', choice: { id: 'acme', model: 'm1' }, env: {} });
 const mcodeCfg = join(mcode.env.MINIMAX_DATA_DIR, 'config.yaml');
 check(
   'mcode writes an isolated config.yaml under provider-config via MINIMAX_DATA_DIR with no plaintext key',
-  /projects[\\/]p[\\/]provider-config[\\/]m$/.test(mcode.env.MINIMAX_DATA_DIR) &&
+  /workspaces[\\/]p[\\/]provider-config[\\/]m$/.test(mcode.env.MINIMAX_DATA_DIR) &&
     existsSync(mcodeCfg) &&
     !readFileSync(mcodeCfg, 'utf8').includes(KEY) &&
     readFileSync(mcodeCfg, 'utf8').includes('"${SCAFFOLD_PROVIDER_KEY}"') &&

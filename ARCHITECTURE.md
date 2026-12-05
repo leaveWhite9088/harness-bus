@@ -73,7 +73,8 @@ core/base + prompts + records + env + providers + pool ◄── threads
   - **唯一配置真相与唯一改配通路**：工作线落盘配置（`threads.json`）是工具、角色、模型、推理强度与供应商的唯一真相，全仓已彻底移除在线热切换（含热切模型接口与旁路）；无论来自仪表盘设置还是带配置参数的派活请求，统一走 `updateThread` 单一通路——忙碌或有排队任务时一律拒绝修改配置与重置上下文，空闲态修改后安静停掉旧进程、下一轮按新配置干净重拉并续接原对话；
   - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息，插队只调先后顺序，绝不夹带隐形重置或跨会话切换；连通性预检在独立临时进程内完成，绝不污染工作线真实会话。
 - **换工具简洁策略**：工作线原地切换 CLI 时（仅限空闲态）停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净会话，旧转录日志保留在磁盘供查；
-- **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 全局 `~/.harness-bus/global/templates/<id>.md` → 官方 6 套内置角色；通过接口或网页保存角色时原子写入 `global/templates/` 并自动清理 `global/roles/` 中同名旧文件，避免旧文件遮蔽更新；点名 `--role` 由守护进程自动注入执行者，不占总控上下文。
+- **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 历史 `~/.harness-bus/global/templates/<id>.md`（只读兜底）→ 官方 6 套内置角色；通过接口或网页保存角色时原子写入 `global/roles/` 并自动清理 `global/templates/` 中同名历史副本；点名 `--role` 由守护进程自动注入执行者，不占总控上下文。
+- **两棵顶层数据目录**：本地数据目录（默认 `~/.harness-bus`，支持 `AGENTD_DATA_DIR` 覆盖）顶层仅保留 `global/`（全局渠道、角色、体检清单与守护进程日志）与 `workspaces/<wsId>/`（工作线清单、转录、运行日志、预写日志、回执与长回复附件），旧版 `projects/` 目录在守护进程启动时自动无损迁移合入 `workspaces/`。
 
 ---
 
