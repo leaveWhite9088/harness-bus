@@ -2,6 +2,8 @@ name: harness-bus
 
 services:
   agentd:
+    # tini as PID 1 reaps orphaned children; without it killed process trees linger as zombies
+    init: true
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -31,6 +33,7 @@ services:
     restart: unless-stopped
 
   gateway:
+    init: true
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -68,6 +71,7 @@ services:
     restart: unless-stopped
 
   web:
+    init: true
     image: nginxinc/nginx-unprivileged:alpine
     ports:
       - "127.0.0.1:${SPECLOCK_PORT:-8080}:8080"

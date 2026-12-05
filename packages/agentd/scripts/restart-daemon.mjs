@@ -1,4 +1,5 @@
 import { connect, ENDPOINT_FILE } from '../client/index.mjs';
+import { waitForProcessExit } from '../core/base/index.mjs';
 
 const USAGE = `Usage (works from the repo root or packages/agentd):
   npm run restart-daemon
@@ -23,16 +24,6 @@ if (unknown.length) {
 }
 const stopOnly = args.includes('--stop-only');
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 let c = null;
 try {
   c = await connect({ spawnOnDemand: false });
@@ -52,9 +43,7 @@ if (c) {
     process.exit(1);
   }
   c.close();
-  const until = Date.now() + 30_000;
-  while (alive(pid) && Date.now() < until) await sleep(200);
-  if (alive(pid)) {
+  if (!(await waitForProcessExit(pid, 30_000, 200))) {
     console.log(`the daemon (pid ${pid}) was asked to stop but is still running`);
     process.exit(2);
   }

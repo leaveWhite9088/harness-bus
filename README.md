@@ -81,6 +81,10 @@ hbus uninstall                                                    # 一秒无痕
 - **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名工作线、常驻协议进程池、内置角色与第三方渠道注入、权限防套娃门禁，以及 3000 字裁剪与预写日志账本。
 - **多款原生 Harness（原装实力 · 持续扩展）**：通过零内部依赖、按厂商独立子目录组织的可插拔驱动层，以原生协议（ACP / RPC）直连本机 **Claude Code、Codex、DeepSeek Harness、Antigravity、Kimi Code、MiniMax Code、Qoder、Grok Build、OpenCode、Pi** 等主流原生 CLI（并持续接入更多工具），自动对齐无头权限与思考格式。
 
+## 容器运行提示
+
+`docker compose` 起的整栈已为各服务开启 `init: true`（由 tini 作为 PID 1 回收孤儿进程）。如果你自己用 `docker run` 或在 Kubernetes pod 里跑守护进程，请加 `--init`（或搭配 tini）：PID 1 不回收孤儿时，被整树回收杀掉的子进程会长期残留为僵尸进程，`npm run restart-daemon` 也会把已经停掉的守护进程误判为仍在运行。
+
 ---
 
 [AI 自动安装指南](SETUP_FOR_AI.md) · [架构手册](ARCHITECTURE.md) · [工程红线](AGENTS.md) · [质量与安全报告](reports/report.md)
