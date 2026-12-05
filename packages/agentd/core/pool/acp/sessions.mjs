@@ -1,4 +1,4 @@
-import { CONFIG, acpMcpServers, defaultModelFor, effortOf, flattenOptions, isEffortOption, log, normPath } from '../../env/index.mjs';
+import { CONFIG, acpMcpServers, effortOf, flattenOptions, isEffortOption, log, normPath } from '../../env/index.mjs';
 import { entry, noteSession, saveStore, saved, savedAll } from '../support/index.mjs';
 
 const DEFAULT_MODEL_RETRY_DELAYS_MS = [500, 1500, 3000];
@@ -31,7 +31,6 @@ export class Sessions {
     this.preferSession = spec.sessionId ?? null;
     this.preferModel = spec.model ?? CONFIG?.defaultModels?.[spec.type ?? agent.name] ?? null;
     this.preferEffort = spec.effort ?? null;
-    this.modelDirty = false;
     this.models = null;
     this.live = new Set();
     this.sessionConfig = new Map();
@@ -52,6 +51,7 @@ export class Sessions {
   }
 
   currentModel() {
+    if (!this.sessionId) return null;
     return this.configOptions?.find((o) => o.id === 'model')?.currentValue ?? null;
   }
 
@@ -128,38 +128,6 @@ export class Sessions {
     throw fatal;
   }
 
-  async reapplyStoredConfig({ skipModel = false } = {}) {
-    const stored = saved(this.agent.name, this.sessionId)?.config;
-    if (!stored) return [];
-    const applied = [];
-    for (const [configId, value] of Object.entries(stored)) {
-      if (configId === 'model') {
-        if (skipModel) continue;
-        const changed = await this._setModelWithRetry(value, { reason: 're-apply' });
-        if (changed) {
-          applied.push({ configId, value });
-          log(`[${this.agent.name}] re-applied model=${value}`);
-        }
-        continue;
-      }
-      const opt = this.configOptions?.find((o) => o.id === configId);
-      if (!opt || opt.currentValue === value) continue;
-      try {
-        const r = await this.request('session/set_config_option', {
-          sessionId: this.sessionId,
-          configId,
-          value,
-        });
-        this.captureConfig(r);
-        applied.push({ configId, value });
-        log(`[${this.agent.name}] re-applied ${configId}=${value}`);
-      } catch (err) {
-        log(`[${this.agent.name}] could not re-apply ${configId}: ${err.message}`);
-      }
-    }
-    return applied;
-  }
-
   noteActive() {
     if (!this.sessionId || this.preferSession === this.sessionId) return;
     this.preferSession = this.sessionId;
@@ -172,19 +140,12 @@ export class Sessions {
 
   async applyPreferredModel() {
     if (!this.sessionId) return;
-    const storedModel = saved(this.agent.name, this.sessionId)?.config?.model ?? null;
-    const want = storedModel || this.preferModel;
+    const want = this.preferModel;
     const opt = this.configOptions?.find((o) => o.id === 'model');
     if (!want || !opt || opt.currentValue === want) return;
-    const changed = await this._setModelWithRetry(want, { reason: storedModel ? 're-apply' : 'apply' });
+    const changed = await this._setModelWithRetry(want, { reason: 'apply' });
     if (!changed) return;
-    if (!storedModel) {
-      const meta = entry(this.agent.name, this.sessionId);
-      meta.config = { ...(meta.config ?? {}), model: want };
-      if (!meta.cwd) meta.cwd = this.cwd;
-      saveStore(this.agent.name);
-    }
-    log(`[${this.agent.name}] applied ${storedModel ? 'session' : 'instance'} model ${want}`);
+    log(`[${this.agent.name}] applied instance model ${want}`);
   }
 
   async applyPreferredEffort() {
@@ -192,44 +153,13 @@ export class Sessions {
     const opt = this.configOptions?.find(isEffortOption);
     if (!want || !opt || opt.currentValue === want || !this.sessionId) return;
     if (!effortOf(this.configOptions)?.options.some((o) => o.value === want)) return;
-    if (saved(this.agent.name, this.sessionId)?.config?.[opt.id]) return;
     try {
       const r = await this.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: want });
       this.captureConfig(r);
-      const meta = entry(this.agent.name, this.sessionId);
-      meta.config = { ...(meta.config ?? {}), [opt.id]: want };
-      if (!meta.cwd) meta.cwd = this.cwd;
-      saveStore(this.agent.name);
       log(`[${this.agent.name}] applied reasoning level ${want}`);
     } catch (err) {
       log(`[${this.agent.name}] could not apply reasoning level ${want}: ${err.message}`);
     }
-  }
-
-  async chooseEffort(value) {
-    this.preferEffort = value || null;
-    const opt = this.configOptions?.find(isEffortOption);
-    const sid = this.sessionId ?? this.preferSession;
-    const cfg = sid && opt ? saved(this.agent.name, sid)?.config : null;
-    if (cfg?.[opt.id]) {
-      delete cfg[opt.id];
-      saveStore(this.agent.name);
-    }
-    if (!this.agent.child || !this.sessionId || this.agent.busy) return;
-    if (this.preferEffort) await this.applyPreferredEffort();
-  }
-
-  async chooseModel(value) {
-    this.preferModel = value ?? defaultModelFor(this.agent.type);
-    const sid = this.sessionId ?? this.preferSession;
-    const cfg = sid ? saved(this.agent.name, sid)?.config : null;
-    if (cfg?.model) {
-      delete cfg.model;
-      saveStore(this.agent.name);
-    }
-    if (!this.agent.child || !this.sessionId) return;
-    if (this.agent.busy) this.modelDirty = true;
-    else await this.applyPreferredModel();
   }
 
   async ensureReady(cwd, { skipModel = false } = {}) {
@@ -268,22 +198,21 @@ export class Sessions {
   }
 
   async attach(sessionId, cwd, { skipModel = false } = {}) {
-    const res = await this.attachRaw(sessionId, cwd, { skipModel });
+    const res = await this.attachRaw(sessionId, cwd);
     if (!skipModel) await this.applyPreferredModel();
     await this.applyPreferredEffort();
     this.noteActive();
     return res;
   }
 
-  async attachRaw(sessionId, cwd, { skipModel = false } = {}) {
+  async attachRaw(sessionId, cwd) {
     const wantCwd = cwd || saved(this.agent.name, sessionId)?.cwd || this.cwd;
 
     if (this.live.has(sessionId)) {
       this.sessionId = sessionId;
       this.cwd = wantCwd;
       if (this.sessionConfig.has(sessionId)) this.configOptions = this.sessionConfig.get(sessionId);
-      const reApplied = await this.reapplyStoredConfig({ skipModel });
-      return { sessionId, cwd: wantCwd, resumed: false, live: true, reApplied };
+      return { sessionId, cwd: wantCwd, resumed: false, live: true };
     }
 
     let resumed = true;
@@ -303,8 +232,7 @@ export class Sessions {
       this.live.add(sessionId);
       if (this.sessionConfig.has(sessionId)) this.configOptions = this.sessionConfig.get(sessionId);
     }
-    const reApplied = await this.reapplyStoredConfig({ skipModel });
-    return { sessionId: this.sessionId, cwd: wantCwd, resumed, live: true, reApplied };
+    return { sessionId: this.sessionId, cwd: wantCwd, resumed, live: true };
   }
 
   async setConfigOption(configId, value, sessionId) {
@@ -325,11 +253,6 @@ export class Sessions {
         this.captureConfig(r);
       }
 
-      const meta = entry(this.agent.name, this.sessionId);
-      meta.config = { ...(meta.config ?? {}), [configId]: value };
-      if (!meta.cwd) meta.cwd = this.cwd;
-      saveStore(this.agent.name);
-
       return { sessionId: this.sessionId, configOptions: this.configOptions };
     });
   }
@@ -349,29 +272,23 @@ export class Sessions {
           options: flattenOptions(opt.options),
         })),
       };
-    }, sessionId ? { session: { kind: 'other' } } : undefined);
+    });
   }
 
   async useSession(sessionId, cwd) {
-    return this.enqueue(
-      async () => {
-        await this.init();
-        return this.attach(sessionId, cwd);
-      },
-      { session: { kind: 'use', id: sessionId } },
-    );
+    return this.enqueue(async () => {
+      await this.init();
+      return this.attach(sessionId, cwd);
+    });
   }
 
   async newSession(cwd) {
-    return this.enqueue(
-      async () => {
-        await this.init();
-        this.sessionId = null;
-        this.preferSession = null; // an explicit "new" must not fall back to the remembered session
-        return this.ensureReady(cwd);
-      },
-      { session: { kind: 'other' } },
-    );
+    return this.enqueue(async () => {
+      await this.init();
+      this.sessionId = null;
+      this.preferSession = null; // an explicit "new" must not fall back to the remembered session
+      return this.ensureReady(cwd);
+    });
   }
 
   async list({ remote: askCli = false } = {}) {

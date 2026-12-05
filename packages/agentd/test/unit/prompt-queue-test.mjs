@@ -58,38 +58,44 @@ await Promise.all([p1.done, p2.done, so, p3.done, p4.done].map(settle));
 check('they ran in that order, and the session operation kept its place behind them', order.filter((x) => x.startsWith('start') || x === 'session-op').join() === 'start:p1,start:p4,start:p3,start:p2,session-op', order.join());
 
 {
-  let cur = 'A';
-  const seen = [];
-  const sw = new PromptQueue({ switcher: { current: () => cur, use: async (id) => { cur = id; } } });
-  const sees = (name, ms = 5) => async () => { seen.push(`${name}@${cur}`); await sleep(ms); };
-  const use = (id) => sw.enqueue(async () => { cur = id; }, { session: { kind: 'use', id } });
-  const r0 = sw.submit('r0', 'running', sees('R', 40), gone);
-  use('X');
-  const jx = sw.submit('jx', 'in X', sees('JX'), gone);
-  use('Y');
-  const jy = sw.submit('jy', 'in Y', sees('JY'), gone);
+  order.length = 0;
+  const q2 = new PromptQueue();
+  const r1 = q2.submit('r1', 'running', job('r1', 40), gone);
+  const r2 = q2.submit('r2', 'two', job('r2', 5), gone);
+  const r3 = q2.submit('r3', 'three', job('r3', 5), gone);
+  const r4 = q2.submit('r4', 'four', job('r4', 5), gone);
   await sleep(5);
-  check('a task behind a switch can be moved up', sw.promote('jy').promoted === true);
-  await Promise.all([r0.done, jx.done, jy.done].map(settle));
-  check('it still ran in its own conversation, and the one left behind ran in its own', seen.join() === 'R@A,JY@Y,JX@X', seen.join());
-  check('and the conversation was put back after it (the task that was behind it found X)', cur === 'Y' || cur === 'X', cur);
-
-  seen.length = 0;
-  cur = 'A';
-  const own = sw.submit('own', 'names Z', async () => { cur = 'Z'; seen.push('OWN@Z'); await sleep(40); }, gone, { session: { kind: 'use', id: 'Z' } });
-  const k = sw.submit('k', 'after it', sees('K'), gone);
-  await sleep(5);
-  sw.promote('k');
-  await Promise.all([own.done, k.done].map(settle));
-  check('a task that follows one naming its own conversation runs in that one when moved up', seen.join() === 'OWN@Z,K@Z', seen.join());
-
-  const making = sw.submit('mk', 'makes a new one', sees('MK', 30), gone);
-  sw.enqueue(async () => { cur = 'new'; }, { session: { kind: 'other' } });
-  const after = sw.submit('after', 'runs in the new one', sees('AFTER'), gone);
-  await sleep(5);
-  const refused = sw.promote('after');
-  check('a task that waits for a new conversation to be made is not moved', refused.promoted === false && /new conversation/.test(refused.reason), JSON.stringify(refused));
-  await Promise.all([making.done, after.done].map(settle));
+  const firstPromote = q2.promote('r4');
+  const secondPromote = q2.promote('r3');
+  const repeatFirst = q2.promote('r4');
+  const repeatSecond = q2.promote('r3');
+  check(
+    'promoting an already-priority job is idempotent, preserves its 1-based position, and inserts no hidden wrapper ops',
+    firstPromote.promoted &&
+      firstPromote.position === 1 &&
+      secondPromote.promoted &&
+      secondPromote.position === 2 &&
+      repeatFirst.promoted &&
+      repeatFirst.position === 1 &&
+      repeatSecond.promoted &&
+      repeatSecond.position === 2 &&
+      q2.items.length === 3 &&
+      q2.items.every((x) => x.jobId !== null) &&
+      q2.waiting().map((j) => j.jobId).join() === 'r4,r3,r2',
+    JSON.stringify({ firstPromote, secondPromote, repeatFirst, repeatSecond, waiting: q2.waiting().map((j) => j.jobId) }),
+  );
+  const cancelledPromoted = q2.cancelWaiting('r4');
+  const or4 = await settle(r4.done);
+  check(
+    'cancelling a promoted job removes it cleanly and leaves remaining promoted order intact',
+    cancelledPromoted === true &&
+      !or4.ok &&
+      or4.e.kind === 'cancelled' &&
+      q2.waiting().map((j) => j.jobId).join() === 'r3,r2',
+    q2.waiting().map((j) => j.jobId).join(),
+  );
+  await Promise.all([r1.done, r2.done, r3.done].map(settle));
+  check('remaining jobs run in promoted-then-fifo order', order.filter((x) => x.startsWith('start:')).join() === 'start:r1,start:r3,start:r2', order.join());
 }
 
 {

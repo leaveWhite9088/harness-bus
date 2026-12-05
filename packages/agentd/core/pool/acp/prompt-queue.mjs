@@ -1,7 +1,6 @@
 export class PromptQueue {
-  constructor({ touch = () => {}, switcher = null } = {}) {
+  constructor({ touch = () => {} } = {}) {
     this.touch = touch;
-    this.switcher = switcher;
     this.running = false;
     this.items = [];
     this.inflight = 0;
@@ -35,15 +34,15 @@ export class PromptQueue {
     return done;
   }
 
-  enqueue(task, { session = null } = {}) {
-    return this._add({ jobId: null, session, run: task });
+  enqueue(task) {
+    return this._add({ jobId: null, run: task });
   }
 
-  submit(jobId, label, task, cancelled, { session = null } = {}) {
+  submit(jobId, label, task, cancelled) {
     const ahead = this.inflight;
     this.inflight += 1;
     this.queuedJobs.set(jobId, { text: String(label).slice(0, 300), at: Date.now() });
-    const done = this._add({ jobId, priority: false, session, cancelled, run: task });
+    const done = this._add({ jobId, priority: false, cancelled, run: task });
     const leave = () => {
       this.inflight -= 1;
     };
@@ -84,37 +83,14 @@ export class PromptQueue {
     const i = this.items.findIndex((x) => x.jobId === jobId);
     if (i < 0) return { promoted: false, reason: 'not waiting: it is running, over, or unknown' };
     const item = this.items[i];
-    let own = item.session;
-    if (!own) for (let k = i - 1; k >= 0 && !own; k -= 1) own = this.items[k].session;
-    if (own?.kind === 'other') return { promoted: false, reason: 'it waits for a new conversation to be made first, which cannot be moved ahead of it' };
-    const wraps = Boolean(own) && Boolean(this.switcher);
-    if (own && !this.switcher) return { promoted: false, reason: 'cannot be moved here' };
+    if (item.priority) {
+      return { promoted: true, position: this.items.slice(0, i).filter((x) => x.jobId).length + 1 };
+    }
     this.items.splice(i, 1);
     item.priority = true;
-    const block = [item];
-    if (wraps) {
-      let before = null;
-      const op = (run) => {
-        const x = { jobId: null, priority: true, session: null, run };
-        x.resolve = () => {};
-        x.reject = () => {};
-        return x;
-      };
-      block.unshift(
-        op(async () => {
-          before = this.switcher.current();
-          if (own.id && !item.session && before !== own.id) await this.switcher.use(own.id);
-        }),
-      );
-      block.push(
-        op(async () => {
-          if (before && before !== this.switcher.current()) await this.switcher.use(before);
-        }),
-      );
-    }
     let at = 0;
     while (at < this.items.length && this.items[at].priority) at += 1;
-    this.items.splice(at, 0, ...block);
+    this.items.splice(at, 0, item);
     return { promoted: true, position: this.items.slice(0, at).filter((x) => x.jobId).length + 1 };
   }
 

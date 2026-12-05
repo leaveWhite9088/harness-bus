@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
 
 const { killTree } = await import('../../core/base/index.mjs');
+const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { initProcess } = await import('../../core/pool/acp/process.mjs');
+const { saved } = await import('../../core/pool/support/index.mjs');
 const { AgentdClient } = await import('../../client/connection.mjs');
 const { PiRpc } = await import('../../core/pi/index.mjs');
 const { appendEntry, findJobSession, forgetTranscripts, forgetTranscriptsForInstance, readTranscript } = await import('../../core/records/index.mjs');
@@ -217,6 +219,70 @@ console.log('\n=== runtime hardening & coverage ===\n');
     } catch {
     }
   }
+}
+
+// 6. AcpClient shutdown preserves preferSession while clearing live session/model, so next turn resumes cleanly with updated config
+{
+  const client = new AcpClient('hardening~restart', {
+    type: 'codex',
+    defaultCwd: 'C:/work/hardening',
+    model: 'fast',
+    effort: 'low',
+    driver: {},
+    launch: () => ({ cmd: 'fake', args: [], env: {}, missing: [] }),
+  });
+  const reqs = [];
+  const baseOpts = () => [
+    { id: 'model', currentValue: 'cli-default', options: [{ value: 'cli-default' }, { value: 'fast' }, { value: 'deep' }] },
+    { id: 'effort', currentValue: 'low', options: [{ value: 'low' }, { value: 'high' }] },
+  ];
+  client._init = async () => {
+    client.transport.child = { pid: 54321 };
+  };
+  client.transport.stop = async () => {
+    client.transport.child = null;
+  };
+  client._request = async (method, params) => {
+    reqs.push({ method, params });
+    if (method === 'session/new') return { sessionId: 'SR-1', configOptions: baseOpts() };
+    if (method === 'session/resume') return { sessionId: params.sessionId, configOptions: baseOpts() };
+    if (method === 'session/set_config_option') {
+      return { configOptions: client.configOptions.map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
+    }
+    return {};
+  };
+
+  await client.ensureReady();
+  const initialOk = client.sessionId === 'SR-1' && client.currentModel() === 'fast' && !saved('hardening~restart', 'SR-1')?.config;
+
+  // Simulate idle config change: update preferModel & preferEffort and shut down running child
+  client.preferModel = 'deep';
+  client.preferEffort = 'high';
+  await client.shutdown({ clearQueue: false });
+  const afterShutdownOk = !client.child && client.sessionId === null && client.preferSession === 'SR-1' && client.currentModel() === null;
+
+  reqs.length = 0;
+  await client.ensureReady();
+  const resumedOk =
+    client.sessionId === 'SR-1' &&
+    client.currentModel() === 'deep' &&
+    reqs.some((r) => r.method === 'session/resume' && r.params.sessionId === 'SR-1') &&
+    reqs.some((r) => r.method === 'session/set_config_option' && r.params.configId === 'model' && r.params.value === 'deep') &&
+    reqs.some((r) => r.method === 'session/set_config_option' && r.params.configId === 'effort' && r.params.value === 'high') &&
+    !saved('hardening~restart', 'SR-1')?.config;
+
+  check(
+    'AcpClient stop-and-restart preserves preferSession and resumes cleanly with updated preferModel/preferEffort',
+    initialOk && afterShutdownOk && resumedOk,
+    JSON.stringify({ initialOk, afterShutdownOk, resumedOk }),
+  );
+  check(
+    'AcpClient exposes no obsolete hot-switch methods or switcher',
+    typeof client.chooseModel === 'undefined' &&
+      typeof client.chooseEffort === 'undefined' &&
+      !('modelDirty' in client) &&
+      !('switcher' in client.line),
+  );
 }
 
 console.log(process.exitCode ? '\n=> ✗ RUNTIME HARDENING FAILED' : '\n=> ✓ RUNTIME HARDENING OK');

@@ -32,11 +32,17 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const providers = useProviders().data?.providers ?? [];
 
   const [probing, setProbing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const busy = Boolean(t.busy || (t.waiting ?? 0) > 0);
+
+  const { data: threadCatalog } = useCatalog(t.type);
+  const rawSavedModel = t.preferModel ?? '';
+  const savedModel = rawSavedModel && rawSavedModel === threadCatalog?.default ? '' : rawSavedModel;
 
   const savedBase = {
     type: t.type,
     role: t.role ?? '',
-    model: t.model ?? t.preferModel ?? '',
+    model: savedModel,
     effort: t.effort ?? '',
     provider: t.provider?.id ?? '',
     providerModel: t.provider?.model ?? '',
@@ -46,9 +52,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const activeType = v.type || t.type;
   const { data: catalog, isFetching: modelsFetching } = useCatalog(activeType);
   const { refresh: refreshModels, refreshing: modelsRefreshing } = useRefreshCatalog(activeType);
-  let current = v.type === t.type ? (t.model ?? t.preferModel ?? '') : '';
-  if (current === catalog?.default) current = '';
-  const saved = { ...savedBase, model: current };
+  const current = v.type === t.type ? savedModel : '';
 
   const chosenModel = v.provider ? '' : v.model;
   const lazy = Boolean(chosenModel || v.provider);
@@ -57,8 +61,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const modelEffort = useModelEffort(activeType, chosenModel, v.provider, v.providerModel, probed === probeKey);
   const effortSource = lazy ? modelEffort.data : catalog?.effort;
 
+  const defaultModel = catalog?.default || catalog?.current;
   const options = [
-    { value: '', label: catalog?.default ? `默认（${modelName(catalog, catalog.default)}）` : '默认' },
+    { value: '', label: defaultModel ? `默认（${modelName(catalog, defaultModel)}）` : '默认' },
     ...(catalog?.models ?? []).map((x) => ({ value: x.value, label: modelLabel(x.value, x.name) })),
   ];
   if (current && !options.some((o) => o.value === current)) {
@@ -67,14 +72,17 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving || busy) return;
     const patch: Record<string, unknown> = {};
     if (v.type !== t.type) patch.type = v.type;
-    if (v.role !== (t.role ?? '')) patch.role = v.role || null;
+    if (v.role !== savedBase.role) patch.role = v.role || null;
     if (v.model !== current) patch.model = v.model || null;
-    if (v.effort !== saved.effort) patch.effort = v.effort || null;
-    if (v.provider !== saved.provider || (v.provider && v.providerModel !== saved.providerModel)) {
+    if (v.effort !== savedBase.effort) patch.effort = v.effort || null;
+    if (v.provider !== savedBase.provider || (v.provider && v.providerModel !== savedBase.providerModel)) {
       patch.provider = v.provider ? { id: v.provider, model: v.providerModel || providers.find((p) => p.id === v.provider)?.models[0] } : null;
     }
+    if (Object.keys(patch).length === 0) return;
+    setSaving(true);
     try {
       await api('PATCH', `/api/threads/${enc(t.key)}`, patch);
       draft.clear();
@@ -83,6 +91,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       if (patch.type !== undefined) reloadConversation();
     } catch (err) {
       toast((err as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -103,7 +113,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   };
 
   const resetContext = async () => {
-    if (resetting) return;
+    if (resetting || busy) return;
     if (
       !(await confirm({
         title: `重置「${t.topic || t.id}」的上下文？`,
@@ -116,15 +126,15 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     setCreatingSession(t.key, true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const r = await Promise.race([
-        api<{ queued?: boolean; sessionId?: string }>('POST', `${base}/sessions`, {}),
+      await Promise.race([
+        api<{ sessionId?: string }>('POST', `${base}/sessions`, {}),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('重置上下文超时（45 秒），请重试或先停止进程后再试')), 45_000);
         }),
       ]);
       await qc.invalidateQueries({ queryKey: ['threads'] });
       reloadConversation();
-      toast(r?.queued ? '已排队：当前任务结束后重置上下文' : '已重置为全新上下文');
+      toast('已重置为全新上下文');
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -165,7 +175,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         <Field label="CLI">
           <Select
             value={v.type}
-            disabled={t.busy}
+            disabled={busy || saving}
             onChange={(x) => {
               const keepProv =
                 Boolean(v.provider) &&
@@ -199,7 +209,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             onChange: (x) => draft.set({ effort: x }),
             disabled: lazy && modelEffort.isFetching,
             onOpen: lazy ? () => setProbed(probeKey) : undefined,
-            options: effortOptions(effortSource?.options, effortSource?.current, saved.effort),
+            options: effortOptions(effortSource?.options, effortSource?.current, savedBase.effort),
           }}
           base={{
             value: v.model,
@@ -212,16 +222,21 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             },
           }}
         />
-        <DraftActions dirty={draft.dirty} valid submitText="提交修改" onUndo={draft.undo} />
+        <DraftActions dirty={draft.dirty} valid={!busy && !saving} submitText={saving ? '保存中…' : '提交修改'} onUndo={draft.undo} />
+        {busy ? (
+          <p className="m-0 text-[11.5px] leading-relaxed text-warn">
+            运行中暂不可修改配置或重置上下文，请先停止或等本轮结束
+          </p>
+        ) : null}
       </form>
 
       <div className="grid gap-3 border-t border-line pt-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={t.busy || draft.dirty || probing || resetting} onClick={() => void runProbe()}>
+          <Button size="sm" disabled={busy || draft.dirty || probing || resetting || saving} onClick={() => void runProbe()}>
             {probing ? <Spinner /> : null}
             {probing ? '预检中…' : '快速预检'}
           </Button>
-          <Button size="sm" disabled={draft.dirty || probing || resetting} onClick={() => void resetContext()}>
+          <Button size="sm" disabled={busy || draft.dirty || probing || resetting || saving} onClick={() => void resetContext()}>
             {resetting ? <Spinner /> : null}
             {resetting ? '重置中…' : '重置上下文'}
           </Button>

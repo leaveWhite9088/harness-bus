@@ -367,6 +367,152 @@ try {
     JSON.stringify(fanRes),
   );
 
+  // 23. Idle-only config updates stop running process cleanly (model, effort, role, provider) and preserve preferSession
+  saveProvider({
+    id: 'cfg-restart-prov',
+    name: 'Config Restart Prov',
+    endpoints: { openai: 'https://api.example.test/v1' },
+    apiKey: 'sk-test-cfg-restart-123456',
+    models: ['prov-m1'],
+    types: ['codex'],
+  });
+  const cfgTh = await resolveThread({ cwd: wsRace, topic: 'cfg-lifecycle', cli: 'codex' });
+  const cfgAgent = pool.get(cfgTh.key);
+  cfgAgent.preferSession = 'S-KEEP-1';
+  let cfgShutdowns = 0;
+  const attachMockChild = (liveModel = 'gpt-5-old') => {
+    Object.defineProperty(cfgAgent, 'child', { value: { pid: 77700 + cfgShutdowns }, configurable: true });
+    cfgAgent.sessionId = 'S-KEEP-1';
+    cfgAgent.configOptions = [{ id: 'model', currentValue: liveModel, options: [] }];
+  };
+  cfgAgent.shutdown = async () => {
+    cfgShutdowns += 1;
+    cfgAgent.sessions.forgetProcess();
+    delete cfgAgent.child;
+  };
+
+  // model change stops running child and view immediately reflects new model (not stale dead-process model)
+  attachMockChild('gpt-5-old');
+  const afterModel = await updateThread(cfgTh.key, { model: 'o3' });
+  check(
+    'idle model update stops running process, preserves preferSession, and exposes new model immediately',
+    cfgShutdowns === 1 && !cfgAgent.child && cfgAgent.preferModel === 'o3' && cfgAgent.preferSession === 'S-KEEP-1' && afterModel.model === 'o3',
+    JSON.stringify({ cfgShutdowns, preferModel: cfgAgent.preferModel, preferSession: cfgAgent.preferSession, viewModel: afterModel.model }),
+  );
+
+  // no-op update with identical values does NOT stop running process
+  attachMockChild('o3');
+  await updateThread(cfgTh.key, { model: 'o3' });
+  check('no-op updateThread does not stop an idle running process', cfgShutdowns === 1 && Boolean(cfgAgent.child));
+
+  // effort change stops running child
+  const afterEffort = await updateThread(cfgTh.key, { effort: 'high' });
+  check(
+    'idle effort update stops running process and updates preferEffort',
+    cfgShutdowns === 2 && !cfgAgent.child && cfgAgent.preferEffort === 'high' && afterEffort.effort === 'high' && cfgAgent.preferSession === 'S-KEEP-1',
+  );
+
+  // role change stops running child uniformly (not only arg/env CLIs) and resets rules channel
+  attachMockChild('o3');
+  cfgAgent.primed.add('S-KEEP-1');
+  const afterRole = await updateThread(cfgTh.key, { role: 'reviewer' });
+  check(
+    'idle role update stops running process, resets rules channel, and preserves preferSession',
+    cfgShutdowns === 3 && !cfgAgent.child && cfgAgent.role === 'reviewer' && cfgAgent.primed.size === 0 && afterRole.role === 'reviewer',
+  );
+
+  // provider set and clear both stop running child and clear stale provider preferModel on removal
+  attachMockChild('o3');
+  const afterProvSet = await updateThread(cfgTh.key, { provider: 'cfg-restart-prov' });
+  const setOk = cfgShutdowns === 4 && !cfgAgent.child && afterProvSet.provider?.id === 'cfg-restart-prov';
+  attachMockChild('prov-m1');
+  cfgAgent.preferModel = 'prov-m1'; // simulate spawnProcess provider override
+  const afterProvClear = await updateThread(cfgTh.key, { provider: null });
+  check(
+    'idle provider set/clear stops running process and restores thread preferModel when provider is cleared',
+    setOk && cfgShutdowns === 5 && !cfgAgent.child && afterProvClear.provider === null && cfgAgent.preferModel === 'o3',
+    JSON.stringify({ setOk, cfgShutdowns, prov: afterProvClear.provider, preferModel: cfgAgent.preferModel }),
+  );
+
+  // 24. Busy thread rejects config mutations & session ops without mutating state, while allowing no-change resolveThread
+  attachMockChild('o3');
+  Object.defineProperty(cfgAgent, 'run', {
+    value: { jobId: 'busy-cfg-1', startedAt: Date.now(), text: '', thoughtChars: 0, toolCalls: 0, toolTrace: [] },
+    configurable: true,
+  });
+
+  const expectBusy = async (fn) => {
+    try {
+      await fn();
+      return false;
+    } catch (err) {
+      return /busy/.test(err.message);
+    }
+  };
+  const busyModelErr = await expectBusy(() => updateThread(cfgTh.key, { model: 'gpt-4o' }));
+  const busyEffortErr = await expectBusy(() => updateThread(cfgTh.key, { effort: 'low' }));
+  const busyRoleErr = await expectBusy(() => updateThread(cfgTh.key, { role: 'coder' }));
+  const busyProvErr = await expectBusy(() => updateThread(cfgTh.key, { provider: 'cfg-restart-prov' }));
+  const busyTypeErr = await expectBusy(() => updateThread(cfgTh.key, { type: 'claude' }));
+  const busyResolveMutateErr = await expectBusy(() => resolveThread({ cwd: wsRace, topic: 'cfg-lifecycle', model: 'gpt-4o' }));
+  const busyUseErr = await expectBusy(() => tOps['thread.use']({ thread: cfgTh.key, sessionId: 'S-OTHER' }));
+  const busyNewErr = await expectBusy(() => tOps['thread.new']({ thread: cfgTh.key }));
+  const busySetModelErr = await expectBusy(() => tOps['thread.setModel']({ thread: cfgTh.key, value: 'gpt-4o' }));
+
+  // resolveThread with NO actual config changes MUST succeed while busy so callers can enqueue prompts
+  const busyResolveNoChange = await resolveThread({ cwd: wsRace, topic: 'cfg-lifecycle', cli: 'codex' });
+  const afterBusyView = listThreads({ cwd: wsRace }).find((t) => t.key === cfgTh.key);
+  check(
+    'busy thread rejects config mutations and thread.use/thread.new/thread.setModel without mutating config',
+    busyModelErr &&
+      busyEffortErr &&
+      busyRoleErr &&
+      busyProvErr &&
+      busyTypeErr &&
+      busyResolveMutateErr &&
+      busyUseErr &&
+      busyNewErr &&
+      busySetModelErr &&
+      cfgShutdowns === 5 &&
+      afterBusyView.type === 'codex' &&
+      afterBusyView.preferModel === 'o3' &&
+      afterBusyView.effort === 'high' &&
+      afterBusyView.role === 'reviewer' &&
+      afterBusyView.provider === null,
+    JSON.stringify({
+      busyModelErr,
+      busyEffortErr,
+      busyRoleErr,
+      busyProvErr,
+      busyTypeErr,
+      busyResolveMutateErr,
+      busyUseErr,
+      busyNewErr,
+      busySetModelErr,
+      cfgShutdowns,
+    }),
+  );
+  check(
+    'resolveThread on a busy thread with no config changes still succeeds to allow enqueuing prompts',
+    busyResolveNoChange.created === false && busyResolveNoChange.key === cfgTh.key,
+  );
+  delete cfgAgent.run;
+
+  // Also verify waitingJobs (queued work) counts as busy for updateThread / thread.use / thread.new
+  const origWaiting = cfgAgent.waitingJobs.bind(cfgAgent);
+  cfgAgent.waitingJobs = () => [{ jobId: 'queued-1', text: 'next', at: Date.now(), priority: false }];
+  const queuedUpdateErr = await expectBusy(() => updateThread(cfgTh.key, { model: 'gpt-4o' }));
+  const queuedUseErr = await expectBusy(() => tOps['thread.use']({ thread: cfgTh.key, sessionId: 'S-OTHER' }));
+  const queuedNewErr = await expectBusy(() => tOps['thread.new']({ thread: cfgTh.key }));
+  cfgAgent.waitingJobs = origWaiting;
+  check(
+    'queued waiting jobs also block config changes and session switch/new',
+    queuedUpdateErr && queuedUseErr && queuedNewErr,
+    JSON.stringify({ queuedUpdateErr, queuedUseErr, queuedNewErr }),
+  );
+
+  removeProvider('cfg-restart-prov');
+
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
 
   await removeThread(e1.key);

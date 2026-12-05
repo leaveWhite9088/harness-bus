@@ -79,23 +79,22 @@ export function threadOps(ctx) {
 
     'thread.use': async (args) => {
       const a = getAgent(resolveKey(args));
-      if (!a.inUse) return a.useSession(args.sessionId, args.cwd);
-      a.useSession(args.sessionId, args.cwd).catch((err) => process.stderr.write(`[${a.name}] queued switch to ${args.sessionId} failed: ${err.message}\n`));
-      return { thread: a.name, sessionId: args.sessionId, queued: true };
+      if (a.inUse || a.waitingJobs().length > 0) {
+        throw new Error(`cannot switch session while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+      }
+      return a.useSession(args.sessionId, args.cwd);
     },
 
     'thread.new': async (args) => {
       const a = getAgent(resolveKey(args));
-      const make = async () => {
-        const sessionId = await a.newSession(args.cwd);
-        if (args.label) a.renameSession(sessionId, args.label);
-        const found = threads.findThreadByKey(a.name);
-        publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
-        return sessionId;
-      };
-      if (!a.inUse) return { thread: a.name, sessionId: await make(), cwd: a.cwd, label: args.label ?? null };
-      make().catch((err) => process.stderr.write(`[${a.name}] queued new session failed: ${err.message}\n`));
-      return { thread: a.name, queued: true, label: args.label ?? null };
+      if (a.inUse || a.waitingJobs().length > 0) {
+        throw new Error(`cannot reset/start a new session while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+      }
+      const sessionId = await a.newSession(args.cwd);
+      if (args.label) a.renameSession(sessionId, args.label);
+      const found = threads.findThreadByKey(a.name);
+      publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
+      return { thread: a.name, sessionId, cwd: a.cwd, label: args.label ?? null };
     },
 
     'thread.deleteSession': (args) => getAgent(resolveKey(args)).deleteSession(args.sessionId),
@@ -104,6 +103,9 @@ export function threadOps(ctx) {
 
     'thread.setModel': async (args) => {
       const a = getAgent(resolveKey(args));
+      if (a.inUse || a.waitingJobs().length > 0) {
+        throw new Error(`cannot change model option while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+      }
       return a.setConfigOption(args.configId || 'model', args.value, args.sessionId);
     },
 

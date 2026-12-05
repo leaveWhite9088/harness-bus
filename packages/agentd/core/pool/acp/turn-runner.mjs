@@ -29,10 +29,6 @@ async function prepareTurn(client, run, { sessionId, reset, cwd }) {
     client.preferSession = null;
   }
   await client.ensureReady(cwd);
-  if (client.modelDirty) {
-    await client.sessions.applyPreferredModel();
-    client.modelDirty = false;
-  }
   client.tracker.streamedText = '';
   client.tracker.lastKind = null;
   client.tracker.textMark = 0;
@@ -58,10 +54,6 @@ async function restartProcessForRecovery(client, sessionId, cwd) {
   client.preferSession = sessionId;
   await client._init();
   await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
-  if (client.modelDirty) {
-    await client.sessions.applyPreferredModel();
-    client.modelDirty = false;
-  }
 }
 
 async function promptTurn(client, promptText, timeoutMs, run = client.run) {

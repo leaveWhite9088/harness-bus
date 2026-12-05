@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { AGENTS, cliAvailability } from '../env/index.mjs';
+import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, listProviders } from '../providers/index.mjs';
@@ -372,25 +372,24 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider }
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
   let agent = found.agent ?? registerThread(ws, th);
-  const retype = type !== undefined && type !== th.type;
+  const typeChanged = type !== undefined && type !== th.type;
 
   // Validate all inputs before any state mutation or process shutdown.
-  if (retype) {
-    if (!AGENTS[type]) throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
-    if (agent.inUse) throw new Error(`thread "${key}" is currently running; cancel it first or use a new topic`);
+  if (typeChanged && !AGENTS[type]) {
+    throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   }
-  const nextType = retype ? type : th.type;
+  const nextType = typeChanged ? type : th.type;
   const nextRole = role !== undefined ? (role || null) : th.role;
   if (role !== undefined && role && !getRole(role, { cwd: resolve(ws.root, th.dir || '.') })) {
     throw new Error(`unknown role "${role}"`);
   }
-  const nextModel = model !== undefined ? (model ? String(model).slice(0, 200) : null) : (retype ? null : th.model);
-  const nextEffort = effort !== undefined ? cleanEffort(effort) : (retype ? null : th.effort);
+  const nextModel = model !== undefined ? (model ? String(model).slice(0, 200) : null) : (typeChanged ? null : th.model);
+  const nextEffort = effort !== undefined ? cleanEffort(effort) : (typeChanged ? null : th.effort);
 
-  let nextProvider = th.provider;
+  let nextProvider = th.provider ?? null;
   if (provider !== undefined) {
     nextProvider = normalizeProvider(provider, nextType, nextModel);
-  } else if (retype && th.provider) {
+  } else if (typeChanged && th.provider) {
     try {
       nextProvider = normalizeProvider(th.provider, nextType, nextModel);
     } catch {
@@ -398,8 +397,19 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider }
     }
   }
 
-  if (retype) {
+  const roleChanged = nextRole !== (th.role ?? null);
+  const modelChanged = nextModel !== (th.model ?? null);
+  const effortChanged = nextEffort !== (th.effort ?? null);
+  const providerChanged = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProvider ?? null);
+  const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged;
+
+  if (anyChanged && agent && (agent.inUse || (agent.waitingJobs?.().length ?? 0) > 0)) {
+    throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
+  }
+
+  if (typeChanged) {
     await agent.shutdown({ clearQueue: true });
+    forgetTranscriptsForInstance(key);
     pool.delete(key);
     th.type = nextType;
     th.sessionId = null;
@@ -408,34 +418,16 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider }
     th.effort = nextEffort;
     th.provider = nextProvider;
     agent = registerThread(ws, th);
-  } else {
-    if (role !== undefined) {
-      const roleChanged = nextRole !== th.role;
-      th.role = nextRole;
-      agent.role = th.role;
-      if (roleChanged) {
-        agent.resetRulesChannel?.();
-        const rulesVia = AGENTS[th.type]?.driver?.capabilities?.rules;
-        if ((rulesVia === 'arg' || rulesVia === 'env') && agent.child && !agent.inUse) {
-          await agent.shutdown({ clearQueue: false });
-        }
-      }
-    }
-    if (model !== undefined) {
-      th.model = nextModel;
-      agent.preferModel = th.model;
-    }
-    if (effort !== undefined && nextEffort !== th.effort) {
-      th.effort = nextEffort;
-      await agent.chooseEffort(th.effort);
-    }
-    if (provider !== undefined) {
-      const changed = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProvider ?? null);
-      th.provider = nextProvider;
-      if (changed && agent.child && !agent.inUse) {
-        await agent.shutdown({ clearQueue: false });
-      }
-    }
+  } else if (anyChanged) {
+    th.role = nextRole;
+    th.model = nextModel;
+    th.effort = nextEffort;
+    th.provider = nextProvider;
+    agent.role = th.role;
+    agent.preferModel = th.model ?? defaultModelFor(th.type);
+    agent.preferEffort = th.effort;
+    if (roleChanged) agent.resetRulesChannel?.();
+    if (agent.child) await agent.shutdown({ clearQueue: false });
   }
 
   touchThread(ws, th);

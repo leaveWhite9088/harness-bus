@@ -42,13 +42,6 @@ export class AcpClient {
 
     this.line = new PromptQueue({
       touch: () => (this.lastActive = Date.now()),
-      switcher: {
-        current: () => this.sessionId,
-        use: async (id) => {
-          await this._init();
-          return this.sessions.attach(id);
-        },
-      },
     });
     this.agentInfo = null;
     this.capabilities = null;
@@ -57,7 +50,7 @@ export class AcpClient {
       agent: this,
       request: (method, params, reqOpts) => this._request(method, params, reqOpts),
       init: () => this._init(),
-      enqueue: (fn, meta) => this._enqueue(fn, meta),
+      enqueue: (fn) => this._enqueue(fn),
       rulesMeta: () => this.rulesChannel.meta(),
     });
 
@@ -171,8 +164,8 @@ export class AcpClient {
     return { agent: this.name, unstable: false };
   }
 
-  _enqueue(task, meta) {
-    return this.line.enqueue(task, meta);
+  _enqueue(task) {
+    return this.line.enqueue(task);
   }
 
   get run() {
@@ -246,12 +239,6 @@ export class AcpClient {
   set preferModel(v) {
     this.sessions.preferModel = v;
   }
-  get modelDirty() {
-    return this.sessions.modelDirty;
-  }
-  set modelDirty(v) {
-    this.sessions.modelDirty = v;
-  }
   get configOptions() {
     return this.sessions.configOptions;
   }
@@ -268,17 +255,11 @@ export class AcpClient {
   currentModel() {
     return this.sessions.currentModel();
   }
-  chooseEffort(value) {
-    return this.sessions.chooseEffort(value);
-  }
   get preferEffort() {
     return this.sessions.preferEffort;
   }
   set preferEffort(v) {
     this.sessions.preferEffort = v;
-  }
-  chooseModel(value) {
-    return this.sessions.chooseModel(value);
   }
   ensureReady(cwd) {
     return this.sessions.ensureReady(cwd);
@@ -328,7 +309,6 @@ export class AcpClient {
       display ?? text,
       () => executeTurn(this, jobId, text, { timeoutMs, cwd, reset, sessionId, callDepth, callChain, meta, display }),
       () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true }),
-      { session: reset ? { kind: 'other' } : sessionId ? { kind: 'use', id: sessionId } : null },
     );
     return { jobId, done, ahead };
   }

@@ -92,6 +92,6 @@ export function listInstances() {
       .sort(([, x], [, y]) => String(y.updatedAt ?? '').localeCompare(String(x.updatedAt ?? '')))
       .slice(0, 40)
       .map(([id, m]) => ({ label: m.label, active: id === a.sessionId })),
-    model: a.currentModel(),
+    model: a.child ? a.currentModel() : null,
   }));
 }

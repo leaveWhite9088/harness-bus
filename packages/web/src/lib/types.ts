@@ -149,6 +149,7 @@ export interface ModelOption {
 export interface ModelCatalog {
   models: ModelOption[];
   default: string | null;
+  current?: string | null;
   effort?: { id: string; current: string | null; options: { value: string; name: string }[] } | null;
   endpoint?: EndpointInfo;
 }
