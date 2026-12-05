@@ -25,10 +25,11 @@ export class Sessions {
     this.rulesMeta = rulesMeta;
     this.modelRetryDelaysMs = resolveModelRetryDelays(modelRetryDelaysMs);
     const spec = agent.spec;
+    const initProv = typeof spec.provider === 'function' ? spec.provider() : spec.provider;
     this.sessionId = null;
     this.cwd = spec.defaultCwd;
     this.preferSession = spec.sessionId ?? null;
-    this.preferModel = spec.model ?? CONFIG?.defaultModels?.[spec.type ?? agent.name] ?? null;
+    this.preferModel = initProv ? null : (spec.model ?? CONFIG?.defaultModels?.[spec.type ?? agent.name] ?? null);
     this.preferEffort = spec.effort ?? null;
     this.models = null;
     this.configOptions = [];

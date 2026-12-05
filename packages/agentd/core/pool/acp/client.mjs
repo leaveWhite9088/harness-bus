@@ -1,4 +1,4 @@
-import { CANCEL_GRACE_MS, idleRunMs } from '../../env/index.mjs';
+import { CANCEL_GRACE_MS, controlTimeoutMs, idleRunMs, maxRunMs, stuckToolMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
 import { entry, modelName, noteSession, runMetrics } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
@@ -54,7 +54,7 @@ export class AcpClient {
       rulesMeta: () => this.rulesChannel.meta(),
     });
 
-    this.runs = new RunLog({ name, ephemeral: Boolean(spec.ephemeral) });
+    this.runs = new RunLog({ name, probe: Boolean(spec.probe), ephemeral: Boolean(spec.ephemeral) });
     this.tracker = new RunTracker({
       name,
       getRun: () => this.run,
@@ -147,8 +147,8 @@ export class AcpClient {
     this.transport.write(obj);
   }
 
-  _request(method, params, { timeoutMs = 300_000, idleMs = null } = {}) {
-    return this.transport.request(method, params, { timeoutMs, idleMs, quiet: this.tracker, forceStop: (reason) => this._forceStop(reason) });
+  _request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, toolLimitMs = null } = {}) {
+    return this.transport.request(method, params, { timeoutMs, idleMs, toolLimitMs, quiet: this.tracker, forceStop: (reason) => this._forceStop(reason) });
   }
 
   _forceStop(reason) {
@@ -286,12 +286,16 @@ export class AcpClient {
     this.tracker.sink = fn;
   }
 
-  startPrompt(text, { timeoutMs = idleRunMs(this.preferEffort), cwd, reset, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
+  startPrompt(text, { timeoutMs, cwd, reset, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
+    const hardCapMs = maxRunMs();
+    const explicitTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0;
+    const effectiveIdleMs = Math.min(hardCapMs, explicitTimeout ? Number(timeoutMs) : idleRunMs(this.preferEffort));
+    const effectiveToolLimitMs = stuckToolMs({ idleMs: effectiveIdleMs, explicitTimeout, hardCapMs });
     const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const { done, ahead } = this.line.submit(
       jobId,
       display ?? text,
-      () => executeTurn(this, jobId, text, { timeoutMs, cwd, reset, callDepth, callChain, meta, display }),
+      () => executeTurn(this, jobId, text, { timeoutMs: effectiveIdleMs, toolLimitMs: effectiveToolLimitMs, hardCapMs, cwd, reset, callDepth, callChain, meta, display }),
       () => refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true }),
     );
     return { jobId, done, ahead };

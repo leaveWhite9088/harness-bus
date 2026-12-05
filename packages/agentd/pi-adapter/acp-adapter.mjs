@@ -117,7 +117,7 @@ class AdapterPi extends PiRpc {
     }
   }
 
-  command(type, params = {}, timeoutMs = 300_000) {
+  command(type, params = {}, timeoutMs = 60_000) {
     return super.command(type, params, timeoutMs);
   }
 }

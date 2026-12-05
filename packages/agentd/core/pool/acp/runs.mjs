@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, workspacePath } from '../../base/index.mjs';
+import { workspacePath } from '../../base/index.mjs';
 import { flushLogs } from './log-writer.mjs';
 
 const KEEP_RUNS = 30;
@@ -25,8 +25,9 @@ export function refusedRun(jobId, kind, message, { health, text, neverStarted = 
 }
 
 export class RunLog {
-  constructor({ name, ephemeral = false }) {
+  constructor({ name, probe = false, ephemeral = false }) {
     this.name = name;
+    this.probe = Boolean(probe);
     this.ephemeral = Boolean(ephemeral);
     this.run = null;
     this.jobs = new Map();
@@ -34,7 +35,7 @@ export class RunLog {
   }
 
   _runsDir() {
-    return this.ephemeral ? join(GLOBAL_DIR, 'probe', 'runs') : workspacePath(this.name, 'runs');
+    return this.probe ? null : workspacePath(this.name, 'runs');
   }
 
   begin(jobId, { sessionId, model, effort = null, callDepth = 1, callChain = null }) {
@@ -76,13 +77,15 @@ export class RunLog {
       stopReason: null,
       error: null,
       spawnsAtStart: null,
-      logFile: join(runsDir, `${jobId}.log`),
+      logFile: runsDir ? join(runsDir, `${jobId}.log`) : null,
     };
-    try {
-      mkdirSync(runsDir, { recursive: true });
-      writeFileSync(run.logFile, '', 'utf8');
-    } catch {
-      run.logFile = null;
+    if (run.logFile) {
+      try {
+        mkdirSync(runsDir, { recursive: true });
+        writeFileSync(run.logFile, '', 'utf8');
+      } catch {
+        run.logFile = null;
+      }
     }
     this.run = run;
     this.jobs.set(jobId, run);

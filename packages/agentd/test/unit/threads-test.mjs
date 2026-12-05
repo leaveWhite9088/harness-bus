@@ -421,17 +421,23 @@ try {
     cfgShutdowns === 3 && !cfgAgent.child && cfgAgent.role === 'reviewer' && cfgAgent.primed.size === 0 && afterRole.role === 'reviewer',
   );
 
-  // provider set and clear both stop running child and clear stale provider preferModel on removal
+  // provider set/clear enforces disk-level mutual exclusion with native model and stops running child cleanly
   attachMockChild('o3');
   const afterProvSet = await updateThread(cfgTh.key, { provider: 'cfg-restart-prov' });
-  const setOk = cfgShutdowns === 4 && !cfgAgent.child && afterProvSet.provider?.id === 'cfg-restart-prov';
+  const setOk =
+    cfgShutdowns === 4 &&
+    !cfgAgent.child &&
+    afterProvSet.provider?.id === 'cfg-restart-prov' &&
+    afterProvSet.provider?.model === 'prov-m1' &&
+    afterProvSet.preferModel === null &&
+    cfgAgent.preferModel === null;
   attachMockChild('prov-m1');
   cfgAgent.preferModel = 'prov-m1'; // simulate spawnProcess provider override
   const afterProvClear = await updateThread(cfgTh.key, { provider: null });
   check(
-    'idle provider set/clear stops running process and restores thread preferModel when provider is cleared',
-    setOk && cfgShutdowns === 5 && !cfgAgent.child && afterProvClear.provider === null && cfgAgent.preferModel === 'o3',
-    JSON.stringify({ setOk, cfgShutdowns, prov: afterProvClear.provider, preferModel: cfgAgent.preferModel }),
+    'idle provider set/clear enforces mutual exclusion with native model, uses provider default model, and clears stale preferModel',
+    setOk && cfgShutdowns === 5 && !cfgAgent.child && afterProvClear.provider === null && afterProvClear.preferModel === null && cfgAgent.preferModel === null,
+    JSON.stringify({ setOk, cfgShutdowns, setProv: afterProvSet.provider, prov: afterProvClear.provider, preferModel: cfgAgent.preferModel }),
   );
 
   // 24. Legacy 1:N & hot-switch ops are removed, and busy/queued threads reject config mutations, reset, and arbitrary sessionId
@@ -502,7 +508,7 @@ try {
       busyRunResetErr &&
       cfgShutdowns === 5 &&
       afterBusyView.type === 'codex' &&
-      afterBusyView.preferModel === 'o3' &&
+      afterBusyView.preferModel === null &&
       afterBusyView.effort === 'high' &&
       afterBusyView.role === 'reviewer' &&
       afterBusyView.provider === null,
@@ -631,6 +637,65 @@ try {
       'thread.remove falls back to jobId thread prefix when job aged out of pool',
       removedStrip?.removed === rmByStrip.key && !findThreadByKey(rmByStrip.key),
       JSON.stringify(removedStrip),
+    );
+  }
+
+  // 25. Probe vs ephemeral user thread isolation, runtime dir cleanup, and busy removeThread journal closure
+  {
+    const { existsSync, mkdirSync: mkDir, writeFileSync: wrFile } = await import('node:fs');
+    const { GLOBAL_DIR, instanceIdOf, workspacePath } = await import('../../core/base/index.mjs');
+    const { buildInstance } = await import('../../core/pool/index.mjs');
+    const { reconcileJournal } = await import('../../core/records/index.mjs');
+
+    // (a) Ephemeral user thread logs live under workspace/runs/ (not global/probe/runs/) and runtime dirs clean up on removal
+    const wsIso = join(tmp, 'ws-ephemeral-iso');
+    mkDir(wsIso, { recursive: true });
+    const eph = await resolveThread({ cwd: wsIso, cli: 'pi' });
+    const ephAgent = pool.get(eph.key);
+    const ephRun = ephAgent.runs.begin(`${eph.key}-j1`, { sessionId: 'S-EPH', model: null });
+    const probeInst = buildInstance({ id: 'probe-pi-test', type: 'pi', cwd: wsIso, ephemeral: true, probe: true });
+    const probeRun = probeInst.runs.begin('probe-pi-test-j1', { sessionId: 'S-P', model: null });
+    const ephProvDir = workspacePath(eph.key, 'provider-config', instanceIdOf(eph.key));
+    const ephSessDir = workspacePath(eph.key, 'pi-sessions', instanceIdOf(eph.key));
+    mkDir(ephProvDir, { recursive: true });
+    mkDir(ephSessDir, { recursive: true });
+    wrFile(join(ephProvDir, 'cfg.json'), '{}', 'utf8');
+    wrFile(join(ephSessDir, 's.jsonl'), '', 'utf8');
+    await removeThread(eph.key);
+    check(
+      'ephemeral user threads isolate runs under workspaces/ (not global/probe/) and clean up runtime dirs on removal while probes write no run log',
+      Boolean(ephRun.logFile && ephRun.logFile.includes('workspaces') && !ephRun.logFile.includes(join(GLOBAL_DIR, 'probe'))) &&
+        probeRun.logFile === null &&
+        !existsSync(ephProvDir) &&
+        !existsSync(ephSessDir),
+      JSON.stringify({ ephLog: ephRun.logFile, probeLog: probeRun.logFile, provGone: !existsSync(ephProvDir), sessGone: !existsSync(ephSessDir) }),
+    );
+
+    // (b) Removing the last thread of a workspace while a job is running shuts down first so journal closes with 0 phantom interrupted receipts
+    const wsBusyRm = join(tmp, 'ws-busy-remove');
+    mkDir(wsBusyRm, { recursive: true });
+    const busyTh = await resolveThread({ cwd: wsBusyRm, topic: 'busy-rm', cli: 'codex' });
+    const busyAgent = pool.get(busyTh.key);
+    let rejectPendingRun = null;
+    busyAgent.startPrompt = () => ({
+      jobId: `${busyTh.key}-busyrm-1`,
+      ahead: 0,
+      done: new Promise((_res, rej) => {
+        rejectPendingRun = rej;
+      }),
+    });
+    busyAgent.shutdown = async () => {
+      const err = new Error('cancelled during remove');
+      err.kind = 'cancelled';
+      rejectPendingRun?.(err);
+    };
+    await rOps.run({ thread: busyTh.key, prompt: 'long work', async: true });
+    await removeThread(busyTh.key);
+    const phantom = reconcileJournal().filter((j) => j.agent === busyTh.key);
+    check(
+      'removing the last thread while busy shuts down before forgetting workspace records so journal closes with zero phantom interrupted receipts',
+      phantom.length === 0,
+      JSON.stringify(phantom),
     );
   }
 

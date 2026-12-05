@@ -36,7 +36,7 @@ export async function probeModels(type, { refresh = false } = {}) {
 
   const run = (async () => {
     mkdirSync(PROBE_DIR, { recursive: true });
-    const tmp = buildInstance({ id: `probe-${type}-${++probeSeq}`, type, cwd: PROBE_DIR, ephemeral: true });
+    const tmp = buildInstance({ id: `probe-${type}-${++probeSeq}`, type, cwd: PROBE_DIR, ephemeral: true, probe: true });
     try {
       const d = await tmp.describeModels();
       const opt = d.configOptions.find((o) => o.id === 'model');
@@ -83,7 +83,7 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
 
   const run = (async () => {
     mkdirSync(PROBE_DIR, { recursive: true });
-    const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, model: model || null, provider: choice, ephemeral: true });
+    const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, model: model || null, provider: choice, ephemeral: true, probe: true });
     try {
       // Some CLIs only reveal reasoning options after explicitly applying the model on the probe session.
       const out = effortOf((await tmp.describeModels({ forceModel: Boolean(model) })).configOptions);
@@ -119,6 +119,7 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
     effort: agent.preferEffort,
     provider: prov,
     ephemeral: true,
+    probe: true,
   });
   const t0 = Date.now();
   try {

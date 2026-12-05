@@ -5,15 +5,15 @@ import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
 
-export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, ephemeral = false }) {
+export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, ephemeral = false, probe = false }) {
   const base = AGENTS[type];
   if (!base) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (!cwd || typeof cwd !== 'string') throw new Error('an instance needs a directory (cwd)');
-  if (ephemeral) markEphemeral(id);
+  if (probe) markEphemeral(id);
   const env = base.driver.instanceEnv
     ? base.driver.instanceEnv({
         id,
-        sessionsDir: ephemeral
+        sessionsDir: probe
           ? join(GLOBAL_DIR, 'probe', `${type}-sessions`, id)
           : workspacePath(id, `${type}-sessions`, instanceIdOf(id)),
       })
@@ -28,6 +28,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     systemPrompt,
     provider,
     ephemeral: Boolean(ephemeral),
+    probe: Boolean(probe),
     project,
     shortId,
     role,

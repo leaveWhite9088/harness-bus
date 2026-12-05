@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
+import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
-import { cleanInstanceProvider, listProviders } from '../providers/index.mjs';
+import { cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
 import { canonicalDir, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import {
@@ -48,6 +50,16 @@ function touchThread(ws, th, now = new Date().toISOString()) {
   }
 }
 
+function cleanupThreadRuntimeDirs(key, type) {
+  cleanupInstanceProvider(key);
+  if (type) {
+    try {
+      rmSync(workspacePath(key, `${type}-sessions`, instanceIdOf(key)), { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+
 function persistWorkspace(ws) {
   const busyIds = new Set();
   for (const t of ws.threads) {
@@ -64,6 +76,7 @@ function persistWorkspace(ws) {
     }
     unmarkEphemeral(k);
     forgetTranscriptsForInstance(k);
+    cleanupThreadRuntimeDirs(k, t.type);
   }
 }
 
@@ -124,7 +137,7 @@ function registerThread(ws, th) {
     project: ws.id,
     shortId: th.id,
     role: th.role ?? null,
-    model: th.model ?? null,
+    model: th.provider ? null : (th.model ?? null),
     effort: th.effort ?? null,
     sessionId: th.sessionId ?? null,
     provider: () => th.provider ?? null,
@@ -198,8 +211,8 @@ function viewThread(ws, th, liveByKey) {
     dir: th.dir || '.',
     cwd: resolve(ws.root, th.dir || '.'),
     role: th.role ?? null,
-    model: live?.model ?? th.model ?? null,
-    preferModel: th.model ?? null,
+    model: live?.model ?? th.provider?.model ?? th.model ?? null,
+    preferModel: th.provider ? null : (th.model ?? null),
     effort: th.effort ?? null,
     activeEffort: live?.effort ?? th.effort ?? null,
     provider: th.provider ?? null,
@@ -278,15 +291,19 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
         const requestedCli = cli || null;
         const targetCli = requestedCli || existing.type;
         const nextEffort = effort !== null && effort !== undefined ? cleanEffort(effort) : undefined;
+        const explicitModel = model !== null && model !== undefined ? (model ? String(model).slice(0, 200) : null) : undefined;
         let providerChanged = false;
         if (provider !== undefined) {
-          const previewProv = normalizeProvider(provider, targetCli, model ?? existing.model);
+          const previewProv = normalizeProvider(provider, targetCli, explicitModel ?? null);
           providerChanged = JSON.stringify(existing.provider ?? null) !== JSON.stringify(previewProv ?? null);
         }
+        const modelChanged =
+          explicitModel !== undefined &&
+          (existing.provider ? provider === undefined && explicitModel !== existing.provider.model : explicitModel !== existing.model);
         const wantsMutation =
           Boolean(requestedCli && requestedCli !== existing.type) ||
           (role !== null && role !== undefined && (role || null) !== existing.role) ||
-          (model !== null && model !== undefined && (model || null) !== existing.model) ||
+          modelChanged ||
           (nextEffort !== undefined && nextEffort !== existing.effort) ||
           providerChanged;
         if (wantsMutation && !allowMutateExisting) {
@@ -310,6 +327,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
       const chosenModel = model || roleDef?.model || null;
       const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
+      const effectiveModel = chosenProvider ? null : chosenModel;
       const baseId = threadIdForTopic(cleanTopic);
       let id = baseId;
       let n = 2;
@@ -325,7 +343,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
         type: chosenCli,
         dir: relDir,
         role: roleDef?.id ?? null,
-        model: chosenModel,
+        model: effectiveModel,
         effort: cleanEffort(effort),
         provider: chosenProvider,
         sessionId: null,
@@ -344,6 +362,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
     if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
     const chosenModel = model || roleDef?.model || null;
     const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
+    const effectiveModel = chosenProvider ? null : chosenModel;
     const id = `run-${chosenCli}-${randomBytes(3).toString('hex')}`;
     const th = {
       id,
@@ -352,7 +371,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       type: chosenCli,
       dir: relDir,
       role: roleDef?.id ?? null,
-      model: chosenModel,
+      model: effectiveModel,
       effort: cleanEffort(effort),
       provider: chosenProvider,
       sessionId: null,
@@ -384,19 +403,33 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   if (role !== undefined && role && !getRole(role, { cwd: resolve(ws.root, th.dir || '.') })) {
     throw new Error(`unknown role "${role}"`);
   }
-  const nextModel = model !== undefined ? (model ? String(model).slice(0, 200) : null) : (typeChanged ? null : th.model);
+  const hasExplicitModel = model !== undefined;
+  const explicitModel = hasExplicitModel ? (model ? String(model).slice(0, 200) : null) : undefined;
   const nextEffort = effort !== undefined ? cleanEffort(effort) : (typeChanged ? null : th.effort);
 
   let nextProvider = th.provider ?? null;
   if (provider !== undefined) {
-    nextProvider = normalizeProvider(provider, nextType, nextModel);
+    nextProvider = normalizeProvider(provider, nextType, explicitModel ?? null);
   } else if (typeChanged && th.provider) {
     try {
-      nextProvider = normalizeProvider(th.provider, nextType, nextModel);
+      nextProvider = normalizeProvider(th.provider, nextType, explicitModel ?? null);
     } catch {
       nextProvider = null;
     }
+  } else if (hasExplicitModel && th.provider) {
+    const inferred = explicitModel ? inferProviderForModel(nextType, explicitModel) : null;
+    if (inferred && inferred.id === th.provider.id) {
+      nextProvider = inferred;
+    } else if (explicitModel) {
+      nextProvider = inferred;
+    }
+  } else if (hasExplicitModel && !th.provider && explicitModel) {
+    const inferred = inferProviderForModel(nextType, explicitModel);
+    if (inferred) nextProvider = inferred;
   }
+
+  // Mutual exclusion on disk: third-party provider owns its model, so native model is cleared.
+  const nextModel = nextProvider ? null : hasExplicitModel ? explicitModel : typeChanged ? null : th.model;
 
   const roleChanged = nextRole !== (th.role ?? null);
   const modelChanged = nextModel !== (th.model ?? null);
@@ -413,8 +446,10 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   }
 
   if (typeChanged) {
+    const prevType = th.type;
     await agent.shutdown({ clearQueue: true });
     forgetTranscriptsForInstance(key);
+    cleanupThreadRuntimeDirs(key, prevType);
     pool.delete(key);
     th.type = nextType;
     th.sessionId = null;
@@ -429,7 +464,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     th.effort = nextEffort;
     th.provider = nextProvider;
     agent.role = th.role;
-    agent.preferModel = th.model ?? defaultModelFor(th.type);
+    agent.preferModel = th.provider ? null : (th.model ?? defaultModelFor(th.type));
     agent.preferEffort = th.effort;
     if (roleChanged) agent.resetRulesChannel?.();
     if (agent.child) await agent.shutdown({ clearQueue: false });
@@ -453,27 +488,34 @@ export function touchThreadByKey(key) {
 }
 
 export async function removeThread(key) {
-  const agentToStop = await withResolveLock(async () => {
+  const removed = await withResolveLock(async () => {
     const found = findThreadByKey(key);
     if (!found) throw new Error(`unknown thread "${key}"`);
     const { ws, th, agent } = found;
     if (agent) pool.delete(key);
-    unmarkEphemeral(key);
-    forgetTranscriptsForInstance(key);
     ws.threads = ws.threads.filter((t) => t.id !== th.id);
-    if (ws.threads.length === 0) {
-      deleteWorkspace(ws.id);
-      forgetPoolWorkspace(ws.id);
-      forgetRecordsWorkspace(ws.id);
-    } else {
+    if (ws.threads.length > 0) {
       ws.updatedAt = new Date().toISOString();
       persistWorkspace(ws);
     }
-    return agent;
+    return { wsId: ws.id, type: th.type, agent };
   });
-  if (agentToStop) {
-    await agentToStop.shutdown({ clearQueue: true }).catch(() => {});
+  // Stop any busy child and let run completion handlers close the journal before forgetting workspace state.
+  if (removed.agent) {
+    await removed.agent.shutdown({ clearQueue: true }).catch(() => {});
+    await new Promise((r) => setImmediate(r));
   }
+  await withResolveLock(async () => {
+    unmarkEphemeral(key);
+    forgetTranscriptsForInstance(key);
+    cleanupThreadRuntimeDirs(key, removed.type);
+    const ws = getWorkspace(removed.wsId);
+    if (ws && ws.threads.length === 0) {
+      deleteWorkspace(ws.id);
+      forgetPoolWorkspace(ws.id);
+      forgetRecordsWorkspace(ws.id);
+    }
+  });
   return { removed: key };
 }
 
@@ -511,6 +553,7 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
           if (a) pool.delete(key);
           unmarkEphemeral(key);
           forgetTranscriptsForInstance(key);
+          cleanupThreadRuntimeDirs(key, th.type);
           expiredIds.add(th.id);
         }
       }

@@ -198,6 +198,13 @@ async function executeRun(params, sock) {
     }
   }
 
+  if (reset && isManaged) {
+    const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+    const detail = `managed child agent "${actor}" is not allowed to reset thread context`;
+    appendAudit({ actor, project: found?.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail });
+    throw new Error(detail);
+  }
+
   if (reset && (a.inUse || a.waitingJobs().length > 0)) {
     throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
   }

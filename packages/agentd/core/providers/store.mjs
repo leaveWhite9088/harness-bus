@@ -161,14 +161,23 @@ export function cleanInstanceProvider(value, type) {
   return { id: p.id, model: model.slice(0, 200) };
 }
 
-export function providerForSpawn({ driver, name, choice, env, ephemeral = false }) {
+export function providerForSpawn({ driver, name, choice, env, probe = false, ephemeral = false }) {
   const p = getProvider(choice.id);
   if (!env?.PI_CLI && driver.type === 'pi') env = { ...env, PI_CLI: piPaths().cli };
   const safeInst = String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
-  const dir = ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
+  const dir = probe || ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
   return { env: r.env, args: r.args, model: r.model };
+}
+
+export function cleanupInstanceProvider(name) {
+  if (!name) return;
+  const safeInst = String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
+  try {
+    rmSync(workspacePath(name, 'provider-config', safeInst), { recursive: true, force: true });
+  } catch {
+  }
 }
 
 export async function testProviderAll(id, { model, types } = {}) {

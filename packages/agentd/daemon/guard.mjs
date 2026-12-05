@@ -257,6 +257,10 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return { isManaged: true, actor, callerWs: ws, overrides };
   }
 
+  if (op === 'run' && args?.reset) {
+    deny(actor, ws.id, op, String(args?.thread ?? args?.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
+  }
+
   const targetKey = args?.thread ?? null;
   if (targetKey) {
     checkThreadBelongsToCaller(targetKey);
@@ -288,6 +292,9 @@ function checkManagedCaller(op, args, rawCallerToken) {
         continue;
       }
       if (item.thread) checkThreadBelongsToCaller(item.thread);
+      if (item.reset) {
+        deny(actor, ws.id, op, String(item.thread ?? item.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
+      }
       const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
       const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
       if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined) {

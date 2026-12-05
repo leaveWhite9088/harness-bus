@@ -2,6 +2,7 @@ export {
   PROVIDERS_FILE,
   checkEndpoint,
   cleanInstanceProvider,
+  cleanupInstanceProvider,
   discoverProviderModels,
   getProvider,
   listProviders,

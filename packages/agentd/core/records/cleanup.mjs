@@ -30,7 +30,9 @@ export function pruneRunLogs(runsDir, keepMs = RUN_LOG_KEEP_MS, now = Date.now()
 }
 
 export function pruneAllRunLogs(keepMs = RUN_LOG_KEEP_MS, now = Date.now()) {
-  return workspaceIdsOnDisk().reduce((sum, id) => sum + pruneRunLogs(join(workspaceDir(id), 'runs'), keepMs, now), 0);
+  const fromWorkspaces = workspaceIdsOnDisk().reduce((sum, id) => sum + pruneRunLogs(join(workspaceDir(id), 'runs'), keepMs, now), 0);
+  const fromLegacyProbe = pruneRunLogs(join(GLOBAL_DIR, 'probe', 'runs'), keepMs, now);
+  return fromWorkspaces + fromLegacyProbe;
 }
 
 export function forgetProject(project) {

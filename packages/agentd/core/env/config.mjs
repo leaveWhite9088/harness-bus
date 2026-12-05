@@ -78,15 +78,39 @@ export function cliAvailability(install = currentInstall()) {
 
 const HIGH_EFFORT_RE = /^(high|xhigh|max)$/i;
 
-export const idleRunMs = (effort = null) => {
-  const envMs = Number(process.env.AGENTD_IDLE_RUN_MS);
-  if (envMs > 0) return envMs;
-  const cfgMin = Number(CONFIG?.limits?.idleRunMin);
-  if (cfgMin > 0) return cfgMin * 60_000;
-  return HIGH_EFFORT_RE.test(String(effort ?? '').trim()) ? 600_000 : 480_000;
+export const DEFAULT_STUCK_TOOL_MS = 300_000;
+export const controlTimeoutMs = () => {
+  const envMs = Number(process.env.AGENTD_CONTROL_TIMEOUT_MS);
+  if (envMs > 0) return Math.max(5_000, envMs);
+  return 60_000;
 };
-export const stuckToolMs = () => Number(process.env.AGENTD_STUCK_TOOL_MS) || (Number(CONFIG?.limits?.stuckToolMin) > 0 ? Number(CONFIG.limits.stuckToolMin) * 60_000 : 300_000);
 export const MAX_RUN_MS = Number(process.env.AGENTD_MAX_RUN_MS) || 2 * 60 * 60_000;
+export const maxRunMs = () => {
+  const envMs = Number(process.env.AGENTD_MAX_RUN_MS);
+  if (envMs > 0) return envMs;
+  const cfgMin = Number(CONFIG?.limits?.maxRunMin);
+  if (cfgMin > 0) return cfgMin * 60_000;
+  return MAX_RUN_MS;
+};
+export const idleRunMs = (effort = null) => {
+  const cap = maxRunMs();
+  const envMs = Number(process.env.AGENTD_IDLE_RUN_MS);
+  if (envMs > 0) return Math.min(cap, envMs);
+  const cfgMin = Number(CONFIG?.limits?.idleRunMin);
+  if (cfgMin > 0) return Math.min(cap, cfgMin * 60_000);
+  return Math.min(cap, HIGH_EFFORT_RE.test(String(effort ?? '').trim()) ? 600_000 : 480_000);
+};
+export const stuckToolMs = ({ idleMs = null, explicitTimeout = false, hardCapMs = maxRunMs() } = {}) => {
+  const cap = Number.isFinite(hardCapMs) && hardCapMs > 0 ? hardCapMs : maxRunMs();
+  const envMs = Number(process.env.AGENTD_STUCK_TOOL_MS);
+  if (envMs > 0) return Math.min(cap, envMs);
+  const cfgMin = Number(CONFIG?.limits?.stuckToolMin);
+  if (cfgMin > 0) return Math.min(cap, cfgMin * 60_000);
+  if (explicitTimeout && Number.isFinite(idleMs) && idleMs > 0) {
+    return Math.min(cap, idleMs);
+  }
+  return Math.min(cap, DEFAULT_STUCK_TOOL_MS);
+};
 export const CANCEL_GRACE_MS = Number(process.env.AGENTD_CANCEL_GRACE_MS) || 15_000;
 export const START_ATTEMPTS = 3;
 

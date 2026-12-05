@@ -417,6 +417,30 @@ try {
         !afterThreads.some((t) => t.topic === 'orphan-depth-test'),
       JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, beforeThreads, afterThreads: afterThreads.length, beforePoolSize, afterPoolSize: pool.size }),
     );
+
+    // Managed child agents cannot bypass thread.new prohibition via reset:true on run or fanout
+    let runResetDenied = false;
+    try {
+      scopeArgs('run', { callerAgent: resA.key, thread: resA2.key, prompt: 'wipe it', reset: true });
+    } catch (err) {
+      runResetDenied = /not allowed to reset/.test(err.message);
+    }
+    let fanoutResetDenied = false;
+    try {
+      scopeArgs('fanout', {
+        callerAgent: resA.key,
+        cwd: rootA,
+        prompt: 'wipe via fanout',
+        targets: [{ cli: 'codex', topic: 'coder', reset: true }],
+      });
+    } catch (err) {
+      fanoutResetDenied = /not allowed to reset/.test(err.message);
+    }
+    check(
+      'Gate 2f: managed child agent cannot bypass thread.new block via reset:true in run or fanout',
+      runResetDenied && fanoutResetDenied,
+      JSON.stringify({ runResetDenied, fanoutResetDenied }),
+    );
   }
 
   // Gate 2: Managed agent calling thread.list / thread.resolve / run / fanout from a subdirectory stays bound to callerWs.root

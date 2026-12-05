@@ -202,7 +202,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
           providerId={v.provider}
           providerModel={v.providerModel}
           endpoint={catalog?.endpoint}
-          onProvider={(id, model) => draft.set({ provider: id, providerModel: model, effort: '' })}
+          onProvider={(id, model) => draft.set({ provider: id, providerModel: model, model: '', effort: '' })}
           onProviderModel={(model) => draft.set({ providerModel: model, effort: '' })}
           effort={{
             value: v.effort,
