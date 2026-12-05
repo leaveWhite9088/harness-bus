@@ -62,5 +62,5 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 - `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段与静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道）；
-- `hbus init` / `hbus provider list|add|test|remove` / `hbus doctor [--probe [cli]]` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`（安全提示：配置第三方密钥优先引导用户用 `hbus ui` 表单，对话中代配绝不回显明文密钥）；
+- `hbus init` / `hbus recover <topic|threadKey>` / `hbus provider list|add|test|remove` / `hbus doctor [--probe [cli]]` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`（安全提示：配置第三方密钥优先引导用户用 `hbus ui` 表单，对话中代配绝不回显明文密钥）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方技能与默认选型/实战手册，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。

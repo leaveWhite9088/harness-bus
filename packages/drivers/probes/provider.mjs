@@ -133,13 +133,16 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     ...process.env,
     ...launch.env,
     ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
-    ...(driver.envFn?.() ?? {}),
     ...(driver.spawnEnv?.({ cwd }) ?? {}),
   };
   const ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
   if (!ap.ok) return skip(ap.skipped);
 
-  const env = { ...base, ...ap.env };
+  const env = { ...base };
+  for (const [k, v] of Object.entries(ap.env ?? {})) {
+    if (v === undefined || v === null) delete env[k];
+    else env[k] = v;
+  }
   let proc = null;
   try {
     proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args, ...ap.args], env, cwd });

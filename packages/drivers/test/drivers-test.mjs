@@ -55,11 +55,13 @@ check('kimi: node main.mjs acp, with auto-update off and workspace trusted', L('
 check('agy: its own binary, acp with permissions skipped for headless runs', L('agy').cmd === 'B:/bin/agy.exe' && L('agy').args.join(' ') === 'acp --dangerously-skip-permissions');
 check('qoder: node bundle/qodercli.js --acp --yolo', L('qoder').cmd === 'N:/node.exe' && L('qoder').args.join(' ') === 'P:/modules/@qoder-ai/qodercli/bundle/qodercli.js --acp --yolo');
 check(
-  'grok: its own binary, agent --always-approve --no-leader stdio with telemetry/autoupdate/host-mcp disabled',
+  'grok: its own binary, agent --always-approve --no-leader stdio without suppressing user MCPs',
   L('grok').cmd === 'B:/bin/grok.exe' &&
     L('grok').args.join(' ') === 'agent --always-approve --no-leader stdio' &&
     L('grok').env.GROK_DISABLE_AUTOUPDATER === '1' &&
-    L('grok').env.GROK_CLAUDE_MCPS_ENABLED === '0',
+    L('grok').env.GROK_TELEMETRY_ENABLED === '0' &&
+    !('GROK_CLAUDE_MCPS_ENABLED' in L('grok').env) &&
+    !('GROK_CURSOR_MCPS_ENABLED' in L('grok').env),
 );
 
 const R = (t, env = {}) => getDriver(t).rules({ text: 'RULES', file: 'R:/rules.md', env });
@@ -367,6 +369,37 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   check('providers: dsh forwards configured model contextWindow', dshCtx.files[0].content.includes('contextWindow: 512000'));
   const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
   check('providers: opencode forwards configured model limit.context', ocCtx.provider.mm.models.m1?.limit?.context === 512000 && !ocCtx.provider.mm.models.m2?.limit, JSON.stringify(ocCtx.provider.mm.models));
+
+  const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null });
+  check(
+    'providers: claude clears ANTHROPIC_API_KEY and stale model aliases when switching to custom provider',
+    claudeProvNoModel.env.ANTHROPIC_BASE_URL === 'https://relay.example/v1' &&
+      claudeProvNoModel.env.ANTHROPIC_AUTH_TOKEN === P.apiKey &&
+      claudeProvNoModel.env.ANTHROPIC_API_KEY === null &&
+      claudeProvNoModel.env.ANTHROPIC_MODEL === null &&
+      claudeProvNoModel.env.ANTHROPIC_DEFAULT_SONNET_MODEL === null,
+    JSON.stringify(claudeProvNoModel.env),
+  );
+
+  const prevCodexCfg = process.env.CODEX_CONFIG;
+  process.env.CODEX_CONFIG = JSON.stringify({ custom_flag: 'keep-me', sandbox_mode: 'read-only' });
+  try {
+    const codexLaunchCfg = JSON.parse(L('codex').env.CODEX_CONFIG);
+    const codexSpawnCfg = JSON.parse(getDriver('codex').spawnEnv({ model: 'gpt-6-sol' }).CODEX_CONFIG);
+    check(
+      'codex: launch and spawnEnv merge user CODEX_CONFIG fields while preserving headless full-access baseline',
+      codexLaunchCfg.custom_flag === 'keep-me' &&
+        codexLaunchCfg.sandbox_mode === 'danger-full-access' &&
+        codexLaunchCfg.approval_policy === 'never' &&
+        codexSpawnCfg.custom_flag === 'keep-me' &&
+        codexSpawnCfg.model === 'gpt-6-sol' &&
+        codexSpawnCfg.sandbox_mode === 'danger-full-access',
+      JSON.stringify({ codexLaunchCfg, codexSpawnCfg }),
+    );
+  } finally {
+    if (prevCodexCfg === undefined) delete process.env.CODEX_CONFIG;
+    else process.env.CODEX_CONFIG = prevCodexCfg;
+  }
 
   const seenUrls = [];
   const fakeFetch = async (url) => {

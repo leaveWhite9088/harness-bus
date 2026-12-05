@@ -120,7 +120,7 @@ async function resolvePromptText(positionals, flags) {
   return '';
 }
 
-const MANAGED_BLOCKED_COMMANDS = new Set(['ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop']);
+const MANAGED_BLOCKED_COMMANDS = new Set(['ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'recover']);
 
 function callerMeta() {
   const callerAgent = process.env.HARNESS_BUS_MANAGED_AGENT || undefined;
@@ -169,10 +169,11 @@ export function helpText() {
     '  hbus list [-C|--cwd <dir>] [--json]             查看已就绪/未安装原生工具、推荐角色与当前目录工作线',
     '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
     '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --cli --role --topic --model --effort --provider --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒>）',
-    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --role --model --effort --spec-file --stdin --file --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --spec-file --stdin --file --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
     '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属工作线',
+    '  hbus recover <topic|threadKey> [-C <dir>]       解除工作线的不稳定熔断状态，恢复派活',
     '',
     '初始化、观测与运维:',
     '  hbus init [--all] [--reset-custom] [--json]     一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）并自检总线',
@@ -563,6 +564,8 @@ async function dispatchCli(positionals, flags, io) {
           ...(flags.role ? { role: String(flags.role) } : {}),
           ...(flags.model ? { model: String(flags.model) } : {}),
           ...(flags.effort ? { effort: String(flags.effort) } : {}),
+          ...(flags.provider ? { provider: String(flags.provider) } : {}),
+          ...(flags.dir ? { dir: String(flags.dir) } : {}),
         }));
     }
     if (!targets.length) {
@@ -579,6 +582,7 @@ async function dispatchCli(positionals, flags, io) {
         'fanout',
         {
           cwd,
+          ...(flags.dir ? { dir: String(flags.dir) } : {}),
           prompt: prompt || undefined,
           targets,
           ...(timeoutMs ? { timeoutMs } : {}),
@@ -678,6 +682,20 @@ async function dispatchCli(positionals, flags, io) {
       return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
     });
     print(res, flags.remove ? `已移除工作线: ${res?.removed || target}` : `已发送取消信号: ${target}`);
+    return 0;
+  }
+
+  if (cmd === 'recover') {
+    const target = rest[0] || flags.topic || flags.thread;
+    if (!target) {
+      io.err('请指定要解除熔断的工作线主题名或 thread key。');
+      return 2;
+    }
+    const cwd = resolveCwd(flags);
+    const res = await withDaemon((c) =>
+      c.call('thread.recover', String(target).includes('~') ? { thread: target, ...callerMeta() } : { cwd, topic: target, ...callerMeta() }),
+    );
+    print(res, `已恢复工作线: ${res?.agent || target}（已清除不稳定熔断状态）`);
     return 0;
   }
 

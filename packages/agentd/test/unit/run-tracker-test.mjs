@@ -135,6 +135,19 @@ check('updates that arrive with no run going are ignored', !threw);
       snap.thoughtTail === 'checking timeout handler',
     JSON.stringify(snap),
   );
+
+  // unfinished() ignores tool-call markup quoted inside closed Markdown code fences or inline backticks, but still catches bare prose markup
+  const t3 = new RunTracker({ name: 'ws-t~markup', getRun: () => r });
+  t3.begin();
+  t3.streamedText = '';
+  t3.textMark = 0;
+  t3.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Review note: regex checks `<function=bash>` and\n```xml\n<｜DSML｜ invoke name="bash"><parameter=cmd>ls</parameter></function>\n```\nAll looks clean.' } });
+  const fencedOk = t3.unfinished() === null;
+  t3.streamedText = '';
+  t3.textMark = 0;
+  t3.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'I will run this now: <｜DSML｜ invoke name="bash">' } });
+  const bareCaught = t3.unfinished() === 'tool_as_text';
+  check('unfinished() ignores quoted tool markup in closed code blocks/backticks while catching bare prose tool calls', fencedOk && bareCaught, JSON.stringify({ fencedOk, bareCaught }));
 }
 
 console.log(process.exitCode ? '\n=> ✗ RUN TRACKER BROKEN' : '\n=> ✓ RUN TRACKER OK');

@@ -11,7 +11,15 @@ const modelCache = new Map();
 const modelInflight = new Map();
 const effortCache = new Map();
 const effortInflight = new Map();
+const activeProbes = new Set();
 let probeSeq = 0;
+
+export const activeProbeCount = () => activeProbes.size;
+
+export async function shutdownProbes() {
+  await Promise.all([...activeProbes].map((p) => p.shutdown({ clearQueue: true }).catch(() => {})));
+  activeProbes.clear();
+}
 
 function cleanupProbeArtifacts(type, probeId) {
   for (const dir of [
@@ -37,6 +45,7 @@ export async function probeModels(type, { refresh = false } = {}) {
   const run = (async () => {
     mkdirSync(PROBE_DIR, { recursive: true });
     const tmp = buildInstance({ id: `probe-${type}-${++probeSeq}`, type, cwd: PROBE_DIR, ephemeral: true, probe: true });
+    activeProbes.add(tmp);
     try {
       const d = await tmp.describeModels();
       const opt = d.configOptions.find((o) => o.id === 'model');
@@ -57,6 +66,7 @@ export async function probeModels(type, { refresh = false } = {}) {
       if (out.models.length > 0) modelCache.set(type, out);
       return out;
     } finally {
+      activeProbes.delete(tmp);
       await tmp.shutdown().catch(() => {});
       unmarkEphemeral(tmp.name);
       cleanupProbeArtifacts(type, tmp.name);
@@ -84,12 +94,14 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
   const run = (async () => {
     mkdirSync(PROBE_DIR, { recursive: true });
     const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, model: model || null, provider: choice, ephemeral: true, probe: true });
+    activeProbes.add(tmp);
     try {
       // Some CLIs only reveal reasoning options after explicitly applying the model on the probe session.
       const out = effortOf((await tmp.describeModels({ forceModel: Boolean(model) })).configOptions);
       if (out?.options?.length > 0) effortCache.set(key, out);
       return out;
     } finally {
+      activeProbes.delete(tmp);
       await tmp.shutdown().catch(() => {});
       unmarkEphemeral(tmp.name);
       cleanupProbeArtifacts(type, tmp.name);
@@ -121,6 +133,7 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
     ephemeral: true,
     probe: true,
   });
+  activeProbes.add(tmp);
   const t0 = Date.now();
   try {
     const res = await tmp.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
@@ -142,6 +155,7 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
       error: err?.message ?? String(err),
     };
   } finally {
+    activeProbes.delete(tmp);
     await tmp.shutdown({ clearQueue: true }).catch(() => {});
     unmarkEphemeral(tmp.name);
     cleanupProbeArtifacts(agent.type, tmp.name);

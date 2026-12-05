@@ -48,6 +48,13 @@ process.stdin.on('data', (d) => {
           continue;
         }
         say('healed by restarting process on S1');
+      } else if (current.startsWith('net-drop-zero')) {
+        if (dropCount === 0) {
+          dropCount += 1;
+          send({ id: m.id, error: { code: -32000, message: 'model call failed: connection reset by peer' } });
+          continue;
+        }
+        say('resent=' + text);
       } else if (current.startsWith('net-drop')) {
         if (dropCount < 2) {
           dropCount += 1;
@@ -94,6 +101,15 @@ check('a nudge rejected once as "already in flight" backs off and succeeds', !(b
 
 const netRes = await a.startPrompt('net-drop', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
 check('two consecutive transient upstream resets auto-continue with backoff and preserve the run', !(netRes instanceof Error) && /recovered after 2 net drops/.test(netRes.text), netRes.text ?? netRes.message);
+
+await a.shutdown();
+await a.ensureReady();
+const netZeroRes = await a.startPrompt('net-drop-zero-original-payload', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
+check(
+  'zero-output first-turn transient network drop resends the original prompt rather than generic NET_CONTINUE',
+  !(netZeroRes instanceof Error) && /resent=net-drop-zero-original-payload/.test(netZeroRes.text),
+  netZeroRes.text ?? netZeroRes.message,
+);
 
 launches = 0;
 await a.shutdown();

@@ -6,9 +6,7 @@ const PKG = '@earendil-works/pi-coding-agent';
 export default {
   type: 'pi',
   label: 'Pi',
-  description:
-    'A separate pi instance, exposed through an ACP adapter over pi RPC mode. ' +
-    'Runs with --no-mcp so it cannot call back into this server.',
+  description: 'A separate pi instance, exposed through an ACP adapter over pi RPC mode.',
   authHint: '运行 "hbus ui" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证',
 
   packages: [{ name: PKG, version: '1.5.2' }],

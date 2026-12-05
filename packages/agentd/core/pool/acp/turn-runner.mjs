@@ -108,9 +108,10 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       if (!canRecover) throw err;
       run.netRetries = retries + 1;
       run.netRetried = true;
+      const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const baseWait = retries === 0 ? 2000 : 5000;
       const waitMs = Math.min(baseWait, Math.max(60, Math.floor(timeoutMs / 5)));
-      log(`[${client.name}] transient stream drop (${err.message}); continuing (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
+      log(`[${client.name}] transient stream drop (${err.message}); ${hadProgress ? 'continuing' : 'retrying original prompt'} (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
       client.tracker.flushPieces(run);
       client.tracker.closeOpenTools(run, err.message);
       await new Promise((r) => setTimeout(r, waitMs));
@@ -124,12 +125,14 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
         role: 'user',
         jobId: run.jobId,
         ...meta,
-        text: `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`,
+        text: hadProgress
+          ? `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`
+          : `（网络闪断自动重试 ${run.netRetries}/${MAX_NET_RETRIES}）首轮请求尚未产出，正在重发原始任务…`,
         model: run.model,
       });
       client.tracker.lastKind = null;
       client.tracker.textMark = client.tracker.streamedText.length;
-      currentPrompt = NET_CONTINUE;
+      currentPrompt = hadProgress ? NET_CONTINUE : promptText;
     }
   }
 }

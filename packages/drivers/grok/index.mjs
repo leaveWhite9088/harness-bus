@@ -31,8 +31,6 @@ export default {
         GROK_DISABLE_AUTOUPDATER: '1',
         GROK_TELEMETRY_ENABLED: '0',
         GROK_PROMPT_SUGGESTIONS: '0',
-        GROK_CLAUDE_MCPS_ENABLED: '0',
-        GROK_CURSOR_MCPS_ENABLED: '0',
       },
       missing,
     };

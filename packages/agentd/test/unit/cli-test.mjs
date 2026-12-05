@@ -425,9 +425,12 @@ try {
 
   const helpRes = runHbus(['--help']);
   check(
-    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, effort, timeout, models, and upgrade',
+    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, recover, fanout --provider/--dir, effort, timeout, models, and upgrade',
     helpRes.status === 0 &&
       helpRes.stdout.includes('hbus run') &&
+      helpRes.stdout.includes('hbus recover') &&
+      helpRes.stdout.includes('--provider') &&
+      helpRes.stdout.includes('--dir') &&
       helpRes.stdout.includes('-C') &&
       helpRes.stdout.includes('HBUS_CWD') &&
       helpRes.stdout.includes('--sync-wait') &&
@@ -448,6 +451,12 @@ try {
 
   const blockedRestart = runHbus(['restart'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
   check('managed child agent cannot invoke hbus restart', blockedRestart.status !== 0 && /受管子代理不允许/.test(blockedRestart.stderr + blockedRestart.stdout));
+
+  const blockedRecover = runHbus(['recover', 'core'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+  check('managed child agent cannot invoke hbus recover', blockedRecover.status !== 0 && /受管子代理不允许/.test(blockedRecover.stderr + blockedRecover.stdout));
+
+  const missingRecover = runHbus(['recover']);
+  check('hbus recover without target exits 2 cleanly', missingRecover.status === 2, missingRecover.stderr);
 
   const missingRoleShow = runHbus(['role', 'show']);
   check('hbus role show without id exits 2 cleanly without querying undefined', missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr), missingRoleShow.stderr);

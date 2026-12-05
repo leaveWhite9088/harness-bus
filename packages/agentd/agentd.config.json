@@ -2,8 +2,5 @@
   "limits": {
     "maxProcesses": 12,
     "idleMinutes": 15
-  },
-  "defaultModels": {
-    "mcode": "m:minimax:MiniMax-M3:v:"
   }
 }

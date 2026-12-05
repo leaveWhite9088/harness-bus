@@ -1,8 +1,8 @@
 import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir } from '../core/base/index.mjs';
-import { pool, seedContexts } from '../core/pool/index.mjs';
+import { activeProbeCount, pool, seedContexts, shutdownProbes } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
-import { allocEvent, publish, publishEphemeral, publishLive } from './events.mjs';
+import { allocEvent, onEvent, publish, publishEphemeral, publishLive } from './events.mjs';
 import { scopeArgs } from './guard.mjs';
 import { startLifecycle } from './lifecycle.mjs';
 import { buildOps } from './ops/index.mjs';
@@ -44,11 +44,20 @@ export function boot() {
 
       initRecords();
       threads.setThreadHooks({
-        onProgress: (agent, jobId, payload) => publishEphemeral(jobId, { thread: agent.name, agent: agent.name, ...payload }),
-        onRunStart: (agent, info) => publishLive('job.running', { thread: agent.name, agent: agent.name, ...info }),
+        onProgress: (agent, jobId, payload) => {
+          stats.lastActivity = Date.now();
+          publishEphemeral(jobId, { thread: agent.name, agent: agent.name, ...payload });
+        },
+        onRunStart: (agent, info) => {
+          stats.lastActivity = Date.now();
+          publishLive('job.running', { thread: agent.name, agent: agent.name, ...info });
+        },
         onExit: (agent, info) => publishLive('agent.exit', { thread: agent.name, agent: agent.name, ...info }),
         onForcedStop: (agent, info) => publishLive('agent.forced-stop', { thread: agent.name, agent: agent.name, ...info }),
         onCompact: (agent, info) => publishLive('agent.compacted', { thread: agent.name, agent: agent.name, ...info }),
+      });
+      onEvent((ev) => {
+        if (ev.event === 'job.started' || ev.event === 'job.done') stats.lastActivity = Date.now();
       });
       threads.initThreads();
 
@@ -70,6 +79,8 @@ export function boot() {
     setDraining,
     ownsEndpoint: () => ownsEndpoint,
     pool,
+    activeProbeCount,
+    shutdownProbes,
     sweepIdle: threads.sweepIdle,
     stats,
     idleMs,

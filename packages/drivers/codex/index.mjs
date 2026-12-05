@@ -109,7 +109,8 @@ export default {
     const dir = packageDir(install, PKG, missing);
     const mode = headlessModeOf();
     const pwPath = resolvePlaywrightBrowsersPath();
-    const config = baseCodexConfig();
+    const prior = parsePriorCodexConfig(process.env) ?? {};
+    const config = { ...prior, ...baseCodexConfig() };
     return {
       cmd: install.node,
       args: [`${dir}/dist/index.js`],
@@ -125,7 +126,8 @@ export default {
 
   spawnEnv({ model } = {}) {
     if (!model) return {};
-    return { CODEX_CONFIG: JSON.stringify({ ...baseCodexConfig(), model }) };
+    const prior = parsePriorCodexConfig(process.env) ?? {};
+    return { CODEX_CONFIG: JSON.stringify({ ...prior, ...baseCodexConfig(), model }) };
   },
 
   endpointInfo: readCodexEndpointInfo,
@@ -135,12 +137,16 @@ export default {
     scope: 'process',
     apply({ provider, endpoint, model, env = {} }) {
       const ctx = model ? Number(provider.contexts?.[model]) : NaN;
-      const base = parsePriorCodexConfig(env) ?? baseCodexConfig();
+      const prior = parsePriorCodexConfig(env) ?? {};
+      const base = { ...prior, ...baseCodexConfig(env) };
       const config = {
         ...base,
         ...(model ? { model } : {}),
         ...(Number.isFinite(ctx) && ctx >= 1000 ? { model_context_window: Math.round(ctx) } : {}),
-        model_providers: { [provider.id]: { name: provider.id, base_url: endpoint, env_key: 'SCAFFOLD_PROVIDER_KEY', wire_api: 'responses' } },
+        model_providers: {
+          ...(prior.model_providers && typeof prior.model_providers === 'object' ? prior.model_providers : {}),
+          [provider.id]: { name: provider.id, base_url: endpoint, env_key: 'SCAFFOLD_PROVIDER_KEY', wire_api: 'responses' },
+        },
       };
       return { env: { MODEL_PROVIDER: provider.id, SCAFFOLD_PROVIDER_KEY: provider.apiKey, CODEX_CONFIG: JSON.stringify(config) }, args: [], files: [], model: null };
     },

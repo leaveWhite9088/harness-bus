@@ -68,10 +68,15 @@ export default {
     protocol: 'anthropic',
     scope: 'process',
     apply({ provider, endpoint, model }) {
-      const env = { ANTHROPIC_BASE_URL: endpoint, ANTHROPIC_AUTH_TOKEN: provider.apiKey };
-      if (model) {
-        for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL']) env[k] = model;
-      }
+      const env = {
+        ANTHROPIC_BASE_URL: endpoint,
+        ANTHROPIC_AUTH_TOKEN: provider.apiKey,
+        ANTHROPIC_API_KEY: null,
+        ANTHROPIC_MODEL: model || null,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: model || null,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: model || null,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: model || null,
+      };
       return { env, args: [], files: [], model: null };
     },
   },

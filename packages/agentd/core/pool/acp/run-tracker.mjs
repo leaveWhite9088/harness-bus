@@ -6,6 +6,12 @@ import { entry, inputText, noteSession, outputText, saved } from '../support/ind
 const finished = (status) =>
   status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
 
+function stripClosedCodeSpans(text) {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ');
+}
+
 function paragraphSeparator(prev, next) {
   if (!prev || !next) return '';
   const trailing = prev.endsWith('\n\n') ? 2 : prev.endsWith('\n') ? 1 : 0;
@@ -66,7 +72,10 @@ export class RunTracker {
   }
 
   unfinished() {
-    if (this.lastKind === 'text') return TOOL_CALL_AS_TEXT.test(this.streamedText.slice(Math.max(this.textMark, this.streamedText.length - 600))) ? 'tool_as_text' : null;
+    if (this.lastKind === 'text') {
+      const prose = stripClosedCodeSpans(this.streamedText.slice(this.textMark));
+      return TOOL_CALL_AS_TEXT.test(prose.slice(-600)) ? 'tool_as_text' : null;
+    }
     return 'no_final';
   }
 

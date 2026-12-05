@@ -9,6 +9,8 @@ export function startLifecycle({
   setDraining = null,
   ownsEndpoint = () => true,
   pool,
+  activeProbeCount = () => 0,
+  shutdownProbes = async () => {},
   sweepIdle,
   stats,
   idleMs,
@@ -43,7 +45,10 @@ export function startLifecycle({
       log(`some processes did not stop within ${SHUTDOWN_MS / 1000}s; exiting anyway`);
       process.exit(code);
     }, SHUTDOWN_MS);
-    ending = Promise.all([...pool.values()].map((a) => a.shutdown().catch(() => {}))).then(() => {
+    ending = Promise.all([
+      ...[...pool.values()].map((a) => a.shutdown().catch(() => {})),
+      Promise.resolve(shutdownProbes()).catch(() => {}),
+    ]).then(() => {
       clearTimeout(force);
       process.exit(code);
     });
@@ -65,7 +70,7 @@ export function startLifecycle({
   }, 60_000).unref();
 
   setInterval(() => {
-    const busy = [...pool.values()].some((a) => a.busy);
+    const busy = [...pool.values()].some((a) => a.busy || a.inUse || a.inflight > 0) || activeProbeCount() > 0;
     if (!ending && stats.connections === 0 && !busy && Date.now() - stats.lastActivity > idleMs) {
       log('idle; shutting down');
       shutdown(0);
