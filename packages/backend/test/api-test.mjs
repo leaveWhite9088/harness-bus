@@ -146,6 +146,19 @@ try {
   const patched = await api('PATCH', `/api/threads/${encodeURIComponent(key)}`, { role: 'coder', type: 'dsh' });
   check('PATCH /api/threads/:key updates role and switches CLI', patched.status === 200 && patched.body?.role === 'coder' && patched.body?.type === 'dsh');
 
+  const emptyTx = await api('GET', `/api/threads/${encodeURIComponent(key)}/transcript`);
+  check('GET /api/threads/:key/transcript returns empty entries on fresh 1:1 thread', emptyTx.status === 200 && Array.isArray(emptyTx.body?.entries) && emptyTx.body.entries.length === 0);
+
+  const legacySessions = await api('GET', `/api/threads/${encodeURIComponent(key)}/sessions`);
+  const legacyUse = await api('POST', `/api/threads/${encodeURIComponent(key)}/use`, { sessionId: 'S1' });
+  const legacyRename = await api('POST', `/api/threads/${encodeURIComponent(key)}/rename`, { sessionId: 'S1', label: 'X' });
+  const legacyDelSess = await api('DELETE', `/api/threads/${encodeURIComponent(key)}/sessions/S1`);
+  check(
+    'removed legacy 1:N session routes return 404',
+    legacySessions.status === 404 && legacyUse.status === 404 && legacyRename.status === 404 && legacyDelSess.status === 404,
+    `${legacySessions.status}/${legacyUse.status}/${legacyRename.status}/${legacyDelSess.status}`,
+  );
+
   const ac = new AbortController();
   const sse = await fetch(BASE + '/api/events', { signal: ac.signal });
   check('GET /api/events opens an SSE event stream', sse.status === 200 && /event-stream/.test(sse.headers.get('content-type')));

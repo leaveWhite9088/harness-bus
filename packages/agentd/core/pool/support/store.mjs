@@ -109,4 +109,3 @@ export function seedContexts(receipts) {
 }
 
 export const saved = (agent, sessionId) => (ephemeralAgents.has(agent) ? undefined : storeOf(projectIdOf(agent))[agent]?.[sessionId]);
-export const savedAll = (agent) => (ephemeralAgents.has(agent) ? {} : (storeOf(projectIdOf(agent))[agent] ?? {}));

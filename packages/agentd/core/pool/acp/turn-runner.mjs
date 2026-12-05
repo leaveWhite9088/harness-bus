@@ -20,11 +20,8 @@ const BUSY_CONFLICT_RE =
 const TRANSIENT_NET_RE =
   /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
-async function prepareTurn(client, run, { sessionId, reset, cwd }) {
-  if (sessionId && sessionId !== client.sessionId) {
-    await client._init();
-    await client.sessions.attach(sessionId, cwd);
-  } else if (reset) {
+async function prepareTurn(client, run, { reset, cwd }) {
+  if (reset) {
     client.sessionId = null;
     client.preferSession = null;
   }

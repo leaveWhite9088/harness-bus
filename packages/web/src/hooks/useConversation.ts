@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
 import { settleOrphanedTools } from '@/lib/conversation';
 import { onLive } from '@/lib/events';
-import type { Item, Session, ThreadItem, TranscriptEntry, Turn } from '@/lib/types';
+import type { Item, ThreadItem, TranscriptEntry, Turn } from '@/lib/types';
 import { useUi } from '@/store';
 
 export function useConversation(thread: ThreadItem | undefined) {
@@ -55,7 +55,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     if (!sid) return false;
     const r = await api<{ entries: TranscriptEntry[]; hasMore?: boolean }>(
       'GET',
-      `/api/threads/${enc(cur.key)}/sessions/${enc(sid)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`,
+      `/api/threads/${enc(cur.key)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`,
     );
     if (g !== gen.current) return false;
     setLoadError(null);
@@ -189,12 +189,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
     setLoading(true);
     try {
-      let sid = cur.sessionId || null;
-      if (!sid && cur.alive) {
-        const sres = await api<{ sessions: Session[] }>('GET', `/api/threads/${enc(cur.key)}/sessions`).catch(() => ({ sessions: [] }));
-        if (g !== gen.current) return;
-        sid = sres.sessions.find((s) => s.active)?.sessionId ?? sres.sessions[0]?.sessionId ?? null;
-      }
+      const sid = cur.sessionId || null;
       sessionId.current = sid;
       if (!sid) return;
       await pull();

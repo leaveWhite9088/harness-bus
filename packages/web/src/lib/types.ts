@@ -154,14 +154,6 @@ export interface ModelCatalog {
   endpoint?: EndpointInfo;
 }
 
-export interface Session {
-  sessionId: string;
-  label?: string | null;
-  title?: string | null;
-  updatedAt?: string | null;
-  active?: boolean;
-}
-
 export interface TranscriptEntry {
   seq: number;
   ts?: string;

@@ -79,11 +79,10 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
 
   const run = (async () => {
     mkdirSync(PROBE_DIR, { recursive: true });
-    const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, provider: choice, ephemeral: true });
+    const tmp = buildInstance({ id: `probe-${type}-e-${++probeSeq}`, type, cwd: PROBE_DIR, model: model || null, provider: choice, ephemeral: true });
     try {
-      // Some CLIs only reveal reasoning options after switching the session onto a reasoning-capable model.
-      if (model) await tmp.setConfigOption('model', model);
-      const out = effortOf((await tmp.describeModels()).configOptions);
+      // Some CLIs only reveal reasoning options after explicitly applying the model on the probe session.
+      const out = effortOf((await tmp.describeModels({ forceModel: Boolean(model) })).configOptions);
       if (out?.options?.length > 0) effortCache.set(key, out);
       return out;
     } finally {
@@ -102,4 +101,44 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
       .catch(() => {});
   }
   return run;
+}
+
+export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
+  if (agent.inUse) throw new Error(`${agent.name} is busy; wait for it to finish before probing`);
+  mkdirSync(PROBE_DIR, { recursive: true });
+  const prov = typeof agent.spec.provider === 'function' ? agent.spec.provider() : (agent.spec.provider ?? null);
+  const tmp = buildInstance({
+    id: `probe-${agent.type}-t-${++probeSeq}`,
+    type: agent.type,
+    cwd: agent.spec.defaultCwd || agent.cwd || PROBE_DIR,
+    model: agent.preferModel,
+    effort: agent.preferEffort,
+    provider: prov,
+    ephemeral: true,
+  });
+  const t0 = Date.now();
+  try {
+    const res = await tmp.startPrompt('【连通性预检】请勿调用任何工具、请勿读写任何文件，直接仅回复 OK 两个字母即可。', { timeoutMs }).done;
+    return {
+      ok: true,
+      agent: agent.name,
+      type: agent.type,
+      ms: Date.now() - t0,
+      model: res.metrics?.modelName ?? res.metrics?.model ?? tmp.currentModel(),
+      reply: String(res.text ?? '').trim().slice(0, 80),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      agent: agent.name,
+      type: agent.type,
+      ms: Date.now() - t0,
+      model: tmp.currentModel(),
+      error: err?.message ?? String(err),
+    };
+  } finally {
+    await tmp.shutdown({ clearQueue: true }).catch(() => {});
+    unmarkEphemeral(tmp.name);
+    cleanupProbeArtifacts(agent.type, tmp.name);
+  }
 }

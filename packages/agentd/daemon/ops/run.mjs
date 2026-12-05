@@ -119,6 +119,9 @@ async function executeRun(params, sock) {
   if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
     throw new Error('prompt is required');
   }
+  if (sessionId !== undefined && sessionId !== null && String(sessionId).trim() !== '') {
+    throw new Error('threads are 1:1 with sessions; cannot target an arbitrary sessionId in run');
+  }
 
   const isManaged = Boolean(callerAgent) || caller === 'managed';
   let targetKey = thread ?? agent ?? null;
@@ -143,10 +146,43 @@ async function executeRun(params, sock) {
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
   }
 
-  const a = getAgent(targetKey);
+  let a = getAgent(targetKey);
   const { callDepth, callChain } = checkCallChain(a.name, { callerAgent, maxDepth });
 
   const found = threads.findThreadByKey(a.name);
+  const hasExplicitConfig =
+    cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
+  if (!resolvedMeta && hasExplicitConfig) {
+    if (!found) {
+      if (model && String(model) !== String(a.preferModel ?? '')) {
+        throw new Error(`cannot hot-switch model on live instance "${a.name}"; update thread config while idle`);
+      }
+    } else {
+      try {
+        await threads.updateThread(a.name, {
+          ...(cli !== undefined ? { type: cli } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(model !== undefined ? { model } : {}),
+          ...(effort !== undefined ? { effort } : {}),
+          ...(provider !== undefined ? { provider } : {}),
+          allowMutate: !isManaged,
+        });
+      } catch (err) {
+        if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
+          const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+          appendAudit({ actor, project: found.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail: err.message });
+        }
+        throw err;
+      }
+      a = getAgent(targetKey);
+      publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+    }
+  }
+
+  if (reset && (a.inUse || a.waitingJobs().length > 0)) {
+    throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+  }
+
   if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
   let effectiveCwd;
   if (resolvedMeta) {
@@ -172,21 +208,10 @@ async function executeRun(params, sock) {
     role: a.role ?? null,
   };
 
-  if (model && !resolvedMeta) {
-    if (isManaged && String(model) !== String(found?.th?.model ?? '')) {
-      const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
-      const detail = `managed child agent "${actor}" is not allowed to mutate model on existing thread "${a.name}"`;
-      appendAudit({ actor, project: found?.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail });
-      throw new Error(detail);
-    }
-    await a.setConfigOption('model', model, sessionId);
-  }
-
   const started = a.startPrompt(prompt, {
     timeoutMs,
     cwd: effectiveCwd,
     reset,
-    sessionId,
     callDepth,
     callChain,
     meta: { taskId: task.taskId, attempt: task.attempt, retryOf: task.retryOf },

@@ -1,5 +1,5 @@
 import { AGENTS, cliAvailability } from '../../core/env/index.mjs';
-import { aliveCount, getAgent, maxProcesses, pool } from '../../core/pool/index.mjs';
+import { aliveCount, getAgent, maxProcesses, pool, probeThread } from '../../core/pool/index.mjs';
 import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
@@ -64,7 +64,7 @@ export function threadOps(ctx) {
       return a.status();
     },
 
-    'thread.probe': (args) => getAgent(resolveKey(args)).probe({ timeoutMs: args?.timeoutMs ?? 45_000 }),
+    'thread.probe': (args) => probeThread(getAgent(resolveKey(args)), { timeoutMs: args?.timeoutMs ?? 45_000 }),
 
     'thread.recover': (args) => {
       const a = getAgent(resolveKey(args));
@@ -73,46 +73,29 @@ export function threadOps(ctx) {
       return a.status();
     },
 
-    'thread.renameSession': (args) => getAgent(resolveKey(args)).renameSession(args.sessionId, args.label),
-
-    'thread.sessions': async (args) => getAgent(resolveKey(args)).listSessions(),
-
-    'thread.use': async (args) => {
-      const a = getAgent(resolveKey(args));
-      if (a.inUse || a.waitingJobs().length > 0) {
-        throw new Error(`cannot switch session while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
-      }
-      return a.useSession(args.sessionId, args.cwd);
-    },
-
     'thread.new': async (args) => {
       const a = getAgent(resolveKey(args));
       if (a.inUse || a.waitingJobs().length > 0) {
-        throw new Error(`cannot reset/start a new session while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+        throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }
       const sessionId = await a.newSession(args.cwd);
-      if (args.label) a.renameSession(sessionId, args.label);
       const found = threads.findThreadByKey(a.name);
       publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
-      return { thread: a.name, sessionId, cwd: a.cwd, label: args.label ?? null };
-    },
-
-    'thread.deleteSession': (args) => getAgent(resolveKey(args)).deleteSession(args.sessionId),
-
-    'thread.models': async (args) => getAgent(resolveKey(args)).describeModels(args.sessionId),
-
-    'thread.setModel': async (args) => {
-      const a = getAgent(resolveKey(args));
-      if (a.inUse || a.waitingJobs().length > 0) {
-        throw new Error(`cannot change model option while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
-      }
-      return a.setConfigOption(args.configId || 'model', args.value, args.sessionId);
+      return { thread: a.name, sessionId, cwd: a.cwd };
     },
 
     'thread.transcript': (args) => {
       const a = getAgent(resolveKey(args));
-      const sid = args.sessionId || a.sessionId || a.preferSession;
-      if (!sid) throw new Error(`${a.name} has no active session; pass sessionId`);
+      const sid = a.sessionId || a.preferSession;
+      if (!sid) {
+        if (args.sessionId) {
+          throw new Error(`threads are 1:1 with sessions; thread "${a.name}" has no active session`);
+        }
+        return { entries: [], total: 0, hasMore: false, recorded: false };
+      }
+      if (args.sessionId && args.sessionId !== sid) {
+        throw new Error(`threads are 1:1 with sessions; cannot read foreign session "${args.sessionId}" on thread "${a.name}"`);
+      }
       return readTranscript(a.name, sid, { afterSeq: args.afterSeq, limit: args.limit, tail: args.tail });
     },
 

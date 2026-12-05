@@ -367,7 +367,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
   });
 }
 
-async function updateThreadUnlocked(key, { type, role, model, effort, provider } = {}) {
+async function updateThreadUnlocked(key, { type, role, model, effort, provider, allowMutate = true } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
@@ -402,6 +402,10 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider }
   const effortChanged = nextEffort !== (th.effort ?? null);
   const providerChanged = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProvider ?? null);
   const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged;
+
+  if (anyChanged && !allowMutate) {
+    throw new Error(`managed child agent is not allowed to mutate existing thread "${key}"`);
+  }
 
   if (anyChanged && agent && (agent.inUse || (agent.waitingJobs?.().length ?? 0) > 0)) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);

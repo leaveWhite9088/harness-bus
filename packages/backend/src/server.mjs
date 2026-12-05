@@ -137,18 +137,13 @@ const routes = [
   ['POST', '/api/threads/:key/cancel', ({ params, body }) => call('thread.cancel', { thread: params.key, jobId: body?.jobId })],
   ['POST', '/api/threads/:key/promote', ({ params, body }) => call('thread.promote', { thread: params.key, jobId: body.jobId })],
   ['POST', '/api/threads/:key/queue/clear', ({ params }) => call('thread.queue.clear', { thread: params.key })],
-  ['GET', '/api/threads/:key/sessions', ({ params }) => call('thread.sessions', { thread: params.key })],
-  ['POST', '/api/threads/:key/sessions', ({ params, body }) => call('thread.new', { thread: params.key, cwd: body?.cwd, label: body?.label })],
-  ['POST', '/api/threads/:key/use', ({ params, body }) => call('thread.use', { thread: params.key, sessionId: body.sessionId })],
-  ['POST', '/api/threads/:key/rename', ({ params, body }) => call('thread.renameSession', { thread: params.key, sessionId: body.sessionId, label: body.label })],
-  ['DELETE', '/api/threads/:key/sessions/:sid', ({ params }) => call('thread.deleteSession', { thread: params.key, sessionId: params.sid })],
+  ['POST', '/api/threads/:key/reset', ({ params, body }) => call('thread.new', { thread: params.key, cwd: body?.cwd })],
   [
     'GET',
-    '/api/threads/:key/sessions/:sid/transcript',
+    '/api/threads/:key/transcript',
     ({ params, query }) =>
       call('thread.transcript', {
         thread: params.key,
-        sessionId: params.sid,
         afterSeq: num(query.afterSeq),
         limit: num(query.limit),
         tail: query.tail === '1',
@@ -168,7 +163,7 @@ const routes = [
 
 async function startRun(thread, body) {
   if (typeof body.prompt !== 'string' || !body.prompt.trim()) throw new HttpError(400, 'prompt is required');
-  return call('run', { thread, prompt: body.prompt, sessionId: body.sessionId, async: true, subscribe: true });
+  return call('run', { thread, prompt: body.prompt, async: true, subscribe: true });
 }
 
 const compiled = routes.map(([method, pattern, handler]) => {

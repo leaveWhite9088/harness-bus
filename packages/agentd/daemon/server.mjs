@@ -16,7 +16,6 @@ const DRAIN_BLOCKED_OPS = new Set([
   'thread.start',
   'thread.probe',
   'thread.new',
-  'thread.use',
   'provider.save',
   'provider.remove',
   'role.save',

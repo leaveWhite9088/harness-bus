@@ -3,7 +3,7 @@ import { GLOBAL_DIR, instanceIdOf, projectPath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
-import { canCompact, contextOf, markEphemeral, saved, savedAll } from './support/index.mjs';
+import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
 
 export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, mcpServers = [], provider = null, ephemeral = false }) {
   const base = AGENTS[type];
@@ -86,12 +86,6 @@ export function listInstances() {
     compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,
     sessionId: a.sessionId,
     provider: typeof a.spec.provider === 'function' ? a.spec.provider() : (a.spec.provider ?? null),
-    sessionLabel: a.sessionId || a.preferSession ? (saved(a.name, a.sessionId ?? a.preferSession)?.label ?? null) : null,
-    sessionNames: Object.entries(savedAll(a.name))
-      .filter(([, m]) => m.label && !m.hidden)
-      .sort(([, x], [, y]) => String(y.updatedAt ?? '').localeCompare(String(x.updatedAt ?? '')))
-      .slice(0, 40)
-      .map(([id, m]) => ({ label: m.label, active: id === a.sessionId })),
     model: a.child ? a.currentModel() : null,
   }));
 }

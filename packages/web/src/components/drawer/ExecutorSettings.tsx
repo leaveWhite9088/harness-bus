@@ -127,7 +127,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        api<{ sessionId?: string }>('POST', `${base}/sessions`, {}),
+        api<{ sessionId?: string }>('POST', `${base}/reset`, {}),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error('重置上下文超时（45 秒），请重试或先停止进程后再试')), 45_000);
         }),
