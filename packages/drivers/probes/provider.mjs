@@ -1,62 +1,10 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openCodeHeaders, slash, spawnCommandSpec } from '../shared/index.mjs';
+import { openCodeHeaders, slash } from '../shared/index.mjs';
 import { AcpProcess } from './acp.mjs';
 
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const normalizeAnthropicBase = (base) => base.replace(/\/v1$/i, '');
-
-function runToolSync(cmd, args, opts) {
-  const spec = spawnCommandSpec(cmd, args);
-  return spawnSync(spec.cmd, spec.args, {
-    ...opts,
-    windowsVerbatimArguments: spec.windowsVerbatimArguments,
-  });
-}
-
-function runToolAsync(cmd, args, { env, timeout = 60_000 } = {}) {
-  const spec = spawnCommandSpec(cmd, args);
-  return new Promise((resolve) => {
-    const child = spawn(spec.cmd, spec.args, {
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      windowsVerbatimArguments: spec.windowsVerbatimArguments,
-    });
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const finish = (status) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ status, stdout, stderr });
-    };
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-      }
-      stderr += `\ntimed out after ${Math.round(timeout / 1000)}s`;
-      finish(1);
-    }, timeout);
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (d) => {
-      stdout += d;
-    });
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (d) => {
-      stderr += d;
-    });
-    child.on('error', (err) => {
-      stderr += err.message;
-      finish(1);
-    });
-    child.on('close', (code) => finish(code ?? 1));
-  });
-}
 
 export const scrub = (text, secrets) =>
   [...secrets].filter((s) => s && String(s).length > 6).reduce((t, s) => t.split(String(s)).join('***'), String(text ?? ''));
@@ -152,6 +100,9 @@ export function providerProtocolOf(driver, endpoints = {}) {
 export function applyProvider({ driver, provider, model, dir, env = {} }) {
   const cap = driver.provider;
   if (!cap) return { ok: false, skipped: 'this CLI has no way to take another provider' };
+  if (cap.scope !== 'process') {
+    return { ok: false, skipped: `provider scope "${cap.scope ?? 'unknown'}" is not allowed; only process-level isolation is supported` };
+  }
   const protocol = providerProtocolOf(driver, provider.endpoints);
   const endpoint = protocol ? provider.endpoints?.[protocol] : null;
   if (!endpoint) {
@@ -159,51 +110,12 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
     return { ok: false, skipped: `needs an ${needed} endpoint, and this provider has none` };
   }
   const applied = cap.apply({ provider, endpoint, model, dir: slash(dir), env, protocol });
+  if (applied?.global) {
+    return { ok: false, skipped: 'global provider hooks are not allowed; only process-level isolation is supported' };
+  }
   mkdirSync(dir, { recursive: true });
   for (const f of applied.files ?? []) writeFileSync(join(dir, f.name), f.content, 'utf8');
   return { ok: true, env: applied.env ?? {}, args: applied.args ?? [], model: applied.model ?? null, applied };
-}
-
-export function syncGlobalProvider({ driver, install, piAdapterPath, applied, dir, env = {} }) {
-  const g = applied?.global;
-  if (!g) return;
-  const launch = driver.launch(install, { piAdapterPath });
-  if (launch.missing?.length || !launch.tool) {
-    throw new Error(`${driver.type} cannot register provider: ${launch.missing?.join(', ') || 'missing CLI tool'}`);
-  }
-  const stampFile = dir ? join(dir, 'global-provider.sha') : null;
-  const stamp = createHash('sha256').update(JSON.stringify({ add: g.add, contexts: g.contexts ?? null })).digest('hex');
-  if (stampFile && existsSync(stampFile) && readFileSync(stampFile, 'utf8').trim() === stamp && g.isRegistered?.()) {
-    return;
-  }
-  const runTool = (args) =>
-    runToolSync(launch.tool.cmd, [...launch.tool.args, ...args], { env, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
-  if (g.remove) runTool(g.remove);
-  const r = runTool(g.add);
-  if (r.status !== 0) {
-    throw new Error(`registering provider in ${driver.type} failed: ${clip(r.stderr || r.stdout)}`);
-  }
-  g.afterAdd?.();
-  if (stampFile) {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(stampFile, `${stamp}\n`, 'utf8');
-  }
-}
-
-export function removeGlobalProvider({ driver, install, piAdapterPath, providerId }) {
-  const cap = driver?.provider;
-  if (!cap || cap.scope !== 'global') return;
-  const applied = cap.apply({ provider: { id: providerId, apiKey: 'placeholder', models: ['m'] }, endpoint: 'https://example.invalid', model: 'm' });
-  if (!applied?.global?.remove) return;
-  if (typeof applied.global.isRegistered === 'function' && !applied.global.isRegistered()) return;
-  const launch = driver.launch(install, { piAdapterPath });
-  if (launch.missing?.length || !launch.tool) return;
-  runToolSync(launch.tool.cmd, [...launch.tool.args, ...applied.global.remove], {
-    env: { ...process.env, ...applied.env },
-    encoding: 'utf8',
-    windowsHide: true,
-    timeout: 30_000,
-  });
 }
 
 export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
@@ -224,28 +136,12 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     ...(driver.envFn?.() ?? {}),
     ...(driver.spawnEnv?.({ cwd, mcpServers: [] }) ?? {}),
   };
-  // Use an isolated temporary id for global-scope CLIs (mcode) so cleanup never deletes a live provider entry.
-  const testTarget =
-    driver.provider?.scope === 'global'
-      ? { ...provider, id: `probe-${provider.id}-${Date.now().toString(36)}` }
-      : provider;
-  const ap = applyProvider({ driver, provider: testTarget, model, dir: join(workRoot, 'config'), env: base });
+  const ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
   if (!ap.ok) return skip(ap.skipped);
 
   const env = { ...base, ...ap.env };
-  const g = ap.applied.global;
-  const tool = (args) => runToolAsync(launch.tool.cmd, [...launch.tool.args, ...args], { env, timeout: 60_000 });
   let proc = null;
-  let added = false;
   try {
-    if (g) {
-      if (!launch.tool) return skip('this CLI cannot be driven from the command line here');
-      if (g.remove) await tool(g.remove);
-      const r = await tool(g.add);
-      added = r.status === 0;
-      if (!added) return out(false, `adding the provider to the CLI failed: ${clip(r.stderr || r.stdout)}`);
-      g.afterAdd?.();
-    }
     proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args, ...ap.args], env, cwd });
     const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 90_000);
     if (init.error) return out(false, `did not start: ${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}`);
@@ -268,6 +164,5 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     return out(false, e.message);
   } finally {
     await proc?.stop().catch(() => {});
-    if (g && added) await tool(g.remove);
   }
 }

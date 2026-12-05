@@ -7,7 +7,7 @@
 ## 1. 模块分层与边界红线（由 `layers-test.mjs` / `ops-test.mjs` / `boot-purity-test.mjs` 静态与单测守卫）
 
 - **全仓子目录单入口 + 零循环**：每个功能子目录必配唯一 `index.mjs`/`index.ts` 出口，外部禁绕过出口直引内部文件；全仓导入图严禁静态循环。
-- **`packages/drivers`**：按厂商一工具一子目录（`<cli>/index.mjs` 唯一出口，持续扩展），共享跨平台二进制探测与公共辅助函数收口在 `shared/index.mjs`，对外仅经根 `index.mjs` 导出；零内部依赖，适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断。
+- **`packages/drivers`**：按厂商一工具一子目录（`<cli>/index.mjs` 唯一出口，持续扩展），共享跨平台二进制探测与公共辅助函数收口在 `shared/index.mjs`，对外仅经根 `index.mjs` 导出；零内部依赖，适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断；驱动第三方渠道仅允许进程级无痕隔离（`scope: 'process'`），严禁改写用户宿主全局配置。
 - **`packages/agentd/core`**：严格单向依赖——`base`；`records`、`prompts`、`pi`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`threads`（工作目录与按需自建命名工作线）。严禁反向依赖 `daemon/`、`client/`、`cli/`、`pi-adapter/`。
 - **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志读取与清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/`（`threads`、`run`、`providers`、`system`）互不导入；`cli/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
 - **零导入期副作用**：模块导入不得隐式读盘、填池或挂进程退出钩子，统一由 `daemon/agentd.mjs` 显式 `boot()` 按序装配。
@@ -31,7 +31,7 @@
 7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。
 8. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 中凡含 `method` 的入站帧必须先走入站请求/通知路由，不含 `method` 才匹配 `pending`，防双向编号碰撞。
 9. **跨端调用防套娃与成环**：受管子进程必注 `HARNESS_BUS_MANAGED_AGENT`；默认 `maxDepth=1` 阻止递归派活，多跳时 `daemon/ops/run.mjs` 强制校验深度与祖先环。
-10. **供应商兼容与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）；删除全局作用域渠道前必先经 `isRegistered()` 核验，未注册时直接跳过，禁盲目同步拉起外部 CLI 阻塞守护进程或污染宿主环境。
+10. **供应商兼容、进程级隔离与无头沙盒对齐**：按模型族保留/推导思考格式（如 `zai`/`deepseek`），禁硬编码关闭思考；无头驱动对齐完全访问并避开沙盒/审批阻塞（`dsh` 设 `DSH_PERMISSION_MODE=danger-full-access`，`codex` 设 `INITIAL_AGENT_MODE=agent-full-access`、关闭沙盒与自动审批并双通道透传 `PLAYWRIGHT_BROWSERS_PATH`，切模型/供应商须保留该基线）；第三方渠道注入一律限定为进程级无痕隔离（`scope: 'process'`，通过环境变量或 `~/.harness-bus` 隔离目录生效），严禁支持 `scope: 'global'` 或改写用户主目录下的宿主全局配置文件。
 
 ## 4. 品牌视觉、标志与手绘配图规范
 

@@ -128,7 +128,7 @@ export function ProvidersPanel() {
           <span className="pt-0.5">CLI</span>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink">
             {clis.map((c) => (
-              <Checkbox key={c.type} checked={edit.d.types.includes(c.type)} onChange={(on) => set({ types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type) })} title={c.scope === 'global' ? '启用后可在该工具执行者中直接选用：启动时同步独立配置项 speclock-<id>，不改默认登录、不落盘明文密钥' : undefined}>
+              <Checkbox key={c.type} checked={edit.d.types.includes(c.type)} onChange={(on) => set({ types: on ? [...edit.d.types, c.type] : edit.d.types.filter((t) => t !== c.type) })}>
                 {c.label}
               </Checkbox>
             ))}

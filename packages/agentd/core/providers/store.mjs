@@ -8,9 +8,7 @@ import {
   drivers,
   getDriver,
   providerProtocolOf,
-  removeGlobalProvider,
   scrub,
-  syncGlobalProvider,
   testProvider,
 } from '@harness-bus/drivers';
 import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, projectPath } from '../base/index.mjs';
@@ -113,15 +111,6 @@ export function removeProvider(id) {
   if (!data.providers[id]) throw new Error(`unknown provider "${id}"`);
   delete data.providers[id];
   persist(data);
-  const install = currentInstall();
-  for (const d of Object.values(drivers)) {
-    if (d.provider?.scope === 'global') {
-      try {
-        removeGlobalProvider({ driver: d, install, piAdapterPath: PI_ADAPTER_PATH, providerId: id });
-      } catch {
-      }
-    }
-  }
   return { id, removed: true };
 }
 
@@ -178,9 +167,6 @@ export function providerForSpawn({ driver, name, choice, env }) {
   const dir = projectPath(name, 'provider-config', String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_'));
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
-  if (r.applied?.global) {
-    syncGlobalProvider({ driver, install: currentInstall(), piAdapterPath: PI_ADAPTER_PATH, applied: r.applied, dir, env: { ...process.env, ...env, ...r.env } });
-  }
   return { env: r.env, args: r.args, model: r.model };
 }
 

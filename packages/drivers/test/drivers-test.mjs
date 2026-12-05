@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { zstdCompressSync } from 'node:zlib';
 import { applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
-import { patchMcodeProviderYaml } from '../mcode/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -46,7 +45,7 @@ for (const d of Object.values(drivers)) {
 }
 
 const L = (t) => getDriver(t).launch(full, ctx);
-check('mcode: node cli.js acp', L('mcode').cmd === 'N:/node.exe' && L('mcode').args.join(' ') === 'P:/modules/@minimax-ai/code/cli.js acp');
+check('mcode: node cli.js acp without legacy tool hook', L('mcode').cmd === 'N:/node.exe' && L('mcode').args.join(' ') === 'P:/modules/@minimax-ai/code/cli.js acp' && !('tool' in L('mcode')));
 check('dsh: node bin.js --profile acp', L('dsh').args.join(' ') === 'P:/modules/@deepseek-ai/dsh/lib/bin.js --profile acp');
 check('opencode: its own executable, acp', /^P:\/modules\/opencode-ai\/bin\/opencode(\.exe)?$/.test(L('opencode').cmd) && L('opencode').args.join() === 'acp');
 check('claude: the adapter, with the installed Claude Code as the executable', L('claude').args[0] === 'P:/modules/@agentclientprotocol/claude-agent-acp/dist/index.js' && /claude-code\/bin\/claude(\.exe)?$/.test(L('claude').env.CLAUDE_CODE_EXECUTABLE));
@@ -137,8 +136,7 @@ check('providers: applyProvider skips a CLI that takes none', (() => {
   return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '');
 })());
 const applied = Object.fromEntries(withProvider.map((t) => [t, getDriver(t).provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', dir: 'C:/cfg', env: {} })]));
-check('providers: every CLI with one says which protocol it speaks and where the provider lives', withProvider.every((t) => ['anthropic', 'openai'].includes(getDriver(t).provider.protocol) && ['process', 'global'].includes(getDriver(t).provider.scope)));
-check('providers: only mcode keeps them in its own configuration', withProvider.every((t) => (getDriver(t).provider.scope === 'global') === (t === 'mcode')));
+check('providers: every provider-capable CLI declares protocol and process-only scope without global hooks', withProvider.every((t) => ['anthropic', 'openai'].includes(getDriver(t).provider.protocol) && getDriver(t).provider.scope === 'process' && !applied[t].global));
 check('providers: only claude and mcode speak the Anthropic protocol', withProvider.every((t) => (getDriver(t).provider.protocol === 'anthropic') === (t === 'claude' || t === 'mcode')));
 check('providers: apply gives env, args and files, and the key is in the environment', withProvider.every((t) => applied[t].env && Array.isArray(applied[t].args) && Array.isArray(applied[t].files) && Object.values(applied[t].env).some((v) => String(v).includes(P.apiKey))));
 check('providers: no file written for a CLI carries the key', withProvider.every((t) => applied[t].files.every((f) => !f.content.includes(P.apiKey))));
@@ -191,9 +189,62 @@ check('providers: pi infers zai and deepseek thinkingFormat compat for uncatalog
 check('providers: pi keeps "does not reason" for a model it knows, found by the part after the slash', piEntries(['Plain'], true)[0].reasoning === false);
 check('providers: pi refuses a model the provider does not list', (() => { try { getDriver('pi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
 check('providers: kimi refuses a model the provider does not list', (() => { try { getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
-check('providers: mcode gives the commands to add and remove it, under its own prefix', applied.mcode.global.add.includes('speclock-mm') && applied.mcode.global.remove.includes('custom_provider:speclock-mm'));
-const mcodeOpenai = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://e.example/v1', model: 'm1', protocol: 'openai' });
-check('providers: mcode supports openai-completions as well as anthropic-messages', mcodeOpenai.global.add.includes('openai-completions') && applied.mcode.global.add.includes('anthropic-messages'));
+{
+  const mcodeAnthYaml = applied.mcode.files[0]?.content ?? '';
+  check(
+    'providers: mcode uses process-isolated MINIMAX_DATA_DIR config.yaml with env key expansion and no speclock- prefix',
+    applied.mcode.env.MINIMAX_DATA_DIR === 'C:/cfg' &&
+      applied.mcode.env.SCAFFOLD_PROVIDER_KEY === P.apiKey &&
+      applied.mcode.args.length === 0 &&
+      applied.mcode.model === 'm:custom_provider%3Amm:m1:v:thinking' &&
+      applied.mcode.files.length === 1 &&
+      applied.mcode.files[0].name === 'config.yaml' &&
+      mcodeAnthYaml.includes('defaultModel: "custom_provider:mm/m1"') &&
+      mcodeAnthYaml.includes('custom_provider:\n  mm:') &&
+      mcodeAnthYaml.includes('api: anthropic-messages') &&
+      mcodeAnthYaml.includes('baseURL: "https://e.example/x"') &&
+      mcodeAnthYaml.includes('apiKey: "${SCAFFOLD_PROVIDER_KEY}"') &&
+      mcodeAnthYaml.includes('context: 262144') &&
+      mcodeAnthYaml.includes('output: 65536') &&
+      mcodeAnthYaml.includes('reasoning: true') &&
+      mcodeAnthYaml.includes('mode: switchable') &&
+      !mcodeAnthYaml.includes(P.apiKey) &&
+      !mcodeAnthYaml.includes('speclock-') &&
+      !mcodeAnthYaml.includes('compat:'),
+    mcodeAnthYaml,
+  );
+  const mcodeOpenai = getDriver('mcode').provider.apply({
+    provider: {
+      ...P,
+      models: ['deepseek-v4', 'glm-5', 'qwen3:32b'],
+      contexts: { 'deepseek-v4': 300000, 'glm-5': 32000, 'qwen3:32b': 64000 },
+    },
+    endpoint: 'https://e.example/v1/',
+    model: 'qwen3:32b',
+    dir: 'C:/cfg/mcode-oai',
+    protocol: 'openai',
+  });
+  const mcodeOaiYaml = mcodeOpenai.files[0]?.content ?? '';
+  check(
+    'providers: mcode openai-completions sets compat for deepseek/zai, clamps output for small contexts, and encodes colon models',
+    mcodeOpenai.env.MINIMAX_DATA_DIR === 'C:/cfg/mcode-oai' &&
+      mcodeOpenai.model === 'm:custom_provider%3Amm:qwen3%3A32b:v:thinking' &&
+      mcodeOaiYaml.includes('defaultModel: "custom_provider:mm/qwen3:32b"') &&
+      mcodeOaiYaml.includes('api: openai-completions') &&
+      mcodeOaiYaml.includes('baseURL: "https://e.example/v1"') &&
+      mcodeOaiYaml.includes('supportsDeveloperRole: false') &&
+      mcodeOaiYaml.includes('maxTokensField: max_tokens') &&
+      mcodeOaiYaml.includes('thinkingFormat: deepseek') &&
+      mcodeOaiYaml.includes('requiresReasoningContentOnAssistantMessages: true') &&
+      mcodeOaiYaml.includes('thinkingFormat: zai') &&
+      mcodeOaiYaml.includes('supportsReasoningEffort: true') &&
+      mcodeOaiYaml.includes('context: 300000\n          output: 65536') &&
+      mcodeOaiYaml.includes('context: 32000\n          output: 16000') &&
+      mcodeOaiYaml.includes('context: 64000\n          output: 32000') &&
+      !mcodeOaiYaml.includes(P.apiKey),
+    mcodeOaiYaml,
+  );
+}
 {
   const grokToml = applied.grok.files[0].content;
   check(
@@ -367,42 +418,80 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
 
   const cfgTmp = mkdtempSync(join(tmpdir(), 'drivers-ep-'));
   try {
-    // mcode CRLF YAML patch + isRegistered + endpointInfo
-    const mcodeFile = join(cfgTmp, 'config.yaml');
-    const crlfYaml = [
-      'default_model: "m:custom_provider%3Amyproxy:deepseek-r1:v:thinking"',
+    // mcode endpointInfo: 0.8.1 schema (MINIMAX_DATA_DIR, options.baseURL, defaultModel, colon model IDs, quoted # vs comments) + legacy schema
+    const mcodeModernDir = join(cfgTmp, 'mcode-modern');
+    const mcodeLegacyDir = join(cfgTmp, 'mcode-legacy');
+    mkdirSync(mcodeModernDir, { recursive: true });
+    mkdirSync(mcodeLegacyDir, { recursive: true });
+    const modernYaml = [
+      '# header comment',
+      'defaultModel: "custom_provider:myproxy/qwen3:32b" # active custom model',
+      'custom_provider:',
+      '  myproxy:',
+      '    name: "myproxy"',
+      '    api: openai-completions',
+      '    options:',
+      '      baseURL: "https://relay.example.test/v1#keep" # trailing comment',
+      '      apiKey: "${SCAFFOLD_PROVIDER_KEY}"',
+      '    models:',
+      '      "qwen3:32b":',
+      '        reasoning: true',
+      '',
+    ].join('\n');
+    writeFileSync(join(mcodeModernDir, 'config.yaml'), modernYaml, 'utf8');
+    const legacyCrlfYaml = [
+      'default_model: "m:custom_provider%3Amyproxy:deepseek-r1:v:thinking" # legacy',
       'custom_providers:',
       '  myproxy:',
-      '    base_url: "https://relay.example.test/v1"',
+      '    base_url: "https://legacy-relay.example.test/v1"',
       '    models:',
-      '      old-model:',
-      '        reasoning: false',
-      '  speclock-mm:',
-      '    base_url: "https://api.acme.test/v1"',
-      '    models:',
-      '      placeholder:',
-      '        reasoning: false',
+      '      deepseek-r1:',
+      '        reasoning: true',
       '',
     ].join('\r\n');
-    writeFileSync(mcodeFile, crlfYaml, 'utf8');
-    const patched = patchMcodeProviderYaml({ name: 'speclock-mm', models: ['deepseek-v4'], contexts: { 'deepseek-v4': 300000 }, apiFormat: 'openai-completions', file: mcodeFile });
-    const afterYaml = readFileSync(mcodeFile, 'utf8');
-    const prevMcodeDir = process.env.MINIMAX_CONFIG_DIR;
-    process.env.MINIMAX_CONFIG_DIR = cfgTmp;
-    const isReg = getDriver('mcode').provider.apply({ provider: P, endpoint: 'https://api.acme.test/v1', model: 'm1' }).global.isRegistered();
-    const mcodeEp = getDriver('mcode').endpointInfo();
-    if (prevMcodeDir === undefined) delete process.env.MINIMAX_CONFIG_DIR;
-    else process.env.MINIMAX_CONFIG_DIR = prevMcodeDir;
+    writeFileSync(join(mcodeLegacyDir, 'config.yaml'), legacyCrlfYaml, 'utf8');
+    const legacyColonFile = join(cfgTmp, 'legacy-colon.yaml');
+    writeFileSync(
+      legacyColonFile,
+      'default_model: "m:custom_provider%3Amyproxy:qwen3:32b:v:thinking"\ncustom_providers:\n  myproxy:\n    base_url: "https://legacy-colon.example.test/v1"\n',
+      'utf8',
+    );
+    const prevMcodeDataDir = process.env.MINIMAX_DATA_DIR;
+    const prevMcodeCfgDir = process.env.MINIMAX_CONFIG_DIR;
+    process.env.MINIMAX_DATA_DIR = mcodeModernDir;
+    process.env.MINIMAX_CONFIG_DIR = mcodeLegacyDir;
+    const mcodeModernEp = getDriver('mcode').endpointInfo();
+    delete process.env.MINIMAX_DATA_DIR;
+    const mcodeLegacyEp = getDriver('mcode').endpointInfo();
+    if (prevMcodeDataDir === undefined) delete process.env.MINIMAX_DATA_DIR;
+    else process.env.MINIMAX_DATA_DIR = prevMcodeDataDir;
+    if (prevMcodeCfgDir === undefined) delete process.env.MINIMAX_CONFIG_DIR;
+    else process.env.MINIMAX_CONFIG_DIR = prevMcodeCfgDir;
+    const mcodeLegacyColonEp = getDriver('mcode').endpointInfo({ file: legacyColonFile });
+    const mcodeOfficialFile = join(cfgTmp, 'mcode-official.yaml');
+    writeFileSync(mcodeOfficialFile, 'defaultModel: minimax/MiniMax-M3.1-Flash\n', 'utf8');
     check(
-      'mcode: patchMcodeProviderYaml and isRegistered work cleanly on Windows CRLF YAML',
-      patched && afterYaml.includes('\r\n') && afterYaml.includes('context: 300000') && afterYaml.includes('thinkingFormat: deepseek') && isReg,
+      'mcode: endpointInfo reads 0.8.1 schema via MINIMAX_DATA_DIR, keeps quoted #, and preserves colon model IDs',
+      mcodeModernEp.mode === 'custom' &&
+        mcodeModernEp.baseUrl === 'https://relay.example.test/v1#keep' &&
+        mcodeModernEp.models?.default === 'qwen3:32b',
+      JSON.stringify(mcodeModernEp),
     );
     check(
-      'mcode: endpointInfo detects custom_provider base_url and default model',
-      mcodeEp.mode === 'custom' && mcodeEp.baseUrl === 'https://relay.example.test/v1' && mcodeEp.models?.default === 'deepseek-r1',
-      JSON.stringify(mcodeEp),
+      'mcode: endpointInfo reads legacy CRLF custom_providers schema and colon model IDs via MINIMAX_CONFIG_DIR',
+      mcodeLegacyEp.mode === 'custom' &&
+        mcodeLegacyEp.baseUrl === 'https://legacy-relay.example.test/v1' &&
+        mcodeLegacyEp.models?.default === 'deepseek-r1' &&
+        mcodeLegacyColonEp.mode === 'custom' &&
+        mcodeLegacyColonEp.baseUrl === 'https://legacy-colon.example.test/v1' &&
+        mcodeLegacyColonEp.models?.default === 'qwen3:32b',
+      JSON.stringify([mcodeLegacyEp, mcodeLegacyColonEp]),
     );
-    check('mcode: endpointInfo reports official when config file does not exist', getDriver('mcode').endpointInfo({ file: join(cfgTmp, 'none.yaml') }).mode === 'official');
+    check(
+      'mcode: endpointInfo reports official when config file is missing or uses official defaultModel',
+      getDriver('mcode').endpointInfo({ file: join(cfgTmp, 'none.yaml') }).mode === 'official' &&
+        getDriver('mcode').endpointInfo({ file: mcodeOfficialFile }).mode === 'official',
+    );
 
     // codex endpointInfo
     const codexFile = join(cfgTmp, 'codex.toml');
@@ -476,28 +565,56 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   }
 }
 
-// removeGlobalProvider must skip launching CLI when provider is not registered globally
+// Process-isolation boundary guard: applyProvider refuses global-scope drivers and global hooks, and global helpers are not exported
 {
-  const { removeGlobalProvider } = await import('../index.mjs');
-  let launched = false;
-  const fakeDriver = {
+  const mod = await import('../index.mjs');
+  check(
+    'providers: syncGlobalProvider and removeGlobalProvider are no longer exported',
+    !('syncGlobalProvider' in mod) && !('removeGlobalProvider' in mod),
+  );
+  let called = false;
+  const fakeGlobalDriver = {
     type: 'fake-global',
     provider: {
+      protocol: 'openai',
       scope: 'global',
-      apply: () => ({
-        global: {
-          remove: ['provider', 'remove', 'x'],
-          isRegistered: () => false,
-        },
-      }),
-    },
-    launch() {
-      launched = true;
-      return { tool: { cmd: 'should-not-run', args: [] }, missing: [] };
+      apply() {
+        called = true;
+        return { env: {}, args: [], files: [] };
+      },
     },
   };
-  removeGlobalProvider({ driver: fakeDriver, install: {}, piAdapterPath: '', providerId: 'never-registered' });
-  check('removeGlobalProvider skips spawning CLI when isRegistered() returns false', launched === false);
+  const fakeGlobalDir = join(tmpdir(), `drivers-no-global-${process.pid}-${Date.now()}`);
+  const refusedScope = applyProvider({
+    driver: fakeGlobalDriver,
+    provider: { ...P, endpoints: { openai: 'https://e.example/v1' } },
+    model: 'm1',
+    dir: fakeGlobalDir,
+  });
+  check(
+    'applyProvider fails closed for any driver with scope !== process without invoking apply or creating dir',
+    refusedScope.ok === false && /process-level isolation/i.test(refusedScope.skipped ?? '') && called === false && !existsSync(fakeGlobalDir),
+    JSON.stringify(refusedScope),
+  );
+  const fakeHookDriver = {
+    type: 'fake-hook',
+    provider: {
+      protocol: 'openai',
+      scope: 'process',
+      apply: () => ({ env: {}, args: [], files: [{ name: 'bad.txt', content: 'x' }], global: { add: ['x'] } }),
+    },
+  };
+  const refusedHook = applyProvider({
+    driver: fakeHookDriver,
+    provider: { ...P, endpoints: { openai: 'https://e.example/v1' } },
+    model: 'm1',
+    dir: fakeGlobalDir,
+  });
+  check(
+    'applyProvider fails closed if a driver returns a global hook object without writing files',
+    refusedHook.ok === false && /global provider hooks/i.test(refusedHook.skipped ?? '') && !existsSync(fakeGlobalDir),
+    JSON.stringify(refusedHook),
+  );
 }
 
 // Structural barrel guard: every CLI lives in its own subdirectory with an index.mjs barrel; nothing loose at top level

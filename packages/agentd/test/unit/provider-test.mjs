@@ -42,7 +42,7 @@ saveProvider({ ...spec, apiKey: '', name: 'Acme 2' });
 check('saving again without a key keeps the old one', getProvider('acme').apiKey === KEY && getProvider('acme').name === 'Acme 2');
 
 check('by default a provider is enabled for all 8 provider-capable CLIs including mcode and grok', JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(['claude', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'pi']), getProvider('acme').types.join());
-check('the list says which CLIs there are to choose from', providerClis().length === 8 && providerClis().find((c) => c.type === 'mcode').scope === 'global');
+check('the list says which CLIs there are to choose from', providerClis().length === 8 && providerClis().every((c) => c.scope === 'process'));
 check('a CLI that cannot take a provider is refused in the choice', /cannot take a provider/.test(throws(() => saveProvider({ ...spec, apiKey: '', types: ['nope'] })) ?? ''));
 saveProvider({ ...spec, apiKey: '', types: ['dsh'] });
 check('the choice is kept', getProvider('acme').types.join() === 'dsh');
@@ -75,6 +75,18 @@ const patch = dsh.args[1];
 check('a driver\'s files are written under the data folder, one folder per executor', dsh.args[0] === '--patch' && /projects[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch), patch);
 check('the file names the key by variable, not by value', !readFileSync(patch, 'utf8').includes(KEY) && readFileSync(patch, 'utf8').includes('SCAFFOLD_PROVIDER_KEY'));
 check('the model to choose comes back', dsh.model === '["acme","m1"]');
+const mcode = providerForSpawn({ driver: getDriver('mcode'), name: 'p~m', choice: { id: 'acme', model: 'm1' }, env: {} });
+const mcodeCfg = join(mcode.env.MINIMAX_DATA_DIR, 'config.yaml');
+check(
+  'mcode writes an isolated config.yaml under provider-config via MINIMAX_DATA_DIR with no plaintext key',
+  /projects[\\/]p[\\/]provider-config[\\/]m$/.test(mcode.env.MINIMAX_DATA_DIR) &&
+    existsSync(mcodeCfg) &&
+    !readFileSync(mcodeCfg, 'utf8').includes(KEY) &&
+    readFileSync(mcodeCfg, 'utf8').includes('"${SCAFFOLD_PROVIDER_KEY}"') &&
+    mcode.env.SCAFFOLD_PROVIDER_KEY === KEY &&
+    mcode.model === 'm:custom_provider%3Aacme:m1:v:thinking',
+  mcode.env.MINIMAX_DATA_DIR,
+);
 check('a CLI with no provider support cannot start with a custom provider', /cannot be used/.test(throws(() => providerForSpawn({ driver: getDriver('agy'), name: 'p~a', choice: { id: 'acme', model: 'm1' }, env: {} })) ?? ''));
 
 const seen = [];

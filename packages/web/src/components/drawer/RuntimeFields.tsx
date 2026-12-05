@@ -33,7 +33,6 @@ interface Props {
 export function RuntimeFields({ type, providerId, providerModel, endpoint, onProvider, onProviderModel, base, effort }: Props) {
   const usable = useUsableProviders(type);
   const chosen = usable.find((p) => p.id === providerId);
-  const chosenScope = chosen?.support.find((s) => s.type === type)?.scope;
   const endpointHint = !chosen ? formatEndpointHint(endpoint) : null;
   const modelOptions = chosen
     ? [...new Set([...chosen.models, ...(providerModel && !chosen.models.includes(providerModel) ? [providerModel] : [])])].map((m) => ({ value: m, label: m }))
@@ -47,11 +46,6 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, onPro
             onChange={(id) => onProvider(id, usable.find((p) => p.id === id)?.models[0] ?? '')}
             options={[{ value: '', label: '自带登录' }, ...usable.map((p) => ({ value: p.id, label: p.name })), ...(providerId && !chosen ? [{ value: providerId, label: `${providerId}（不可用）` }] : [])]}
           />
-          {chosen && chosenScope === 'global' ? (
-            <small className="text-[11.5px] leading-snug text-muted">
-              启动时自动在工具配置中同步独立隔离项，密钥走进程环境变量，不影响自带默认登录。
-            </small>
-          ) : null}
           {endpointHint ? (
             <small
               className={endpointHint.isCustom ? 'truncate text-[11.5px] leading-snug text-accent' : 'text-[11.5px] leading-snug text-muted'}

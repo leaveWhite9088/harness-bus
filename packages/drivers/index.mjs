@@ -48,8 +48,6 @@ export {
   discoverModels,
   probeDriver,
   providerProtocolOf,
-  removeGlobalProvider,
   scrub,
-  syncGlobalProvider,
   testProvider,
 } from './probes/index.mjs';

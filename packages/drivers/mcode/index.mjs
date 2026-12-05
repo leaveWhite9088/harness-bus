@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
@@ -6,126 +6,196 @@ import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
 
-function escapeRe(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function stripYamlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < line.length) {
+        i += 1;
+      } else if (ch === '"') {
+        quote = null;
+      }
+    } else if (quote === "'") {
+      if (ch === "'" && line[i + 1] === "'") {
+        i += 1;
+      } else if (ch === "'") {
+        quote = null;
+      }
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
 }
 
 function unquoteYaml(raw) {
   const s = String(raw ?? '').trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      return JSON.parse(s).trim();
+    } catch {
+      return s.slice(1, -1).trim();
+    }
+  }
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replace(/''/g, "'").trim();
   }
   return s;
 }
 
-function mcodeConfigFile(opts = {}) {
-  return opts.file || join(process.env.MINIMAX_CONFIG_DIR || join(homedir(), '.minimax'), 'config.yaml');
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
-export function patchMcodeProviderYaml({ name, models, contexts = {}, apiFormat, file }) {
-  const targetFile = file || mcodeConfigFile();
-  if (!existsSync(targetFile)) return false;
-  const raw = readFileSync(targetFile, 'utf8');
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-  let text = raw.replace(/\r\n/g, '\n');
-  const startMatch = new RegExp(`^  ${escapeRe(name)}:[ \\t]*\\n`, 'm').exec(text);
-  if (!startMatch) return false;
-  const start = startMatch.index;
-  const afterStart = start + startMatch[0].length;
-  const rest = text.slice(afterStart);
-  const nextMatch = /\n  [A-Za-z0-9_.-]+:[ \t]*\n|\n[A-Za-z0-9_.-]+:[ \t]*\n/.exec(rest);
-  const blockEnd = nextMatch ? afterStart + nextMatch.index : text.length;
-  const block = text.slice(start, blockEnd);
-  const modelsMatch = /\n    models:[ \t]*(?:\n|$)/.exec(block);
-  if (!modelsMatch) return false;
-  const head = block.slice(0, modelsMatch.index);
-  const modelLines = ['    models:'];
+function mcodeConfigFile(opts = {}) {
+  return opts.file || join(process.env.MINIMAX_DATA_DIR || process.env.MINIMAX_CONFIG_DIR || join(homedir(), '.minimax'), 'config.yaml');
+}
+
+function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
+  const baseUrl = String(endpoint ?? '').trim().replace(/\/+$/, '');
+  const lines = [
+    ...(chosen ? [`defaultModel: ${JSON.stringify(`custom_provider:${id}/${chosen}`)}`] : []),
+    'custom_provider:',
+    `  ${id}:`,
+    `    name: ${JSON.stringify(id)}`,
+    '    kind: custom',
+    '    enabled: true',
+    `    api: ${apiFormat}`,
+    '    options:',
+    `      baseURL: ${JSON.stringify(baseUrl)}`,
+    '      apiKey: "${SCAFFOLD_PROVIDER_KEY}"',
+    '      authMode: api-key',
+    '    models:',
+  ];
   for (const m of models) {
     const ctx = Number(contexts?.[m]) >= 1000 ? Math.round(Number(contexts[m])) : 262144;
-    modelLines.push(`      ${JSON.stringify(m)}:`);
-    modelLines.push('        limit:');
-    modelLines.push(`          context: ${ctx}`);
-    modelLines.push('          output: 65536');
+    const output = Math.min(65536, Math.floor(ctx / 2));
+    lines.push(`      ${JSON.stringify(m)}:`);
+    lines.push('        limit:');
+    lines.push(`          context: ${ctx}`);
+    lines.push(`          output: ${output}`);
     if (apiFormat === 'openai-completions') {
-      modelLines.push('        compat:');
-      modelLines.push('          supportsDeveloperRole: false');
-      modelLines.push('          maxTokensField: max_tokens');
+      lines.push('        compat:');
+      lines.push('          supportsDeveloperRole: false');
+      lines.push('          maxTokensField: max_tokens');
       if (/deepseek/i.test(m)) {
-        modelLines.push('          thinkingFormat: deepseek');
-        modelLines.push('          requiresReasoningContentOnAssistantMessages: true');
+        lines.push('          thinkingFormat: deepseek');
+        lines.push('          requiresReasoningContentOnAssistantMessages: true');
       } else if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(m)) {
-        modelLines.push('          thinkingFormat: zai');
-        modelLines.push('          supportsReasoningEffort: true');
+        lines.push('          thinkingFormat: zai');
+        lines.push('          supportsReasoningEffort: true');
       }
     }
-    modelLines.push('        reasoning: true');
-    modelLines.push('        thinking_config:');
-    modelLines.push('          mode: switchable');
-    modelLines.push('          default_value: "true"');
+    lines.push('        reasoning: true');
+    lines.push('        thinking_config:');
+    lines.push('          mode: switchable');
+    lines.push('          default_value: "true"');
   }
-  const updated = `${head}\n${modelLines.join('\n')}\n`;
-  text = text.slice(0, start) + updated + text.slice(blockEnd);
-  const finalOut = eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text;
-  const tmp = `${targetFile}.tmp-${process.pid}-${Date.now()}`;
-  try {
-    writeFileSync(tmp, finalOut, 'utf8');
-    renameSync(tmp, targetFile);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
-    throw err;
-  }
-  return true;
+  lines.push('');
+  return lines.join('\n');
 }
 
 function readMcodeEndpointInfo(opts = {}) {
   const file = mcodeConfigFile(opts);
   if (!existsSync(file)) return { mode: 'official' };
   try {
-    const text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
-    const lines = text.split('\n');
+    const lines = readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n');
     let topBaseUrl = null;
-    let activeModel = null;
+    let defaultModel = null;
+    let legacyModel = null;
     let inCustomProviders = false;
+    let providerIndent = null;
     let currentProvider = null;
+    let childIndent = null;
+    let currentChildKey = null;
     const providerUrls = {};
 
     for (const rawLine of lines) {
-      const stripped = rawLine.replace(/#.*$/, '');
+      const stripped = stripYamlComment(rawLine);
       if (!stripped.trim()) continue;
-      if (/^[A-Za-z0-9_.-]+:[ \t]*/.test(stripped)) {
-        const kv = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(stripped);
-        const key = kv[1];
-        const val = unquoteYaml(kv[2]);
-        inCustomProviders = key === 'custom_providers' || key === 'providers';
-        currentProvider = null;
-        if ((key === 'base_url' || key === 'baseUrl') && val) topBaseUrl = val;
-        if ((key === 'default_model' || key === 'model') && val) activeModel = val;
-        continue;
-      }
-      if (inCustomProviders) {
-        const pm = /^  ([A-Za-z0-9_.-]+):[ \t]*$/.exec(stripped);
-        if (pm) {
-          currentProvider = pm[1];
+      const indent = stripped.length - stripped.trimStart().length;
+      const trimmed = stripped.trim();
+
+      if (indent === 0) {
+        const kv = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(trimmed);
+        if (!kv) {
+          inCustomProviders = false;
+          currentProvider = null;
           continue;
         }
-        if (currentProvider) {
-          const urlMatch = /^    (?:base_url|baseUrl|baseURL):[ \t]*(.+)$/.exec(stripped);
-          if (urlMatch) providerUrls[currentProvider] = unquoteYaml(urlMatch[1]);
+        const key = kv[1];
+        const val = unquoteYaml(kv[2]);
+        inCustomProviders = key === 'custom_provider' || key === 'custom_providers' || key === 'providers';
+        providerIndent = null;
+        currentProvider = null;
+        childIndent = null;
+        currentChildKey = null;
+        if ((key === 'base_url' || key === 'baseUrl' || key === 'baseURL') && val) topBaseUrl = val;
+        if (key === 'defaultModel' && val) defaultModel = val;
+        if ((key === 'default_model' || key === 'model') && val) legacyModel = val;
+        continue;
+      }
+
+      if (!inCustomProviders) continue;
+
+      if (providerIndent === null) providerIndent = indent;
+      if (indent === providerIndent) {
+        const pm = /^("[^"]+"|'[^']+'|[A-Za-z0-9_.-]+):[ \t]*$/.exec(trimmed);
+        currentProvider = pm ? unquoteYaml(pm[1]) : null;
+        childIndent = null;
+        currentChildKey = null;
+        continue;
+      }
+
+      if (!currentProvider || indent < providerIndent) continue;
+
+      if (childIndent === null) childIndent = indent;
+      if (indent === childIndent) {
+        const kv = /^([A-Za-z0-9_.-]+):[ \t]*(.*)$/.exec(trimmed);
+        if (!kv) {
+          currentChildKey = null;
+          continue;
+        }
+        currentChildKey = kv[1];
+        const val = unquoteYaml(kv[2]);
+        if ((currentChildKey === 'base_url' || currentChildKey === 'baseUrl' || currentChildKey === 'baseURL') && val) {
+          providerUrls[currentProvider] = val;
+        }
+        continue;
+      }
+
+      if (indent > childIndent && currentChildKey === 'options') {
+        const urlMatch = /^(?:base_url|baseUrl|baseURL):[ \t]*(.+)$/.exec(trimmed);
+        if (urlMatch) {
+          const val = unquoteYaml(urlMatch[1]);
+          if (val) providerUrls[currentProvider] = val;
         }
       }
     }
 
+    const activeModel = defaultModel || legacyModel;
     let customProviderId = null;
     let modelName = activeModel;
     if (activeModel) {
-      const decoded = activeModel.replace(/%3A/gi, ':');
-      const cm = /custom_provider:([A-Za-z0-9_.-]+)(?::([^:\s]+))?/.exec(decoded);
-      if (cm) {
-        customProviderId = cm[1];
-        modelName = cm[2] || activeModel;
+      const norm = activeModel.trim().replace(/^(m:)?custom_provider%3A/i, '$1custom_provider:');
+      const slashMatch = /^custom_provider:([A-Za-z0-9_.-]+)\/(.+)$/.exec(norm);
+      if (slashMatch) {
+        customProviderId = slashMatch[1];
+        modelName = slashMatch[2];
+      } else {
+        const colonMatch = /^(?:m:)?custom_provider:([A-Za-z0-9_.-]+)(?::(.+))?$/.exec(norm);
+        if (colonMatch) {
+          customProviderId = colonMatch[1];
+          const rest = colonMatch[2]?.replace(/(?::v:[^:\s]+|:u)$/, '');
+          modelName = rest ? safeDecode(rest) : activeModel;
+        }
       }
     }
 
@@ -154,7 +224,7 @@ export default {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    return { cmd: install.node, args: [`${dir}/cli.js`, 'acp'], env: {}, tool: { cmd: install.node, args: [`${dir}/cli.js`] }, missing };
+    return { cmd: install.node, args: [`${dir}/cli.js`, 'acp'], env: {}, missing };
   },
 
   endpointInfo: readMcodeEndpointInfo,
@@ -162,41 +232,24 @@ export default {
   provider: {
     protocol: 'anthropic',
     protocols: ['openai', 'anthropic'],
-    scope: 'global',
-    apply({ provider, endpoint, model, protocol = 'anthropic' }) {
-      const name = `speclock-${provider.id}`;
+    scope: 'process',
+    apply({ provider, endpoint, model, dir, protocol = 'anthropic' }) {
       const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
       const chosen = model || models[0] || null;
       const apiFormat = protocol === 'openai' ? 'openai-completions' : 'anthropic-messages';
+      const content = buildMcodeConfigYaml({
+        id: provider.id,
+        endpoint,
+        apiFormat,
+        models,
+        chosen,
+        contexts: provider.contexts ?? {},
+      });
       return {
-        env: { SCAFFOLD_PROVIDER_KEY: provider.apiKey },
+        env: { MINIMAX_DATA_DIR: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },
         args: [],
-        files: [],
-        model: chosen ? `m:custom_provider%3A${name}:${chosen}:v:thinking` : null,
-        global: {
-          name,
-          contexts: provider.contexts ?? {},
-          add: [
-            'provider',
-            'add',
-            '--name',
-            name,
-            '--base-url',
-            endpoint,
-            '--api-format',
-            apiFormat,
-            ...models.flatMap((m) => ['--model', m]),
-            '--api-key-env',
-            'SCAFFOLD_PROVIDER_KEY',
-          ],
-          remove: ['provider', 'remove', `custom_provider:${name}`, '--yes'],
-          test: ['provider', 'test', `custom_provider:${name}`],
-          isRegistered: () => {
-            const f = mcodeConfigFile();
-            return existsSync(f) && new RegExp(`^  ${escapeRe(name)}:[ \\t]*$`, 'm').test(readFileSync(f, 'utf8'));
-          },
-          afterAdd: () => patchMcodeProviderYaml({ name, models, contexts: provider.contexts, apiFormat }),
-        },
+        files: [{ name: 'config.yaml', content }],
+        model: chosen ? `m:custom_provider%3A${encodeURIComponent(provider.id)}:${encodeURIComponent(chosen)}:v:thinking` : null,
       };
     },
   },

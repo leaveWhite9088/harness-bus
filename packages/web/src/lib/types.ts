@@ -9,7 +9,7 @@ export interface ProviderSupport {
   label: string;
   supported: boolean;
   protocol?: 'anthropic' | 'openai';
-  scope?: 'process' | 'global';
+  scope?: 'process';
   enabled?: boolean;
   reason?: string | null;
 }
@@ -19,7 +19,7 @@ export interface ProviderCli {
   label: string;
   protocol: 'anthropic' | 'openai';
   protocols?: ('anthropic' | 'openai')[];
-  scope: 'process' | 'global';
+  scope: 'process';
 }
 
 export interface Provider {
