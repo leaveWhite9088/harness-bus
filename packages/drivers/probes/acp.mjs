@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { spawnCommandSpec } from '../shared/index.mjs';
+import { spawn } from 'node:child_process';
+import { killProcessTree, spawnCommandSpec, waitForProcessExit } from '../shared/index.mjs';
 
 export class AcpProcess {
   constructor(child) {
@@ -101,20 +101,9 @@ export class AcpProcess {
       this.child.stdin.end();
     } catch {
     }
-    if (process.platform === 'win32' && this.child.pid) {
-      spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    } else if (this.child.pid) {
-      try {
-        process.kill(-this.child.pid, 'SIGKILL');
-      } catch {
-        try {
-          this.child.kill('SIGKILL');
-        } catch {
-        }
-      }
-    } else {
-      this.child.kill('SIGKILL');
+    killProcessTree(this.child);
+    if (this.child.pid) {
+      await waitForProcessExit(this.child.pid, 800, 40);
     }
-    await new Promise((r) => setTimeout(r, 800));
   }
 }

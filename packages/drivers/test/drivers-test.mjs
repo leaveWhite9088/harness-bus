@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
+import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -613,6 +614,49 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
     refusedHook.ok === false && /global provider hooks/i.test(refusedHook.skipped ?? '') && !existsSync(fakeGlobalDir),
     JSON.stringify(refusedHook),
   );
+}
+
+// AcpProcess.stop() kills detached grandchildren that created their own process group
+{
+  const tmpDir = mkdtempSync(join(tmpdir(), 'drivers-acp-tree-'));
+  const pidFile = join(tmpDir, 'grandchild.pid');
+  const scriptFile = join(tmpDir, 'spawn-grandchild.mjs');
+  writeFileSync(
+    scriptFile,
+    [
+      `import { spawn } from 'node:child_process';`,
+      `import { writeFileSync } from 'node:fs';`,
+      `const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true });`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
+      `setInterval(() => {}, 1000);`,
+    ].join('\n'),
+    'utf8',
+  );
+  let proc = null;
+  let grandchildPid = 0;
+  try {
+    proc = AcpProcess.start({ cmd: process.execPath, args: [scriptFile], cwd: tmpDir, env: process.env });
+    const deadline = Date.now() + 5_000;
+    while (!existsSync(pidFile) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 40));
+    grandchildPid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
+    const parentPid = proc.child?.pid ?? 0;
+    await proc.stop();
+    const parentGone = await waitForProcessExit(parentPid, 2_000, 40);
+    const grandchildGone = grandchildPid > 0 ? await waitForProcessExit(grandchildPid, 2_000, 40) : false;
+    check(
+      'probes/acp: AcpProcess.stop kills both child and detached grandchild process tree',
+      grandchildPid > 0 && parentGone && grandchildGone,
+      JSON.stringify({ parentPid, grandchildPid, parentGone, grandchildGone }),
+    );
+  } finally {
+    if (grandchildPid > 0 && isProcessAlive(grandchildPid)) {
+      try {
+        process.kill(grandchildPid, 'SIGKILL');
+      } catch {
+      }
+    }
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 // Structural barrel guard: every CLI lives in its own subdirectory with an index.mjs barrel; nothing loose at top level
