@@ -84,7 +84,34 @@ hbus fanout --spec-file tasks.json
 
 ---
 
-## 五、交卷复核铁律
+## 五、第三方兼容渠道代配剧本（模型直接代劳）
+
+当用户给出第三方中转站的 `baseUrl` 和 `apiKey` 希望由你代配时，直接使用 `hbus provider` 命令完成全流程（全部写入 `~/.harness-bus` 并以进程级隔离注入子进程，**严禁改写宿主全局配置，也严禁在回复中复述明文 API Key**）：
+
+1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`mcode`/`grok` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
+2. **只给了地址和密钥、不知精确模型 ID 时，先探测或直接加 `--discover`**：
+   ```bash
+   # 先探测远端模型与上下文长度（支持 --openai / --anthropic / --base-url；密钥可用 --api-key、--api-key-env 或 --api-key-stdin）
+   hbus provider discover --openai https://relay.example/v1 --api-key <key>
+
+   # 一键拉取模型并保存（也可手动指定 --models m1,m2 与 --contexts m1=200k；加 --test 顺手验收）
+   hbus provider add my-relay --name "我的中转" --openai https://relay.example/v1 --api-key <key> --discover --test
+   ```
+   - 若同一中转站同时提供 OpenAI 与 Anthropic 入口，可在同一条 `add` 命令里同时传 `--openai <url> --anthropic <url>`，一次配置覆盖全部支持工具。
+   - 若用户已在 Shell 导出环境变量，优先用 `--api-key-env RELAY_API_KEY` 避免明文进入命令行历史。
+3. **增量维护已有渠道（绝不误清空未传字段或原密钥）**：
+   ```bash
+   hbus provider show my-relay                                                 # 查看完整地址、模型、上下文与 CLI 适配矩阵
+   hbus provider update my-relay --api-key <新密钥>                             # 仅更换密钥，保留所有旧地址与模型
+   hbus provider update my-relay --anthropic https://relay.example/anthropic   # 补配 Anthropic 端点，保留原 OpenAI 端点
+   hbus provider update my-relay --add-models gpt-5,deepseek-r1 --contexts gpt-5=1m
+   hbus provider test my-relay --types codex,dsh                               # 针对指定工具实测连通性
+   ```
+4. **派活选用**：`hbus run --cli codex --provider my-relay --model <id> "任务内容"`（详细参数随时运行 `hbus provider --help` 查询）。
+
+---
+
+## 六、交卷复核铁律
 
 子代理返回“已完成”**不等于最终验收通过**。主控在向用户汇报前务必完成：
 1. 核对关键改动文件与变更范围，确认没有改坏无关代码或留下遗留调试文件；

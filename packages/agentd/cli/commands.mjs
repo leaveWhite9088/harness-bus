@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, isRunning } from '../client/index.mjs';
 import { authFixHint, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { providerHelpText, runProviderCli } from './provider.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, checkForUpdate, maybeNotifyUpdate, writeUpdateCache } from './update.mjs';
 
@@ -24,8 +25,12 @@ function readCurrentVersion() {
 
 const BOOL_FLAGS = new Set([
   'all',
+  'api-key-stdin',
   'async',
   'check',
+  'clear-anthropic',
+  'clear-openai',
+  'discover',
   'force',
   'full',
   'help',
@@ -38,6 +43,7 @@ const BOOL_FLAGS = new Set([
   'reset-custom',
   'reset-routing',
   'stdin',
+  'test',
   'version',
   'watch',
 ]);
@@ -180,7 +186,7 @@ export function helpText() {
     '  hbus upgrade [--check] [--force]                检查或一键升级到最新 npm 版本（刷新官方技能并保留个人 custom.md）',
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名工作线（默认折叠已结束临时线，加 --all 显示全部）',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
-    '  hbus provider <list|add|test|remove>            查看或配置第三方兼容渠道（建议优先使用 hbus ui）',
+    '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|remove>                    查看或管理角色模板',
     '  hbus doctor [--probe [cli]] | logs | restart | stop | uninstall',
     '',
@@ -218,6 +224,10 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (!cmd || flags.help || cmd === 'help') {
+    if ((cmd === 'provider' && flags.help) || (cmd === 'help' && rest[0] === 'provider')) {
+      io.out(providerHelpText());
+      return 0;
+    }
     io.out(helpText());
     return 0;
   }
@@ -700,67 +710,7 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (cmd === 'provider') {
-    const sub = rest[0] || 'list';
-    if (sub === 'list') {
-      const res = await withDaemon((c) => c.call('provider.list', { ...callerMeta() }));
-      const lines = [
-        `第三方渠道 (${res.providers.length}):`,
-        ...res.providers.map((p) => `  - ${p.id.padEnd(14)} ${p.name || ''} | clis=[${(p.types ?? []).join(',')}] | key=${p.keyHint || '(未设)'} | models=${(p.models ?? []).slice(0, 4).join(',')}`),
-      ];
-      print(res, lines.join('\n'));
-      return 0;
-    }
-    if (sub === 'add' || sub === 'save') {
-      const id = flags.id || rest[1];
-      if (!id) {
-        io.err('用法: hbus provider add --id <id> --name <名称> --openai <url>|--anthropic <url> --api-key <key> --models m1,m2 [--types codex,dsh]');
-        return 2;
-      }
-      const endpoints = {};
-      if (flags.openai) endpoints.openai = String(flags.openai);
-      if (flags.anthropic) endpoints.anthropic = String(flags.anthropic);
-      const spec = {
-        id: String(id),
-        name: flags.name ? String(flags.name) : String(id),
-        endpoints,
-        ...(flags['api-key'] ? { apiKey: String(flags['api-key']) } : {}),
-        ...(flags.models ? { models: String(flags.models).split(',').map((s) => s.trim()).filter(Boolean) } : {}),
-        ...(flags.types ? { types: String(flags.types).split(',').map((s) => s.trim()).filter(Boolean) } : {}),
-        ...callerMeta(),
-      };
-      const saved = await withDaemon((c) => c.call('provider.save', spec));
-      print(saved, `已保存渠道 "${saved.id}" (key=${saved.keyHint || '已脱敏'})。\n安全提示：明文密钥推荐通过 "hbus ui" 本地网页表单录入。`);
-      return 0;
-    }
-    if (sub === 'remove' || sub === 'rm') {
-      const id = rest[1] || flags.id;
-      if (!id) {
-        io.err('请指定要删除的渠道 id。');
-        return 2;
-      }
-      const res = await withDaemon((c) => c.call('provider.remove', { id: String(id), ...callerMeta() }));
-      print(res, `已移除渠道: ${id}`);
-      return 0;
-    }
-    if (sub === 'test') {
-      const id = rest[1] || flags.id;
-      if (!id) {
-        io.err('请指定要测试的渠道 id。');
-        return 2;
-      }
-      const res = await withDaemon((c) =>
-        c.call('provider.test', {
-          id: String(id),
-          ...(flags.model ? { model: String(flags.model) } : {}),
-          ...(flags.types ? { types: String(flags.types).split(',').map((s) => s.trim()).filter(Boolean) } : {}),
-          ...callerMeta(),
-        }),
-      );
-      print(res, JSON.stringify(res, null, 2));
-      return 0;
-    }
-    io.err(`未知 provider 子命令: ${sub}`);
-    return 2;
+    return runProviderCli({ rest, flags, io, print, withDaemon, callerMeta, readStdin: readStdinText });
   }
 
   if (cmd === 'role') {

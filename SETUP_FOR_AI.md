@@ -9,7 +9,7 @@
 ## 执行前必守的三条准则
 
 1. **优先零折腾路径**：Harness Bus 已正式发布公开 npm 包 [`@leavewhite9088/harness-bus`](https://www.npmjs.com/package/@leavewhite9088/harness-bus)（零运行时依赖单包，装完即提供 `hbus` 命令），默认直接全局安装公开包，无需克隆仓库；仅当当前本身处于本地源码开发目录时，才使用仓库内 `npm install` + `npm run hbus --`。
-2. **第三方渠道安全提醒**：若用户需要配置第三方兼容 API 渠道，默认优先推荐通过 `hbus ui` 在本地浏览器安全录入；如用户希望直接在对话中配置，可使用 `hbus provider add` 完成，但**严禁在回复中回显任何明文 API Key**。
+2. **第三方渠道安全提醒**：若用户需要配置第三方兼容 API 渠道，既可引导通过 `hbus ui` 在本地浏览器录入，也可在用户直接给出地址和密钥后由你使用 `hbus provider`（`discover` / `add` / `update` / `test`）一步代配与验收；无论哪种方式都**严禁在回复中回显任何明文 API Key**，且严禁改写宿主全局配置。
 3. **不擅自替用户安装全局 CLI 或消耗模型额度**：体检只做离线只读探测；发现某款原生 CLI 尚未登录时，给出清晰官方登录提示交由用户完成浏览器授权。
 
 ---
@@ -54,8 +54,8 @@ hbus init --json
 ### 第 4 步：可选 —— 配置第三方渠道或弹开仪表盘
 
 - 若用户提到需要配第三方中转 API：
-  - **推荐**：`hbus ui`（默认 `http://127.0.0.1:8787`）是**前台常驻进程**（按 Ctrl+C 停止），**切勿同步阻塞运行导致你的终端工具超时**——请以异步/后台方式拉起它（或提醒用户在独立终端执行 `hbus ui`），并引导用户在「设置 → 第三方渠道」填写与测试；
-  - **对话直配**：若用户直接给出渠道信息要求代配，使用 `hbus provider add --id <id> --name <名称> --openai <url>|--anthropic <url> --api-key <key> --models m1,m2 [--types codex,dsh]` 保存（仅输出脱敏尾号，绝不复述明文密钥）。
+  - **模型直接代配（用户已给出 baseUrl 和 Key 时推荐）**：先 `hbus provider discover --openai <url>|--anthropic <url> --api-key <key>` 查看可用模型与上下文长度（或直接在 `add` 中加 `--discover` 自动拉取），再用 `hbus provider add <id> --openai <url> [--anthropic <url>] --api-key <key> (--models m1,m2 | --discover) [--contexts m1=200k] [--types codex,dsh] [--test]` 完成配置与验收；后续改密钥、补协议或增删模型使用 `hbus provider update <id>`（局部更新，自动保留原字段；也支持 `--api-key-env <VAR>` / `--api-key-stdin`；输出仅显示脱敏尾号，绝不复述明文密钥）。
+  - **本地浏览器表单**：`hbus ui`（默认 `http://127.0.0.1:8787`）是**前台常驻进程**（按 Ctrl+C 停止），**切勿同步阻塞运行导致你的终端工具超时**——请以异步/后台方式拉起它（或提醒用户在独立终端执行 `hbus ui`），并引导用户在「设置 → 第三方渠道」填写与测试。
 
 ### 第 5 步：最小验证与交付收尾
 

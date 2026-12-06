@@ -13,7 +13,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 - **按需查阅同目录参考文档**（平时无需全读，按场景取用）：
   - `references/custom.md`：**用户个人偏好与覆盖规则（最高优先级，冲突时覆盖官方默认；初始化与升级永不覆盖）**。
   - `references/routing.md`：官方默认选型与原厂底座优先对照表（随版本升级自动覆盖刷新）。
-  - `references/playbooks.md`：编写高质量派活任务书、四套实战编排剧本（含 `--spec-file` 示例）、异步长任务跟进与常见异常排障（随版本升级自动覆盖刷新）。
+  - `references/playbooks.md`：编写高质量派活任务书、四套实战编排剧本（含 `--spec-file` 示例）、第三方渠道代配流程、异步长任务跟进与常见异常排障（随版本升级自动覆盖刷新）。
 
 ## 二、高频协作命令
 
@@ -62,5 +62,6 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 - `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段与静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道）；
-- `hbus init` / `hbus recover <topic|threadKey>` / `hbus provider list|add|test|remove` / `hbus doctor [--probe [cli]]` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`（安全提示：配置第三方密钥优先引导用户用 `hbus ui` 表单，对话中代配绝不回显明文密钥）；
+- `hbus init` / `hbus recover <topic|threadKey>` / `hbus doctor [--probe [cli]]` / `hbus logs` / `hbus restart` / `hbus stop` / `hbus uninstall`；
+- **第三方渠道管理（支持由模型直接代配，进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>`（运行 `hbus provider --help` 或查阅 `references/playbooks.md` 查看完整参数与代配流程；支持 `--openai`/`--anthropic`/`--base-url`、`--api-key`/`--api-key-env`/`--api-key-stdin`、`--discover` 自动拉取模型与上下文窗口、`--contexts` 与 `--test` 一键验证，**严禁在回复中回显任何明文密钥**）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方技能与默认选型/实战手册，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。

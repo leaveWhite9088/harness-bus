@@ -1,5 +1,6 @@
 import '../lib/isolate.mjs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,6 +18,10 @@ const {
   formatFanoutResult,
   formatList,
   formatModels,
+  formatProviderDiscover,
+  formatProviderList,
+  formatProviderShow,
+  formatProviderTest,
   formatPs,
   formatRunResult,
   formatTail,
@@ -25,6 +30,9 @@ const {
   padDisplay,
   padDisplayMiddle,
   parseArgv,
+  parseContextMap,
+  parseContextSize,
+  providerHelpText,
   statusSkills,
   uninstallSkills,
   updateCacheFile,
@@ -59,16 +67,107 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const shortCEq = parseArgv(['list', '-C=/tmp/sub2']);
   const tailFull = parseArgv(['tail', 'job-1', '--mode', 'tools', '--full']);
   const docProbe = parseArgv(['doctor', '--probe', 'codex']);
+  const provBools = parseArgv(['provider', 'add', '--discover', '--test', 'my-gw', '--api-key-stdin']);
   check(
-    'parseArgv supports -C / -C=, --sync-wait, --full, and --probe without eating positionals',
+    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, and provider boolean flags without eating positionals',
     shortC.flags.cwd === '/tmp/sub' &&
       shortC.flags['sync-wait'] === '45' &&
       shortC.positionals.join('|') === 'run|hello' &&
       shortCEq.flags.cwd === '/tmp/sub2' &&
       tailFull.flags.full === true &&
       docProbe.flags.probe === true &&
-      docProbe.positionals.join('|') === 'doctor|codex',
-    JSON.stringify({ shortC, shortCEq, tailFull, docProbe }),
+      docProbe.positionals.join('|') === 'doctor|codex' &&
+      provBools.flags.discover === true &&
+      provBools.flags.test === true &&
+      provBools.flags['api-key-stdin'] === true &&
+      provBools.positionals.join('|') === 'provider|add|my-gw',
+    JSON.stringify({ shortC, shortCEq, tailFull, docProbe, provBools }),
+  );
+  check(
+    'parseContextSize and parseContextMap parse K/M suffixes, exact integers, and clear values',
+    parseContextSize('200k') === 200_000 &&
+      parseContextSize('1M') === 1_000_000 &&
+      parseContextSize('128000') === 128_000 &&
+      parseContextSize('0') === 0 &&
+      JSON.stringify(parseContextMap('glm-4.7=200k,gpt-5=1m,old=0')) === JSON.stringify({ 'glm-4.7': 200_000, 'gpt-5': 1_000_000, old: 0 }),
+  );
+  let badCtxErr = '';
+  try {
+    parseContextMap('broken-entry');
+  } catch (e) {
+    badCtxErr = e.message;
+  }
+  check('parseContextMap rejects malformed entries with actionable error', /格式无效/.test(badCtxErr), badCtxErr);
+  const provListText = formatProviderList({
+    providers: [
+      {
+        id: 'relay-1',
+        name: 'My Relay',
+        keyHint: '…9999',
+        endpoints: { openai: 'https://relay.test/v1' },
+        models: ['glm-4.7'],
+        contexts: { 'glm-4.7': 200_000 },
+        types: ['codex', 'dsh'],
+        usedBy: [],
+      },
+    ],
+    clis: [{ type: 'codex', label: 'Codex', protocol: 'openai', protocols: ['openai'], scope: 'process' }],
+  });
+  check(
+    'formatProviderList shows endpoints, contexts, keyHint, and CLI protocol matrix',
+    provListText.includes('relay-1') &&
+      provListText.includes('https://relay.test/v1') &&
+      provListText.includes('glm-4.7(200K)') &&
+      provListText.includes('…9999') &&
+      provListText.includes('协议: openai'),
+    provListText,
+  );
+  const provTestText = formatProviderTest({
+    id: 'relay-1',
+    model: 'glm-4.7',
+    endpoints: { openai: { ok: true, status: 200, detail: 'answered', ms: 180 } },
+    results: [
+      { type: 'codex', ok: true, detail: 'answered through the provider', ms: 1200 },
+      { type: 'claude', ok: false, skipped: 'needs an anthropic endpoint', detail: 'needs an anthropic endpoint', ms: 0 },
+    ],
+  });
+  check(
+    'formatProviderTest renders readable endpoint precheck and per-CLI results',
+    provTestText.includes('接口预检') &&
+      provTestText.includes('HTTP 200') &&
+      provTestText.includes('工具实测 (1/1 通过') &&
+      provTestText.includes('跳过: needs an anthropic endpoint'),
+    provTestText,
+  );
+  const provShowText = formatProviderShow({
+    id: 'relay-1',
+    name: 'My Relay',
+    keyHint: '…9999',
+    endpoints: { openai: 'https://relay.test/v1' },
+    models: ['glm-4.7'],
+    contexts: { 'glm-4.7': 200_000 },
+    support: [{ type: 'codex', label: 'Codex', supported: true, enabled: true, protocol: 'openai', reason: null }],
+    usedBy: ['ws-a~topic'],
+  });
+  check(
+    'formatProviderShow renders contexts, CLI support matrix, and active thread usage',
+    provShowText.includes('上下文 200K') && provShowText.includes('可用 (openai)') && provShowText.includes('ws-a~topic'),
+    provShowText,
+  );
+  const provDiscText = formatProviderDiscover(
+    { models: ['glm-4.7'], contexts: { 'glm-4.7': 200_000 }, errors: {} },
+    { endpoints: { openai: 'https://relay.test/v1' } },
+  );
+  check(
+    'formatProviderDiscover renders discovered models and context sizes',
+    provDiscText.includes('发现模型 (1)') && provDiscText.includes('glm-4.7') && provDiscText.includes('[200K]'),
+    provDiscText,
+  );
+  check(
+    'providerHelpText documents discover, update, show, and key input options',
+    providerHelpText().includes('hbus provider discover') &&
+      providerHelpText().includes('hbus provider update') &&
+      providerHelpText().includes('--api-key-env'),
   );
 }
 
@@ -443,11 +542,33 @@ try {
 const isoEnv = { ...process.env };
 delete isoEnv.HARNESS_BUS_MANAGED_AGENT;
 delete isoEnv.HARNESS_BUS_MANAGED_TOKEN;
-const runHbus = (args, extraEnv = {}) =>
+const runHbus = (args, extraEnv = {}, opts = {}) =>
   spawnSync(process.execPath, [HBUS_BIN, ...args], {
     encoding: 'utf8',
     env: { ...isoEnv, ...extraEnv },
+    ...(opts.input !== undefined ? { input: opts.input } : {}),
     timeout: 20_000,
+  });
+
+const runHbusAsync = (args, extraEnv = {}, opts = {}) =>
+  new Promise((resolveRun) => {
+    const child = spawn(process.execPath, [HBUS_BIN, ...args], {
+      env: { ...isoEnv, ...extraEnv },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    if (opts.input !== undefined) child.stdin.end(opts.input);
+    else child.stdin.end();
+    const timer = setTimeout(() => child.kill(), 20_000);
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolveRun({ status: code ?? 1, stdout, stderr });
+    });
   });
 
 try {
@@ -561,6 +682,20 @@ try {
     rmSync(subDir, { recursive: true, force: true });
   }
 
+  // Provider CLI subcommand help
+  const provHelp = runHbus(['provider', '--help']);
+  const provHelpAlt = runHbus(['help', 'provider']);
+  check(
+    'hbus provider --help and hbus help provider display detailed provider usage',
+    provHelp.status === 0 &&
+      provHelpAlt.status === 0 &&
+      provHelp.stdout.includes('hbus provider discover') &&
+      provHelp.stdout.includes('hbus provider update') &&
+      provHelp.stdout.includes('--api-key-stdin') &&
+      provHelpAlt.stdout === provHelp.stdout,
+    provHelp.stdout + provHelp.stderr,
+  );
+
   // Provider add via CLI (dialogue-direct capability) never echoes raw secret
   const addProv = runHbus([
     'provider',
@@ -575,21 +710,174 @@ try {
     'sk-test-1234567890abcdef',
     '--models',
     'gpt-test',
+    '--contexts',
+    'gpt-test=200k',
     '--types',
     'codex',
   ]);
   check(
     'hbus provider add saves provider cleanly without echoing raw API key',
-    addProv.status === 0 && !addProv.stdout.includes('sk-test-1234567890abcdef') && addProv.stdout.includes('hbus ui'),
+    addProv.status === 0 &&
+      !addProv.stdout.includes('sk-test-1234567890abcdef') &&
+      addProv.stdout.includes('hbus ui') &&
+      addProv.stdout.includes('gpt-test(200K)'),
     `${addProv.stdout}\n${addProv.stderr}`,
   );
 
-  // Managed child agent is blocked from mutating providers or stopping daemon
+  const showProv = runHbus(['provider', 'show', 'cli-test-gw']);
+  check(
+    'hbus provider show renders detailed provider view without raw secret',
+    showProv.status === 0 &&
+      showProv.stdout.includes('https://api.example.test/v1') &&
+      showProv.stdout.includes('上下文 200K') &&
+      showProv.stdout.includes('…cdef') &&
+      !showProv.stdout.includes('sk-test-1234567890abcdef'),
+    showProv.stdout + showProv.stderr,
+  );
+
+  // Mock remote relay server for discover / add --discover / incremental update
+  const KEY_ONE = 'sk-test-mockrelay-1111aaaa';
+  const KEY_TWO = 'sk-test-mockrelay-2222bbbb';
+  const mockServer = createServer((req, res) => {
+    const auth = req.headers.authorization || '';
+    const xKey = req.headers['x-api-key'] || '';
+    const okAuth = auth === `Bearer ${KEY_ONE}` || auth === `Bearer ${KEY_TWO}` || xKey === KEY_ONE || xKey === KEY_TWO;
+    if (!okAuth) {
+      res.writeHead(401, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ error: { message: `bad key ${auth || xKey}` } }));
+    }
+    if (req.url === '/v1/models' || req.url?.startsWith('/anthropic/v1/models')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(
+        JSON.stringify({
+          data: [
+            { id: 'glm-4.7', context_length: 200_000 },
+            { id: 'deepseek-r1', context_window: 128_000 },
+          ],
+        }),
+      );
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'not found' } }));
+  });
+  await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
+  const mockBase = `http://127.0.0.1:${mockServer.address().port}`;
+  try {
+    const discBefore = await runHbusAsync(
+      ['provider', 'discover', '--base-url', `${mockBase}/v1`, '--api-key-env', 'MOCK_RELAY_KEY', '--json'],
+      { MOCK_RELAY_KEY: KEY_ONE },
+    );
+    const discBeforeJson = discBefore.status === 0 ? JSON.parse(discBefore.stdout) : null;
+    check(
+      'hbus provider discover probes remote models and contexts via --base-url and --api-key-env',
+      discBefore.status === 0 &&
+        discBeforeJson?.models?.includes('glm-4.7') &&
+        discBeforeJson?.contexts?.['glm-4.7'] === 200_000 &&
+        !discBefore.stdout.includes(KEY_ONE),
+      discBefore.stdout + discBefore.stderr,
+    );
+
+    const badKeyDisc = await runHbusAsync(['provider', 'discover', '--openai', `${mockBase}/v1`, '--api-key', 'sk-test-wrongsecret9999']);
+    check(
+      'hbus provider discover fails non-zero on 401 and scrubs raw secret from error output',
+      badKeyDisc.status === 1 && !badKeyDisc.stdout.includes('sk-test-wrongsecret9999') && !badKeyDisc.stderr.includes('sk-test-wrongsecret9999'),
+      badKeyDisc.stdout + badKeyDisc.stderr,
+    );
+
+    const addAuto = await runHbusAsync(
+      ['provider', 'add', '--name', 'My Relay', '--base-url', `${mockBase}/v1`, '--api-key-stdin', '--discover', '--json'],
+      {},
+      { input: `${KEY_ONE}\n` },
+    );
+    const addAutoJson = addAuto.status === 0 ? JSON.parse(addAuto.stdout) : null;
+    check(
+      'hbus provider add supports auto-slug, --base-url, --api-key-stdin, and --discover',
+      addAuto.status === 0 &&
+        addAutoJson?.id === 'my-relay' &&
+        addAutoJson?.keyHint === '…aaaa' &&
+        addAutoJson?.models?.includes('glm-4.7') &&
+        addAutoJson?.models?.includes('deepseek-r1') &&
+        addAutoJson?.contexts?.['glm-4.7'] === 200_000 &&
+        !addAuto.stdout.includes(KEY_ONE),
+      addAuto.stdout + addAuto.stderr,
+    );
+
+    const updPatch = await runHbusAsync(
+      [
+        'provider',
+        'update',
+        'my-relay',
+        '--anthropic',
+        `${mockBase}/anthropic`,
+        '--add-models',
+        'gpt-5',
+        '--remove-models',
+        'deepseek-r1',
+        '--contexts',
+        'gpt-5=1m',
+        '--api-key-env',
+        'MOCK_RELAY_KEY_2',
+        '--json',
+      ],
+      { MOCK_RELAY_KEY_2: KEY_TWO },
+    );
+    const updPatchJson = updPatch.status === 0 ? JSON.parse(updPatch.stdout) : null;
+    check(
+      'hbus provider update merges endpoints, models, contexts, and rotates key without wiping existing fields',
+      updPatch.status === 0 &&
+        updPatchJson?.endpoints?.openai === `${mockBase}/v1` &&
+        updPatchJson?.endpoints?.anthropic === `${mockBase}/anthropic` &&
+        updPatchJson?.keyHint === '…bbbb' &&
+        updPatchJson?.models?.includes('glm-4.7') &&
+        updPatchJson?.models?.includes('gpt-5') &&
+        !updPatchJson?.models?.includes('deepseek-r1') &&
+        updPatchJson?.contexts?.['glm-4.7'] === 200_000 &&
+        updPatchJson?.contexts?.['gpt-5'] === 1_000_000 &&
+        !updPatch.stdout.includes(KEY_TWO),
+      updPatch.stdout + updPatch.stderr,
+    );
+
+    const updClearEp = await runHbusAsync(['provider', 'update', 'my-relay', '--clear-openai', '--json']);
+    const updClearEpJson = updClearEp.status === 0 ? JSON.parse(updClearEp.stdout) : null;
+    check(
+      'hbus provider update --clear-openai drops only openai endpoint while keeping key and anthropic endpoint',
+      updClearEp.status === 0 &&
+        !updClearEpJson?.endpoints?.openai &&
+        updClearEpJson?.endpoints?.anthropic === `${mockBase}/anthropic` &&
+        updClearEpJson?.keyHint === '…bbbb',
+      updClearEp.stdout + updClearEp.stderr,
+    );
+
+    const discSaved = await runHbusAsync(['provider', 'discover', 'my-relay', '--json']);
+    const discSavedJson = discSaved.status === 0 ? JSON.parse(discSaved.stdout) : null;
+    check(
+      'hbus provider discover <id> reuses stored endpoint and key cleanly',
+      discSaved.status === 0 && discSavedJson?.models?.includes('glm-4.7'),
+      discSaved.stdout + discSaved.stderr,
+    );
+
+    const rmAuto = await runHbusAsync(['provider', 'remove', 'my-relay']);
+    check('hbus provider remove deletes auto-created relay cleanly', rmAuto.status === 0, rmAuto.stderr);
+  } finally {
+    await new Promise((r) => mockServer.close(r));
+  }
+
+  // Managed child agent is blocked from mutating or discovering providers
   const blockedProv = runHbus(
     ['provider', 'remove', 'cli-test-gw'],
     { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' },
   );
-  check('managed child agent cannot mutate providers via hbus CLI', blockedProv.status !== 0 && /not allowed/.test(blockedProv.stderr + blockedProv.stdout));
+  const blockedDisc = runHbus(
+    ['provider', 'discover', 'cli-test-gw'],
+    { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' },
+  );
+  check(
+    'managed child agent cannot mutate or discover providers via hbus CLI',
+    blockedProv.status !== 0 &&
+      /not allowed/.test(blockedProv.stderr + blockedProv.stdout) &&
+      blockedDisc.status !== 0 &&
+      /not allowed/.test(blockedDisc.stderr + blockedDisc.stdout),
+  );
 
   const rmProv = runHbus(['provider', 'remove', 'cli-test-gw']);
   check('user/host agent can remove provider via hbus CLI', rmProv.status === 0);
