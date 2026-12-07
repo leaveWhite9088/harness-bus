@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDriverVersions, syncDriverVersions } from './release-drivers.mjs';
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
@@ -53,103 +54,6 @@ export function compareSemver(a, b) {
     }
   }
   return 0;
-}
-
-const SKIP_DRIVER_DIRS = new Set(['shared', 'probes', 'test', 'node_modules']);
-
-export function collectDriverPackages(root = DEFAULT_ROOT) {
-  const driversDir = join(root, 'packages', 'drivers');
-  if (!existsSync(driversDir)) return [];
-  const entries = [];
-  for (const name of readdirSync(driversDir).sort()) {
-    if (SKIP_DRIVER_DIRS.has(name)) continue;
-    const file = join(driversDir, name, 'index.mjs');
-    if (!existsSync(file)) continue;
-    const code = readFileSync(file, 'utf8');
-    const consts = {};
-    for (const m of code.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
-      consts[m[1]] = m[2];
-    }
-    const extractList = (field, kind) => {
-      const block = new RegExp(`\\b${field}\\s*:\\s*\\[([\\s\\S]*?)\\]`).exec(code);
-      if (!block) return;
-      for (const m of block[1].matchAll(/\{\s*name\s*:\s*(?:['"]([^'"]+)['"]|([A-Za-z_$][A-Za-z0-9_$]*))\s*,\s*version\s*:\s*['"]([^'"]+)['"]\s*\}/g)) {
-        const pkgName = m[1] ?? consts[m[2]] ?? null;
-        if (!pkgName) continue;
-        entries.push({
-          driver: name,
-          file: relative(root, file).replace(/\\/g, '/'),
-          kind,
-          name: pkgName,
-          version: m[3],
-        });
-      }
-    };
-    extractList('packages', 'npm');
-    extractList('binaries', 'binary');
-  }
-  return entries;
-}
-
-export async function fetchNpmLatestVersion(pkgName, { fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
-  const res = await fetchImpl(`https://registry.npmjs.org/${encodeURIComponent(pkgName)}/latest`, {
-    headers: { accept: 'application/json', 'user-agent': 'harness-bus-release/1.0' },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  if (!data?.version || !isValidSemver(data.version)) throw new Error('invalid registry version');
-  return String(data.version).trim();
-}
-
-export async function checkDriverVersions(root = DEFAULT_ROOT, { fetchLatest = fetchNpmLatestVersion } = {}) {
-  const all = collectDriverPackages(root);
-  const entries = await Promise.all(
-    all.map(async (item) => {
-      if (item.kind !== 'npm') {
-        return { ...item, latest: null, outdated: false, error: null };
-      }
-      try {
-        const latest = await fetchLatest(item.name);
-        const outdated = isValidSemver(item.version) && isValidSemver(latest) ? compareSemver(latest, item.version) > 0 : latest !== item.version;
-        return { ...item, latest, outdated, error: null };
-      } catch (err) {
-        return { ...item, latest: null, outdated: false, error: err?.message ?? String(err) };
-      }
-    }),
-  );
-  return {
-    entries,
-    outdated: entries.filter((e) => e.outdated),
-    failed: entries.filter((e) => e.error),
-  };
-}
-
-export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun = false, date = new Date().toISOString().slice(0, 10) } = {}) {
-  const byFile = new Map();
-  for (const u of updates) {
-    if (!u?.file || !u?.version || !u?.latest || u.version === u.latest) continue;
-    if (!isValidSemver(u.latest)) throw new Error(`Invalid driver semver "${u.latest}" for ${u.name}`);
-    if (!byFile.has(u.file)) byFile.set(u.file, []);
-    byFile.get(u.file).push(u);
-  }
-  const changedFiles = [];
-  for (const [relFile, list] of byFile) {
-    const abs = join(root, relFile);
-    const prev = readFileSync(abs, 'utf8');
-    let next = prev;
-    for (const u of list) {
-      const escOld = u.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      next = next.replace(new RegExp(`(version\\s*:\\s*['"])${escOld}(['"])`), `$1${u.latest}$2`);
-      next = next.replace(new RegExp(`(on\\s+)${escOld}(\\b)`), `$1${u.latest}$2`);
-    }
-    next = next.replace(/(verified\s*:\s*\{[\s\S]{0,40}?on\s*:\s*['"])\d{4}-\d{2}-\d{2}(['"])/, `$1${date}$2`);
-    if (next !== prev) {
-      changedFiles.push(relFile);
-      if (!dryRun) writeFileSync(abs, next, 'utf8');
-    }
-  }
-  return { changedFiles, dryRun };
 }
 
 export function listWorkspaceDirs(root = DEFAULT_ROOT) {
@@ -356,13 +260,11 @@ function parseCliArgs(argv) {
     'commit',
     'dry-run',
     'help',
-    'json',
     'skip-driver-check',
     'skip-gates',
     'sync-drivers',
     'tag',
     'allow-dirty',
-    'update',
   ]);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -398,14 +300,13 @@ Usage:
   node scripts/release.mjs --check
       Verify root, all workspace packages, package-lock.json, and CLI fallback version match.
 
-  node scripts/release.mjs drivers [--update] [--dry-run] [--json]
-      Check pinned CLI npm package versions in packages/drivers against npm registry; with --update, bump them to latest.
-
   node scripts/release.mjs notes <version> [--out <file>]
       Generate a ~200-char Chinese annotated tag notes draft from commits since the previous v* tag.
 
   node scripts/release.mjs prepare <version> [options]
       Sync all versions, run full local release gates & bundle verification, and optionally commit/tag.
+
+  (For recommended CLI version checks/updates, use: node scripts/release-drivers.mjs [--update])
 
 Options for prepare:
   --sync-drivers        Auto-update outdated CLI npm versions in packages/drivers before gates & commit
@@ -427,37 +328,6 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   if (flags.help || !cmd) {
     printUsage();
     process.exit(flags.help ? 0 : 1);
-  }
-
-  if (cmd === 'drivers') {
-    const report = await checkDriverVersions(root);
-    let syncRes = null;
-    if (flags.update && report.outdated.length > 0) {
-      syncRes = syncDriverVersions(root, report.outdated, { dryRun: Boolean(flags['dry-run']) });
-    }
-    if (flags.json) {
-      console.log(JSON.stringify({ ...report, updated: syncRes }, null, 2));
-      return;
-    }
-    for (const e of report.entries) {
-      if (e.kind === 'binary') {
-        console.log(`· ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (standalone binary)`);
-      } else if (e.error) {
-        console.log(`? ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} lookup failed: ${e.error}`);
-      } else if (e.outdated) {
-        console.log(`↑ ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} -> ${e.latest}`);
-      } else {
-        console.log(`✓ ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (latest)`);
-      }
-    }
-    if (syncRes) {
-      console.log(`\n${flags['dry-run'] ? '[dry-run] ' : ''}Updated ${syncRes.changedFiles.length} driver file(s): ${syncRes.changedFiles.join(', ')}`);
-    } else if (report.outdated.length > 0) {
-      console.log(`\n${report.outdated.length} CLI package(s) have newer npm releases. Run: npm run release:drivers -- --update`);
-    } else if (report.failed.length === 0) {
-      console.log('\n✓ All recommended npm CLI versions are up to date.');
-    }
-    return;
   }
 
   if (cmd === 'check') {

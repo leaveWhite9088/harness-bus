@@ -5,16 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
 import {
   buildTagNotesTemplate,
-  checkDriverVersions,
   checkVersions,
-  collectDriverPackages,
   compareSemver,
   isValidSemver,
   PACKAGE_NAME,
-  syncDriverVersions,
   syncVersions,
   verifyReleaseBundle,
 } from '../../../../scripts/release.mjs';
+import {
+  checkDriverVersions,
+  collectDriverPackages,
+  syncDriverVersions,
+} from '../../../../scripts/release-drivers.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 

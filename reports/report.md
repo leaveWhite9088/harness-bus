@@ -27,7 +27,7 @@ Harness Bus 将 10 款异构原生编码 CLI 统一收编至同一个本地常�
   - `packages/backend/test/api-test.mjs`（**36 项**本地网关路由、安全头、静态资源托管、端口占用友好提示与缺产物 `503` 引导测试）。
   - `packages/web/test/web.test.ts`（**7 项**前端存储容错、会话块分组/窗口裁剪、防抖调度、端点提示、格式化、实时事件总线与 `X-Harness-Bus` 请求头单元测试）。
 - **压测、安全门禁、独立发包与容器编排**：
-  - `scripts/release.mjs`（全仓版本一致性门禁 `release:check`、驱动推荐 npm 版本巡检与一键更新 `release:drivers`、五步门禁发版编排 `release:prepare`）、`scripts/build-release.mjs`（零运行时依赖公开单包 `@leavewhite9088/harness-bus` 构建器）、`scripts/bench.mjs`（工作线与回执接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`docker/`（`Dockerfile`、`Dockerfile.dockerignore`、`docker-compose.yml`、`nginx.conf`）、`.github/workflows/ci.yml`。
+  - `scripts/release.mjs`（全仓版本一致性门禁 `release:check`、五步门禁发版编排 `release:prepare`）、`scripts/release-drivers.mjs`（驱动推荐 npm 版本巡检与一键更新 `release:drivers`）、`scripts/build-release.mjs`（零运行时依赖公开单包 `@leavewhite9088/harness-bus` 构建器）、`scripts/bench.mjs`（工作线与回执接口压测）、`scripts/check-security.mjs`、`scripts/security-allowlist.json`、`Makefile`、`docker/`（`Dockerfile`、`Dockerfile.dockerignore`、`docker-compose.yml`、`nginx.conf`）、`.github/workflows/ci.yml`。
 
 ---
 
