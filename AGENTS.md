@@ -26,7 +26,7 @@
 1. **工作线与会话严格一对一、唯一改配通路与忙碌态禁变更**：`session/resume` 必带 `cwd`，底层 CLI 恢复报错立即中断上抛，严禁静默复用旧会话指针。一条工作线与底层会话严格一对一（不提供工作线内多会话切换/列表/重命名/删除，派活禁传任意 `sessionId`，预检走隔离临时实例）；工作线落盘配置（`threads.json`）是唯一真相，全仓禁做在线热切换，改配置一律走 `updateThread` 单一通路（忙碌或有排队时一律拒绝改配与重置上下文，空闲改配统一停旧进程、下次重拉生效）；队列仅排当前唯一会话内的待发消息。
 2. **禁改写模型标识**：各 CLI 模型值原样透传，分组选项仅由 `describeModels()` 递归拍平。
 3. **禁路径越出工作区根**：创建工作线或指定子目录必经 `threads.resolveInside()`（含真实符号链接校验），拒绝对外逃逸。
-4. **禁受管子代理越权**：受管子进程拉起时必注 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、严禁落盘日志）；命令行入口以统一禁用表拦截受管子代理执行 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`recover`/`logs`；守护进程入口经 `daemon/guard.mjs` fail-closed 白名单与工作区绑定过滤并落盘 `audit.jsonl`，无任务号全局事件仅推给非受管全局订阅者，深度与环路校验前置到建线落盘之前。
+4. **禁受管子代理越权**：受管子进程拉起时必注 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、严禁落盘日志）；命令行入口以统一禁用表拦截受管子代理执行 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；守护进程入口经 `daemon/guard.mjs` fail-closed 白名单与工作区绑定过滤并落盘 `audit.jsonl`，无任务号全局事件仅推给非受管全局订阅者，深度与环路校验前置到建线落盘之前。
 5. **禁回显明文凭证**：API Key 只写不读（查询与 CLI 保存回执只返 `keyHint`，单测假密钥用 `sk-test-` 前缀），拒绝 `!` 开头密钥防命令注入。
 6. **子进程整树回收**：停止/强杀 CLI 统一调用 `core/base` 的 `killTree`，防 Windows / POSIX 孤儿进程。
 7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。

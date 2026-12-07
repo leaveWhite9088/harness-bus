@@ -65,7 +65,7 @@ hbus fanout --spec-file tasks.json
 1. **禁止写死循环反复轮询状态**：浪费回合和上下文。
 2. **用 `hbus wait` 零延迟收结果**：传入一个或多个 `jobId`，任一任务完成、报错或触发静默预警会立刻返回。
 3. **中途想看进展只看轨迹**：执行 `hbus tail <jobId> --mode tools`，默认将多行命令折叠截断为单行并展示思考活跃度（近 60 秒思考增量与末尾摘要）及上游重连提示，极省上下文；确需看完整多行命令再加 `--full`。
-4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时线默认折叠，加 `--all` 查看全部）；调整同一工作线的排队顺序用 `hbus queue list|promote|clear <topic>`，回顾完整持久化对话用 `hbus transcript <topic> --tail`。
+4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时线默认折叠，加 `--all` 查看全部）；调整同一工作线的排队顺序用 `hbus thread queue list|promote|clear <topic>`，回顾完整持久化对话用 `hbus thread transcript <topic> --tail`。
 
 ---
 
@@ -110,6 +110,7 @@ hbus fanout --spec-file tasks.json
    hbus provider test my-relay --types codex,dsh                               # 针对指定工具实测连通性
    ```
 4. **派活选用与解绑恢复**：`hbus run --cli codex --provider my-relay --model <id> "任务内容"`（详细参数随时运行 `hbus provider --help` 查询）。删除渠道或移出某 CLI 支持时，若存在忙碌/排队中的绑定工作线会被安全拒绝；空闲绑定工作线则自动解绑并标记 `reconfig`，下次启用前通过 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或 `--native` 重选即可。
+5. **自定义角色由代理一键代配（免人工开网页）**：当用户写好一份角色 `.md` 文件（支持标准 YAML frontmatter 写 `name` / `role` / `cli` / `model` / `dir`，或普通 Markdown 带首行 `# 标题`）时，直接运行 `hbus role add --file <路径.md>`（自动按文件名或 frontmatter 提取角色 ID 并剥离 frontmatter 避免重复包装，也可用 `--name` / `--cli` / `--model` 覆盖），即可立即在 `hbus run --role <id>` 中使用。
 
 ---
 

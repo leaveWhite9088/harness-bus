@@ -1,0 +1,402 @@
+import net from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, withDaemon } from './common.mjs';
+import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
+import { PACKAGE_NAME, checkForUpdate, writeUpdateCache } from './update.mjs';
+
+function checkTcpPortOpen(port, host = '127.0.0.1', timeoutMs = 400) {
+  return new Promise((resolveOpen) => {
+    const sock = net.createConnection({ port, host });
+    const done = (ok) => {
+      sock.destroy();
+      resolveOpen(ok);
+    };
+    sock.setTimeout(timeoutMs, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+}
+
+async function isHarnessBusDashboardListening(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      headers: { 'x-harness-bus': '1' },
+      signal: AbortSignal.timeout(700),
+    });
+    if (!r.ok) return false;
+    const data = await r.json().catch(() => null);
+    return Boolean(data && (data.ok === true || data.service === 'harness-bus' || Array.isArray(data.threads)));
+  } catch {
+    return false;
+  }
+}
+
+export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrentVersion }) {
+  if (cmd === '__bg-update-check') {
+    await checkForUpdate({ currentVersion: readCurrentVersion(), force: true, timeoutMs: 2500 });
+    return 0;
+  }
+
+  if (cmd === 'init') {
+    const pre = runPreflight(['write', '--json']);
+    let preData = null;
+    try {
+      preData = JSON.parse(pre.stdout);
+    } catch {
+      preData = { rows: [], raw: pre.stdout, error: pre.stderr };
+    }
+    const skillRows = installSkills({
+      all: Boolean(flags.all),
+      resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
+      onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
+    });
+    let hello = null;
+    let daemonError = null;
+    try {
+      hello = await withDaemon((c) => c.call('hello', {}));
+    } catch (e) {
+      daemonError = e.message;
+    }
+
+    const rows = preData?.rows ?? [];
+    const readyClis = rows.filter((r) => r.status && r.status !== 'missing' && r.status !== 'broken').map((r) => r.type);
+    const brokenRows = rows.filter((r) => r.status === 'broken');
+    const brokenClis = brokenRows.map((r) => r.type);
+    const missingClis = rows.filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
+    const sampleCli = readyClis[1] || readyClis[0] || null;
+    const icebreaker = sampleCli ? `用 hbus 查看本机可用工具，顺便让 ${sampleCli} 帮我快速扫一眼当前项目结构。` : null;
+
+    const payload = {
+      ok: !daemonError,
+      readyClis,
+      brokenClis,
+      missingClis,
+      skills: skillRows,
+      daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
+      icebreaker,
+    };
+
+    const nextStepLines = icebreaker
+      ? [`破冰一试 —— 回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
+      : [
+          '下一步 —— 当前尚无已就绪的可派活原生 CLI，请先安装并登录至少一款再运行 "hbus init"：',
+          '  - Codex:       npm install -g @openai/codex @agentclientprotocol/codex-acp && codex login',
+          '  - Claude Code: npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp && claude',
+          '  - OpenCode:    npm install -g opencode-ai',
+          '  安装或修复完成后，运行 "hbus init && hbus doctor --probe" 确认适配器实际握手通过。',
+        ];
+
+    const lines = [
+      '=== Harness Bus 初始化完成 ===',
+      `已就绪原生工具 (${readyClis.length}): ${readyClis.length ? readyClis.join(', ') : '(暂未检测到可用工具，请按下方指引先安装并登录至少一款支持的编码 CLI)'}`,
+      ...(brokenRows.length
+        ? [
+            `安装不完整工具 (${brokenRows.length}): ${brokenClis.join(', ')}`,
+            ...brokenRows.flatMap((r) => (r.hints ?? []).map((h) => `  ✗ ${r.type}: ${h}`)),
+          ]
+        : []),
+      ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}`] : []),
+      '',
+      '技能分发结果:',
+      ...skillRows
+        .filter((r) => r.installed || r.action !== 'skipped')
+        .map((r) => {
+          const tags = [r.action];
+          if (r.playbooksAction && r.playbooksAction !== 'none') tags.push(`playbooks:${r.playbooksAction}`);
+          if (r.routingAction && r.routingAction !== 'none') tags.push(`routing:${r.routingAction}`);
+          if (r.customAction && r.customAction !== 'none') tags.push(`custom:${r.customAction}`);
+          return `  ✓ ${r.label.padEnd(24)} [${tags.join(', ')}] -> ${r.skillFile}`;
+        }),
+      '',
+      '模型与选型提示: 运行 "hbus models <cli>" 查看实际可用模型；官方选型表随升级自动刷新，个人偏好与覆盖请写在技能目录的 references/custom.md（最高优先级，升级不覆盖）。',
+      '',
+      daemonError ? `✗ 守护进程自检失败: ${daemonError}` : `✓ 守护进程就绪 (pid ${hello.pid})`,
+      '',
+      '如需配置第三方中转渠道，随时运行 "hbus ui" 在浏览器安全录入（也支持 "hbus provider add"）。',
+      ...nextStepLines,
+    ];
+    print(payload, lines.join('\n'));
+    return daemonError ? 1 : 0;
+  }
+
+  if (cmd === 'doctor') {
+    const pre = runPreflight(['check', '--json']);
+    let preData = null;
+    try {
+      preData = JSON.parse(pre.stdout);
+    } catch {
+      preData = { rows: [], raw: pre.stdout };
+    }
+    let healthData = null;
+    if (flags.probe) {
+      const targetCli = rest[0] || (flags.cli ? String(flags.cli) : null);
+      const hArgs = ['health', '--json', ...(targetCli ? ['--type', targetCli] : [])];
+      const hRes = runPreflight(hArgs);
+      try {
+        healthData = JSON.parse(hRes.stdout);
+      } catch {
+        healthData = { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' };
+      }
+    }
+    const skills = statusSkills();
+    const running = await isRunning();
+    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), skills };
+    const cliLines = (preData?.rows ?? []).flatMap((r) => {
+      const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
+      const ver = r.packages?.[0]?.version ? ` (${r.packages[0].version})` : '';
+      const rowLine = `  ${mark} ${String(r.type).padEnd(10)} ${r.status}${ver}`;
+      if (r.status === 'broken' && Array.isArray(r.hints) && r.hints.length) {
+        return [rowLine, ...r.hints.map((h) => `      ${h}`)];
+      }
+      return [rowLine];
+    });
+    const healthLines = healthData
+      ? [
+          '适配器实测握手 (--probe):',
+          ...(healthData.results ?? []).map((r) => {
+            if (r.skipped) return `  · ${String(r.type).padEnd(10)} skipped (${r.skipped})`;
+            if (r.ok) return `  ✓ ${String(r.type).padEnd(10)} ready (${r.agent}, ${r.ms}ms)`;
+            return `  ✗ ${String(r.type).padEnd(10)} failed (${r.ms}ms): ${r.error}`;
+          }),
+          ...(healthData.error ? [`  ✗ ${healthData.error}`] : []),
+        ]
+      : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
+    const lines = [
+      '=== Harness Bus Doctor ===',
+      `守护进程: ${running ? '运行中' : '未启动（按需自动拉起）'}`,
+      '原生 CLI 探测:',
+      ...cliLines,
+      ...healthLines,
+      '技能安装状态:',
+      ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
+      ...(process.platform === 'win32'
+        ? ['', 'Windows 驻留提示: 若在会自动回收子进程树的代理沙盒内高频调用短命令，建议在独立常驻终端启动 "hbus ui" 保持守护进程长驻，避免反复冷重启。']
+        : []),
+    ];
+    print(payload, lines.join('\n'));
+    if (healthData && ((healthData.results ?? []).some((r) => !r.skipped && !r.ok) || healthData.error)) {
+      return 1;
+    }
+    return 0;
+  }
+
+  if (cmd === 'ui') {
+    const rawPort = flags.port !== undefined && flags.port !== true ? flags.port : process.env.BACKEND_PORT ?? 8787;
+    const port = Number(rawPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      io.err(`无效端口号: "${rawPort}"，请指定 1-65535 之间的整数，例如: hbus ui --port 8788`);
+      return 2;
+    }
+    const serverScript = locateScript(join('packages', 'backend', 'src', 'server.mjs'), join('..', 'backend', 'src', 'server.mjs'));
+    if (!existsSync(serverScript)) {
+      io.err(`找不到本地网关入口: ${serverScript}`);
+      return 1;
+    }
+    const url = `http://127.0.0.1:${port}`;
+    if (await isHarnessBusDashboardListening(port)) {
+      io.out(`Harness Bus 本地仪表盘已在运行: ${url}`);
+      if (!flags['no-open']) openBrowser(url);
+      return 0;
+    }
+    const child = spawn(process.execPath, [serverScript], {
+      env: { ...process.env, BACKEND_PORT: String(port), SERVE_WEB_DIST: '1' },
+      stdio: 'inherit',
+    });
+    let exitedEarly = null;
+    const exitPromise = new Promise((resolveCode) => {
+      child.once('exit', (code) => {
+        exitedEarly = code ?? 1;
+        resolveCode(exitedEarly);
+      });
+    });
+    let ready = false;
+    const deadline = Date.now() + 5000;
+    while (exitedEarly === null && Date.now() < deadline) {
+      if (await checkTcpPortOpen(port)) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    if (exitedEarly !== null) return exitedEarly;
+    if (ready) {
+      io.out(`Harness Bus 本地仪表盘已启动: ${url}  (按 Ctrl+C 停止)`);
+      if (!flags['no-open']) openBrowser(url);
+    }
+    return exitPromise;
+  }
+
+  if (cmd === 'logs') {
+    const lines = Number(flags.lines || flags.n || 80);
+    if (!(await isRunning())) {
+      const off = readOfflineDaemonLog(lines);
+      const payload = { running: false, ...off };
+      const body = off.lines.length
+        ? `(守护进程当前未运行，以下为本地日志文件 ${off.file} 末尾 ${off.lines.length} 行)\n${off.lines.join('\n')}`
+        : `(守护进程当前未运行，且本地暂无日志内容: ${off.file})`;
+      print(payload, body);
+      return 0;
+    }
+    const res = await withDaemon((c) => c.call('logs', { lines, ...callerMeta() }), { start: false });
+    print(res, res.lines.length ? res.lines.join('\n') : `(暂无日志: ${res.file})`);
+    return 0;
+  }
+
+  if (cmd === 'restart') {
+    const script = join(AGENTD_ROOT, 'scripts', 'restart-daemon.mjs');
+    const r = spawnSync(process.execPath, [script], { stdio: 'inherit', env: process.env });
+    return r.status ?? 0;
+  }
+
+  if (cmd === 'stop') {
+    const running = await isRunning();
+    if (!running) {
+      io.out('守护进程当前未运行。');
+      return 0;
+    }
+    const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false });
+    print(res, `守护进程正在停止 (pid ${res.pid})。`);
+    return 0;
+  }
+
+  if (cmd === 'upgrade' || cmd === 'update') {
+    const currentVersion = readCurrentVersion();
+    if (flags.check) {
+      const checkRes = await checkForUpdate({ currentVersion, force: true, timeoutMs: 4000 });
+      if (!checkRes.ok) {
+        print(checkRes, `无法连接 npm 仓库检查更新 (${checkRes.error})；当前本地版本: ${currentVersion}`);
+        return 1;
+      }
+      print(
+        checkRes,
+        checkRes.hasUpdate
+          ? `发现新版本 ${checkRes.latest}（当前 ${currentVersion}）。运行 "hbus upgrade" 即可一键升级并刷新技能（保留个人选型手册）。`
+          : `当前已是最新版本 (${currentVersion})。`,
+      );
+      return 0;
+    }
+
+    const isSourceCheckout = existsSync(join(MONO_ROOT, 'scripts', 'build-release.mjs'));
+    if (isSourceCheckout && !flags.force) {
+      const payload = { ok: true, skipped: 'source-checkout', current: currentVersion };
+      print(payload, `当前在源码仓库中运行 (${currentVersion})，请通过 git pull 与本地构建更新；如需强制执行 npm 全局安装，请加 --force。`);
+      return 0;
+    }
+
+    const daemonWasRunning = await isRunning();
+    if (daemonWasRunning && !flags.force) {
+      try {
+        const list = await withDaemon((c) => c.call('thread.list', { ...callerMeta() }), { start: false });
+        const busy = (list.threads ?? []).filter((t) => t.busy || (t.waiting ?? 0) > 0);
+        if (busy.length) {
+          const names = busy.map((t) => `${t.topic || t.id}(${t.type})`).join(', ');
+          io.err(`当前仍有 ${busy.length} 条工作线正在运行或排队: ${names}\n为避免中断任务已暂停升级，请等待完成后重试，或加 --force 强制升级。`);
+          return 1;
+        }
+      } catch {
+      }
+    }
+
+    const explicitTarget = typeof flags.tag === 'string' ? flags.tag : typeof flags.to === 'string' ? flags.to : null;
+    let target = explicitTarget || 'latest';
+    if (!explicitTarget) {
+      const checkRes = await checkForUpdate({ currentVersion, force: true, timeoutMs: 4000 });
+      if (checkRes.ok && !checkRes.hasUpdate && !flags.force) {
+        const skillRows = installSkills({ resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']) });
+        print(
+          { ok: true, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows },
+          `当前已是最新版本 (${currentVersion})，已同步官方主技能、默认路由表与实战手册（个人 custom.md 已保留）。`,
+        );
+        return 0;
+      }
+      if (checkRes.ok && checkRes.latest) target = checkRes.latest;
+    }
+
+    if (!/^[0-9A-Za-z._-]+$/.test(target)) {
+      io.err(`非法版本号或标签: ${target}`);
+      return 2;
+    }
+
+    io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
+    const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const inst = spawnSync(npmBin, ['install', '-g', `${PACKAGE_NAME}@${target}`], {
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+      env: process.env,
+    });
+    if (inst.status !== 0) {
+      io.err(`npm 全局安装失败（退出码 ${inst.status ?? 1}），请检查网络或权限后重试。`);
+      return inst.status ?? 1;
+    }
+
+    if (target !== 'latest') {
+      try {
+        writeUpdateCache({ checkedAt: Date.now(), latest: target });
+      } catch {
+      }
+    }
+
+    const hbusBin = process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
+    const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
+    // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
+    if (daemonWasRunning) {
+      spawnSync(hbusBin, ['restart'], {
+        stdio: 'inherit',
+        shell: process.platform === 'win32',
+        env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
+      });
+    }
+
+    const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
+    const initRun = spawnSync(hbusBin, initArgs, {
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+      env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
+    });
+    // Only fall back to in-process installSkills if the newly installed binary itself could not be spawned;
+    // never overwrite upgraded skills with the old process's bundled copies on daemon/protocol errors.
+    if (initRun.error) {
+      installSkills({ resetCustom: wantResetCustom });
+    }
+
+    io.out(
+      `✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，${wantResetCustom ? '个人 custom.md 已重置。' : '个人 custom.md 已保留。'}`,
+    );
+    return 0;
+  }
+
+  if (cmd === 'uninstall') {
+    const removed = uninstallSkills({
+      onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
+      purgeCustom: Boolean(flags.force),
+    });
+    let stopped = false;
+    if (await isRunning()) {
+      try {
+        await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false });
+        stopped = true;
+      } catch {
+      }
+    }
+    const payload = { skills: removed, daemonStopped: stopped };
+    const lines = [
+      '=== Harness Bus 无痕清理完成 ===',
+      ...removed
+        .filter((r) => r.removed)
+        .map((r) =>
+          r.customPreserved
+            ? `  ✓ 已移除官方技能: ${r.label}（已保留个人偏好 ${r.customFile}；如需一并删除请加 --force）`
+            : `  ✓ 已移除技能: ${r.label} -> ${r.skillFile}`,
+        ),
+      ...(removed.every((r) => !r.removed) ? ['  · 未发现已分发的技能文件'] : []),
+      stopped ? '  ✓ 已停止后台守护进程' : '  · 后台守护进程未运行或存在忙碌任务',
+    ];
+    print(payload, lines.join('\n'));
+    return 0;
+  }
+
+  return null;
+}

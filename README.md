@@ -65,8 +65,8 @@ hbus list                                                         # 查看本机
 hbus models codex                                                 # 探测某款工具可用模型、推理强度与已适配渠道
 hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在命名工作线上派活（长输入首选 --stdin <<'EOF'，亦支持 --file）
 hbus fanout --targets claude,codex,dsh --role reviewer "并行会审"  # 多款原生工具并行会审并汇总对比
-hbus thread show auth                                             # 查看/管理单条工作线（支持 update / reset / probe；--native 切回自带登录）
-hbus transcript auth --tail                                       # 查看工作线持久化完整历史；排队管理用 hbus queue list|clear|promote
+hbus thread show auth                                             # 统一工作线管理（show / update / reset / probe / recover / transcript / queue）
+hbus role add --file ./auditor.md                                 # 从用户编写的 Markdown 文件一键导入自定义角色（自动解析 frontmatter 与标题）
 hbus ps                                                           # 一眼看清全部活跃任务、实时阶段与上游重连状态（加 --watch 实时刷新）
 hbus ui                                                           # 按需弹开轻量仪表盘（左树全展开 · 渠道密钥配置 · 人工接管）
 hbus doctor --probe                                               # 体检本机 CLI 与技能分发状态（加 --probe 做零消耗适配器握手实测）

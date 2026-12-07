@@ -87,9 +87,9 @@ core/base + prompts + records + env + providers + pool ◄── threads
   - **严格一对一**：一条工作线永远只绑定唯一一个当前会话（记录在 `threads.json`），不存在工作线内跨历史会话切换、列会话、重命名或删除单个历史会话，也不允许在派活请求中指定任意会话编号；需要新话题直接新建命名工作线，需要在原工作线上清空记忆则仅在空闲态执行「重置上下文」（`hbus thread reset` 或 `hbus run --reset`）；
   - **唯一配置真相与唯一改配通路**：工作线落盘配置（`threads.json`）是工具、角色、模型、推理强度与供应商的唯一真相，全仓彻底禁用在线热切换；无论来自仪表盘设置、`hbus thread update` 还是带配置参数的 `hbus run`，统一走 `updateThread` 单一通路——忙碌或有排队任务时一律拒绝修改配置与重置上下文，空闲态修改后安静停掉旧进程、下一轮按新配置干净重拉并续接原对话；
   - **渠道解绑重选保护（`providerDetached`）**：当用户删除某第三方渠道，或修改渠道导致其不再支持某 CLI/协议时，若绑定工作线正处于忙碌或排队中则拒绝变更；若全部空闲则自动停旧进程、清理隔离配置目录并在工作线落盘 `providerDetached` 标记（`hbus ps` 显示 `reconfig`，Web 界面与 CLI 显式提示）；在用户通过 `hbus thread update <topic|key> --provider <id> --model <m>` / `--native` 或仪表盘重新选定供应商和模型前，`assertThreadConfigured()` 会阻止该工作线误以错误配置启动；
-  - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息（支持 `hbus queue list|clear|promote` 管理），插队只调先后顺序；连通性预检在独立临时进程内完成，绝不污染工作线真实会话。
+  - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息（支持 `hbus thread queue list|clear|promote` 管理），插队只调先后顺序；连通性预检在独立临时进程内完成，绝不污染工作线真实会话。
 - **换工具简洁策略**：工作线原地切换 CLI 时（仅限空闲态）停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净会话，旧转录日志保留在磁盘供查；
-- **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 历史 `~/.harness-bus/global/templates/<id>.md`（只读兜底）→ 官方 6 套内置角色；通过接口、CLI（`hbus role add|save|remove`）或网页保存角色时原子写入 `global/roles/` 并自动清理 `global/templates/` 同名历史副本；
+- **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 历史 `~/.harness-bus/global/templates/<id>.md`（只读兜底）→ 官方 6 套内置角色；通过接口、CLI（`hbus role add|save [id] --file <角色.md>`，自动解析 Markdown frontmatter 与标题）或网页保存角色时原子写入 `global/roles/` 并自动清理 `global/templates/` 同名历史副本；
 - **两棵顶层数据目录与有界日志**：本地数据目录（默认 `~/.harness-bus`，支持 `AGENTD_DATA_DIR` 覆盖）顶层仅保留 `global/`（全局渠道、角色、体检清单、更新缓存与 `agentd.log`）与 `workspaces/<wsId>/`（工作线清单、转录、运行日志、预写日志、回执与长回复附件），旧版 `projects/` 目录在守护进程启动时自动无损迁移合入 `workspaces/`；`agentd.log` 在后台拉起守护进程前自动检测 **5 MB** 上限（`DAEMON_LOG_MAX_BYTES`）并轮转为单份 `agentd.log.1` 备份，线上 `logs` 操作与离线 `hbus logs` 共享 `readTailLines`（单次最多读取末尾 **512 KB**，`LOG_TAIL_MAX_BYTES`），守护进程未启动时也可离线查日志而不拉起守护进程。
 
 ---
@@ -107,9 +107,9 @@ core/base + prompts + records + env + providers + pool ◄── threads
 1. **双向 JSON-RPC 方法优先分流**：`transport.mjs` 与驱动探活层 `probes/acp.mjs` 均优先分流含 `method` 的入站帧（如权限审批），再匹配挂起响应，避免双向编号碰撞；
 2. **上游重连可见性与有界异常自愈**：
    - **上游重连透视与熔断**：`RunTracker` 实时解析 ACP `session_info_update` 中的上游重连告警（含 Codex / JetBrains Air / 通用 `willRetry` 元信息），立即在 `hbus ps`、`hbus tail` 与 Web `ChatHeader` 展示 `reconnecting` 阶段、重连次数与原因；若连续重连无实质产出达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次），传输层主动熔断取消并触发受控重启重挂自愈，防止后台无限静默重试；
-   - **四层异常自愈**：僵尸会话锁自动重启重挂、上游闪断与上游重连熔断指数退避续跑（上限 `MAX_NET_RETRIES = 2`）、中途静默卡死有界重启续接（上限 `1` 次）、纯思考/伪文本工具调用半途停摆自动追问（上限 `2` 次），以及软硬双阶段超时（15s 宽限 + `killTree` 整树回收 + 3 次熔断，`hbus recover` 手动解除）；
+   - **四层异常自愈**：僵尸会话锁自动重启重挂、上游闪断与上游重连熔断指数退避续跑（上限 `MAX_NET_RETRIES = 2`）、中途静默卡死有界重启续接（上限 `1` 次）、纯思考/伪文本工具调用半途停摆自动追问（上限 `2` 次），以及软硬双阶段超时（15s 宽限 + `killTree` 整树回收 + 3 次熔断，`hbus thread recover` 手动解除）；
 3. **预写日志崩溃对账**：未闭合任务重启仅记 `interrupted` 通知，绝不后台静默重投带副作用的编码任务；
 4. **最外层三道统一总闸门与运行防阻塞**：
    - **本地网页入口总闸**：容器反代透传原始 `Host` 并拒接非本机域名；本地网关在最外层统一校验本机域名（容器内部名仅按 `BACKEND_ALLOW_GATEWAY_HOST=1` 显式开启）、`Sec-Fetch-Site` 跨站拦截，并对全部状态变更请求强制要求 `application/json` 与 `X-Harness-Bus: 1` 自定义请求头，一步封堵浏览器跨站与跨端口伪造执行；
-   - **受管子代理身份与权限总闸**：拉起受管子进程时注入一次性随机令牌（服务端仅存哈希、日志自动脱敏），请求进守护进程最外层由 `daemon/guard.mjs` 核验并强制锁定身份与唯一工作区、先于落盘执行深度与环路校验并将所有拒绝事件写入 `audit.jsonl`；命令行入口以 `MANAGED_BLOCKED_COMMANDS` 统一拦截受管代理执行 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`recover`/`logs`；无任务编号全局变更事件仅推给显式订阅的非受管连接，绝不跨区广播（信任边界：面向本机同系统账号下的协作防呆、提示词注入防越权与跨区伪造防护，并非操作系统级硬沙盒）；
+   - **受管子代理身份与权限总闸**：拉起受管子进程时注入一次性随机令牌（服务端仅存哈希、日志自动脱敏），请求进守护进程最外层由 `daemon/guard.mjs` 核验并强制锁定身份与唯一工作区、先于落盘执行深度与环路校验并将所有拒绝事件写入 `audit.jsonl`；命令行入口统一拦截受管代理执行 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；无任务编号全局变更事件仅推给显式订阅的非受管连接，绝不跨区广播（信任边界：面向本机同系统账号下的协作防呆、提示词注入防越权与跨区伪造防护，并非操作系统级硬沙盒）；
    - **守护进程单例抢占与停机排空总闸**：启动严格遵循「先独占抢占通信管道（POSIX 失效管道清理加互斥锁文件），再执行日志清理与崩溃对账」，并发败出进程不触碰磁盘；容器拆分网关默认关闭按需拉起守护进程防双脑；停机立即关闭监听入口进入排空态后再整树回收子进程；所有渠道注入与测试均在隔离临时目录内完成，不阻塞守护进程、不污染宿主环境。

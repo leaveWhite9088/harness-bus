@@ -42,11 +42,11 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
    hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属工作线
    ```
-5. **工作线配置、历史与队列管理**
+5. **工作线管理（统一收口至 `hbus thread`）**
    ```bash
-   hbus thread <show|update|reset|probe> <topic|key> [-C <目录>]   # 查看详情、空闲改配（--cli/--provider/--native/--model/--effort/--role）、重置上下文或原地探活
-   hbus transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]  # 查看工作线持久化完整对话历史
-   hbus queue <list|clear|promote> <topic|key> [jobId] [-C <目录>] # 查看、清空或置顶该工作线的排队任务
+   hbus thread <show|update|reset|probe|recover> <topic|key> [-C <目录>]     # 详情、空闲改配（--cli/--provider/--native/--model/--effort/--role）、重置上下文、探活或解除熔断
+   hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看工作线持久化完整对话历史
+   hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该工作线的排队任务
    ```
    - 若某工作线原绑定的第三方渠道被移除或不再支持当前 CLI，状态会标为 `reconfig`（需重选）：待空闲态运行 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或加 `--native` 切回自带登录后即可恢复派活。
 
@@ -69,6 +69,6 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 - `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
-- `hbus init`（自动体检 10 款原生 CLI 并向本机已存在的 **11 类客户端及共享技能目录**分发技能）/ `hbus recover <topic|threadKey>` / `hbus doctor [--probe [cli]]` / `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
-- **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save <id> | remove <id>`（运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；
+- `hbus init`（自动体检 10 款原生 CLI 并向本机已存在的 **11 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]]` / `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
+- **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save [id] --file <角色.md> | remove <id>`（用户写出角色 `.md` 文件后直接由你执行 `hbus role add --file <路径.md>` 一键导入，自动解析 frontmatter 与标题；运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方 `SKILL.md` / `references/routing.md` / `references/playbooks.md`，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。
