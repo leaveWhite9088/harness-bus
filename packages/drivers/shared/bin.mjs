@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { accessSync, constants, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 
@@ -64,7 +64,10 @@ export function findBinary(dir, name, platform = process.platform) {
   for (const n of names) {
     const file = join(dir, n);
     try {
-      if (statSync(file).isFile()) return file;
+      if (!statSync(file).isFile()) continue;
+      if (platform === 'win32') return file;
+      accessSync(file, constants.X_OK);
+      return file;
     } catch {
     }
   }

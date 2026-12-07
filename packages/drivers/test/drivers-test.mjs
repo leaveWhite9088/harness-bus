@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -348,6 +348,7 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   try {
     const exe = join(tmpBin, process.platform === 'win32' ? 'demo.exe' : 'demo');
     writeFileSync(exe, '');
+    if (process.platform !== 'win32') chmodSync(exe, 0o755);
     check('bin: findBinary and findBinaryInDirs locate executables', findBinary(tmpBin, 'demo') === exe && findBinaryInDirs('demo', [{ label: 'bin', path: tmpBin }]) === exe);
     mkdirSync(join(tmpBin, process.platform === 'win32' ? 'dircli.exe' : 'dircli'));
     check('bin: findBinary rejects directories matching binary name', findBinary(tmpBin, 'dircli') === null);
@@ -634,6 +635,29 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
     }
   }
   check('layout: driver subdirectories only import within themselves or ../shared/index.mjs', badCross.length === 0, badCross.join('; '));
+}
+
+if (process.platform !== 'win32') {
+  const tmpBins = mkdtempSync(join(tmpdir(), 'drivers-executable-search-'));
+  const firstDir = join(tmpBins, 'first');
+  const secondDir = join(tmpBins, 'second');
+  const name = 'demo';
+  try {
+    mkdirSync(firstDir);
+    mkdirSync(secondDir);
+    const nonExecutable = join(firstDir, name);
+    const executable = join(secondDir, name);
+    writeFileSync(nonExecutable, '');
+    writeFileSync(executable, '');
+    chmodSync(nonExecutable, 0o644);
+    chmodSync(executable, 0o755);
+    check(
+      'bin: findBinaryInDirs skips a non-executable file and returns the next executable candidate',
+      findBinaryInDirs(name, [{ path: firstDir }, { path: secondDir }]) === executable,
+    );
+  } finally {
+    rmSync(tmpBins, { recursive: true, force: true });
+  }
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');

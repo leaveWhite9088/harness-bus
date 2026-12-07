@@ -249,6 +249,11 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   });
 
   if (!isTcp && process.platform !== 'win32') {
+    if (Buffer.byteLength(pipe) > 103) {
+      log(`unix socket path exceeds 103 UTF-8 bytes: ${pipe}`);
+      process.exit(1);
+      return { stats, server, setDraining };
+    }
     mkdirSync(dirname(pipe), { recursive: true });
   }
   listen();

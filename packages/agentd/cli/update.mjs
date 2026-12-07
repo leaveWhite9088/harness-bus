@@ -10,6 +10,31 @@ const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}`;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HBUS_ENTRY = join(HERE, 'hbus.mjs');
 
+export function detectInstallPrefix(pkgRoot, { packageName = PACKAGE_NAME, platform = process.platform } = {}) {
+  const root = String(pkgRoot || '').replace(/[\\/]+$/, '');
+  const name = String(packageName || '');
+  if (!root || !name) return null;
+
+  if (platform === 'win32') {
+    const normRoot = root.replaceAll('/', '\\');
+    const suffix = `\\node_modules\\${name.replaceAll('/', '\\')}`;
+    if (!normRoot.toLowerCase().endsWith(suffix.toLowerCase())) return null;
+    const prefix = normRoot.slice(0, -suffix.length);
+    return prefix || null;
+  }
+
+  const suffix = `/lib/node_modules/${name}`;
+  if (!root.endsWith(suffix)) return null;
+
+  const prefix = root.slice(0, -suffix.length);
+  return prefix || null;
+}
+
+export function buildUpgradeNpmArgs(target, { installPrefix = null, packageName = PACKAGE_NAME } = {}) {
+  const packageTarget = `${packageName}@${target}`;
+  return installPrefix ? ['install', '-g', '--prefix', installPrefix, packageTarget] : ['install', '-g', packageTarget];
+}
+
 function resolveDataDir(dataDir) {
   return dataDir || process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus');
 }

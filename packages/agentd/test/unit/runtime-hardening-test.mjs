@@ -2,13 +2,13 @@ import '../lib/isolate.mjs';
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
 
-const { killTree } = await import('../../core/base/index.mjs');
+const { defaultPosixPipe, killTree } = await import('../../core/base/index.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { handleProcessClose, initProcess, spawnProcess } = await import('../../core/pool/acp/process.mjs');
 const { resolveManagedToken, saved } = await import('../../core/pool/support/index.mjs');
@@ -210,13 +210,14 @@ console.log('\n=== runtime hardening & coverage ===\n');
       const listed = await rpcReq(3, 'session/list', {});
       const closed = await rpcReq(4, 'session/close', { sessionId: 'demo-sid' });
       const resumedCwd = existsSync(cwdFile) ? readFileSync(cwdFile, 'utf8').trim() : '';
+      const expectedCwd = realpathSync(targetCwd);
       check(
         'pi-adapter session/resume passes params.cwd through to ensureStarted and rejects removed session/list & session/close',
         res?.result?.sessionId === 'demo-sid' &&
-          resumedCwd.toLowerCase() === targetCwd.toLowerCase() &&
+          (resumedCwd.toLowerCase() === targetCwd.toLowerCase() || resumedCwd.toLowerCase() === expectedCwd.toLowerCase()) &&
           listed?.error?.code === -32601 &&
           closed?.error?.code === -32601,
-        JSON.stringify({ res: res?.result, resumedCwd, targetCwd, listedErr: listed?.error, closedErr: closed?.error }),
+        JSON.stringify({ res: res?.result, resumedCwd, targetCwd, expectedCwd, listedErr: listed?.error, closedErr: closed?.error }),
       );
     } finally {
       adapter.stdin.end();
@@ -387,7 +388,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
   const isoDir = mkdtempSync(join(tmpdir(), 'hardening-singleton-'));
   const pipe = process.platform === 'win32'
     ? `\\\\.\\pipe\\hbus-singleton-${process.pid}-${Date.now()}`
-    : join(isoDir, 'agentd.sock');
+    : defaultPosixPipe(isoDir);
   const epFile = join(isoDir, 'agentd.endpoint.json');
   const daemonEnv = { ...process.env, AGENTD_DATA_DIR: isoDir, AGENTD_PIPE: pipe };
   delete daemonEnv.AGENTD_PORT;
@@ -489,7 +490,15 @@ console.log('\n=== runtime hardening & coverage ===\n');
     );
   } finally {
     killTree(d1);
-    await new Promise((r) => d1.once('exit', r));
+    if (d1.exitCode === null && d1.signalCode === null) {
+      await new Promise((r) => d1.once('exit', r));
+    }
+    if (process.platform !== 'win32') {
+      try {
+        unlinkSync(pipe);
+      } catch {
+      }
+    }
     try {
       rmSync(isoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {

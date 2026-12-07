@@ -1,5 +1,5 @@
 import '../lib/isolate.mjs';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -163,7 +163,9 @@ console.log('\n=== pool LRU eviction & live CLI auto-discovery ===\n');
     const qoderPkg = join(nmDir, '@qoder-ai', 'qodercli');
     mkdirSync(qoderPkg, { recursive: true });
     writeFileSync(join(qoderPkg, 'package.json'), JSON.stringify({ name: '@qoder-ai/qodercli', version: '1.1.105' }), 'utf8');
-    writeFileSync(join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok'), '', 'utf8');
+    const grokBin = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
+    writeFileSync(grokBin, '', 'utf8');
+    if (process.platform !== 'win32') chmodSync(grokBin, 0o755);
 
     const after = Object.fromEntries(cliAvailability(currentInstall()).map((c) => [c.type, c]));
     check(

@@ -6,7 +6,7 @@ import { connect, isRunning } from '../client/index.mjs';
 import { authFixHint, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
 import { providerHelpText, runProviderCli } from './provider.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
-import { PACKAGE_NAME, checkForUpdate, maybeNotifyUpdate, writeUpdateCache } from './update.mjs';
+import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, maybeNotifyUpdate, writeUpdateCache } from './update.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENTD_ROOT = dirname(HERE);
@@ -856,7 +856,8 @@ async function dispatchCli(positionals, flags, io) {
 
     io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const inst = spawnSync(npmBin, ['install', '-g', `${PACKAGE_NAME}@${target}`], {
+    const installPrefix = detectInstallPrefix(MONO_ROOT);
+    const inst = spawnSync(npmBin, buildUpgradeNpmArgs(target, { installPrefix }), {
       stdio: 'inherit',
       shell: process.platform === 'win32',
       env: process.env,
@@ -873,12 +874,15 @@ async function dispatchCli(positionals, flags, io) {
       }
     }
 
-    const hbusBin = process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
+    const localHbusEntry = join(HERE, 'hbus.mjs');
+    const useLocalHbusEntry = existsSync(localHbusEntry);
+    const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
+    const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
-    const initRun = spawnSync(hbusBin, initArgs, {
+    const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs], {
       stdio: 'inherit',
-      shell: process.platform === 'win32',
+      shell: !useLocalHbusEntry && process.platform === 'win32',
       env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
     });
     if (initRun.status !== 0) {
@@ -886,9 +890,9 @@ async function dispatchCli(positionals, flags, io) {
     }
 
     if (daemonWasRunning) {
-      spawnSync(hbusBin, ['restart'], {
+      spawnSync(hbusBin, [...hbusEntryArgs, 'restart'], {
         stdio: 'inherit',
-        shell: process.platform === 'win32',
+        shell: !useLocalHbusEntry && process.platform === 'win32',
         env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
       });
     }

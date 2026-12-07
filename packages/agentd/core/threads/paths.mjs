@@ -10,7 +10,15 @@ function stripWinLongPrefix(p) {
   return isWin ? p.replace(/^\\\\\?\\/, '') : p;
 }
 
-function realAnchor(p, hops = 0) {
+function nativeRealpath(p) {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
+export function realAnchor(p, hops = 0) {
   if (hops > MAX_SYMLINK_HOPS) {
     throw new Error(`too many symbolic link levels while resolving "${p}"`);
   }
@@ -33,7 +41,7 @@ function realAnchor(p, hops = 0) {
       }
       let base = cur;
       try {
-        base = realpathSync(cur);
+        base = nativeRealpath(cur);
       } catch {
       }
       return tail.length ? resolve(base, ...tail) : base;
@@ -55,7 +63,7 @@ export function canonicalDir(dir) {
   if (!existsSync(abs)) throw new Error(`working directory does not exist: ${abs}`);
   if (!statSync(abs).isDirectory()) throw new Error(`working path is not a directory: ${abs}`);
   try {
-    return realpathSync(abs);
+    return nativeRealpath(abs);
   } catch {
     return abs;
   }
@@ -74,9 +82,10 @@ export function resolveInside(root, target = '.') {
 }
 
 export function workspaceIdOf(root) {
-  const canon = normCmp(resolve(root)).replace(/[\\/]+$/, '');
+  const canonicalRoot = realAnchor(root);
+  const canon = normCmp(canonicalRoot).replace(/[\\/]+$/, '');
   const hash = createHash('sha1').update(canon).digest('hex').slice(0, 8);
-  const slug = basename(resolve(root))
+  const slug = basename(canonicalRoot)
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
