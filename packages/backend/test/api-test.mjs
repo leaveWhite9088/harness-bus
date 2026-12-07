@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -239,6 +239,45 @@ try {
   } finally {
     server2.kill();
     await new Promise((r) => server2.once('exit', r));
+  }
+
+  // Batch 2 #5: busy port exits cleanly without raw stack trace, and missing web dist serves friendly 503 hint
+  const busyRes = spawnSync(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
+    env: { ...process.env, BACKEND_PORT: String(PORT) },
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+  });
+  check(
+    'Batch 2 #5a: busy port reports friendly Chinese hint without raw uncaught EADDRINUSE stack',
+    busyRes.status === 1 && busyRes.stderr.includes('已被占用') && !busyRes.stderr.includes('at Server.setupListenHandle'),
+    busyRes.stderr.trim(),
+  );
+
+  const PORT3 = PORT + 2;
+  const serverNoDist = spawn(process.execPath, [fileURLToPath(new URL('../src/server.mjs', import.meta.url))], {
+    env: { ...process.env, BACKEND_PORT: String(PORT3), SERVE_WEB_DIST: '1', WEB_DIST_DIR: join(wsRoot, 'missing-dist') },
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+  try {
+    for (let i = 0; i < 30; i++) {
+      try {
+        await fetch(`http://127.0.0.1:${PORT3}/`);
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    const rMissing = await fetch(`http://127.0.0.1:${PORT3}/`);
+    const bodyMissing = await rMissing.text();
+    check(
+      'Batch 2 #5b: missing web dist returns 503 with build command hint instead of raw 404',
+      rMissing.status === 503 && bodyMissing.includes('npm run build -w @harness-bus/web'),
+      `${rMissing.status}`,
+    );
+  } finally {
+    serverNoDist.kill();
+    await new Promise((r) => serverNoDist.once('exit', r));
   }
 } finally {
   server.kill();

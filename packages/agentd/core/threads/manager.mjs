@@ -227,6 +227,7 @@ function viewThread(ws, th, liveByKey) {
     effort: th.effort ?? null,
     activeEffort: live?.effort ?? th.effort ?? null,
     provider: th.provider ?? null,
+    providerDetached: th.providerDetached ?? null,
     sessionId: live?.sessionId ?? th.sessionId ?? null,
     createdAt: th.createdAt,
     lastActiveAt: th.lastActiveAt,
@@ -316,7 +317,8 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
           (role !== null && role !== undefined && (role || null) !== existing.role) ||
           modelChanged ||
           (nextEffort !== undefined && nextEffort !== existing.effort) ||
-          providerChanged;
+          providerChanged ||
+          Boolean(existing.providerDetached && (provider !== undefined || Boolean(explicitModel)));
         if (wantsMutation && !allowMutateExisting) {
           throw new Error(`managed child agent is not allowed to mutate existing thread "${cleanTopic}"`);
         }
@@ -398,7 +400,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
   });
 }
 
-async function updateThreadUnlocked(key, { type, role, model, effort, provider, allowMutate = true } = {}) {
+async function updateThreadUnlocked(key, { type, role, model, effort, provider, native = false, allowMutate = true } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
@@ -418,8 +420,11 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   const explicitModel = hasExplicitModel ? (model ? String(model).slice(0, 200) : null) : undefined;
   const nextEffort = effort !== undefined ? cleanEffort(effort) : (typeChanged ? null : th.effort);
 
+  const explicitNative = Boolean(native) || provider === null || provider === '';
   let nextProvider = th.provider ?? null;
-  if (provider !== undefined) {
+  if (explicitNative) {
+    nextProvider = null;
+  } else if (provider !== undefined) {
     nextProvider = normalizeProvider(provider, nextType, explicitModel ?? null, th.provider ?? null);
   } else if (typeChanged && th.provider) {
     try {
@@ -446,7 +451,9 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   const modelChanged = nextModel !== (th.model ?? null);
   const effortChanged = nextEffort !== (th.effort ?? null);
   const providerChanged = JSON.stringify(th.provider ?? null) !== JSON.stringify(nextProvider ?? null);
-  const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged;
+  const detachedCleared =
+    Boolean(th.providerDetached) && (typeChanged || explicitNative || provider !== undefined || (hasExplicitModel && Boolean(explicitModel)));
+  const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged || detachedCleared;
 
   if (anyChanged && !allowMutate) {
     throw new Error(`managed child agent is not allowed to mutate existing thread "${key}"`);
@@ -468,12 +475,16 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     th.model = nextModel;
     th.effort = nextEffort;
     th.provider = nextProvider;
+    delete th.providerDetached;
     agent = registerThread(ws, th);
   } else if (anyChanged) {
+    const prevHadProvider = Boolean(th.provider);
     th.role = nextRole;
     th.model = nextModel;
     th.effort = nextEffort;
     th.provider = nextProvider;
+    if (detachedCleared) delete th.providerDetached;
+    if (prevHadProvider && !nextProvider) cleanupInstanceProvider(key);
     agent.role = th.role;
     agent.preferModel = th.provider ? null : (th.model ?? defaultModelFor(th.type));
     agent.preferEffort = th.effort;
@@ -488,6 +499,58 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
 
 export async function updateThread(key, opts = {}) {
   return withResolveLock(() => updateThreadUnlocked(key, opts));
+}
+
+export function assertThreadConfigured(key) {
+  const found = findThreadByKey(key);
+  const det = found?.th?.providerDetached ?? null;
+  if (!det) return;
+  const label = found.th.topic || found.th.id;
+  const why = det.reason === 'provider_unsupported' ? '不再支持当前 CLI 或协议端点' : '已移除';
+  throw new Error(
+    `工作线 "${label}" 原绑定的第三方渠道 "${det.providerId}" ${why}，请先重新选择供应商和模型（或运行 hbus thread update ${key} --native 切回自带登录）后再启用`,
+  );
+}
+
+export async function detachThreadsForProvider(providerId, { types = null, reason = 'provider_removed' } = {}) {
+  const typeSet = Array.isArray(types) && types.length ? new Set(types) : null;
+  return withResolveLock(async () => {
+    const matches = [];
+    for (const ws of allWorkspaces()) {
+      for (const th of ws.threads) {
+        if (th.provider?.id !== providerId) continue;
+        if (typeSet && !typeSet.has(th.type)) continue;
+        const key = keyOf(ws.id, th.id);
+        const agent = pool.get(key) ?? null;
+        matches.push({ ws, th, key, agent });
+      }
+    }
+    const busy = matches.filter((m) => m.agent && (m.agent.inUse || (m.agent.waitingJobs?.().length ?? 0) > 0));
+    if (busy.length) {
+      throw new Error(
+        `provider "${providerId}" is currently running or queued on: ${busy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
+      );
+    }
+    const now = new Date().toISOString();
+    const touchedWorkspaces = new Set();
+    const detached = [];
+    for (const { ws, th, key, agent } of matches) {
+      if (agent?.child) await agent.shutdown({ clearQueue: false });
+      cleanupInstanceProvider(key);
+      const prev = th.provider;
+      th.provider = null;
+      th.model = null;
+      th.providerDetached = { providerId: prev.id, model: prev.model ?? null, reason, at: now };
+      if (agent) agent.preferModel = null;
+      touchedWorkspaces.add(ws);
+      detached.push({ key, workspaceId: ws.id, topic: th.topic ?? null, type: th.type, previousProvider: prev.id, previousModel: prev.model ?? null });
+    }
+    for (const ws of touchedWorkspaces) {
+      ws.updatedAt = now;
+      persistWorkspace(ws);
+    }
+    return { detached };
+  });
 }
 
 export function touchThreadByKey(key) {

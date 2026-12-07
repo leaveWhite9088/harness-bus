@@ -80,6 +80,7 @@ export function threadOps(ctx) {
 
     'thread.start': async (args) => {
       const a = getAgent(resolveKey(args));
+      threads.assertThreadConfigured(a.name);
       await a.serialized(() => a.ensureReady());
       return a.status();
     },

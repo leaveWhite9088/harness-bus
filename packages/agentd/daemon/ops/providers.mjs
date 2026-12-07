@@ -1,5 +1,7 @@
 import { pool } from '../../core/pool/index.mjs';
 import { discoverProviderModels, getProvider, listProviders, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from '../../core/providers/index.mjs';
+import * as threads from '../../core/threads/index.mjs';
+import { allocEvent, publish } from '../events.mjs';
 
 function usedBy(id, type, scopedWorkspaceId = null) {
   const prefix = scopedWorkspaceId ? `${scopedWorkspaceId}~` : null;
@@ -28,18 +30,45 @@ export function providerOps(_ctx) {
     'provider.discover': (spec) => discoverProviderModels(spec),
 
     'provider.save': async (spec) => {
-      const before = Array.isArray(spec.types) ? listProviders().find((p) => p.id === spec.id) : null;
-      for (const type of before?.types.filter((t) => !spec.types.includes(t)) ?? []) {
-        const using = usedBy(spec.id, type);
-        if (using.length) throw new Error(`${type} cannot be taken off: still used by ${using.join(', ')}; update those threads first`);
+      const before = spec?.id ? listProviders().find((p) => p.id === spec.id) : null;
+      let droppedTypes = [];
+      if (before) {
+        const nextTypes = Array.isArray(spec.types) ? spec.types.map(String) : before.types;
+        const nextEndpoints = spec.endpoints ?? {};
+        const nextSupport = new Map(
+          providerSupport({ endpoints: nextEndpoints, types: nextTypes }).map((s) => [s.type, s.supported && s.enabled]),
+        );
+        droppedTypes = before.types.filter((t) => !nextSupport.get(t));
+        const busyDropped = droppedTypes
+          .flatMap((t) => usedBy(spec.id, t))
+          .filter((key) => {
+            const a = pool.get(key);
+            return a && (a.inUse || (a.waitingJobs?.().length ?? 0) > 0);
+          });
+        if (busyDropped.length) {
+          throw new Error(
+            `provider "${spec.id}" is currently running or queued on: ${busyDropped.join(', ')}; wait for those tasks to finish or stop them first`,
+          );
+        }
       }
-      return saveProvider(spec);
+      const saved = saveProvider(spec);
+      const { detached } = droppedTypes.length
+        ? await threads.detachThreadsForProvider(spec.id, { types: droppedTypes, reason: 'provider_unsupported' })
+        : { detached: [] };
+      for (const d of detached) {
+        publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
+      }
+      return detached.length ? { ...saved, detachedThreads: detached.map((d) => d.key) } : saved;
     },
 
-    'provider.remove': ({ id }) => {
-      const using = usedBy(id);
-      if (using.length) throw new Error(`still used by: ${using.join(', ')}; update those threads first`);
-      return removeProvider(id);
+    'provider.remove': async ({ id }) => {
+      getProvider(id);
+      const { detached } = await threads.detachThreadsForProvider(id, { reason: 'provider_removed' });
+      const removed = removeProvider(id);
+      for (const d of detached) {
+        publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
+      }
+      return { ...removed, detachedThreads: detached.map((d) => d.key) };
     },
 
     'provider.test': async ({ id, model, types }) => {

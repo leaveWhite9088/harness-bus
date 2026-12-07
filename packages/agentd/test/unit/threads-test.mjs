@@ -769,6 +769,59 @@ try {
       JSON.stringify({ fanAsyncRes, fanTargetHit, beforeCount, afterCount }),
     );
     await new Promise((r) => setTimeout(r, 70));
+
+    // Batch 2 #1: removing/narrowing a provider detaches idle bound threads and prompts re-selecting provider & model on reuse, while refusing while busy
+    const { providerOps } = await import('../../daemon/ops/providers.mjs');
+    const pOps = providerOps({});
+    saveProvider({
+      id: 'b2-ephemeral-prov',
+      name: 'B2 Ephemeral',
+      endpoints: { openai: 'https://b2-eph.example/v1' },
+      apiKey: 'sk-test-b2-eph-1111',
+      models: ['m-old'],
+      types: ['codex'],
+    });
+    const detTh = await resolveThread({ cwd: wsRace, topic: 'b2-detach-line', cli: 'codex', provider: 'b2-ephemeral-prov', model: 'm-old' });
+    const detAgent = pool.get(detTh.key);
+    // Busy thread still refuses provider removal
+    Object.defineProperty(detAgent, 'run', { value: { jobId: 'busy-prov-j1' }, configurable: true });
+    let busyProvRmBlocked = false;
+    try {
+      await pOps['provider.remove']({ id: 'b2-ephemeral-prov' });
+    } catch (err) {
+      busyProvRmBlocked = /currently running or queued/.test(err.message);
+    }
+    delete detAgent.run;
+
+    // Idle thread detaches cleanly on provider.remove
+    const rmProvRes = await pOps['provider.remove']({ id: 'b2-ephemeral-prov' });
+    const detachedView = listThreads({ cwd: wsRace }).find((t) => t.key === detTh.key);
+    let reuseBlocked = false;
+    try {
+      await rOps.run({ thread: detTh.key, prompt: 'should require reselect', async: true });
+    } catch (err) {
+      reuseBlocked = /重新选择供应商和模型/.test(err.message);
+    }
+    let startBlocked = false;
+    try {
+      await tOps['thread.start']({ thread: detTh.key });
+    } catch (err) {
+      startBlocked = /重新选择供应商和模型/.test(err.message);
+    }
+    // Re-selecting native login (or another provider) clears providerDetached and unlocks the thread
+    const reconfView = await updateThread(detTh.key, { provider: null, native: true });
+    check(
+      'Batch 2 #1: provider.remove refuses while busy, detaches idle threads, blocks reuse until reconfigured, and clears on reconfigure',
+      busyProvRmBlocked &&
+        rmProvRes.removed === true &&
+        rmProvRes.detachedThreads?.includes(detTh.key) &&
+        detachedView?.provider === null &&
+        detachedView?.providerDetached?.providerId === 'b2-ephemeral-prov' &&
+        reuseBlocked &&
+        startBlocked &&
+        reconfView?.providerDetached === null,
+      JSON.stringify({ busyProvRmBlocked, rmProvRes, detachedView: detachedView?.providerDetached, reuseBlocked, startBlocked, after: reconfView?.providerDetached }),
+    );
   }
 
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);

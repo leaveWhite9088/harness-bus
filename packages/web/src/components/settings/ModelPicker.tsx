@@ -1,5 +1,6 @@
-import { RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
 import { IconButton } from '@/components/ui/icon-button';
@@ -26,7 +27,12 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   const [finding, setFinding] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
+  const [customModel, setCustomModel] = useState('');
   const chosen = ids(value);
+  const chosenRef = useRef(chosen);
+  chosenRef.current = chosen;
+  const contextsRef = useRef(contexts);
+  contextsRef.current = contexts;
   const seq = useRef(0);
   const ready = (apiKey.trim() || id) && (openai.trim() || anthropic.trim());
 
@@ -38,10 +44,11 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       const r = await api<{ models: string[]; contexts?: Record<string, number>; errors: Record<string, string> }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
       if (mine !== seq.current) return;
       setFound(r.models);
-      const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !contexts[m]);
-      if (stated.length) onContexts({ ...contexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
+      const latestContexts = contextsRef.current;
+      const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !latestContexts[m]);
+      if (stated.length) onContexts({ ...latestContexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
       if (!r.models.length) setError(Object.values(r.errors)[0] ?? '没有找到模型');
-      else if (!chosen.length && r.models.length <= 12) onChange(r.models.join(', '));
+      else if (!chosenRef.current.length && r.models.length <= 12) onChange(r.models.join(', '));
     } catch (e) {
       if (mine === seq.current) setError((e as Error).message);
     } finally {
@@ -59,6 +66,12 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   const list = [...new Set([...(found ?? []), ...chosen])];
   const shown = list.filter((m) => m.toLowerCase().includes(filter.trim().toLowerCase()));
   const toggle = (m: string, on: boolean) => onChange((on ? [...chosen, m] : chosen.filter((x) => x !== m)).join(', '));
+  const addCustom = () => {
+    const added = ids(customModel);
+    if (!added.length) return;
+    onChange([...new Set([...chosen, ...added])].join(', '));
+    setCustomModel('');
+  };
 
   if (!list.length) {
     return (
@@ -101,6 +114,24 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
             </div>
           ))}
           {!shown.length ? <span className="text-[12.5px] text-muted">没有匹配的</span> : null}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Input
+            className="h-7 min-w-0 flex-1 text-[12.5px]"
+            placeholder="手动补充自定义模型 ID（逗号分隔）"
+            value={customModel}
+            onChange={(e) => setCustomModel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addCustom();
+              }
+            }}
+          />
+          <Button type="button" size="sm" disabled={!customModel.trim()} onClick={addCustom}>
+            <Plus className="mr-0.5 size-3.5" />
+            添加
+          </Button>
         </div>
         {error ? <span className="text-[12.5px] text-danger">{error}</span> : null}
       </div>

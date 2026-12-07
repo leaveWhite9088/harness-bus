@@ -37,6 +37,8 @@ export function useLiveEvents() {
       'agent.recovered',
       'agent.compacted',
       'progress',
+      'daemon.disconnected',
+      'reconnected',
     ];
     for (const name of names) {
       es.addEventListener(name, (m) => {
@@ -46,12 +48,32 @@ export function useLiveEvents() {
         } catch {
           return;
         }
+        if (name === 'daemon.disconnected') {
+          setConn('off');
+          return;
+        }
+        if (name === 'reconnected') {
+          setConn('on');
+          refreshNow();
+          emitLive({ name: 'reconnected', ...payload });
+          return;
+        }
         const key = payload.thread ?? payload.agent;
-        if (name === 'progress' || name === 'job.started' || name === 'job.running' || name === 'job.done') {
+        if (
+          name === 'progress' ||
+          name === 'job.started' ||
+          name === 'job.running' ||
+          name === 'job.done' ||
+          name === 'job.interrupted' ||
+          name === 'agent.exit' ||
+          name === 'agent.forced-stop'
+        ) {
           if (key) {
-            if (name === 'job.done') setActivity(key, null);
-            else if (name === 'job.running') setActivity(key, { startedAt: Date.now() });
-            else if (name === 'job.started' && payload.queued) {
+            if (name === 'job.done' || name === 'job.interrupted' || name === 'agent.exit' || name === 'agent.forced-stop') {
+              setActivity(key, null);
+            } else if (name === 'job.running') {
+              setActivity(key, { startedAt: Date.now() });
+            } else if (name === 'job.started' && payload.queued) {
             } else if (!useUi.getState().activity[key]) {
               setActivity(key, { startedAt: Date.now() - (payload.elapsedMs ?? 0) });
             }

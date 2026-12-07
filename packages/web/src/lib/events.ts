@@ -10,6 +10,7 @@ export type LiveName =
   | 'agent.recovered'
   | 'agent.compacted'
   | 'progress'
+  | 'daemon.disconnected'
   | 'reconnected';
 
 export interface LiveEvent {

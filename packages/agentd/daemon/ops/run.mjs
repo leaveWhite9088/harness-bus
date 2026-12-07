@@ -198,6 +198,8 @@ async function executeRun(params, sock) {
     }
   }
 
+  threads.assertThreadConfigured(a.name);
+
   if (reset && isManaged) {
     const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
     const detail = `managed child agent "${actor}" is not allowed to reset thread context`;

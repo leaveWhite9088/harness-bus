@@ -17,6 +17,7 @@ interface Props {
   providerId: string;
   providerModel: string;
   endpoint?: EndpointInfo;
+  disabled?: boolean;
   onProvider: (id: string, model: string) => void;
   onProviderModel: (model: string) => void;
   base: {
@@ -27,10 +28,10 @@ interface Props {
     onRefresh?: () => void;
     refreshing?: boolean;
   };
-  effort?: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean;  onOpen?: () => void };
+  effort?: { value: string; options: SelectOption[]; onChange: (value: string) => void; disabled?: boolean; loading?: boolean; onOpen?: () => void };
 }
 
-export function RuntimeFields({ type, providerId, providerModel, endpoint, onProvider, onProviderModel, base, effort }: Props) {
+export function RuntimeFields({ type, providerId, providerModel, endpoint, disabled = false, onProvider, onProviderModel, base, effort }: Props) {
   const usable = useUsableProviders(type);
   const chosen = usable.find((p) => p.id === providerId);
   const endpointHint = !chosen ? formatEndpointHint(endpoint) : null;
@@ -43,6 +44,7 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, onPro
         <div className="grid gap-1">
           <Select
             value={providerId}
+            disabled={disabled}
             onChange={(id) => onProvider(id, usable.find((p) => p.id === id)?.models[0] ?? '')}
             options={[{ value: '', label: '自带登录' }, ...usable.map((p) => ({ value: p.id, label: p.name })), ...(providerId && !chosen ? [{ value: providerId, label: `${providerId}（不可用）` }] : [])]}
           />
@@ -58,13 +60,13 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, onPro
       </Field>
       <Field label="模型">
         {chosen ? (
-          <Select value={providerModel} onChange={onProviderModel} options={modelOptions} />
+          <Select value={providerModel} disabled={disabled} onChange={onProviderModel} options={modelOptions} />
         ) : base.onRefresh ? (
           <div className="flex items-center gap-1.5">
-            <Select className="min-w-0 flex-1" value={base.value} onChange={base.onChange} disabled={base.disabled || base.refreshing} options={base.options} />
+            <Select className="min-w-0 flex-1" value={base.value} onChange={base.onChange} disabled={disabled || base.disabled || base.refreshing} options={base.options} />
             <IconButton
               label="重新探测模型列表"
-              disabled={base.refreshing}
+              disabled={disabled || base.refreshing}
               className="shrink-0"
               onClick={(e) => {
                 e.preventDefault();
@@ -75,14 +77,14 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, onPro
             </IconButton>
           </div>
         ) : (
-          <Select value={base.value} onChange={base.onChange} disabled={base.disabled} options={base.options} />
+          <Select value={base.value} onChange={base.onChange} disabled={disabled || base.disabled} options={base.options} />
         )}
       </Field>
       {effort && (effort.options.length > 1 || effort.onOpen) ? (
         <Field label="推理强度">
           <div className="relative">
-            <Select value={effort.value} onChange={effort.onChange} disabled={effort.disabled} options={effort.options} onOpenChange={(o) => o && effort.onOpen?.()} />
-            {effort.disabled ? <Spinner className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2 text-muted" /> : null}
+            <Select value={effort.value} onChange={effort.onChange} disabled={disabled || effort.disabled} options={effort.options} onOpenChange={(o) => o && effort.onOpen?.()} />
+            {effort.loading ? <Spinner className="pointer-events-none absolute top-1/2 right-8 -translate-y-1/2 text-muted" /> : null}
           </div>
         </Field>
       ) : null}

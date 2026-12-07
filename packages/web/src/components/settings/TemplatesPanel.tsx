@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
-import { useCliTypes, useRoles } from '@/hooks/queries';
+import { useCliTypes, useRoles, useSelectedThread } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
 import { slug } from '@/lib/format';
 import type { RoleTemplate } from '@/lib/types';
@@ -21,14 +21,17 @@ const EMPTY: RoleTemplate = { id: '', name: '', role: '', dir: '.', type: '', mo
 export function TemplatesPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { data: roles = [], isPending } = useRoles();
+  const { thread } = useSelectedThread();
+  const { data: roles = [], isPending, isError, error, refetch } = useRoles(thread?.cwd);
   const types = useCliTypes();
   const [edit, setEdit] = useState<{ r: RoleTemplate; isNew: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
   const set = (patch: Partial<RoleTemplate>) => setEdit((e) => (e ? { ...e, r: { ...e.r, ...patch } } : e));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!edit) return;
+    if (!edit || saving) return;
+    setSaving(true);
     try {
       const id = edit.isNew ? slug(edit.r.id || edit.r.name, roles.map((x) => x.id), 'role') : edit.r.id;
       await api('PUT', `/api/roles/${enc(id)}`, { ...edit.r, id });
@@ -37,6 +40,8 @@ export function TemplatesPanel() {
       toast('已保存角色模板');
     } catch (err) {
       toast((err as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -79,9 +84,9 @@ export function TemplatesPanel() {
           <Textarea mono className="h-60 resize-y" placeholder="派活传 --role 时自动注入执行者的行为规范" value={edit.r.prompt} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>
         <DialogActions>
-          <Button onClick={() => setEdit(null)}>取消</Button>
-          <Button type="submit" variant="primary" disabled={!edit.r.name.trim()}>
-            保存
+          <Button disabled={saving} onClick={() => setEdit(null)}>取消</Button>
+          <Button type="submit" variant="primary" disabled={!edit.r.name.trim() || saving}>
+            {saving ? '保存中…' : '保存'}
           </Button>
         </DialogActions>
       </form>
@@ -90,17 +95,26 @@ export function TemplatesPanel() {
 
   return (
     <div className="grid gap-3">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <p className="m-0 text-[12.5px] text-muted">
-          支持在项目 `.harness-bus/roles/` 或此处自定义覆写；派活时传 `--role` 由后台自动注入执行者。
+          支持在项目 <code className="font-mono">.harness-bus/roles/</code> 或此处自定义覆写；派活时传 <code className="font-mono">--role</code> 由后台自动注入执行者。
         </p>
-        <Button size="sm" variant="primary" onClick={() => setEdit({ r: { ...EMPTY }, isNew: true })}>
+        <Button size="sm" variant="primary" className="shrink-0" onClick={() => setEdit({ r: { ...EMPTY }, isNew: true })}>
           <Plus className="mr-1 size-3.5" />
           新建角色
         </Button>
       </div>
       {isPending ? (
         <Empty>加载中…</Empty>
+      ) : isError ? (
+        <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
+          <div className="text-danger">加载角色模板失败：{(error as Error)?.message || '请检查后台连接'}</div>
+          <div>
+            <Button size="sm" onClick={() => void refetch()}>
+              重试
+            </Button>
+          </div>
+        </div>
       ) : roles.length === 0 ? (
         <Empty>暂无角色模板</Empty>
       ) : (

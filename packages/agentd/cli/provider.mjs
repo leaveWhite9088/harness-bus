@@ -143,7 +143,7 @@ async function resolveApiKey(flags, readStdin) {
   return { apiKey, source };
 }
 
-function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, discoveredCount = null } = {}) {
+function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, discoveredCount = null, discoveredAdded = 0 } = {}) {
   const models = (saved.models ?? []).map((m) => {
     const ctx = saved.contexts?.[m];
     return ctx ? `${m}(${formatContextSize(ctx)})` : m;
@@ -159,7 +159,10 @@ function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, dis
     `  启用 CLI: ${(saved.types ?? []).join(', ') || '(无)'}`,
   ];
   if (discoveredCount != null) {
-    lines.push(`  自动探测: 已从远端识别 ${discoveredCount} 个模型`);
+    lines.push(`  自动探测: 已从远端识别 ${discoveredCount} 个模型${discoveredAdded > 0 ? `（合并新增 ${discoveredAdded} 个）` : ''}`);
+  }
+  if (saved.detachedThreads?.length) {
+    lines.push(`  已自动解绑工作线 (${saved.detachedThreads.length}): ${saved.detachedThreads.join(', ')}（下次启用时将提示重选渠道和模型）`);
   }
   if (keySource === 'flag') {
     lines.push('安全提示: 密钥已脱敏落盘；日常也可通过 --api-key-env <环境变量>、--api-key-stdin 或 "hbus ui" 本地表单录入。');
@@ -210,7 +213,7 @@ export function providerHelpText() {
     '      先做接口预检，再按各启用 CLI 真实隔离进程端到端实测连通性。',
     '',
     '  hbus provider remove <id> [--json]',
-    '      删除指定渠道（若仍有工作线占用则拒绝删除）。',
+    '      删除指定渠道（空闲绑定工作线将自动解绑，并在下次启用时提示重选供应商和模型；忙碌中则拒绝删除）。',
     '',
     '常用示例:',
     '  hbus provider discover --openai https://relay.example/v1 --api-key-env RELAY_KEY',
@@ -427,6 +430,7 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
           : {};
       const nextContexts = { ...(existing.contexts ?? {}) };
       let discoveredCount = null;
+      let discoveredAdded = 0;
       if (flags.discover) {
         const disc = await withDaemon((c) =>
           c.call('provider.discover', {
@@ -436,7 +440,18 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
             ...callerMeta(),
           }),
         );
-        discoveredCount = (disc.models ?? []).length;
+        const remoteModels = Array.isArray(disc.models) ? disc.models : [];
+        discoveredCount = remoteModels.length;
+        if (!hasModelsReplace) {
+          const seen = new Set(nextModels);
+          for (const m of remoteModels) {
+            if (!seen.has(m)) {
+              nextModels.push(m);
+              seen.add(m);
+              discoveredAdded += 1;
+            }
+          }
+        }
         for (const m of nextModels) {
           if (!nextContexts[m] && disc.contexts?.[m]) nextContexts[m] = disc.contexts[m];
         }
@@ -492,12 +507,12 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
         const combined = { ...saved, test: testRes };
         print(
           combined,
-          `${summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount })}\n\n${formatProviderTest(testRes)}`,
+          `${summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount, discoveredAdded })}\n\n${formatProviderTest(testRes)}`,
         );
         return hasTestFailure(testRes) ? 1 : 0;
       }
 
-      print(saved, summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount }));
+      print(saved, summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount, discoveredAdded }));
       return 0;
     }
 
@@ -508,7 +523,10 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
         return 2;
       }
       const res = await withDaemon((c) => c.call('provider.remove', { id: String(id), ...callerMeta() }));
-      print(res, `已移除渠道: ${id}`);
+      const detachedNote = res?.detachedThreads?.length
+        ? `（已自动解绑 ${res.detachedThreads.length} 条工作线，下次启用时将提示重选渠道和模型: ${res.detachedThreads.join(', ')}）`
+        : '';
+      print(res, `已移除渠道: ${id}${detachedNote}`);
       return 0;
     }
 

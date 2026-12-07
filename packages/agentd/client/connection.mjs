@@ -1,6 +1,6 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLOBAL_DIR } from '../core/base/index.mjs';
@@ -10,6 +10,21 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const NODE_BIN = process.env.MCODE_NODE_BIN || process.execPath;
 const DAEMON = join(ROOT, 'daemon', 'agentd.mjs');
 const LOG = join(GLOBAL_DIR, 'agentd.log');
+
+export const DAEMON_LOG_FILE = LOG;
+
+export function readOfflineDaemonLog(lines = 80) {
+  const file = LOG;
+  if (!existsSync(file)) return { file, lines: [], offline: true };
+  try {
+    const all = readFileSync(file, 'utf8').split(/\r?\n/);
+    if (all.length && all[all.length - 1] === '') all.pop();
+    const limit = Math.max(1, Math.min(2000, Number(lines) || 80));
+    return { file, lines: all.slice(-limit), offline: true };
+  } catch (err) {
+    return { file, lines: [], offline: true, error: err.message };
+  }
+}
 
 const log = (...a) => process.stderr.write(`[agentd-client] ${a.join(' ')}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

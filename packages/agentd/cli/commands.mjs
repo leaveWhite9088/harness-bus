@@ -1,9 +1,21 @@
+import net from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connect, isRunning } from '../client/index.mjs';
-import { authFixHint, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { connect, isRunning, readOfflineDaemonLog } from '../client/index.mjs';
+import {
+  authFixHint,
+  formatFanoutResult,
+  formatList,
+  formatModels,
+  formatPs,
+  formatQueue,
+  formatRunResult,
+  formatTail,
+  formatThreadDetail,
+  formatTranscript,
+} from './format.mjs';
 import { providerHelpText, runProviderCli } from './provider.mjs';
 import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, checkForUpdate, maybeNotifyUpdate, writeUpdateCache } from './update.mjs';
@@ -29,12 +41,17 @@ const BOOL_FLAGS = new Set([
   'async',
   'check',
   'clear-anthropic',
+  'clear-effort',
+  'clear-model',
   'clear-openai',
+  'clear-provider',
+  'clear-role',
   'discover',
   'force',
   'full',
   'help',
   'json',
+  'native',
   'no-open',
   'probe',
   'refresh',
@@ -43,6 +60,7 @@ const BOOL_FLAGS = new Set([
   'reset-custom',
   'reset-routing',
   'stdin',
+  'tail',
   'test',
   'version',
   'watch',
@@ -126,7 +144,7 @@ async function resolvePromptText(positionals, flags) {
   return '';
 }
 
-const MANAGED_BLOCKED_COMMANDS = new Set(['ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'recover']);
+const MANAGED_BLOCKED_COMMANDS = new Set(['ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'recover', 'logs']);
 
 function callerMeta() {
   const callerAgent = process.env.HARNESS_BUS_MANAGED_AGENT || undefined;
@@ -174,25 +192,116 @@ export function helpText() {
     '高频协作:',
     '  hbus list [-C|--cwd <dir>] [--json]             查看已就绪/未安装原生工具、推荐角色与当前目录工作线',
     '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
-    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --cli --role --topic --model --effort --provider --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒>）',
-    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --spec-file --stdin --file --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
+    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
     '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属工作线',
     '  hbus recover <topic|threadKey> [-C <dir>]       解除工作线的不稳定熔断状态，恢复派活',
     '',
+    '工作线、历史与队列管理:',
+    '  hbus thread <show|update|reset|probe> <topic|key> [选项]   查看、修改配置（含解绑渠道切回自带登录）、重置上下文或探活工作线',
+    '  hbus transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]  查看持久化完整对话历史',
+    '  hbus queue <list|clear|promote> <topic|key> [jobId] [-C <dir>] [--json]                 查看、清空或置顶排队任务',
+    '',
     '初始化、观测与运维:',
-    '  hbus init [--all] [--reset-custom] [--json]     一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）并自检总线',
-    '  hbus upgrade [--check] [--force]                检查或一键升级到最新 npm 版本（刷新官方技能并保留个人 custom.md）',
+    '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
+    '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名工作线（默认折叠已结束临时线，加 --all 显示全部）',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
-    '  hbus role <list|show|remove>                    查看或管理角色模板',
-    '  hbus doctor [--probe [cli]] | logs | restart | stop | uninstall',
+    '  hbus role <list|show|add|save|remove>           查看或管理角色模板（hbus role --help 查看详细用法）',
+    '  hbus doctor [--probe [cli]] | logs [--lines <N>] | restart | stop | uninstall [--force]',
     '',
     '环境变量:',
     '  HBUS_CWD=<目录>   设置默认工作目录，避免在同一子项目下反复传 -C / --cwd',
   ].join('\n');
+}
+
+function subHelpText(sub) {
+  if (sub === 'provider') return providerHelpText();
+  if (sub === 'thread') {
+    return [
+      'hbus thread — 工作线详情、改配与重置管理',
+      '',
+      '子命令:',
+      '  hbus thread show <topic|key> [-C <dir>] [--json]        查看单条工作线的完整配置与状态',
+      '  hbus thread update <topic|key> [-C <dir>] [选项] [--json]',
+      '      修改空闲工作线配置（忙碌或排队中拒绝修改，空闲修改自动停旧进程、下次重拉生效）：',
+      '      --cli <cli>                      切换底层 CLI（会重置会话）',
+      '      --provider <id> | --native | --clear-provider   切换第三方渠道，或切回自带登录',
+      '      --model <id> | --clear-model     设置或清空固定模型',
+      '      --effort <lvl> | --clear-effort  设置或清空推理强度',
+      '      --role <id> | --clear-role       设置或清空绑定角色',
+      '  hbus thread reset <topic|key> [-C <dir>] [--json]       不发任务直接清空会话上下文',
+      '  hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  原地探活并刷新模型列表',
+    ].join('\n');
+  }
+  if (sub === 'queue') {
+    return [
+      'hbus queue — 工作线排队队列管理',
+      '',
+      '子命令:',
+      '  hbus queue [list] <topic|key> [-C <dir>] [--json]             查看当前运行及所有排队中任务',
+      '  hbus queue clear <topic|key> [-C <dir>] [--json]              清空该工作线全部未开始排队任务',
+      '  hbus queue promote <topic|key> <jobId> [-C <dir>] [--json]    将指定排队任务置顶优先执行',
+    ].join('\n');
+  }
+  if (sub === 'transcript') {
+    return [
+      'hbus transcript — 查看工作线持久化完整历史对话',
+      '',
+      '用法:',
+      '  hbus transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]',
+    ].join('\n');
+  }
+  if (sub === 'role') {
+    return [
+      'hbus role — 角色模板管理',
+      '',
+      '子命令:',
+      '  hbus role list [-C <dir>] [--json]                            列出全部内置、全局与当前目录角色',
+      '  hbus role show <id> [-C <dir>] [--json]                       查看单个角色详情与系统提示词',
+      '  hbus role add|save <id> [--name <名称>] [--role <说明>] [--cli <cli>] [--model <m>] [--dir <d>]',
+      '                          (--prompt <内容> | --file <路径> | --stdin) [--json]',
+      '                                                                新增或更新用户级自定义角色',
+      '  hbus role remove <id> [--json]                                删除用户级自定义角色',
+    ].join('\n');
+  }
+  return null;
+}
+
+function targetSpecOf(raw, flags) {
+  const s = String(raw ?? '').trim();
+  if (s.includes('~')) return { thread: s };
+  return { cwd: resolveCwd(flags), topic: s };
+}
+
+function checkTcpPortOpen(port, host = '127.0.0.1', timeoutMs = 400) {
+  return new Promise((resolveOpen) => {
+    const sock = net.createConnection({ port, host });
+    const done = (ok) => {
+      sock.destroy();
+      resolveOpen(ok);
+    };
+    sock.setTimeout(timeoutMs, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+}
+
+async function isHarnessBusDashboardListening(port) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      headers: { 'x-harness-bus': '1' },
+      signal: AbortSignal.timeout(700),
+    });
+    if (!r.ok) return false;
+    const data = await r.json().catch(() => null);
+    return Boolean(data && (data.ok === true || data.service === 'harness-bus' || Array.isArray(data.threads)));
+  } catch {
+    return false;
+  }
 }
 
 export async function runCli(argv = process.argv.slice(2), io = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) }) {
@@ -224,11 +333,9 @@ async function dispatchCli(positionals, flags, io) {
   }
 
   if (!cmd || flags.help || cmd === 'help') {
-    if ((cmd === 'provider' && flags.help) || (cmd === 'help' && rest[0] === 'provider')) {
-      io.out(providerHelpText());
-      return 0;
-    }
-    io.out(helpText());
+    const topic = cmd === 'help' ? rest[0] : cmd;
+    const sub = topic ? subHelpText(topic) : null;
+    io.out(sub || helpText());
     return 0;
   }
 
@@ -536,7 +643,11 @@ async function dispatchCli(positionals, flags, io) {
             ...(flags.role ? { role: String(flags.role) } : {}),
             ...(flags.model ? { model: String(flags.model) } : {}),
             ...(flags.effort ? { effort: String(flags.effort) } : {}),
-            ...(flags.provider ? { provider: String(flags.provider) } : {}),
+            ...(flags.native || flags['clear-provider'] || flags.provider === ''
+              ? { provider: null }
+              : flags.provider && flags.provider !== true
+                ? { provider: String(flags.provider) }
+                : {}),
             ...(flags.dir ? { dir: String(flags.dir) } : {}),
             ...(flags.reset ? { reset: true } : {}),
             ...(effectiveAsync ? { async: true } : {}),
@@ -715,6 +826,149 @@ async function dispatchCli(positionals, flags, io) {
     return runProviderCli({ rest, flags, io, print, withDaemon, callerMeta, readStdin: readStdinText });
   }
 
+  if (cmd === 'thread') {
+    const sub = rest[0] || '';
+    const target = rest[1] || flags.thread || flags.topic;
+    if (!sub) {
+      io.out(subHelpText('thread'));
+      return 0;
+    }
+    if (sub === 'show' || sub === 'get') {
+      if (!target) {
+        io.err('请指定要查看的工作线主题名或 thread key，例如: hbus thread show api-fix');
+        return 2;
+      }
+      const res = await withDaemon((c) => c.call('thread.get', { ...targetSpecOf(target, flags), ...callerMeta() }));
+      print(res, formatThreadDetail(res));
+      return 0;
+    }
+    if (sub === 'update' || sub === 'edit' || sub === 'set') {
+      if (!target) {
+        io.err('请指定要修改的工作线主题名或 thread key，例如: hbus thread update api-fix --native');
+        return 2;
+      }
+      const patch = { ...targetSpecOf(target, flags), ...callerMeta() };
+      let touched = false;
+      if (flags.cli && flags.cli !== true) {
+        patch.type = String(flags.cli);
+        touched = true;
+      }
+      if (flags['clear-role'] || flags.role === '') {
+        patch.role = null;
+        touched = true;
+      } else if (flags.role && flags.role !== true) {
+        patch.role = String(flags.role);
+        touched = true;
+      }
+      if (flags.native || flags['clear-provider'] || flags.provider === '') {
+        patch.provider = null;
+        patch.native = true;
+        touched = true;
+      } else if (flags.provider && flags.provider !== true) {
+        patch.provider = String(flags.provider);
+        touched = true;
+      }
+      if (flags['clear-model'] || flags.model === '') {
+        patch.model = null;
+        touched = true;
+      } else if (flags.model && flags.model !== true) {
+        patch.model = String(flags.model);
+        touched = true;
+      }
+      if (flags['clear-effort'] || flags.effort === '') {
+        patch.effort = null;
+        touched = true;
+      } else if (flags.effort && flags.effort !== true) {
+        patch.effort = String(flags.effort);
+        touched = true;
+      }
+      if (!touched) {
+        io.err('未指定任何修改项。可使用 --cli / --provider / --native / --model / --effort / --role 或对应 --clear-* 选项。');
+        return 2;
+      }
+      const res = await withDaemon((c) => c.call('thread.update', patch));
+      print(res, `已更新工作线配置:\n${formatThreadDetail(res)}`);
+      return 0;
+    }
+    if (sub === 'reset' || sub === 'new') {
+      if (!target) {
+        io.err('请指定要重置上下文的工作线主题名或 thread key。');
+        return 2;
+      }
+      const res = await withDaemon((c) => c.call('thread.new', { ...targetSpecOf(target, flags), ...callerMeta() }));
+      print(res, `已重置工作线上下文: ${res.thread} (新会话: ${res.sessionId || '将在下次派活时建立'})`);
+      return 0;
+    }
+    if (sub === 'probe') {
+      if (!target) {
+        io.err('请指定要探活的工作线主题名或 thread key。');
+        return 2;
+      }
+      const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+      const res = await withDaemon((c) =>
+        c.call('thread.probe', { ...targetSpecOf(target, flags), ...(timeoutMs ? { timeoutMs } : {}), ...callerMeta() }),
+      );
+      print(res, `探活完成: ${res?.agent || target}${res?.ok === false ? ` (失败: ${res.error || 'unknown'})` : ' (正常)'}`);
+      return res?.ok === false ? 1 : 0;
+    }
+    io.err(`未知 thread 子命令: ${sub}。运行 "hbus thread --help" 查看可用子命令。`);
+    return 2;
+  }
+
+  if (cmd === 'transcript') {
+    const target = rest[0] || flags.thread || flags.topic;
+    if (!target) {
+      io.err('请指定要查看对话历史的工作线主题名或 thread key。');
+      return 2;
+    }
+    const limit = flags.limit || flags.n ? Number(flags.limit || flags.n) : 50;
+    const afterSeq = flags.after !== undefined ? Number(flags.after) : undefined;
+    const res = await withDaemon((c) =>
+      c.call('thread.transcript', {
+        ...targetSpecOf(target, flags),
+        ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+        ...(flags.tail ? { tail: true } : {}),
+        ...(Number.isFinite(afterSeq) ? { afterSeq } : {}),
+        ...callerMeta(),
+      }),
+    );
+    print(res, formatTranscript(res, String(target)));
+    return 0;
+  }
+
+  if (cmd === 'queue') {
+    const knownSubs = new Set(['list', 'show', 'clear', 'promote']);
+    const hasSub = knownSubs.has(rest[0]);
+    const sub = hasSub ? rest[0] : 'list';
+    const target = hasSub ? (rest[1] || flags.thread || flags.topic) : (rest[0] || flags.thread || flags.topic);
+    if (!target) {
+      io.err('请指定要查看或管理排队的工作线主题名或 thread key，例如: hbus queue list api-fix');
+      return 2;
+    }
+    if (sub === 'list' || sub === 'show') {
+      const res = await withDaemon((c) => c.call('thread.queue', { ...targetSpecOf(target, flags), ...callerMeta() }));
+      print(res, formatQueue(res));
+      return 0;
+    }
+    if (sub === 'clear') {
+      const res = await withDaemon((c) => c.call('thread.queue.clear', { ...targetSpecOf(target, flags), ...callerMeta() }));
+      print(res, `已清空工作线 ${res.thread} 的排队任务 (共清除 ${res.removed?.cleared ?? 0} 条)。`);
+      return 0;
+    }
+    if (sub === 'promote') {
+      const jobId = rest[2] || flags.job || flags.jobId;
+      if (!jobId) {
+        io.err('请指定要置顶的排队 jobId，例如: hbus queue promote api-fix <jobId>');
+        return 2;
+      }
+      const res = await withDaemon((c) =>
+        c.call('thread.promote', { ...targetSpecOf(target, flags), jobId: String(jobId), ...callerMeta() }),
+      );
+      print(res, res.moved ? `已将任务 ${jobId} 置顶优先执行。` : `未移动任务 ${jobId}（可能不在队列中或已在队首）。`);
+      return 0;
+    }
+  }
+
   if (cmd === 'role') {
     const sub = rest[0] || 'list';
     const cwd = resolveCwd(flags);
@@ -734,6 +988,34 @@ async function dispatchCli(positionals, flags, io) {
       print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}\n\n${res.prompt}`);
       return 0;
     }
+    if (sub === 'add' || sub === 'save' || sub === 'edit') {
+      const id = rest[1] || (flags.id && flags.id !== true ? String(flags.id) : '');
+      if (!id) {
+        io.err('请指定角色 id，例如: hbus role add auditor --name 审计员 --prompt "负责安全审计"');
+        return 2;
+      }
+      let promptText = flags.prompt && flags.prompt !== true ? String(flags.prompt) : '';
+      if (!promptText && (flags.file || flags.stdin || rest.length > 2)) {
+        promptText = await resolvePromptText(rest.slice(2), flags);
+      }
+      if (!promptText.trim()) {
+        io.err('请提供角色提示词内容（--prompt <文本>、--file <路径> 或 --stdin）。');
+        return 2;
+      }
+      const spec = {
+        id: String(id),
+        name: flags.name && flags.name !== true ? String(flags.name) : String(id),
+        role: flags.role && flags.role !== true ? String(flags.role) : '',
+        dir: flags.dir && flags.dir !== true ? String(flags.dir) : '.',
+        type: flags.cli && flags.cli !== true ? String(flags.cli) : '',
+        model: flags.model && flags.model !== true ? String(flags.model) : '',
+        prompt: promptText,
+        ...callerMeta(),
+      };
+      const res = await withDaemon((c) => c.call('role.save', spec));
+      print(res, `已保存角色模板: ${res.name} (${res.id})`);
+      return 0;
+    }
     if (sub === 'remove' || sub === 'rm') {
       const id = rest[1] || flags.id;
       if (!id) {
@@ -744,36 +1026,65 @@ async function dispatchCli(positionals, flags, io) {
       print(res, `已移除角色: ${id}`);
       return 0;
     }
-    io.err(`未知 role 子命令: ${sub}`);
+    io.err(`未知 role 子命令: ${sub}。运行 "hbus role --help" 查看可用子命令。`);
     return 2;
   }
 
   if (cmd === 'ui') {
-    const port = Number(flags.port || process.env.BACKEND_PORT || 8787);
+    const rawPort = flags.port !== undefined && flags.port !== true ? flags.port : process.env.BACKEND_PORT ?? 8787;
+    const port = Number(rawPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      io.err(`无效端口号: "${rawPort}"，请指定 1-65535 之间的整数，例如: hbus ui --port 8788`);
+      return 2;
+    }
     const serverScript = locateScript(join('packages', 'backend', 'src', 'server.mjs'), join('..', 'backend', 'src', 'server.mjs'));
     if (!existsSync(serverScript)) {
       io.err(`找不到本地网关入口: ${serverScript}`);
       return 1;
     }
     const url = `http://127.0.0.1:${port}`;
+    if (await isHarnessBusDashboardListening(port)) {
+      io.out(`Harness Bus 本地仪表盘已在运行: ${url}`);
+      if (!flags['no-open']) openBrowser(url);
+      return 0;
+    }
     const child = spawn(process.execPath, [serverScript], {
       env: { ...process.env, BACKEND_PORT: String(port), SERVE_WEB_DIST: '1' },
       stdio: 'inherit',
     });
-    if (!flags['no-open']) {
-      setTimeout(() => openBrowser(url), 800).unref();
-    }
-    io.out(`Harness Bus 本地仪表盘已启动: ${url}  (按 Ctrl+C 停止)`);
-    return new Promise((resolveCode) => {
-      child.once('exit', (code) => resolveCode(code ?? 0));
+    let exitedEarly = null;
+    const exitPromise = new Promise((resolveCode) => {
+      child.once('exit', (code) => {
+        exitedEarly = code ?? 1;
+        resolveCode(exitedEarly);
+      });
     });
+    let ready = false;
+    const deadline = Date.now() + 5000;
+    while (exitedEarly === null && Date.now() < deadline) {
+      if (await checkTcpPortOpen(port)) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    if (exitedEarly !== null) return exitedEarly;
+    if (ready) {
+      io.out(`Harness Bus 本地仪表盘已启动: ${url}  (按 Ctrl+C 停止)`);
+      if (!flags['no-open']) openBrowser(url);
+    }
+    return exitPromise;
   }
 
   if (cmd === 'logs') {
     const lines = Number(flags.lines || flags.n || 80);
     if (!(await isRunning())) {
-      const payload = { running: false, lines: [] };
-      print(payload, '守护进程当前未运行，暂无法在线读取日志。');
+      const off = readOfflineDaemonLog(lines);
+      const payload = { running: false, ...off };
+      const body = off.lines.length
+        ? `(守护进程当前未运行，以下为本地日志文件 ${off.file} 末尾 ${off.lines.length} 行)\n${off.lines.join('\n')}`
+        : `(守护进程当前未运行，且本地暂无日志内容: ${off.file})`;
+      print(payload, body);
       return 0;
     }
     const res = await withDaemon((c) => c.call('logs', { lines, ...callerMeta() }), { start: false });

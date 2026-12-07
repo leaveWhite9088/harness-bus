@@ -1,4 +1,6 @@
 export {
+  assertThreadConfigured,
+  detachThreadsForProvider,
   findThread,
   findThreadByKey,
   getThreadView,

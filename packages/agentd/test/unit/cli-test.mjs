@@ -861,6 +861,18 @@ try {
       updClearEp.stdout + updClearEp.stderr,
     );
 
+    // Batch 2 #4: hbus provider update --discover merges newly discovered models instead of discarding them
+    const updReDiscover = await runHbusAsync(['provider', 'update', 'my-relay', '--openai', `${mockBase}/v1`, '--discover', '--json']);
+    const updReDiscoverJson = updReDiscover.status === 0 ? JSON.parse(updReDiscover.stdout) : null;
+    check(
+      'Batch 2 #4: hbus provider update --discover merges newly discovered remote models into provider.models',
+      updReDiscover.status === 0 &&
+        updReDiscoverJson?.models?.includes('glm-4.7') &&
+        updReDiscoverJson?.models?.includes('gpt-5') &&
+        updReDiscoverJson?.models?.includes('deepseek-r1'),
+      updReDiscover.stdout + updReDiscover.stderr,
+    );
+
     const discSaved = await runHbusAsync(['provider', 'discover', 'my-relay', '--json']);
     const discSavedJson = discSaved.status === 0 ? JSON.parse(discSaved.stdout) : null;
     check(
@@ -894,8 +906,87 @@ try {
 
   const rmProv = runHbus(['provider', 'remove', 'cli-test-gw']);
   check('user/host agent can remove provider via hbus CLI', rmProv.status === 0);
+
+  // Batch 2 #2, #5, #9: role --help / role add, thread show/update, transcript, queue, invalid ui port, list/ps metadata
+  const roleHelp = runHbus(['role', '--help']);
+  const roleAdd = runHbus(['role', 'add', 'b2-audit', '--name', 'B2 审计', '--prompt', '专注核查边界条件', '--json']);
+  const roleRm = runHbus(['role', 'remove', 'b2-audit']);
+  const uiBadPort = runHbus(['ui', '--port', 'abc', '--no-open']);
+  check(
+    'Batch 2 #2 & #5: hbus role --help prints role usage, role add/remove works, and hbus ui rejects invalid --port',
+    roleHelp.status === 0 &&
+      roleHelp.stdout.includes('hbus role — 角色模板管理') &&
+      roleAdd.status === 0 &&
+      roleRm.status === 0 &&
+      uiBadPort.status === 2 &&
+      /无效端口号/.test(uiBadPort.stderr),
+    JSON.stringify({ roleHelpHead: roleHelp.stdout.slice(0, 60), roleAdd: roleAdd.status, uiBadPort: uiBadPort.stderr }),
+  );
+
+  const b2MetaSample = {
+    clis: ['codex'],
+    workspaces: [
+      {
+        id: 'ws-b2',
+        label: 'b2-app',
+        threads: [
+          {
+            key: 'ws-b2~api',
+            id: 'api',
+            topic: 'api',
+            type: 'codex',
+            dir: 'packages/api',
+            model: 'gpt-5',
+            provider: { id: 'relay-x', model: 'gpt-5' },
+            busy: false,
+            waiting: 0,
+            alive: false,
+            unstable: false,
+            interrupted: { jobId: 'j1', startedAt: new Date().toISOString(), prompt: 'x' },
+          },
+        ],
+      },
+    ],
+  };
+  const b2List = formatList(b2MetaSample);
+  const b2Ps = formatPs(b2MetaSample);
+  check(
+    'Batch 2 #9: formatList and formatPs display provider, subdir, and interrupted markers',
+    b2List.includes('provider=relay-x') &&
+      b2List.includes('dir=packages/api') &&
+      b2List.includes('上次中断') &&
+      b2Ps.includes('@relay-x') &&
+      b2Ps.includes('packages/api') &&
+      b2Ps.includes('interrupted'),
+    `${b2List}\n---\n${b2Ps}`,
+  );
 } finally {
   runHbus(['stop']);
+}
+
+// Batch 2 #3: hbus logs works offline (reads local agentd.log) and still blocks managed child agents
+{
+  const offlineDir = mkdtempSync(join(tmpdir(), 'hbus-offlog-'));
+  const offlinePipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-offlog-${Date.now().toString(36)}` : join(offlineDir, 'dead.sock');
+  const offlineLogFile = join(offlineDir, 'global', 'agentd.log');
+  mkdirSync(dirname(offlineLogFile), { recursive: true });
+  writeFileSync(offlineLogFile, '[agentd] offline line alpha\n[agentd] offline line beta\n');
+  const offEnv = { AGENTD_DATA_DIR: offlineDir, AGENTD_PIPE: offlinePipe };
+  try {
+    const offLogs = runHbus(['logs', '--lines', '5'], offEnv);
+    const offLogsManaged = runHbus(['logs', '--lines', '5'], { ...offEnv, HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+    check(
+      'Batch 2 #3: hbus logs reads local agentd.log offline and still blocks managed child agents',
+      offLogs.status === 0 &&
+        offLogs.stdout.includes('offline line beta') &&
+        offLogs.stdout.includes(offlineLogFile) &&
+        offLogsManaged.status === 1 &&
+        /受管子代理不允许执行/.test(offLogsManaged.stderr),
+      JSON.stringify({ status: offLogs.status, offLogs: offLogs.stdout, stderr: offLogs.stderr, managed: offLogsManaged.stderr }),
+    );
+  } finally {
+    rmSync(offlineDir, { recursive: true, force: true });
+  }
 }
 
 console.log(process.exitCode ? '\n=> ✗ CLI TESTS BROKEN' : '\n=> ✓ CLI TESTS OK');

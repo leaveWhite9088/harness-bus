@@ -41,6 +41,25 @@ export function useConversation(thread: ThreadItem | undefined) {
   const dropLive = () => {
     itemsRef.current = itemsRef.current.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
   };
+  const syncLive = (thought: string, text: string, who: string) => {
+    const upsert = (id: string, item: Item | null) => {
+      const idx = itemsRef.current.findIndex((i) => i.id === id);
+      if (!item) {
+        if (idx >= 0) itemsRef.current.splice(idx, 1);
+        return;
+      }
+      if (idx >= 0) itemsRef.current[idx] = item;
+      else itemsRef.current.push(item);
+    };
+    upsert('live-thought', thought ? { id: 'live-thought', kind: 'thought', text: thought, live: true } : null);
+    if (text) {
+      liveAt.current ??= Date.now();
+      upsert('live-assistant', { id: 'live-assistant', kind: 'assistant', text, who, live: true, at: liveAt.current });
+    } else {
+      liveAt.current = null;
+      upsert('live-assistant', null);
+    }
+  };
 
   const threadKey = thread?.key ?? '';
 
@@ -244,16 +263,9 @@ export function useConversation(thread: ThreadItem | undefined) {
           `/api/threads/${enc(cur.key)}/tail`,
         );
         if (g !== gen.current) return;
-        dropLive();
-        const thought = (tail.pendingThought ?? '').trim();
-        const text = (tail.running ? (tail.pendingText ?? tail.text ?? '') : '').trim();
-        if (tail.running && thought) itemsRef.current.push({ id: next(), kind: 'thought', text: thought, live: true });
-        if (text) {
-          liveAt.current ??= Date.now();
-          itemsRef.current.push({ id: next(), kind: 'assistant', text, who: cur.topic || cur.id, live: true, at: liveAt.current });
-        } else {
-          liveAt.current = null;
-        }
+        const thought = tail.running ? (tail.pendingThought ?? '').trim() : '';
+        const text = tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '';
+        syncLive(thought, text, cur.topic || cur.id);
         commit();
       } finally {
         liveInflight.current = false;
@@ -292,6 +304,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     async (text: string) => {
       const cur = threadRef.current;
       if (!cur) return;
+      const sendGen = gen.current;
       const mine = next();
       itemsRef.current.push({ id: mine, kind: 'user', text, at: Date.now() });
       commit();
@@ -300,15 +313,19 @@ export function useConversation(thread: ThreadItem | undefined) {
       try {
         echoed.current.push(text.trim());
         await api('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text });
-        itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
-        commit();
-        if (startedHere) phaseOf('已收到，开始处理');
+        if (gen.current === sendGen) {
+          itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
+          commit();
+          if (startedHere) phaseOf('已收到，开始处理');
+        }
       } catch (e) {
-        itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
-        const idx = echoed.current.lastIndexOf(text.trim());
-        if (idx >= 0) echoed.current.splice(idx, 1);
-        commit();
-        if (startedHere) putTurn(null);
+        if (gen.current === sendGen) {
+          itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
+          const idx = echoed.current.lastIndexOf(text.trim());
+          if (idx >= 0) echoed.current.splice(idx, 1);
+          commit();
+          if (startedHere) putTurn(null);
+        }
         throw e;
       }
       await qc.invalidateQueries({ queryKey: ['threads'] });
