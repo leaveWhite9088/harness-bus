@@ -121,7 +121,7 @@ export function WorkspaceTree() {
                     <span className="min-w-0 flex-1 truncate">{ws.label}</span>
                     {wsActive > 0 ? (
                       <span
-                        className="shrink-0 rounded bg-accent/15 px-1.5 py-0.2 text-[10.5px] font-medium text-accent tabular-nums"
+                        className="shrink-0 rounded bg-accent-soft px-1.5 py-0.2 text-[10.5px] font-medium text-accent tabular-nums"
                         title={`${wsActive} 条运行/排队中，共 ${ws.threads.length} 条工作线`}
                       >
                         {wsActive}/{ws.threads.length}
@@ -147,7 +147,7 @@ export function WorkspaceTree() {
                               title={modelShort ? `${label} (${t.type} · ${modelShort})` : `${label} (${t.type})`}
                               className={cn(
                                 'group flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors',
-                                selected ? 'bg-hover text-ink' : 'text-ink-2 hover:bg-hover/60 hover:text-ink',
+                                selected ? 'bg-accent-soft text-ink' : 'text-ink-2 hover:bg-hover/70 hover:text-ink',
                               )}
                             >
                               <div className="flex items-center gap-1.5">

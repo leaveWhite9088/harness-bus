@@ -12,14 +12,6 @@ export function relDir(value: string | null | undefined, root?: string): string 
   return d.startsWith('..') || /^([a-z]:|\/)/i.test(d) ? d : './' + d;
 }
 
-export function when(iso?: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(+d)) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 export function shortAgo(iso?: string | null, busy = false): string {
   if (busy) return 'now';
   if (!iso) return '';

@@ -127,7 +127,7 @@ export function TemplatesPanel() {
                   <span className="rounded border border-line-2 bg-side px-1.5 py-0.5 font-mono text-[11px] text-muted">{r.id}</span>
                   {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}
                   {r.source && r.source !== 'builtin' ? (
-                    <span className="rounded bg-accent/15 px-1.5 py-0.5 text-[10.5px] text-accent">{r.source}</span>
+                    <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">{r.source}</span>
                   ) : null}
                 </div>
                 {r.role ? <div className="mt-0.5 truncate text-[12px] text-muted">{r.role}</div> : null}

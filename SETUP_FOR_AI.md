@@ -34,7 +34,7 @@ node -v && npm -v
 - **源码仓库方式（仅当你当前就在克隆下来的仓库目录内）**：
   ```bash
   npm install
-  npm run build -w @harness-bus/web
+  npm run build -w @harness-bus/web   # 启动 hbus ui 或本地网关前务必先构建前端静态产物，否则页面会提示 503
   ```
   > 源码模式下，下文 `hbus <子命令>` 均可用 `npm run hbus -- <子命令>` 替代，或执行 `npm link` 全局挂出 `hbus`。
 
@@ -44,8 +44,8 @@ node -v && npm -v
 hbus init --json
 ```
 该命令会自动完成：
-1. 只读离线体检本机已安装的原生编码工具（涵盖 `claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`agy`、`qoder`、`grok` 等）并落盘清单；
-2. 自动识别本机已存在的客户端及共享技能目录（`~/.agents/skills/harness-bus/` 等），幂等分发**分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（三份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，升级永不覆盖）；
+1. 只读离线体检本机已安装的 **10 款原生编码工具**（8 款 npm 分发：`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`；2 款独立二进制：`agy`、`grok`；其中 8 款支持进程级第三方渠道，`agy` 与 `qoder` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` 覆盖；
+2. 自动识别本机已存在的 **11 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
 4. 按本机实际检测到的工具名生成破冰体验指令。
 
@@ -71,9 +71,11 @@ hbus init --json
 | 需求 / 现象 | 执行命令 |
 | --- | --- |
 | 探测某款原生工具实际可用模型与推理强度 | `hbus models` / `hbus models <cli> [--refresh]` |
-| 一眼看清当前运行着几个子代理、有没有卡顿 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
-| 排查本机环境、平台二进制包与技能状态（加 `--probe` 实测适配器启动握手，不消耗额度） | `hbus doctor` / `hbus doctor --probe` |
-| 检查或一键平滑升级到最新公开版（刷新官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
-| 查看守护进程最近日志或热重启 | `hbus logs` / `hbus restart` |
+| 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
+| 查看/修改工作线配置、历史对话或排队任务 | `hbus thread show\|update\|reset\|probe <topic>` / `hbus transcript <topic> --tail` / `hbus queue list\|clear\|promote <topic>` |
+| 排查本机环境、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]`（加 `--probe` 做零消耗适配器握手实测） |
+| 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
+| 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
+| 原绑定渠道被移除/不再支持，工作线提示 `reconfig` 需重选 | `hbus thread update <topic\|key> --provider <新渠道> --model <模型>`，或加 `--native` 切回自带登录 |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |
-| 一秒无痕卸载（清理全部分发技能并停机） | `hbus uninstall`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |
+| 一秒无痕卸载（移除官方技能并停机；默认保留改过的 `custom.md`，加 `--force` 彻底删除） | `hbus uninstall [--force]`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |

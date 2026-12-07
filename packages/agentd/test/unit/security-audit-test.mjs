@@ -440,15 +440,41 @@ try {
       }),
     );
     const afterThreads = listWorkspaces({ cwd: rootA })[0].threads;
+    const depthAudits = readAudits(200);
+    const hasDepthAudit = depthAudits.some((a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.status === 'denied' && /depth limit/.test(a.detail ?? ''));
+
+    // Batch 3 #11: circular delegation and managed resolveThread mutation denials are recorded in audit.jsonl
+    let cycleDenied = false;
+    try {
+      await rOps.run(scopeArgs('run', { callerAgent: resA.key, thread: resA.key, prompt: 'self cycle', maxDepth: 3 }));
+    } catch (err) {
+      cycleDenied = /circular cross-CLI delegation/.test(err.message);
+    }
+    let resolveMutateDenied = false;
+    try {
+      await tOps['thread.resolve'](scopeArgs('thread.resolve', { callerAgent: resA.key, cwd: rootA, topic: 'coder', cli: 'dsh' }));
+    } catch (err) {
+      resolveMutateDenied = /not allowed to mutate/.test(err.message);
+    }
+    const postAudits = readAudits(200);
+    const hasCycleAudit = postAudits.some((a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.status === 'denied' && /circular cross-CLI delegation/.test(a.detail ?? ''));
+    const hasResolveMutateAudit = postAudits.some(
+      (a) => a.actor === `agent:${resA.key}` && a.op === 'thread.resolve' && a.status === 'denied' && /not allowed to mutate/.test(a.detail ?? ''),
+    );
     check(
-      'Gate 2d: refused managed run/fanout at maxDepth=1 creates zero orphan threads in workspace or pool',
+      'Gate 2d: refused managed run/fanout at maxDepth=1 creates zero orphan threads and audits depth/cycle/resolve-mutate denials',
       runRefused &&
         fanoutRes.succeeded === 0 &&
         fanoutRes.failed === 2 &&
         afterThreads.length === beforeThreads &&
         pool.size === beforePoolSize &&
-        !afterThreads.some((t) => t.topic === 'orphan-depth-test'),
-      JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, beforeThreads, afterThreads: afterThreads.length, beforePoolSize, afterPoolSize: pool.size }),
+        !afterThreads.some((t) => t.topic === 'orphan-depth-test') &&
+        hasDepthAudit &&
+        cycleDenied &&
+        hasCycleAudit &&
+        resolveMutateDenied &&
+        hasResolveMutateAudit,
+      JSON.stringify({ runRefused, fanoutFailed: fanoutRes.failed, hasDepthAudit, cycleDenied, hasCycleAudit, resolveMutateDenied, hasResolveMutateAudit }),
     );
 
     // Managed child agents cannot bypass thread.new prohibition via reset:true on run or fanout

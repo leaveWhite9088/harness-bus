@@ -1,9 +1,9 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GLOBAL_DIR } from '../core/base/index.mjs';
+import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
 import { PROTOCOL, resolveEndpoint } from './protocol.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -17,10 +17,7 @@ export function readOfflineDaemonLog(lines = 80) {
   const file = LOG;
   if (!existsSync(file)) return { file, lines: [], offline: true };
   try {
-    const all = readFileSync(file, 'utf8').split(/\r?\n/);
-    if (all.length && all[all.length - 1] === '') all.pop();
-    const limit = Math.max(1, Math.min(2000, Number(lines) || 80));
-    return { file, lines: all.slice(-limit), offline: true };
+    return { file, lines: readTailLines(file, lines, { maxLines: 2000 }), offline: true };
   } catch (err) {
     return { file, lines: [], offline: true, error: err.message };
   }
@@ -231,6 +228,7 @@ function spawnDaemon() {
   }
   let out = 'ignore';
   try {
+    rotateFileIfLarge(LOG, DAEMON_LOG_MAX_BYTES);
     out = openSync(LOG, 'a');
   } catch {
   }

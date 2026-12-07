@@ -4,8 +4,8 @@ import { PROJECT_SEP, WORKSPACES_DIR, atomicWriteJson, ensureDir } from '../base
 
 export const SEP = PROJECT_SEP;
 export const keyOf = (workspaceId, threadId) => `${workspaceId}${SEP}${threadId}`;
-export const NAMED_KEEP_MAX = 15;
-export const EPHEMERAL_KEEP_MAX = 20;
+const NAMED_KEEP_MAX = 15;
+const EPHEMERAL_KEEP_MAX = 20;
 export const EPHEMERAL_KEEP_MS = 24 * 3600 * 1000;
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -16,7 +16,7 @@ export function checkId(kind, id) {
   }
 }
 
-export const workspaceFile = (workspaceId) => join(WORKSPACES_DIR, workspaceId, 'threads.json');
+const workspaceFile = (workspaceId) => join(WORKSPACES_DIR, workspaceId, 'threads.json');
 
 const workspaces = new Map();
 
@@ -47,7 +47,7 @@ function sortByRecency(entries, busyIds) {
   });
 }
 
-export function pruneThreadList(
+function pruneThreadList(
   list,
   { now = Date.now(), namedKeepMax = NAMED_KEEP_MAX, keepMax = EPHEMERAL_KEEP_MAX, keepMs = EPHEMERAL_KEEP_MS, busyIds = null } = {},
 ) {

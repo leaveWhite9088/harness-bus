@@ -126,8 +126,12 @@ export function killProcessTree(child) {
     return;
   }
   if (process.platform === 'win32') {
-    const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    if (res.error) {
+    const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: 5_000,
+    });
+    if (res.error || res.status !== 0) {
       try {
         child?.kill?.('SIGKILL');
       } catch {

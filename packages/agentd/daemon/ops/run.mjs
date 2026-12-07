@@ -98,13 +98,17 @@ function resolveDelegationContext({ callerAgent, maxDepth }) {
 function checkCallChain(targetName, { callerAgent, maxDepth }) {
   if (!callerAgent) return { callDepth: 1, callChain: targetName ? [targetName] : [] };
   const { parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
+  const callerWsId = threads.findThreadByKey(callerAgent)?.ws?.id ?? null;
+  const actor = `agent:${callerAgent}`;
   if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
-    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`);
+    const detail = `circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`;
+    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName, status: 'denied', detail });
+    throw new Error(detail);
   }
   if (parentDepth >= limit) {
-    throw new Error(
-      `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
-    );
+    const detail = `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`;
+    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName ?? null, status: 'denied', detail });
+    throw new Error(detail);
   }
   return {
     callDepth: parentDepth + 1,
@@ -160,7 +164,17 @@ async function executeRun(params, sock) {
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
-    const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
+    let res;
+    try {
+      res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
+    } catch (err) {
+      if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
+        const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+        const callerWsId = callerAgent ? (threads.findThreadByKey(callerAgent)?.ws?.id ?? null) : null;
+        appendAudit({ actor, project: callerWsId, op: 'run', target: topic ?? null, status: 'denied', detail: err.message });
+      }
+      throw err;
+    }
     targetKey = res.key;
     resolvedMeta = res.thread;
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));

@@ -6,6 +6,24 @@ import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from '../shared/index.mj
 const PKG = '@moonshot-ai/kimi-code';
 const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.com)(?:\/|$)/i;
 
+function stripTomlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < line.length) i += 1;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
 function unquoteToml(raw) {
   const s = String(raw ?? '').trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
@@ -24,7 +42,7 @@ function readKimiEndpointInfo(opts = {}) {
     const providerUrls = {};
     const modelMeta = {};
     for (const rawLine of lines) {
-      const line = rawLine.replace(/#.*$/, '').trim();
+      const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
       const sec = /^\[([^\]]+)\]$/.exec(line);
       if (sec) {
@@ -80,9 +98,57 @@ function readMaxContextSize(home) {
   try {
     const cfg = join(home, 'config.toml');
     if (!existsSync(cfg)) return 262144;
-    const m = /^\s*max_context_size\s*=\s*(\d+)/m.exec(readFileSync(cfg, 'utf8'));
-    const n = m ? Number(m[1]) : NaN;
-    return Number.isFinite(n) && n >= 1000 ? n : 262144;
+    const lines = readFileSync(cfg, 'utf8').split(/\r?\n/);
+    let section = '';
+    let defaultModel = null;
+    let topMax = null;
+    let firstModelMax = null;
+    const modelMaxBySection = {};
+    const sectionModelId = {};
+    const parseSize = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 1000 ? n : null;
+    };
+    for (const rawLine of lines) {
+      const line = stripTomlComment(rawLine).trim();
+      if (!line) continue;
+      const sec = /^\[([^\]]+)\]$/.exec(line);
+      if (sec) {
+        section = sec[1].trim();
+        continue;
+      }
+      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+      if (!kv) continue;
+      const key = kv[1];
+      const val = unquoteToml(kv[2]);
+      if (!section) {
+        if (key === 'default_model' && val) defaultModel = val;
+        if (key === 'max_context_size') {
+          const n = parseSize(val);
+          if (n !== null) topMax = n;
+        }
+      } else {
+        const mm = /^models\.(.+)$/.exec(section);
+        if (mm) {
+          const secKey = unquoteToml(mm[1]);
+          if (key === 'model' && val) sectionModelId[secKey] = val;
+          if (key === 'max_context_size') {
+            const n = parseSize(val);
+            if (n !== null) {
+              modelMaxBySection[secKey] = n;
+              if (firstModelMax === null) firstModelMax = n;
+            }
+          }
+        }
+      }
+    }
+    if (defaultModel) {
+      if (modelMaxBySection[defaultModel] != null) return modelMaxBySection[defaultModel];
+      for (const [secKey, modelId] of Object.entries(sectionModelId)) {
+        if (modelId === defaultModel && modelMaxBySection[secKey] != null) return modelMaxBySection[secKey];
+      }
+    }
+    return topMax ?? firstModelMax ?? 262144;
   } catch {
     return 262144;
   }
@@ -94,8 +160,8 @@ export default {
   description: 'Moonshot AI coding agent; native ACP.',
   authHint: '运行 "kimi" 登录 Kimi 账号，或运行 "hbus ui" 配置第三方兼容渠道',
 
-  packages: [{ name: PKG, version: '2.6.3' }],
-  verified: { on: '2026-11-18', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.6.3 (earlier 2.4.1)' },
+  packages: [{ name: PKG, version: '2.9.0' }],
+  verified: { on: '2026-12-07', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.9.0 (earlier 2.6.3)' },
   capabilities: { compact: '/compact', rules: 'prompt' },
 
   launch(install) {
@@ -115,11 +181,8 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, dir }) {
-      const models = (provider.models?.length ? provider.models : [model]).filter(Boolean);
-      const exact = model ? models.find((m) => m === model) : models[0] ?? null;
-      if (model && !exact) {
-        throw new Error(`model "${model}" is not one of provider "${provider.id}"'s models: ${models.join(', ')}`);
-      }
+      const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const exact = model || models[0] || null;
       const q = (s) => JSON.stringify(String(s));
       const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
       const lines = [
@@ -162,7 +225,12 @@ export default {
       const lines = readFileSync(found.wire, 'utf8').trim().split('\n');
       for (let i = lines.length - 1; i >= 0; i -= 1) {
         if (!lines[i]) continue;
-        const rec = JSON.parse(lines[i]);
+        let rec;
+        try {
+          rec = JSON.parse(lines[i]);
+        } catch {
+          continue;
+        }
         if (rec?.type !== 'turn.ended') continue;
         if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
         if (rec.reason === 'failed' && rec.error?.message) {

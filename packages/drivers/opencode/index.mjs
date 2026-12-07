@@ -27,10 +27,12 @@ export default {
         base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
       } catch {
       }
+      const modelIds = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
       const models = Object.fromEntries(
-        (provider.models?.length ? provider.models : [model]).filter(Boolean).map((m) => {
+        modelIds.map((m) => {
           const ctx = Number(provider.contexts?.[m]);
-          const limit = Number.isFinite(ctx) && ctx >= 1000 ? { limit: { context: Math.round(ctx), output: 65536 } } : {};
+          const roundedCtx = Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : null;
+          const limit = roundedCtx ? { limit: { context: roundedCtx, output: Math.min(65536, Math.floor(roundedCtx / 2)) } } : {};
           return [m, { name: m, ...limit }];
         }),
       );

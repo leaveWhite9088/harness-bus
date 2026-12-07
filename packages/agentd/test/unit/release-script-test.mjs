@@ -5,10 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
 import {
   buildTagNotesTemplate,
+  checkDriverVersions,
   checkVersions,
+  collectDriverPackages,
   compareSemver,
   isValidSemver,
   PACKAGE_NAME,
+  syncDriverVersions,
   syncVersions,
   verifyReleaseBundle,
 } from '../../../../scripts/release.mjs';
@@ -92,9 +95,46 @@ try {
   writeFileSync(join(tmp, 'dist-pkg', 'README.md'), '# Harness Bus\n', 'utf8');
   writeFileSync(join(tmp, 'dist-pkg', 'LICENSE'), 'MIT\n', 'utf8');
 
+  const missingPlaybooksBundle = verifyReleaseBundle(tmp, '0.2.2');
+  check(
+    'verifyReleaseBundle fails when skill references/playbooks.md is missing',
+    !missingPlaybooksBundle.ok && missingPlaybooksBundle.errors.some((e) => e.includes('playbooks.md')),
+    JSON.stringify(missingPlaybooksBundle.errors),
+  );
+  writeFileSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'), '# playbooks\n', 'utf8');
+
   const okBundle = verifyReleaseBundle(tmp, '0.2.2');
   const wrongVerBundle = verifyReleaseBundle(tmp, '0.2.3');
   check('verifyReleaseBundle passes on complete bundle and rejects mismatched version', okBundle.ok && !wrongVerBundle.ok);
+
+  // Batch 3 #8: driver CLI version discovery, freshness check, and update sync
+  const liveDrivers = collectDriverPackages(REPO_ROOT);
+  check(
+    'collectDriverPackages finds all 9 npm packages and 2 standalone binaries in live repo',
+    liveDrivers.filter((d) => d.kind === 'npm').length === 9 && liveDrivers.filter((d) => d.kind === 'binary').length === 2,
+    JSON.stringify(liveDrivers),
+  );
+  mkdirSync(join(tmp, 'packages', 'drivers', 'demo'), { recursive: true });
+  const demoDrvFile = join(tmp, 'packages', 'drivers', 'demo', 'index.mjs');
+  writeFileSync(
+    demoDrvFile,
+    "const PKG = '@demo/cli';\nexport default {\n  packages: [{ name: PKG, version: '1.0.0' }],\n  verified: { on: '2026-11-01', note: 'checked on 1.0.0' },\n};\n",
+    'utf8',
+  );
+  const drvCheck = await checkDriverVersions(tmp, { fetchLatest: async () => '1.2.3' });
+  const drvDry = syncDriverVersions(tmp, drvCheck.outdated, { dryRun: true, date: '2026-12-07' });
+  const drvApplied = syncDriverVersions(tmp, drvCheck.outdated, { dryRun: false, date: '2026-12-07' });
+  const demoAfter = readFileSync(demoDrvFile, 'utf8');
+  check(
+    'checkDriverVersions and syncDriverVersions detect and update outdated driver npm versions cleanly',
+    drvCheck.outdated.length === 1 &&
+      drvDry.changedFiles.length === 1 &&
+      drvApplied.changedFiles.length === 1 &&
+      demoAfter.includes("version: '1.2.3'") &&
+      demoAfter.includes("on: '2026-12-07'") &&
+      demoAfter.includes('checked on 1.2.3'),
+    demoAfter,
+  );
 
   const draft = buildTagNotesTemplate('0.2.2', ['ci: add idempotent publish check', 'chore: add release helper']);
   check('tag notes template matches Harness Bus annotated tag style', draft.includes('Harness Bus v0.2.2') && draft.includes('- ci: add idempotent publish check'));

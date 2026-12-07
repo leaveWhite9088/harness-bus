@@ -9,8 +9,8 @@ export default {
   description: 'A separate pi instance, exposed through an ACP adapter over pi RPC mode.',
   authHint: '运行 "hbus ui" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证',
 
-  packages: [{ name: PKG, version: '1.5.2' }],
-  verified: { on: '2026-11-18', note: 'rpc mode, rules, /compact and project dispatcher checked on 1.5.2 (earlier 1.3.0)' },
+  packages: [{ name: PKG, version: '1.8.0' }],
+  verified: { on: '2026-12-07', note: 'rpc mode, rules, /compact and project dispatcher checked on 1.8.0 (earlier 1.5.2)' },
   capabilities: { compact: '/compact', rules: 'env' },
 
   launch(install, ctx) {
@@ -44,10 +44,14 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, dir, env = {} }) {
-      const models = (provider.models?.length ? provider.models : [model]).filter(Boolean).map((id) => ({ id, ...(provider.contexts?.[id] ? { contextWindow: provider.contexts[id] } : {}), ...modelProfileFor(id, env.PI_CLI, provider.id) }));
+      const modelIds = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const models = modelIds.map((id) => ({
+        id,
+        ...(provider.contexts?.[id] ? { contextWindow: provider.contexts[id] } : {}),
+        ...modelProfileFor(id, env.PI_CLI, provider.id),
+      }));
       const modelsJson = { providers: { [provider.id]: { baseUrl: endpoint, api: 'openai-completions', apiKey: '$SCAFFOLD_PROVIDER_KEY', models } } };
-      const exact = model ? models.find((m) => m.id === model)?.id : null;
-      if (model && !exact) throw new Error(`model "${model}" is not one of provider "${provider.id}"'s models: ${models.map((m) => m.id).join(', ')}`);
+      const exact = model ? model : null;
       const settings = { defaultProvider: provider.id, ...(exact ? { defaultModel: exact } : {}) };
       return {
         env: { PI_CODING_AGENT_DIR: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },

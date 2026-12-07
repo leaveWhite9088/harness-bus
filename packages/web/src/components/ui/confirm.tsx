@@ -42,7 +42,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <AD.Description className="mt-2 mb-4 whitespace-pre-wrap text-[13px] text-ink-2">{opts?.description}</AD.Description>
             <div className="flex justify-end gap-2">
               <Button onClick={() => settle(false)}>取消</Button>
-              <Button variant="primary" className={opts?.danger ? 'bg-danger text-white' : ''} onClick={() => settle(true)}>
+              <Button variant="primary" className={opts?.danger ? 'bg-danger text-danger-ink hover:bg-danger hover:opacity-90' : ''} onClick={() => settle(true)}>
                 {opts?.confirmText ?? '确定'}
               </Button>
             </div>

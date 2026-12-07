@@ -1,5 +1,5 @@
 import { PiRpc } from '../core/pi/index.mjs';
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -262,7 +262,17 @@ const cancelling = new Set();
 
 async function handle(method, params, id) {
   switch (method) {
-    case 'initialize':
+    case 'initialize': {
+      let hasPiCli = false;
+      try {
+        hasPiCli = existsSync(PI_CLI) && statSync(PI_CLI).isFile();
+      } catch {
+        hasPiCli = false;
+      }
+      if (!hasPiCli) {
+        replyError(id, -32000, `pi CLI entry not found: ${PI_CLI}`);
+        return;
+      }
       reply(id, {
         protocolVersion: 1,
         agentInfo: { name: 'pi', title: 'pi (RPC adapter)', version: '0.1.0' },
@@ -272,6 +282,7 @@ async function handle(method, params, id) {
         },
       });
       return;
+    }
 
     case 'session/new': {
       rpc.ensureStarted(params?.cwd);

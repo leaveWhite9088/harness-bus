@@ -33,6 +33,7 @@ const {
   parseContextMap,
   parseContextSize,
   providerHelpText,
+  skillTargets,
   statusSkills,
   uninstallSkills,
   updateCacheFile,
@@ -256,6 +257,36 @@ try {
   check(
     'uninstallSkills with purgeCustom=true deletes customized references/custom.md and removes skill folder cleanly',
     purged.find((r) => r.id === 'claude')?.removed === true && !existsSync(join(fakeHome, '.claude', 'skills', 'harness-bus')),
+  );
+
+  // Batch 3 #9: skillTargets includes dsh & mcode (11 total targets) and respects custom home env vars
+  const customEnv = {
+    CLAUDE_CONFIG_DIR: join(fakeHome, 'env-claude'),
+    CODEX_HOME: join(fakeHome, 'env-codex'),
+    DSH_HOME: join(fakeHome, 'env-dsh'),
+    KIMI_CODE_HOME: join(fakeHome, 'env-kimi'),
+    MINIMAX_DATA_DIR: join(fakeHome, 'env-mcode'),
+    PI_CODING_AGENT_DIR: join(fakeHome, 'env-pi-agent'),
+    XDG_CONFIG_HOME: join(fakeHome, 'env-xdg'),
+  };
+  mkdirSync(customEnv.DSH_HOME, { recursive: true });
+  mkdirSync(customEnv.MINIMAX_DATA_DIR, { recursive: true });
+  mkdirSync(customEnv.CLAUDE_CONFIG_DIR, { recursive: true });
+  const envTargets = skillTargets(fakeHome, customEnv);
+  const envInstall = installSkills({ homeDir: fakeHome, env: customEnv });
+  check(
+    'skillTargets covers dsh and mcode (11 targets total) and honors custom CLI home env vars',
+    envTargets.length === 11 &&
+      envTargets.some((t) => t.id === 'dsh' && t.skillDir === join(customEnv.DSH_HOME, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'mcode' && t.skillDir === join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'claude' && t.skillDir === join(customEnv.CLAUDE_CONFIG_DIR, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'opencode' && t.skillDir === join(customEnv.XDG_CONFIG_HOME, 'opencode', 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'pi' && t.skillDir === join(customEnv.PI_CODING_AGENT_DIR, 'skills', 'harness-bus')) &&
+      existsSync(join(customEnv.DSH_HOME, 'skills', 'harness-bus', 'SKILL.md')) &&
+      existsSync(join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus', 'SKILL.md')) &&
+      envInstall.some((r) => r.id === 'dsh' && r.installed) &&
+      envInstall.some((r) => r.id === 'mcode' && r.installed),
+    JSON.stringify(envTargets.map((t) => [t.id, t.skillDir])),
   );
 } finally {
   rmSync(fakeHome, { recursive: true, force: true });

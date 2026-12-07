@@ -166,7 +166,12 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
     ...(driver.spawnEnv?.({ cwd }) ?? {}),
   };
-  const ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
+  let ap;
+  try {
+    ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
+  } catch (err) {
+    return out(false, err?.message ?? String(err));
+  }
   if (!ap.ok) return skip(ap.skipped);
 
   const env = { ...base };

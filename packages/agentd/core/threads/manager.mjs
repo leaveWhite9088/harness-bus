@@ -646,9 +646,3 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
 
   return stopped;
 }
-
-export function workspaceRootOf(workspaceId) {
-  const ws = getWorkspace(workspaceId);
-  if (!ws) throw new Error(`unknown workspace "${workspaceId}"`);
-  return ws.root;
-}

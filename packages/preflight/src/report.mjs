@@ -10,8 +10,14 @@ export const worst = (statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] 
 export function hintsFor(type, env = process.env) {
   const home = homedir();
   if (type === 'claude') {
-    const file = join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'settings.json');
-    return existsSync(file) ? [] : [`no ${file}: the endpoint and login of Claude Code are not configured here`];
+    if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return [];
+    const cfgDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
+    const file = join(cfgDir, 'settings.json');
+    const hasAuth =
+      existsSync(file) ||
+      existsSync(join(cfgDir, '.claude.json')) ||
+      (!env.CLAUDE_CONFIG_DIR && existsSync(join(home, '.claude.json')));
+    return hasAuth ? [] : [`no ${file}: the endpoint and login of Claude Code are not configured here`];
   }
   if (type === 'pi') {
     const dir = env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
@@ -47,7 +53,9 @@ export function hintsFor(type, env = process.env) {
 
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {
   return Object.values(drivers).map((d) => {
-    const pkgs = d.packages.map((p) => detected[p.name]);
+    const pkgs = d.packages.map(
+      (p) => detected?.[p.name] ?? { name: p.name, wanted: p.version, version: null, status: 'missing', source: null, dir: null },
+    );
     const bins = (d.binaries ?? []).map((b) => binaries[b.name] ?? { name: b.name, wanted: b.version, version: null, status: 'missing', source: null, dir: null });
     const items = [...pkgs, ...bins];
     const status = worst(items.map((p) => p.status));

@@ -42,10 +42,10 @@ export default {
   authHint: '运行 "claude" 完成官方登录，或运行 "hbus ui" 配置第三方兼容渠道',
 
   packages: [
-    { name: ADAPTER, version: '0.108.0' },
-    { name: CLI, version: '2.1.327' },
+    { name: ADAPTER, version: '0.115.0' },
+    { name: CLI, version: '2.1.337' },
   ],
-  verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on adapter 0.108.0 with Claude Code 2.1.327 (earlier 0.94.0 + 2.1.295)' },
+  verified: { on: '2026-12-07', note: 'rules, MCP servers and /compact checked on adapter 0.115.0 with Claude Code 2.1.337 (earlier 0.108.0 + 2.1.327)' },
   capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {

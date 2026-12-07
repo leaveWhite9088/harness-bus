@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
+import { GLOBAL_DIR, readTailLines, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
 import { forgetProject as forgetJournal } from './journal.mjs';
 import { forgetReceipts } from './receipts.mjs';
 import { forgetTranscripts } from './transcripts.mjs';
@@ -44,8 +44,9 @@ export function forgetProject(project) {
 export function readDaemonLog(lines = 80) {
   const file = join(GLOBAL_DIR, 'agentd.log');
   if (!existsSync(file)) return { file, lines: [] };
-  const raw = readFileSync(file, 'utf8').trimEnd();
-  if (!raw) return { file, lines: [] };
-  const count = Math.max(1, Math.min(Number(lines) || 80, 1000));
-  return { file, lines: raw.split(/\r?\n/).slice(-count) };
+  try {
+    return { file, lines: readTailLines(file, lines, { maxLines: 1000 }) };
+  } catch {
+    return { file, lines: [] };
+  }
 }

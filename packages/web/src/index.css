@@ -3,26 +3,31 @@
 /* Design tokens. Every colour on the page is one of these; components use the Tailwind names
    below (bg-side, text-muted, border-line, ...) and never a raw colour. */
 :root {
-  --bg: #faf9f5;
-  --side: #f0eee6;
+  --bg: #fbfaf6;
+  --side: #f2f4f7;
   --raised: #ffffff;
-  --ink: #1f1e1d;
-  --ink-2: #3d3d3a;
-  --muted: #7a776e;
-  --line: #e6e3d8;
-  --line-2: #d6d3c6;
-  --hover: #e9e6dc;
-  --accent: #c15f3c;
-  --danger: #b3382c;
-  --warn: #b7791f;
-  --ok: #3f8f5b;
-  --bubble: #f0eee6;
-  --code: #f0eee6;
+  --ink: #252932;
+  --ink-2: #3b4252;
+  --muted: #5e6778;
+  --line: #dde4ee;
+  --line-2: #c5d1e0;
+  --hover: #e8eef6;
+  --accent: #2b6cb0;
+  --accent-hover: #235891;
+  --accent-ink: #ffffff;
+  --accent-soft: #e7f1fc;
+  --danger: #c53030;
+  --danger-ink: #ffffff;
+  --warn: #9c6514;
+  --ok: #2f855a;
+  --bubble: #e7f1fc;
+  --code: #f1f4f8;
   /* Tinted blocks: a quiet green for what worked, a quiet red for what did not (code blocks, tool output, errors). */
-  --ok-bg: #e7efe2;
-  --ok-line: #d0e0c8;
-  --bad-bg: #f5e4de;
-  --bad-line: #ebcdc3;
+  --ok-bg: #e2f5f0;
+  --ok-line: #bce3d8;
+  --bad-bg: #fcebe8;
+  --bad-line: #f0cbc4;
+  --pop-shadow: 0 2px 12px rgba(37, 41, 50, 0.08);
   /* The CLI chips: one macaron per CLI, a pale fill with a deeper tone of the same colour for the letters. */
   --mcode-bg: #e5ddf3;
   --mcode-ink: #5d4b8c;
@@ -34,8 +39,8 @@
   --opencode-ink: #3d706a;
   --claude-bg: #f6e0cf;
   --claude-ink: #9a5b34;
-  --codex-bg: #e6e3da;
-  --codex-ink: #5e5c54;
+  --codex-bg: #e5e9f0;
+  --codex-ink: #475366;
   --kimi-bg: #f4dde6;
   --kimi-ink: #8a4162;
   --agy-bg: #dde3f6;
@@ -44,52 +49,57 @@
   --qoder-ink: #2c677a;
   --grok-bg: #efe3d2;
   --grok-ink: #7a5228;
-  --other-bg: #e9e6dc;
-  --other-ink: #6b6960;
+  --other-bg: #e8ecf2;
+  --other-ink: #576275;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #262624;
-    --side: #1f1e1d;
-    --raised: #30302e;
-    --ink: #f3f1ea;
-    --ink-2: #c9c6bb;
-    --muted: #9b988e;
-    --line: #3a3936;
-    --line-2: #4a4944;
-    --hover: #353431;
-    --accent: #d97757;
+    --bg: #181c23;
+    --side: #13171d;
+    --raised: #20252f;
+    --ink: #edf2f7;
+    --ink-2: #c5cedb;
+    --muted: #8b97a8;
+    --line: #2b3240;
+    --line-2: #3b4557;
+    --hover: #27303f;
+    --accent: #63b3ed;
+    --accent-hover: #90cdf4;
+    --accent-ink: #0f1722;
+    --accent-soft: rgba(99, 179, 237, 0.16);
     --danger: #f28b82;
-    --warn: #e0a84f;
-    --ok: #6cc08b;
-    --bubble: #30302e;
-    --code: #30302e;
-    --ok-bg: #2c372d;
-    --ok-line: #3a4a3b;
-    --bad-bg: #3c2d2a;
-    --bad-line: #523f3a;
-    --mcode-bg: #3b3450;
+    --danger-ink: #1a0f10;
+    --warn: #e6b450;
+    --ok: #68d391;
+    --bubble: #202d3d;
+    --code: #1d222c;
+    --ok-bg: #1a2d27;
+    --ok-line: #28473d;
+    --bad-bg: #322022;
+    --bad-line: #4d2f33;
+    --pop-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+    --mcode-bg: #352f4a;
     --mcode-ink: #cdc1ee;
-    --dsh-bg: #2f3d50;
+    --dsh-bg: #263649;
     --dsh-ink: #aac7e8;
-    --pi-bg: #33432f;
+    --pi-bg: #293b2a;
     --pi-ink: #bad9b2;
-    --opencode-bg: #2c4441;
+    --opencode-bg: #243d3b;
     --opencode-ink: #a9d4cd;
-    --claude-bg: #4b392c;
+    --claude-bg: #443328;
     --claude-ink: #f0c5a7;
-    --codex-bg: #3a3935;
-    --codex-ink: #cac7bc;
-    --kimi-bg: #4a2e3a;
+    --codex-bg: #2d3442;
+    --codex-ink: #c6d0df;
+    --kimi-bg: #432a36;
     --kimi-ink: #ebbad0;
-    --agy-bg: #2e3552;
+    --agy-bg: #29304d;
     --agy-ink: #b8c6f2;
-    --qoder-bg: #274049;
+    --qoder-bg: #223b44;
     --qoder-ink: #9ed7e8;
-    --grok-bg: #46392a;
+    --grok-bg: #3f3326;
     --grok-ink: #e8c79e;
-    --other-bg: #3a3936;
-    --other-ink: #b1aea4;
+    --other-bg: #2c3340;
+    --other-ink: #b4bfcf;
   }
 }
 
@@ -118,7 +128,11 @@
   --color-line-2: var(--line-2);
   --color-hover: var(--hover);
   --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
   --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-ink);
   --color-warn: var(--warn);
   --color-ok: var(--ok);
   --color-bubble: var(--bubble);
@@ -132,7 +146,7 @@
   --radius-sm: 6px;
   --radius-md: 8px; /* every control */
   --radius-lg: 12px; /* every floating surface */
-  --shadow-pop: 0 2px 12px rgba(31, 30, 29, 0.07);
+  --shadow-pop: var(--pop-shadow);
 }
 
 @layer base {
@@ -197,6 +211,7 @@
 .md li { margin: 0.1em 0; }
 .md li::marker { color: var(--muted); }
 .md a { color: var(--accent); text-underline-offset: 3px; text-decoration-line: underline; text-decoration-thickness: 1px; }
+.md a:hover { color: var(--accent-hover); }
 .md code { font-family: var(--font-mono); background: var(--code); padding: 1px 5px; border-radius: var(--radius-sm); font-size: 0.86em; }
 .md pre { margin: 0 0 0.65em; background: var(--code); border: 1px solid var(--line); border-radius: var(--radius-md); padding: 9px 13px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
 .md pre code { background: none; padding: 0; font-size: inherit; }

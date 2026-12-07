@@ -8,12 +8,12 @@ export type LogoState = 'on' | 'connecting' | 'off';
  */
 export function Logo({ state = 'on', className }: { state?: LogoState; className?: string }) {
   const busStroke = cn(
-    state === 'on' && 'stroke-[#2b6cb0] dark:stroke-[#63b3ed]',
+    state === 'on' && 'stroke-accent',
     state === 'connecting' && 'animate-pulse stroke-muted motion-reduce:animate-none',
     state === 'off' && 'stroke-muted',
   );
   const busFill = cn(
-    state === 'on' && 'fill-[#2b6cb0] dark:fill-[#63b3ed]',
+    state === 'on' && 'fill-accent',
     state === 'connecting' && 'animate-pulse fill-muted motion-reduce:animate-none',
     state === 'off' && 'fill-muted',
   );
