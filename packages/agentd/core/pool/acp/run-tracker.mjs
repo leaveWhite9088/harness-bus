@@ -6,6 +6,14 @@ import { entry, inputText, noteSession, outputText, saved } from '../support/ind
 const finished = (status) =>
   status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
 
+function isMeaningfulActivity(u) {
+  if (!u || typeof u !== 'object') return false;
+  if (u.sessionUpdate === 'agent_message_chunk') return Boolean(u.content?.text);
+  if (u.sessionUpdate === 'agent_thought_chunk') return Boolean(u.content?.text);
+  if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') return true;
+  return false;
+}
+
 function stripClosedCodeSpans(text) {
   return String(text ?? '')
     .replace(/```[\s\S]*?```/g, ' ')
@@ -194,7 +202,7 @@ export class RunTracker {
   }
 
   _noteSignal(u) {
-    this.lastSignal = Date.now();
+    if (isMeaningfulActivity(u)) this.lastSignal = Date.now();
     const id = u.toolCallId ?? null;
     if (u.sessionUpdate === 'tool_call' && id && !finished(u.status)) this.openTools.add(id);
     else if (u.sessionUpdate === 'tool_call_update' && id) {

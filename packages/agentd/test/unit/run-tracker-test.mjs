@@ -148,6 +148,24 @@ check('updates that arrive with no run going are ignored', !threw);
   t3.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'I will run this now: <｜DSML｜ invoke name="bash">' } });
   const bareCaught = t3.unfinished() === 'tool_as_text';
   check('unfinished() ignores quoted tool markup in closed code blocks/backticks while catching bare prose tool calls', fencedOk && bareCaught, JSON.stringify({ fencedOk, bareCaught }));
+
+  // Batch 1 #10: non-progress metadata frames (repeated usage_update, config_option_update, empty chunks) must NOT reset quiet/idle timer
+  const tIdle = new RunTracker({ name: 'ws-t~idle-guard', getRun: () => r });
+  tIdle.begin();
+  tIdle.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: 'thinking...' } });
+  await sleep(120);
+  tIdle.onUpdate({ sessionUpdate: 'usage_update', used: 25_000, size: 800_000 }, 'S-TH');
+  tIdle.onUpdate({ sessionUpdate: 'config_option_update', configOptions: [] }, 'S-TH');
+  tIdle.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: '' } }, 'S-TH');
+  tIdle.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: '' } }, 'S-TH');
+  const quietAfterMeta = tIdle.quiet().forMs;
+  tIdle.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'real output' } }, 'S-TH');
+  const quietAfterText = tIdle.quiet().forMs;
+  check(
+    'non-progress frames (usage_update, config_option_update, empty chunks) do not reset idle timer, while real output does',
+    quietAfterMeta >= 100 && quietAfterText < 50,
+    JSON.stringify({ quietAfterMeta, quietAfterText }),
+  );
 }
 
 console.log(process.exitCode ? '\n=> ✗ RUN TRACKER BROKEN' : '\n=> ✓ RUN TRACKER OK');

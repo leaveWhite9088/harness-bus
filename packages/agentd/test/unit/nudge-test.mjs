@@ -48,6 +48,13 @@ process.stdin.on('data', (d) => {
           continue;
         }
         say('healed by restarting process on S1');
+      } else if (current.startsWith('tls-eof')) {
+        if (dropCount === 0) {
+          dropCount += 1;
+          send({ id: m.id, error: { code: -32000, message: 'stream disconnected before completion: tls handshake eof' } });
+          continue;
+        }
+        say('tls-recovered=' + text);
       } else if (current.startsWith('net-drop-zero')) {
         if (dropCount === 0) {
           dropCount += 1;
@@ -109,6 +116,15 @@ check(
   'zero-output first-turn transient network drop resends the original prompt rather than generic NET_CONTINUE',
   !(netZeroRes instanceof Error) && /resent=net-drop-zero-original-payload/.test(netZeroRes.text),
   netZeroRes.text ?? netZeroRes.message,
+);
+
+await a.shutdown();
+await a.ensureReady();
+const tlsEofRes = await a.startPrompt('tls-eof-payload', { timeoutMs: 1200 }).done.then((r) => r, (e) => e);
+check(
+  'transient tls handshake eof / stream disconnected before completion auto-retries cleanly',
+  !(tlsEofRes instanceof Error) && /tls-recovered=tls-eof-payload/.test(tlsEofRes.text),
+  tlsEofRes.text ?? tlsEofRes.message,
 );
 
 launches = 0;

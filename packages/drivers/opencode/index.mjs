@@ -1,4 +1,4 @@
-import { exe, NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, packageBin, packageDir } from '../shared/index.mjs';
 
 const PKG = 'opencode-ai';
 
@@ -15,7 +15,7 @@ export default {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    return { cmd: `${dir}/bin/${exe('opencode')}`, args: ['acp'], env: {}, missing };
+    return { cmd: packageBin(dir, 'opencode', 'bin/opencode.exe'), args: ['acp'], env: {}, missing };
   },
 
   provider: {

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinary } from '@harness-bus/drivers';
+import { binaryEnvKey, defaultBinDirs, findBinary, spawnCommandSpec } from '@harness-bus/drivers';
 import { compareVersions } from './version.mjs';
 
 export { binaryEnvKey, defaultBinDirs, findBinary };
@@ -148,8 +148,10 @@ export function detectPackages(wanted, roots, opts = {}) {
 
 export function readBinaryVersion(file, spawn = spawnSync) {
   try {
-    const r = spawn(file, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true, shell: /\.cmd$/i.test(file) });
-    const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+    const spec = spawnCommandSpec(file, ['--version']);
+    const r = spawn(spec.cmd, spec.args, { encoding: 'utf8', timeout: 10_000, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
+    if (r.error || (r.status !== 0 && r.status !== undefined)) return null;
+    const text = `${r.stdout ?? ''}${r.status === 0 ? `\n${r.stderr ?? ''}` : ''}`;
     const m = text.match(/\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/);
     return m ? m[1] : null;
   } catch {

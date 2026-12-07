@@ -584,7 +584,8 @@ async function dispatchCli(positionals, flags, io) {
     }
     const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
     const waitSec = rawWait !== undefined ? Number(rawWait) : 180;
-    const waitMs = Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : undefined;
+    const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
+    const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : 180_000);
     const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
     const rpcTimeoutMs = Math.max(900_000, (waitMs ?? 0) + 30_000);
     const res = await withDaemon((c) =>
@@ -595,6 +596,7 @@ async function dispatchCli(positionals, flags, io) {
           ...(flags.dir ? { dir: String(flags.dir) } : {}),
           prompt: prompt || undefined,
           targets,
+          ...(effectiveAsync ? { async: true } : {}),
           ...(timeoutMs ? { timeoutMs } : {}),
           ...(waitMs ? { waitMs } : {}),
           ...callerMeta(),
@@ -875,16 +877,7 @@ async function dispatchCli(positionals, flags, io) {
 
     const hbusBin = process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
-    const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
-    const initRun = spawnSync(hbusBin, initArgs, {
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-      env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
-    });
-    if (initRun.status !== 0) {
-      installSkills({ resetCustom: wantResetCustom });
-    }
-
+    // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
     if (daemonWasRunning) {
       spawnSync(hbusBin, ['restart'], {
         stdio: 'inherit',
@@ -893,7 +886,21 @@ async function dispatchCli(positionals, flags, io) {
       });
     }
 
-    io.out(`✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，个人 custom.md 已保留。`);
+    const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
+    const initRun = spawnSync(hbusBin, initArgs, {
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+      env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
+    });
+    // Only fall back to in-process installSkills if the newly installed binary itself could not be spawned;
+    // never overwrite upgraded skills with the old process's bundled copies on daemon/protocol errors.
+    if (initRun.error) {
+      installSkills({ resetCustom: wantResetCustom });
+    }
+
+    io.out(
+      `✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，${wantResetCustom ? '个人 custom.md 已重置。' : '个人 custom.md 已保留。'}`,
+    );
     return 0;
   }
 

@@ -1,10 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { openCodeHeaders, slash } from '../shared/index.mjs';
+import { normalizeAnthropicBase, openCodeHeaders, slash } from '../shared/index.mjs';
 import { AcpProcess } from './acp.mjs';
 
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-const normalizeAnthropicBase = (base) => base.replace(/\/v1$/i, '');
 
 export const scrub = (text, secrets) =>
   [...secrets].filter((s) => s && String(s).length > 6).reduce((t, s) => t.split(String(s)).join('***'), String(text ?? ''));
@@ -19,18 +18,44 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
     ? { 'content-type': 'application/json', 'user-agent': 'harness-bus/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
     : { 'content-type': 'application/json', 'user-agent': 'harness-bus/1.0', authorization: `Bearer ${apiKey}`, ...extra };
   try {
-    const res = await fetchImpl(url, {
+    const request = (body) => fetchImpl(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    let res = await request({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
     const text = await res.text();
     let message = text;
     try {
       const j = JSON.parse(text);
       message = j?.error?.message ?? j?.message ?? text;
     } catch {
+    }
+    if (!anthropic && res.status === 400 && /max_completion_tokens/i.test(message)) {
+      res = await request({ model, max_completion_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
+      const retryText = await res.text();
+      let retryMessage = retryText;
+      try {
+        const retryJson = JSON.parse(retryText);
+        retryMessage = retryJson?.error?.message ?? retryJson?.message ?? retryText;
+      } catch {
+      }
+      return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(retryMessage), [apiKey]), ms: Date.now() - t0 };
+    }
+    if (!anthropic && res.status === 404) {
+      try {
+        const respRes = await fetchImpl(`${base}/responses`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ model, input: 'Reply with the word OK.', max_output_tokens: 16 }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (respRes.ok) {
+          return { ok: true, status: respRes.status, detail: 'answered (responses)', ms: Date.now() - t0 };
+        }
+      } catch {
+      }
     }
     return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
   } catch (e) {
@@ -121,7 +146,13 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
 export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
   const type = driver.type;
   const t0 = Date.now();
-  const out = (ok, detail, extra = {}) => ({ type, ok, detail: scrub(detail, [provider.apiKey]), ms: Date.now() - t0, ...extra });
+  const out = (ok, detail, extra = {}) => {
+    let text = scrub(detail, [provider.apiKey]);
+    if (!ok && !extra.skipped && type === 'codex' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
+      text = `${text}（提示：Codex 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 opencode/dsh/pi/mcode/kimi/grok）`;
+    }
+    return { type, ok, detail: text, ms: Date.now() - t0, ...extra };
+  };
   const skip = (why) => out(false, why, { skipped: why });
 
   const launch = driver.launch(install, { piAdapterPath });

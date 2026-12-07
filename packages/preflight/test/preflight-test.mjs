@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
-import { dataDir, detectBinaries, detectPackages, findMissingPlatformDeps, readPackage } from '../src/detect.mjs';
+import { dataDir, detectBinaries, detectPackages, findMissingPlatformDeps, readBinaryVersion, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
@@ -117,7 +117,20 @@ check('running an empty plan does not call npm', runInstall(installPlan({ detect
 const fake = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), { spawn: (cmd, a) => (ran.push([cmd, a]), { status: 0 }) });
 check('running a plan calls npm once with those arguments', fake === 0 && ran.length === 1 && JSON.stringify(ran[0]).includes(`@earendil-works/pi-coding-agent@${want('@earendil-works/pi-coding-agent')}`));
 check('on Windows a path with a space stays one argument', windowsCommandLine({ cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', '@a/b@1.0.0'] }) === 'npm.cmd install --prefix "C:/Some One/tools" @a/b@1.0.0');
-check('a quote in an argument cannot end the quoting', windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }) === 'npm "x\\"y z"' || windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }).startsWith('npm "x'));
+{
+  const cmdLine = windowsCommandLine({ cmd: 'npm.cmd', args: ['x"y&echo BAD'] });
+  check('a quote or shell metacharacter in an argument is double-escaped for cmd.exe', !/(^|[^^])["&]/.test(cmdLine) && cmdLine.includes('^^^&'), cmdLine);
+}
+if (process.platform === 'win32') {
+  const spaceDir = join(base, 'Program Files Tool');
+  mkdirSync(spaceDir, { recursive: true });
+  const okCmd = join(spaceDir, 'fake-tool.cmd');
+  writeFileSync(okCmd, '@echo off\r\necho fake-tool 2.3.4\r\n');
+  const badCmd = join(spaceDir, 'broken-tool.cmd');
+  writeFileSync(badCmd, '@echo off\r\necho crashed at 9.9.9 1>&2\r\nexit /b 1\r\n');
+  check('readBinaryVersion reads semver from a Windows .cmd inside a path with spaces', readBinaryVersion(okCmd) === '2.3.4', String(readBinaryVersion(okCmd)));
+  check('readBinaryVersion returns null when a Windows .cmd exits non-zero', readBinaryVersion(badCmd) === null, String(readBinaryVersion(badCmd)));
+}
 
 const pf = join(base, 'global', 'clis-probes.json');
 const fakeProbe = async ({ driver }) => ({

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, normalizeAnthropicBase, packageDir } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -59,7 +59,7 @@ function mcodeConfigFile(opts = {}) {
 }
 
 function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
-  const baseUrl = String(endpoint ?? '').trim().replace(/\/+$/, '');
+  const baseUrl = apiFormat === 'anthropic-messages' ? normalizeAnthropicBase(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
   const lines = [
     ...(chosen ? [`defaultModel: ${JSON.stringify(`custom_provider:${id}/${chosen}`)}`] : []),
     'custom_provider:',

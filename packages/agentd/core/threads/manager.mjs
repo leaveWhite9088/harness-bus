@@ -92,9 +92,16 @@ function cleanEffort(v) {
   return s && s !== 'default' ? s.slice(0, 40) : null;
 }
 
-function inferProviderForModel(cli, model) {
+function inferProviderForModel(cli, model, preferProviderId = null) {
   if (!model) return null;
-  for (const p of listProviders()) {
+  const all = listProviders();
+  if (preferProviderId) {
+    const cur = all.find((p) => p.id === preferProviderId);
+    if (cur && Array.isArray(cur.types) && cur.types.includes(cli) && Array.isArray(cur.models) && cur.models.includes(model)) {
+      return { id: cur.id, model };
+    }
+  }
+  for (const p of all) {
     if (!Array.isArray(p.types) || !p.types.includes(cli)) continue;
     const models = Array.isArray(p.models) ? p.models : [];
     if (models.includes(model)) return { id: p.id, model };
@@ -102,15 +109,19 @@ function inferProviderForModel(cli, model) {
   return null;
 }
 
-function normalizeProvider(provider, cli, model) {
+function normalizeProvider(provider, cli, model, existingProvider = null) {
   if (provider === null || provider === '') return null;
   if (typeof provider === 'string') {
-    return cleanInstanceProvider({ id: provider, ...(model ? { model } : {}) }, cli);
+    const keepModel = !model && existingProvider?.id === provider ? existingProvider.model : null;
+    const chosenModel = model || keepModel || null;
+    return cleanInstanceProvider({ id: provider, ...(chosenModel ? { model: chosenModel } : {}) }, cli);
   }
   if (provider && typeof provider === 'object') {
-    return cleanInstanceProvider(provider, cli);
+    const keepModel = !provider.model && !model && existingProvider?.id === provider.id ? existingProvider.model : null;
+    const chosenModel = provider.model || model || keepModel || null;
+    return cleanInstanceProvider({ ...provider, ...(chosenModel ? { model: chosenModel } : {}) }, cli);
   }
-  return inferProviderForModel(cli, model);
+  return inferProviderForModel(cli, model, existingProvider?.id ?? null);
 }
 
 function pickDefaultCli() {
@@ -294,7 +305,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
         const explicitModel = model !== null && model !== undefined ? (model ? String(model).slice(0, 200) : null) : undefined;
         let providerChanged = false;
         if (provider !== undefined) {
-          const previewProv = normalizeProvider(provider, targetCli, explicitModel ?? null);
+          const previewProv = normalizeProvider(provider, targetCli, explicitModel ?? null, existing.provider ?? null);
           providerChanged = JSON.stringify(existing.provider ?? null) !== JSON.stringify(previewProv ?? null);
         }
         const modelChanged =
@@ -409,15 +420,15 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
 
   let nextProvider = th.provider ?? null;
   if (provider !== undefined) {
-    nextProvider = normalizeProvider(provider, nextType, explicitModel ?? null);
+    nextProvider = normalizeProvider(provider, nextType, explicitModel ?? null, th.provider ?? null);
   } else if (typeChanged && th.provider) {
     try {
-      nextProvider = normalizeProvider(th.provider, nextType, explicitModel ?? null);
+      nextProvider = normalizeProvider(th.provider, nextType, explicitModel ?? null, th.provider ?? null);
     } catch {
       nextProvider = null;
     }
   } else if (hasExplicitModel && th.provider) {
-    const inferred = explicitModel ? inferProviderForModel(nextType, explicitModel) : null;
+    const inferred = explicitModel ? inferProviderForModel(nextType, explicitModel, th.provider.id) : null;
     if (inferred && inferred.id === th.provider.id) {
       nextProvider = inferred;
     } else if (explicitModel) {

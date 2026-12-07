@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { exe, NO_RULES, packageDir } from '../shared/index.mjs';
+import { NO_RULES, normalizeAnthropicBase, packageBin, packageDir } from '../shared/index.mjs';
 
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';
@@ -55,7 +55,7 @@ export default {
     return {
       cmd: install.node,
       args: [`${adapter}/dist/index.js`],
-      env: { CLAUDE_CODE_EXECUTABLE: `${cli}/bin/${exe('claude')}` },
+      env: { CLAUDE_CODE_EXECUTABLE: packageBin(cli, 'claude', 'bin/claude.exe') },
       missing,
     };
   },
@@ -67,9 +67,10 @@ export default {
   provider: {
     protocol: 'anthropic',
     scope: 'process',
-    apply({ provider, endpoint, model }) {
+    apply({ provider, endpoint, model, dir }) {
       const env = {
-        ANTHROPIC_BASE_URL: endpoint,
+        ...(dir ? { CLAUDE_CONFIG_DIR: dir } : {}),
+        ANTHROPIC_BASE_URL: normalizeAnthropicBase(endpoint),
         ANTHROPIC_AUTH_TOKEN: provider.apiKey,
         ANTHROPIC_API_KEY: null,
         ANTHROPIC_MODEL: model || null,
@@ -77,7 +78,7 @@ export default {
         ANTHROPIC_DEFAULT_SONNET_MODEL: model || null,
         ANTHROPIC_DEFAULT_OPUS_MODEL: model || null,
       };
-      return { env, args: [], files: [], model: null };
+      return { env, args: [], files: dir ? [{ name: 'settings.json', content: '{}\n' }] : [], model: null };
     },
   },
 

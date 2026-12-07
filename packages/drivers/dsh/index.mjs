@@ -4,6 +4,24 @@ const PKG = '@deepseek-ai/dsh';
 
 const REASONING_EFFORTS = ['            reasoningEfforts:', '              off:', '              low: low', '              medium: medium', '              high: high', '              max: max'];
 
+function dshCompatLinesFor(model) {
+  const s = String(model ?? '');
+  const lines = ['            compat:', '              supportsDeveloperRole: false'];
+  if (/deepseek/i.test(s)) {
+    lines.push('              maxTokensField: max_tokens');
+    lines.push('              thinkingFormat: deepseek');
+    lines.push('              requiresReasoningContentOnAssistantMessages: true');
+  } else if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+    lines.push('              maxTokensField: max_tokens');
+    lines.push('              thinkingFormat: zai');
+    lines.push('              supportsReasoningEffort: true');
+  } else if (/qwen|qwq/i.test(s)) {
+    lines.push('              maxTokensField: max_tokens');
+    lines.push('              thinkingFormat: qwen');
+  }
+  return lines;
+}
+
 export default {
   type: 'dsh',
   label: 'DeepSeek Harness',
@@ -46,7 +64,7 @@ export default {
         '        models:',
         ...models.flatMap((m) => {
           const ctx = Number(provider.contexts?.[m]) >= 1000 ? Math.round(Number(provider.contexts[m])) : 200000;
-          return [`          - id: ${JSON.stringify(m)}`, `            name: ${JSON.stringify(m)}`, `            contextWindow: ${ctx}`, ...REASONING_EFFORTS];
+          return [`          - id: ${JSON.stringify(m)}`, `            name: ${JSON.stringify(m)}`, `            contextWindow: ${ctx}`, ...dshCompatLinesFor(m), ...REASONING_EFFORTS];
         }),
         '',
       ].join('\n');

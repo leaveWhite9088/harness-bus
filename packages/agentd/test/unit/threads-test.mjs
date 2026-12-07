@@ -699,6 +699,78 @@ try {
     );
   }
 
+  // 26. Batch 1 #7 & #8: fanout forwards item.thread & async:true; re-passing same provider keeps model and model-only update prefers current provider
+  {
+    saveProvider({
+      id: 'b1-relay-a',
+      name: 'Relay A',
+      endpoints: { openai: 'https://a.example.test/v1' },
+      apiKey: 'sk-test-b1-relay-aaaa',
+      models: ['shared-m'],
+      types: ['codex'],
+    });
+    saveProvider({
+      id: 'b1-relay-b',
+      name: 'Relay B',
+      endpoints: { openai: 'https://b.example.test/v1' },
+      apiKey: 'sk-test-b1-relay-bbbb',
+      models: ['m-first', 'm-second', 'shared-m'],
+      types: ['codex'],
+    });
+    const pTh = await resolveThread({ cwd: wsRace, topic: 'b1-prov-keep', cli: 'codex', provider: 'b1-relay-b', model: 'm-second' });
+    const pAgent = pool.get(pTh.key);
+    let pShutdowns = 0;
+    Object.defineProperty(pAgent, 'child', { value: { pid: 88801 }, configurable: true });
+    pAgent.shutdown = async () => {
+      pShutdowns += 1;
+      delete pAgent.child;
+    };
+    const repassed = await resolveThread({ cwd: wsRace, topic: 'b1-prov-keep', cli: 'codex', provider: 'b1-relay-b' });
+    check(
+      'Batch 1 #8a: re-passing same provider without model keeps existing model without restarting child',
+      repassed.thread.provider?.id === 'b1-relay-b' && repassed.thread.provider?.model === 'm-second' && pShutdowns === 0,
+      JSON.stringify({ provider: repassed.thread.provider, pShutdowns }),
+    );
+    const sameProvModel = await updateThread(pTh.key, { model: 'shared-m' });
+    check(
+      'Batch 1 #8b: model-only update prefers thread current provider when that provider offers the model',
+      sameProvModel.provider?.id === 'b1-relay-b' && sameProvModel.provider?.model === 'shared-m',
+      JSON.stringify(sameProvModel.provider),
+    );
+
+    const existingFanTh = await resolveThread({ cwd: wsRace, topic: 'b1-fan-target', cli: 'codex' });
+    const existingFanAgent = pool.get(existingFanTh.key);
+    let fanTargetHit = 0;
+    existingFanAgent.startPrompt = (text) => {
+      fanTargetHit += 1;
+      return {
+        jobId: `${existingFanTh.key}-b1fan-${fanTargetHit}`,
+        ahead: 0,
+        done: new Promise((resolve) => setTimeout(() => resolve({ text: `ok:${text}`, sessionId: 's-fan', metrics: { outcome: 'done', durationMs: 10 } }), 40)),
+      };
+    };
+    const rOps = runOps({});
+    const beforeCount = listThreads({ cwd: wsRace }).length;
+    const fanAsyncRes = await rOps.fanout({
+      cwd: wsRace,
+      prompt: 'ping',
+      async: true,
+      targets: [{ thread: existingFanTh.key }],
+    });
+    const afterCount = listThreads({ cwd: wsRace }).length;
+    check(
+      'Batch 1 #7: fanout forwards item.thread without spawning a new ephemeral thread and honors async:true immediately',
+      fanAsyncRes.running === 1 &&
+        fanAsyncRes.succeeded === 0 &&
+        fanAsyncRes.results[0]?.thread === existingFanTh.key &&
+        fanAsyncRes.results[0]?.async === true &&
+        fanTargetHit === 1 &&
+        afterCount === beforeCount,
+      JSON.stringify({ fanAsyncRes, fanTargetHit, beforeCount, afterCount }),
+    );
+    await new Promise((r) => setTimeout(r, 70));
+  }
+
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
 
   await removeThread(e1.key);

@@ -251,6 +251,39 @@ try {
     modelMutateGuardBlocked && modelMutateRunBlocked && depthEscalationBlocked,
   );
 
+  saveProvider({
+    id: 'guard-prov',
+    name: 'Guard Prov',
+    endpoints: { openai: 'https://guard-prov.example/v1' },
+    apiKey: 'sk-test-guard-prov',
+    models: ['guard-model-a', 'guard-model-b'],
+  });
+  const resProv = await resolveThread({
+    cwd: rootA,
+    topic: 'prov-worker',
+    cli: 'codex',
+    provider: 'guard-prov',
+    model: 'guard-model-a',
+  });
+  let provSameModelAllowed = false;
+  try {
+    scopeArgs('run', { callerAgent: resA.key, thread: resProv.key, model: 'guard-model-a', prompt: 'hi' });
+    provSameModelAllowed = true;
+  } catch {
+    provSameModelAllowed = false;
+  }
+  let provDiffModelBlocked = false;
+  try {
+    scopeArgs('run', { callerAgent: resA.key, thread: resProv.key, model: 'guard-model-b', prompt: 'hi' });
+  } catch (err) {
+    provDiffModelBlocked = /not allowed to mutate model/.test(err.message);
+  }
+  removeProvider('guard-prov');
+  check(
+    'P0-2a2: managed guard compares provider.model on provider-backed threads (allows same model, blocks different model)',
+    provSameModelAllowed && provDiffModelBlocked,
+  );
+
   const prevManagedEnv = process.env.HARNESS_BUS_MANAGED_AGENT;
   const prevManagedTok = process.env.HARNESS_BUS_MANAGED_TOKEN;
   process.env.HARNESS_BUS_MANAGED_AGENT = resA.key;

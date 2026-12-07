@@ -68,8 +68,9 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const tailFull = parseArgv(['tail', 'job-1', '--mode', 'tools', '--full']);
   const docProbe = parseArgv(['doctor', '--probe', 'codex']);
   const provBools = parseArgv(['provider', 'add', '--discover', '--test', 'my-gw', '--api-key-stdin']);
+  const fanAsync = parseArgv(['fanout', '--targets', 'codex,dsh', '--sync-wait', '0', 'check all']);
   check(
-    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, and provider boolean flags without eating positionals',
+    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, fanout --sync-wait 0, and provider boolean flags without eating positionals',
     shortC.flags.cwd === '/tmp/sub' &&
       shortC.flags['sync-wait'] === '45' &&
       shortC.positionals.join('|') === 'run|hello' &&
@@ -80,8 +81,20 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
       provBools.flags.discover === true &&
       provBools.flags.test === true &&
       provBools.flags['api-key-stdin'] === true &&
-      provBools.positionals.join('|') === 'provider|add|my-gw',
-    JSON.stringify({ shortC, shortCEq, tailFull, docProbe, provBools }),
+      provBools.positionals.join('|') === 'provider|add|my-gw' &&
+      fanAsync.flags['sync-wait'] === '0' &&
+      fanAsync.positionals.join('|') === 'fanout|check all',
+    JSON.stringify({ shortC, shortCEq, tailFull, docProbe, provBools, fanAsync }),
+  );
+  // Batch 1 #9: upgrade restarts daemon before running new init and only falls back to in-process installSkills on spawn error
+  const cmdSrc = readFileSync(join(ROOT, 'cli', 'commands.mjs'), 'utf8');
+  const upgBlock = cmdSrc.slice(cmdSrc.indexOf("if (cmd === 'upgrade'"), cmdSrc.indexOf("if (cmd === 'uninstall')"));
+  const restartIdx = upgBlock.indexOf("spawnSync(hbusBin, ['restart']");
+  const initIdx = upgBlock.indexOf("const initRun = spawnSync(hbusBin, initArgs");
+  check(
+    'Batch 1 #9: hbus upgrade restarts daemon before running new init and avoids old-process skill downgrade on protocol error',
+    restartIdx > 0 && initIdx > restartIdx && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
+    JSON.stringify({ restartIdx, initIdx }),
   );
   check(
     'parseContextSize and parseContextMap parse K/M suffixes, exact integers, and clear values',

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -371,16 +372,194 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
   check('providers: opencode forwards configured model limit.context', ocCtx.provider.mm.models.m1?.limit?.context === 512000 && !ocCtx.provider.mm.models.m2?.limit, JSON.stringify(ocCtx.provider.mm.models));
 
-  const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null });
+  const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null, dir: 'C:/iso/claude-cfg' });
   check(
-    'providers: claude clears ANTHROPIC_API_KEY and stale model aliases when switching to custom provider',
-    claudeProvNoModel.env.ANTHROPIC_BASE_URL === 'https://relay.example/v1' &&
+    'providers: claude normalizes trailing /v1, isolates CLAUDE_CONFIG_DIR, and clears ANTHROPIC_API_KEY and stale aliases',
+    claudeProvNoModel.env.ANTHROPIC_BASE_URL === 'https://relay.example' &&
+      claudeProvNoModel.env.CLAUDE_CONFIG_DIR === 'C:/iso/claude-cfg' &&
+      claudeProvNoModel.files?.some((f) => f.name === 'settings.json') &&
       claudeProvNoModel.env.ANTHROPIC_AUTH_TOKEN === P.apiKey &&
       claudeProvNoModel.env.ANTHROPIC_API_KEY === null &&
       claudeProvNoModel.env.ANTHROPIC_MODEL === null &&
       claudeProvNoModel.env.ANTHROPIC_DEFAULT_SONNET_MODEL === null,
-    JSON.stringify(claudeProvNoModel.env),
+    JSON.stringify(claudeProvNoModel),
   );
+  const mcodeAnth = getDriver('mcode').provider.apply({
+    provider: P,
+    endpoint: 'https://relay.example/anthropic/v1',
+    model: 'm1',
+    dir: 'C:/iso/mcode-cfg',
+    protocol: 'anthropic',
+  });
+  check(
+    'providers: mcode anthropic-messages strips trailing /v1 to prevent /v1/v1/messages 404',
+    mcodeAnth.files[0].content.includes('baseURL: "https://relay.example/anthropic"') &&
+      !mcodeAnth.files[0].content.includes('/anthropic/v1"'),
+    mcodeAnth.files[0].content,
+  );
+  const dshCompat = getDriver('dsh').provider.apply({
+    provider: { ...P, models: ['deepseek-v4-pro', 'zai-org/GLM-5.3', 'qwen3-coder'] },
+    endpoint: 'https://relay.example/v1',
+    model: 'deepseek-v4-pro',
+    dir: 'C:/iso/dsh-cfg',
+  });
+  const dshYaml = dshCompat.files[0].content;
+  check(
+    'providers: dsh emits model-family thinkingFormat compat for deepseek, zai/glm, and qwen',
+    dshYaml.includes('thinkingFormat: deepseek') &&
+      dshYaml.includes('requiresReasoningContentOnAssistantMessages: true') &&
+      dshYaml.includes('thinkingFormat: zai') &&
+      dshYaml.includes('supportsReasoningEffort: true') &&
+      dshYaml.includes('thinkingFormat: qwen'),
+    dshYaml,
+  );
+
+  // Batch 1 #1: packageBin resolves bin/*.exe from package.json even when POSIX would strip .exe
+  const binTmp = mkdtempSync(join(tmpdir(), 'drivers-pkgbin-'));
+  try {
+    const fakeClaudeDir = join(binTmp, 'claude-code');
+    const fakeOcDir = join(binTmp, 'opencode-ai');
+    mkdirSync(join(fakeClaudeDir, 'bin'), { recursive: true });
+    mkdirSync(join(fakeOcDir, 'bin'), { recursive: true });
+    writeFileSync(join(fakeClaudeDir, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-code', bin: { claude: 'bin/claude.exe' } }));
+    writeFileSync(join(fakeOcDir, 'package.json'), JSON.stringify({ name: 'opencode-ai', bin: { opencode: './bin/opencode.exe' } }));
+    const instPkg = {
+      node: '/usr/bin/node',
+      dir: (n) => (n === '@anthropic-ai/claude-code' ? fakeClaudeDir : n === 'opencode-ai' ? fakeOcDir : '/global/' + n),
+    };
+    const clLaunch = getDriver('claude').launch(instPkg);
+    const ocLaunch = getDriver('opencode').launch(instPkg);
+    check(
+      'claude & opencode launch resolve real bin/*.exe from package.json regardless of OS',
+      clLaunch.env.CLAUDE_CODE_EXECUTABLE.endsWith('/bin/claude.exe') && ocLaunch.cmd.endsWith('/bin/opencode.exe'),
+      JSON.stringify({ cl: clLaunch.env.CLAUDE_CODE_EXECUTABLE, oc: ocLaunch.cmd }),
+    );
+  } finally {
+    rmSync(binTmp, { recursive: true, force: true });
+  }
+
+  // Batch 1 #6: Pi catalog finds hoisted pi-ai and never lets azure/baseten overwrite deepseek/zai thinkingFormat
+  const piTmp = mkdtempSync(join(tmpdir(), 'drivers-pi-hoist-'));
+  try {
+    const scopeDir = join(piTmp, 'node_modules', '@earendil-works');
+    const piCliFile = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+    const dataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+    mkdirSync(join(scopeDir, 'pi-coding-agent', 'dist', 'bundle'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(piCliFile, '// fake');
+    writeFileSync(
+      join(dataDir, 'azure.json'),
+      JSON.stringify({
+        'azure-openai-responses': {
+          'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dataDir, 'baseten.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'zai-org/GLM-5.3': { id: 'zai-org/GLM-5.3', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dataDir, 'deepseek.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true } },
+        },
+      }),
+    );
+    const piHoisted = getDriver('pi').provider.apply({
+      provider: { ...P, models: ['deepseek-v4-pro', 'zai-org/GLM-5.3'] },
+      endpoint: 'https://relay.example/v1',
+      model: 'deepseek-v4-pro',
+      dir: piTmp,
+      env: { PI_CLI: piCliFile },
+    });
+    const piModels = JSON.parse(piHoisted.files.find((f) => f.name === 'models.json').content).providers.mm.models;
+    const dsM = piModels.find((m) => m.id === 'deepseek-v4-pro');
+    const glmM = piModels.find((m) => m.id === 'zai-org/GLM-5.3');
+    check(
+      'providers: pi finds hoisted pi-ai catalog and preserves deepseek/zai thinkingFormat against azure/baseten entries',
+      dsM?.maxTokens === 64000 &&
+        dsM?.compat?.thinkingFormat === 'deepseek' &&
+        dsM?.compat?.requiresReasoningContentOnAssistantMessages === true &&
+        glmM?.maxTokens === 64000 &&
+        glmM?.compat?.thinkingFormat === 'zai',
+      JSON.stringify({ dsM, glmM }),
+    );
+  } finally {
+    rmSync(piTmp, { recursive: true, force: true });
+  }
+
+  // Batch 1 #4: checkEndpoint retries with max_completion_tokens on reasoning 400 and falls back to /responses on 404
+  {
+    const bodies = [];
+    const ckReasoning = await checkEndpoint({
+      protocol: 'openai',
+      endpoint: 'https://relay.example.test/v1',
+      apiKey: 'sk-test-12345678',
+      model: 'o3',
+      fetchImpl: async (_url, init) => {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if ('max_tokens' in b) {
+          return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: "Use 'max_completion_tokens' instead." } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'ok' }) };
+      },
+    });
+    check(
+      'probes/provider: checkEndpoint retries with max_completion_tokens when OpenAI reasoning model rejects max_tokens',
+      ckReasoning.ok && bodies.length === 2 && 'max_completion_tokens' in bodies[1],
+      JSON.stringify({ ckReasoning, bodies }),
+    );
+
+    const urls = [];
+    const ckResponsesOnly = await checkEndpoint({
+      protocol: 'openai',
+      endpoint: 'https://resp.example.test/v1',
+      apiKey: 'sk-test-12345678',
+      model: 'gpt-6-sol',
+      fetchImpl: async (url) => {
+        urls.push(url);
+        if (url.endsWith('/chat/completions')) {
+          return { ok: false, status: 404, text: async () => JSON.stringify({ error: { message: 'not found' } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_1' }) };
+      },
+    });
+    check(
+      'probes/provider: checkEndpoint falls back to /responses when /chat/completions returns 404',
+      ckResponsesOnly.ok && urls.length === 2 && urls[1].endsWith('/responses'),
+      JSON.stringify({ ckResponsesOnly, urls }),
+    );
+  }
+
+  // Batch 1 #2: Windows cmd.exe quote breakout & %VAR% expansion defense
+  if (process.platform === 'win32') {
+    const cmdTmp = mkdtempSync(join(tmpdir(), 'drivers-cmd-safe-'));
+    try {
+      const spaceDir = join(cmdTmp, 'dir with space');
+      mkdirSync(spaceDir, { recursive: true });
+      const shim = join(spaceDir, 'echo-argv.cmd');
+      writeFileSync(shim, `@echo off\r\n"${process.execPath}" -e "console.log(JSON.stringify(process.argv.slice(1)))" %*\r\n`, 'utf8');
+      const payload = 'a"b&echo INJECTED_MARKER';
+      const envPayload = '%TEMP%&echo ENV_INJECTED';
+      const s1 = spawnCommandSpec(shim, [payload, envPayload], 'win32');
+      const r1 = spawnSync(s1.cmd, s1.args, { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: s1.windowsVerbatimArguments });
+      const parsed = r1.status === 0 ? JSON.parse(r1.stdout.trim()) : null;
+      check(
+        'bin: spawnCommandSpec prevents cmd.exe quote breakout and %VAR% expansion on Windows .cmd shims',
+        Array.isArray(parsed) && parsed[0] === payload && parsed[1] === envPayload,
+        JSON.stringify({ status: r1.status, stdout: r1.stdout, stderr: r1.stderr }),
+      );
+    } finally {
+      rmSync(cmdTmp, { recursive: true, force: true });
+    }
+  }
 
   const prevCodexCfg = process.env.CODEX_CONFIG;
   process.env.CODEX_CONFIG = JSON.stringify({ custom_flag: 'keep-me', sandbox_mode: 'read-only' });
@@ -655,7 +834,10 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
       } catch {
       }
     }
-    rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+    } catch {
+    }
   }
 }
 

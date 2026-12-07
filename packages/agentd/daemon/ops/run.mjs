@@ -340,7 +340,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
 
@@ -349,19 +349,22 @@ export function runOps(_ctx) {
         targets.map((t, index) => {
           const item = typeof t === 'string' ? { cli: t } : t;
           const itemPrompt = item.prompt || prompt;
+          const itemAsync = Boolean(item.async ?? isAsync);
           return executeRun(
             {
+              ...(item.thread ? { thread: item.thread } : {}),
               cwd: item.cwd || cwd,
-              topic: item.topic ?? null,
-              cli: item.cli ?? null,
-              role: item.role ?? null,
-              model: item.model ?? null,
-              effort: item.effort ?? null,
-              provider: item.provider,
-              dir: item.dir ?? dir ?? '.',
+              ...(item.topic !== undefined ? { topic: item.topic } : {}),
+              ...(item.cli !== undefined ? { cli: item.cli } : {}),
+              ...(item.role !== undefined ? { role: item.role } : {}),
+              ...(item.model !== undefined ? { model: item.model } : {}),
+              ...(item.effort !== undefined ? { effort: item.effort } : {}),
+              ...(item.provider !== undefined ? { provider: item.provider } : {}),
+              ...(item.dir !== undefined ? { dir: item.dir } : dir !== undefined ? { dir } : {}),
               prompt: itemPrompt,
               timeoutMs: item.timeoutMs ?? timeoutMs,
-              waitMs: item.waitMs ?? waitMs,
+              waitMs: itemAsync ? undefined : (item.waitMs ?? waitMs),
+              ...(itemAsync ? { async: true } : {}),
               reset: item.reset,
               caller,
               callerAgent,
@@ -391,8 +394,8 @@ export function runOps(_ctx) {
 
       return {
         totalMs: Date.now() - startedAt,
-        succeeded: results.filter((r) => r.ok && !r.timedOut).length,
-        running: results.filter((r) => r.ok && r.timedOut).length,
+        succeeded: results.filter((r) => r.ok && !r.timedOut && !r.async).length,
+        running: results.filter((r) => r.ok && (r.timedOut || r.async)).length,
         failed: results.filter((r) => !r.ok).length,
         results,
       };
