@@ -60,12 +60,20 @@ export interface RoleTemplate {
   source?: 'builtin' | 'user' | 'workspace';
 }
 
+export interface UpstreamRetryInfo {
+  count: number;
+  at: number;
+  message: string;
+  willRetry?: boolean;
+}
+
 export interface ThreadActivity {
   jobId?: string;
   startedAt: number;
   elapsedMs?: number;
   idleMs?: number;
   phase?: string;
+  upstreamRetry?: UpstreamRetryInfo | null;
   tool: string | null;
   toolCalls: number;
   openTools: number;

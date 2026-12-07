@@ -208,7 +208,9 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
     const elapsed = t.busy ? formatDuration(t.activity?.elapsedMs) : '-';
     const idle = t.busy ? formatDuration(t.activity?.idleMs) : '-';
     const tool = t.busy
-      ? oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
+      ? t.activity?.upstreamRetry
+        ? oneLineClip(`重连(${t.activity.upstreamRetry.count}): ${t.activity.upstreamRetry.message}`, 48)
+        : oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
       : t.providerDetached
         ? oneLineClip(`原渠道 ${t.providerDetached.providerId} 已失效，请重选`, 48)
         : t.interrupted
@@ -293,6 +295,9 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
   lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
+  if (snap.running && snap.upstreamRetry) {
+    lines.push(`上游重连中 (第 ${snap.upstreamRetry.count} 次): ${oneLineClip(snap.upstreamRetry.message, 120)}`);
+  }
   if (snap.running && (snap.phase === 'thought' || (snap.thinkingChars ?? 0) > 0)) {
     const recent = snap.thinkingRecent60s ?? 0;
     const total = snap.thinkingChars ?? 0;

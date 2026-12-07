@@ -166,6 +166,44 @@ check('updates that arrive with no run going are ignored', !threw);
     quietAfterMeta >= 100 && quietAfterText < 50,
     JSON.stringify({ quietAfterMeta, quietAfterText }),
   );
+
+  // Layer 2: upstream reconnect warnings via session_info_update are tracked without resetting idle timer, and clear on real progress
+  const rWarn = logStore.begin('job-warn-1', { sessionId: 'S-WARN', model: 'gpt-6-sol' });
+  const tWarn = new RunTracker({ name: 'ws-t~warn', getRun: () => rWarn });
+  const warnEvents = [];
+  tWarn.sink = (_jobId, p) => warnEvents.push(p);
+  tWarn.begin();
+  await sleep(110);
+  tWarn.onUpdate({
+    sessionUpdate: 'session_info_update',
+    _meta: { codex: { error: { message: 'Reconnecting... 1/5', additionalDetails: 'tls handshake eof', willRetry: true } } },
+  });
+  tWarn.onUpdate({
+    sessionUpdate: 'session_info_update',
+    _meta: { codex: { threadStatus: { type: 'active' } } },
+  });
+  tWarn.onUpdate({
+    sessionUpdate: 'session_info_update',
+    _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', title: 'Reconnecting... 2/5', details: 'stream disconnected' } } } },
+  });
+  const qDuringWarn = tWarn.quiet();
+  const snapDuringWarn = logStore.tail('job-warn-1', () => ({ outcome: null }));
+  tWarn.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'recovered text' } });
+  const qAfterRecover = tWarn.quiet();
+  const snapAfterRecover = logStore.tail('job-warn-1', () => ({ outcome: null }));
+  check(
+    'session_info_update retry warnings surface via tail/progress without resetting idle timer and clear on real progress',
+    qDuringWarn.forMs >= 100 &&
+      qDuringWarn.upstreamRetries === 2 &&
+      snapDuringWarn.phase === 'reconnecting' &&
+      snapDuringWarn.upstreamRetry?.count === 2 &&
+      /stream disconnected/.test(snapDuringWarn.upstreamRetry?.message ?? '') &&
+      warnEvents.some((e) => e.upstreamRetry?.count === 1 && /tls handshake eof/.test(e.upstreamRetry.message)) &&
+      qAfterRecover.upstreamRetries === 0 &&
+      snapAfterRecover.upstreamRetry === null &&
+      snapAfterRecover.phase === 'text',
+    JSON.stringify({ qDuringWarn, snapDuringWarn, warnEvents, qAfterRecover, snapAfterRecover }),
+  );
 }
 
 console.log(process.exitCode ? '\n=> ✗ RUN TRACKER BROKEN' : '\n=> ✓ RUN TRACKER OK');

@@ -258,11 +258,19 @@ export function useConversation(thread: ThreadItem | undefined) {
       const g = gen.current;
       try {
         await pull();
-        const tail = await api<{ running?: boolean; pendingText?: string; text?: string; pendingThought?: string }>(
-          'GET',
-          `/api/threads/${enc(cur.key)}/tail`,
-        );
+        const tail = await api<{
+          running?: boolean;
+          pendingText?: string;
+          text?: string;
+          pendingThought?: string;
+          upstreamRetry?: { count: number; message: string } | null;
+        }>('GET', `/api/threads/${enc(cur.key)}/tail`);
         if (g !== gen.current) return;
+        if (tail.running && tail.upstreamRetry) {
+          phaseOf(`上游重连中 (${tail.upstreamRetry.count})：${tail.upstreamRetry.message.slice(0, 60)}`);
+        } else if (tail.running && turnRef.current?.phase.startsWith('上游重连中')) {
+          phaseOf('处理中');
+        }
         const thought = tail.running ? (tail.pendingThought ?? '').trim() : '';
         const text = tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '';
         syncLive(thought, text, cur.topic || cur.id);

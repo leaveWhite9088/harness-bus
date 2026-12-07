@@ -115,7 +115,11 @@ function deriveAttention(agent, run, m) {
   }
 
   if (run.spawnsAtStart != null && agent.spawnCount > run.spawnsAtStart) {
-    add('agent_restarted', 'error', 'the agent process restarted during this run');
+    if (!run.error && (run.netRetried || run.lockRecovered)) {
+      add('agent_restarted', 'warn', 'the agent process restarted and recovered during this run');
+    } else {
+      add('agent_restarted', 'error', 'the agent process restarted during this run');
+    }
   }
 
   if (m.durationMs > 30_000 && agent.durationHistory.length >= 5) {

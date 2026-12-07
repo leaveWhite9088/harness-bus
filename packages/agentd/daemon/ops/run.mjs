@@ -38,6 +38,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
       effort: base.effort,
       running: base.running,
       phase: base.phase,
+      upstreamRetry: base.upstreamRetry ?? null,
       elapsedMs: base.elapsedMs,
       idleMs: base.idleMs,
       toolCalls: base.toolCalls,

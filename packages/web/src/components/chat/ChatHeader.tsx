@@ -36,6 +36,7 @@ export function ChatHeader() {
   const llm = threadLlm(thread, catalog, providerName);
   const waitingCount = thread.waiting ?? 0;
 
+  const retryInfo = thread.busy ? (live?.upstreamRetry ?? thread.activity?.upstreamRetry ?? null) : null;
   const state = creating
     ? '正在重置上下文…'
     : thread.providerDetached
@@ -43,9 +44,11 @@ export function ChatHeader() {
       : thread.unstable
         ? '不稳定：多次强制中断已熔断，可点击恢复'
         : thread.busy
-          ? live
-            ? `工作中 · 已用时 ${took(live.elapsedMs)}`
-            : '工作中'
+          ? retryInfo
+            ? `上游重连中 (${retryInfo.count})${live ? ` · 已用时 ${took(live.elapsedMs)}` : ''}`
+            : live
+              ? `工作中 · 已用时 ${took(live.elapsedMs)}`
+              : '工作中'
           : thread.interrupted
             ? '上次任务因服务重启中断，请检查文件状态'
             : thread.alive
@@ -102,7 +105,8 @@ export function ChatHeader() {
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <ContextRing c={thread.context} />
         <span
-          className={`inline-flex min-w-0 items-center gap-1.5 truncate text-[12.5px] ${thread.providerDetached ? 'text-amber-700 dark:text-amber-300' : 'text-muted'}`}
+          className={`inline-flex min-w-0 items-center gap-1.5 truncate text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-amber-700 dark:text-amber-300' : 'text-muted'}`}
+          title={retryInfo?.message}
         >
           {creating || starting ? <Spinner /> : null}
           {starting ? '正在启动…' : state}

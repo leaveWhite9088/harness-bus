@@ -69,12 +69,19 @@ export function useLiveEvents() {
           name === 'agent.forced-stop'
         ) {
           if (key) {
+            const cur = useUi.getState().activity[key];
             if (name === 'job.done' || name === 'job.interrupted' || name === 'agent.exit' || name === 'agent.forced-stop') {
               setActivity(key, null);
             } else if (name === 'job.running') {
-              setActivity(key, { startedAt: Date.now() });
+              setActivity(key, { startedAt: Date.now(), upstreamRetry: null });
             } else if (name === 'job.started' && payload.queued) {
-            } else if (!useUi.getState().activity[key]) {
+            } else if (name === 'progress') {
+              const startedAt = cur?.startedAt ?? Date.now() - (payload.elapsedMs ?? 0);
+              const nextRetry = payload.upstreamRetry ?? null;
+              if (!cur || cur.upstreamRetry?.count !== nextRetry?.count || cur.upstreamRetry?.message !== nextRetry?.message) {
+                setActivity(key, { startedAt, upstreamRetry: nextRetry });
+              }
+            } else if (!cur) {
               setActivity(key, { startedAt: Date.now() - (payload.elapsedMs ?? 0) });
             }
           }

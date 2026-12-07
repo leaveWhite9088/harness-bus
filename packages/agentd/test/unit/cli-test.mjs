@@ -395,6 +395,53 @@ try {
     toolsTail,
   );
 
+  const reconPs = formatPs({
+    workspaces: [
+      {
+        id: 'ws-demo',
+        label: 'demo',
+        threads: [
+          {
+            id: 'codex-net',
+            topic: 'codex-net',
+            type: 'codex',
+            model: 'gpt-6.2-sol',
+            busy: true,
+            waiting: 0,
+            activity: {
+              phase: 'reconnecting',
+              elapsedMs: 90_000,
+              idleMs: 80_000,
+              upstreamRetry: { count: 2, at: Date.now(), message: 'Reconnecting... 2/5 — tls handshake eof', willRetry: true },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const reconTail = formatTail(
+    {
+      jobId: 'j-recon-1',
+      thread: 'ws-demo~codex-net',
+      cli: 'codex',
+      running: true,
+      phase: 'reconnecting',
+      elapsedMs: 90_000,
+      idleMs: 80_000,
+      toolCalls: 1,
+      upstreamRetry: { count: 2, at: Date.now(), message: 'Reconnecting... 2/5 — tls handshake eof', willRetry: true },
+    },
+    'tools',
+  );
+  check(
+    'formatPs and formatTail display upstream reconnect count and cause clearly',
+    reconPs.includes('reconnecting') &&
+      reconPs.includes('重连(2)') &&
+      reconTail.includes('运行中(reconnecting)') &&
+      reconTail.includes('上游重连中 (第 2 次): Reconnecting... 2/5 — tls handshake eof'),
+    `${reconPs}\n---\n${reconTail}`,
+  );
+
   const truncText = formatRunResult({
     cli: 'codex',
     topic: 'auth',

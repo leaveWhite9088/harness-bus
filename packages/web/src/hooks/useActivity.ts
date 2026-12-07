@@ -17,7 +17,12 @@ export function useActivity(key: string | undefined) {
     return () => clearInterval(t);
   }, [on]);
   if (startedAt == null) return null;
-  return { elapsedMs: Math.max(0, Date.now() - startedAt), quietMs: quietSince != null ? Math.max(0, Date.now() - quietSince) : 0 };
+  const upstreamRetry = stored?.upstreamRetry !== undefined ? stored.upstreamRetry : (row?.upstreamRetry ?? null);
+  return {
+    elapsedMs: Math.max(0, Date.now() - startedAt),
+    quietMs: quietSince != null ? Math.max(0, Date.now() - quietSince) : 0,
+    upstreamRetry,
+  };
 }
 
 export function runLabel(l: NonNullable<ReturnType<typeof useActivity>>): string {

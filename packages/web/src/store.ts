@@ -1,8 +1,10 @@
 import { create } from 'zustand';
 import { readStorage, writeStorage } from '@/lib/storage';
+import type { UpstreamRetryInfo } from '@/lib/types';
 
 export interface Activity {
   startedAt: number;
+  upstreamRetry?: UpstreamRetryInfo | null;
 }
 
 export interface Widths {
