@@ -19,14 +19,14 @@
 - **原生优先 + 代码即唯一真相**：后端、守护进程与 `hbus` CLI 用原生 ESM（`.mjs`），前端仪表盘用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验 `cli` / `web` ↔ `backend` ↔ `daemon` 全链路。
 - **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染 `~/.harness-bus` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
 - **分支开发纪律**：凡涉及代码逻辑变更、新增驱动/功能、架构重构或缺陷修复，一律从 `main` 切出独立短生命周期分支（如 `feat/*`、`fix/*`、`refactor/*`）开发与验证，严禁直接在 `main` 上堆砌未验完的改动；全部门禁与云端 CI 通过后经确认再合回 `main` 并清理分支。
-- **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`。提交采用 Conventional Commits。
+- **提交前必跑**：`npm run check`（安全扫描 + 驱动/预检 + 全部核心单测）；改动前端或网关时额外跑 `npm run typecheck -w @harness-bus/web`、`npm test -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`；发版打 tag 前核验 `npm run release:check` 与 `npm run release:drivers`（需要同步推荐 CLI 版本时加 `-- --update` 或在 `release:prepare` 中传 `--sync-drivers`）。提交采用 Conventional Commits。
 
 ## 3. 十条历史踩坑铁律
 
 1. **工作线与会话严格一对一、唯一改配通路与忙碌态禁变更**：`session/resume` 必带 `cwd`，底层 CLI 恢复报错立即中断上抛，严禁静默复用旧会话指针。一条工作线与底层会话严格一对一（不提供工作线内多会话切换/列表/重命名/删除，派活禁传任意 `sessionId`，预检走隔离临时实例）；工作线落盘配置（`threads.json`）是唯一真相，全仓禁做在线热切换，改配置一律走 `updateThread` 单一通路（忙碌或有排队时一律拒绝改配与重置上下文，空闲改配统一停旧进程、下次重拉生效）；队列仅排当前唯一会话内的待发消息。
 2. **禁改写模型标识**：各 CLI 模型值原样透传，分组选项仅由 `describeModels()` 递归拍平。
 3. **禁路径越出工作区根**：创建工作线或指定子目录必经 `threads.resolveInside()`（含真实符号链接校验），拒绝对外逃逸。
-4. **禁受管子代理越权**：受管子进程拉起时必注 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、严禁落盘日志）；命令行入口以统一禁用表拦截受管子代理执行 `ui`/`init`/`upgrade`/`uninstall`/`restart`/`stop`；守护进程入口经 `daemon/guard.mjs` fail-closed 白名单与工作区绑定过滤并落盘 `audit.jsonl`，无任务号全局事件仅推给非受管全局订阅者，深度与环路校验前置到建线落盘之前。
+4. **禁受管子代理越权**：受管子进程拉起时必注 `HARNESS_BUS_MANAGED_AGENT` 与一次性随机令牌 `HARNESS_BUS_MANAGED_TOKEN`（服务端仅存哈希、严禁落盘日志）；命令行入口以统一禁用表拦截受管子代理执行 `ui`/`init`/`upgrade`/`update`/`uninstall`/`restart`/`stop`/`logs` 及 `thread recover`；守护进程入口经 `daemon/guard.mjs` fail-closed 白名单与工作区绑定过滤并落盘 `audit.jsonl`，无任务号全局事件仅推给非受管全局订阅者，深度与环路校验前置到建线落盘之前。
 5. **禁回显明文凭证**：API Key 只写不读（查询与 CLI 保存回执只返 `keyHint`，单测假密钥用 `sk-test-` 前缀），拒绝 `!` 开头密钥防命令注入。
 6. **子进程整树回收**：停止/强杀 CLI 统一调用 `core/base` 的 `killTree`，防 Windows / POSIX 孤儿进程。
 7. **崩溃任务禁静默重跑**：`journal.mjs` 启动对账未闭合任务只记 `interrupted` 回执并通知，绝不后台自动重投。

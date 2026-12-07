@@ -1,5 +1,5 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { spawnCommandSpec } from '../shared/index.mjs';
+import { spawn } from 'node:child_process';
+import { killProcessTree, spawnCommandSpec, waitForProcessExit } from '../shared/index.mjs';
 
 export class AcpProcess {
   constructor(child) {
@@ -10,6 +10,7 @@ export class AcpProcess {
     this.text = '';
     this.stderr = [];
     this.exited = false;
+    child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (c) => this._onData(c));
     child.stderr.setEncoding('utf8');
@@ -22,7 +23,13 @@ export class AcpProcess {
       for (const p of this.pending.values()) p.resolve({ error: { message: 'the process ended' } });
       this.pending.clear();
     });
-    child.on('error', (e) => this.stderr.push(`spawn error: ${e.message}`));
+    child.on('error', (e) => {
+      this.exited = true;
+      const msg = `spawn error: ${e.message}`;
+      this.stderr.push(msg);
+      for (const p of this.pending.values()) p.resolve({ error: { message: msg } });
+      this.pending.clear();
+    });
   }
 
   static start({ cmd, args, env, cwd }) {
@@ -59,8 +66,10 @@ export class AcpProcess {
           if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.text += u.content.text;
         } else if (msg.method === 'session/request_permission' && msg.id != null) {
           const opts = msg.params?.options ?? [];
-          const pick = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? '')) ?? opts[0];
+          const pick = opts.find((o) => /allow/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ?? opts[0];
           this._write({ jsonrpc: '2.0', id: msg.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
+        } else if (msg.id != null) {
+          this._write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
         }
       } else if (msg.id != null && this.pending.has(msg.id)) {
         const p = this.pending.get(msg.id);
@@ -78,6 +87,9 @@ export class AcpProcess {
   }
 
   request(method, params, ms = 60_000) {
+    if (this.exited) {
+      return Promise.resolve({ error: { message: 'the process ended' } });
+    }
     return new Promise((resolve) => {
       const id = this.nextId++;
       const timer = setTimeout(() => {
@@ -101,20 +113,9 @@ export class AcpProcess {
       this.child.stdin.end();
     } catch {
     }
-    if (process.platform === 'win32' && this.child.pid) {
-      spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    } else if (this.child.pid) {
-      try {
-        process.kill(-this.child.pid, 'SIGKILL');
-      } catch {
-        try {
-          this.child.kill('SIGKILL');
-        } catch {
-        }
-      }
-    } else {
-      this.child.kill('SIGKILL');
+    killProcessTree(this.child);
+    if (this.child.pid) {
+      await waitForProcessExit(this.child.pid, 800, 40);
     }
-    await new Promise((r) => setTimeout(r, 800));
   }
 }

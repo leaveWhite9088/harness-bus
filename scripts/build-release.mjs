@@ -91,7 +91,7 @@ for (const file of walkMjs(join(OUT, 'packages'))) {
     rewrittenCount += 1;
   }
   if (changed) writeFileSync(file, code, 'utf8');
-  if (/@harness-bus\//.test(code)) {
+  if (/\b(?:from|import)\s*\(?\s*['"]@harness-bus\//.test(code)) {
     throw new Error(`Unresolved workspace import remaining in ${relative(OUT, file)}`);
   }
 }

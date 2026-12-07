@@ -35,7 +35,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 onClick={() => setId(s.id)}
                 className={cn(
                   'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] text-ink-2 hover:bg-hover',
-                  s.id === id && 'bg-hover font-medium text-ink',
+                  s.id === id && 'bg-accent-soft font-medium text-ink',
                 )}
               >
                 <span className="grid shrink-0 place-items-center">{s.icon}</span>

@@ -2,7 +2,7 @@ import http from 'node:http';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { call, onLive, setShouldReconnect } from './daemon.mjs';
+import { call, close as closeDaemon, onLive, setShouldReconnect } from './daemon.mjs';
 
 const PORT = Number(process.env.BACKEND_PORT) || 8787;
 const HOST = process.env.BACKEND_HOST || '127.0.0.1';
@@ -260,6 +260,21 @@ function isInsideDist(target) {
 
 function tryServeStatic(pathname, res) {
   if (!WEB_DIST || pathname.startsWith('/api/') || pathname === '/api') return false;
+  if (!existsSync(join(WEB_DIST, 'index.html'))) {
+    if (pathname === '/' || pathname === '/index.html') {
+      res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Harness Bus 前端未构建</title>' +
+          '<body style="font-family:system-ui,sans-serif;max-width:560px;margin:64px auto;padding:0 20px;line-height:1.7">' +
+          '<h2>Harness Bus 本地仪表盘静态资源尚未构建</h2>' +
+          '<p>源码环境下请先执行前端构建命令，然后刷新本页面：</p>' +
+          '<pre style="background:#f4f4f5;padding:12px;border-radius:8px">npm run build -w @harness-bus/web</pre>' +
+          '</body></html>',
+      );
+      return true;
+    }
+    return false;
+  }
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let target = resolve(WEB_DIST, rel);
   if (!isInsideDist(target)) return false;
@@ -310,6 +325,25 @@ const server = http.createServer(async (req, res) => {
     json(res, status, { error: err.message });
   }
 });
+
+server.on('error', (err) => {
+  if (err?.code === 'EADDRINUSE') {
+    process.stderr.write(
+      `[backend] 端口 ${PORT} 已被占用。若 Harness Bus 仪表盘已在运行可直接访问 http://${HOST}:${PORT}，或改用 --port <其他端口> 启动。\n`,
+    );
+  } else {
+    process.stderr.write(`[backend] 启动失败: ${err?.message ?? err}\n`);
+  }
+  process.exit(1);
+});
+
+const shutdownServer = () => {
+  closeDaemon();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 1500).unref();
+};
+process.on('SIGINT', shutdownServer);
+process.on('SIGTERM', shutdownServer);
 
 server.listen(PORT, HOST, () => {
   process.stderr.write(`[backend] http://${HOST}:${PORT}  (agentd is started on first request)\n`);

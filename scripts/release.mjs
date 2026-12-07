@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDriverVersions, syncDriverVersions } from './release-drivers.mjs';
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
@@ -15,6 +16,7 @@ const BUNDLE_REQUIRED_FILES = [
   'packages/agentd/package.json',
   'packages/agentd/cli/skill/SKILL.md',
   'packages/agentd/cli/skill/references/routing.md',
+  'packages/agentd/cli/skill/references/playbooks.md',
   'packages/agentd/cli/skill/references/custom.md',
   'packages/web/dist/index.html',
   'README.md',
@@ -38,7 +40,20 @@ export function compareSemver(a, b) {
   if (!pa && !pb) return 0;
   if (!pa) return 1;
   if (!pb) return -1;
-  return pa.localeCompare(pb) > 0 ? 1 : pa.localeCompare(pb) < 0 ? -1 : 0;
+  const paParts = pa.split('.');
+  const pbParts = pb.split('.');
+  for (let i = 0; i < Math.max(paParts.length, pbParts.length); i += 1) {
+    if (paParts[i] === undefined) return -1;
+    if (pbParts[i] === undefined) return 1;
+    const na = /^\d+$/.test(paParts[i]) ? Number(paParts[i]) : null;
+    const nb = /^\d+$/.test(pbParts[i]) ? Number(pbParts[i]) : null;
+    if (na !== null && nb !== null) {
+      if (na !== nb) return na > nb ? 1 : -1;
+    } else if (paParts[i] !== pbParts[i]) {
+      return paParts[i] > pbParts[i] ? 1 : -1;
+    }
+  }
+  return 0;
 }
 
 export function listWorkspaceDirs(root = DEFAULT_ROOT) {
@@ -240,7 +255,17 @@ function runNpm(root, args) {
 function parseCliArgs(argv) {
   const positionals = [];
   const flags = {};
-  const boolFlags = new Set(['check', 'commit', 'dry-run', 'help', 'skip-gates', 'tag', 'allow-dirty']);
+  const boolFlags = new Set([
+    'check',
+    'commit',
+    'dry-run',
+    'help',
+    'skip-driver-check',
+    'skip-gates',
+    'sync-drivers',
+    'tag',
+    'allow-dirty',
+  ]);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '-h') {
@@ -281,7 +306,11 @@ Usage:
   node scripts/release.mjs prepare <version> [options]
       Sync all versions, run full local release gates & bundle verification, and optionally commit/tag.
 
+  (For recommended CLI version checks/updates, use: node scripts/release-drivers.mjs [--update])
+
 Options for prepare:
+  --sync-drivers        Auto-update outdated CLI npm versions in packages/drivers before gates & commit
+  --skip-driver-check   Skip npm registry freshness check for recommended CLI versions
   --dry-run             Preview version changes without writing files or running gates
   --skip-gates          Skip local test/build gates
   --commit              Create release commit after gates pass
@@ -292,7 +321,7 @@ Options for prepare:
 `);
 }
 
-function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
+async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   const { positionals, flags } = parseCliArgs(argv);
   const cmd = flags.check ? 'check' : positionals[0];
 
@@ -377,11 +406,33 @@ function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
     }
 
+    let driverChangedFiles = [];
+    if (flags['sync-drivers'] || (!dryRun && !flags['skip-driver-check'])) {
+      try {
+        const drvReport = await checkDriverVersions(root);
+        if (drvReport.outdated.length > 0) {
+          if (flags['sync-drivers']) {
+            const drvSync = syncDriverVersions(root, drvReport.outdated, { dryRun });
+            driverChangedFiles = drvSync.changedFiles;
+            console.log(`${dryRun ? '[dry-run] ' : ''}Driver CLI versions synced (${drvReport.outdated.length} package(s)):`);
+            for (const u of drvReport.outdated) console.log(`  - ${u.driver}: ${u.name} ${u.version} -> ${u.latest}`);
+          } else {
+            console.warn(`! 提示：检测到 ${drvReport.outdated.length} 个推荐 CLI 已有新版本（建议发 tag 前运行 npm run release:drivers -- --update 或加 --sync-drivers）：`);
+            for (const u of drvReport.outdated) console.warn(`  - ${u.driver}: ${u.name} ${u.version} -> ${u.latest}`);
+          }
+        }
+      } catch (err) {
+        if (flags['sync-drivers']) throw err;
+        console.warn(`! 跳过推荐 CLI 版本在线核对（${err?.message ?? String(err)}）。`);
+      }
+    }
+
     const syncRes = syncVersions(root, targetVersion, { dryRun });
+    const allChangedFiles = [...new Set([...driverChangedFiles, ...syncRes.changedFiles])];
     console.log(
-      `${dryRun ? '[dry-run] ' : ''}Version sync: ${syncRes.fromVersion} -> ${syncRes.toVersion} (${syncRes.changedFiles.length} files)`,
+      `${dryRun ? '[dry-run] ' : ''}Version sync: ${syncRes.fromVersion} -> ${syncRes.toVersion} (${allChangedFiles.length} files)`,
     );
-    for (const f of syncRes.changedFiles) console.log(`  - ${f}`);
+    for (const f of allChangedFiles) console.log(`  - ${f}`);
 
     if (dryRun) {
       console.log('\n[dry-run] 未写入文件，未执行门禁与 Git 操作。');
@@ -416,8 +467,8 @@ function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     if (wantCommit) {
-      if (syncRes.changedFiles.length > 0) {
-        gitText(root, ['add', ...syncRes.changedFiles]);
+      if (allChangedFiles.length > 0) {
+        gitText(root, ['add', ...allChangedFiles]);
         gitText(root, ['commit', '-m', `chore(release): release ${PACKAGE_NAME}@${targetVersion}`]);
         console.log(`✓ 已创建发版提交：chore(release): release ${PACKAGE_NAME}@${targetVersion}`);
       } else {
@@ -452,10 +503,10 @@ const isMain = process.argv[1]
     : resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url)));
 
 if (isMain) {
-  try {
-    main();
-  } catch (err) {
-    console.error(`✗ ${err.message}`);
-    process.exit(1);
-  }
+  Promise.resolve()
+    .then(() => main())
+    .catch((err) => {
+      console.error(`✗ ${err.message}`);
+      process.exit(1);
+    });
 }

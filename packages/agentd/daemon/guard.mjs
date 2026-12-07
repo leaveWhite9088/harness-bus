@@ -266,7 +266,8 @@ function checkManagedCaller(op, args, rawCallerToken) {
     checkThreadBelongsToCaller(targetKey);
     if (op === 'run' && args?.model) {
       const existing = threads.findThreadByKey(targetKey);
-      if (existing && String(args.model) !== String(existing.th?.model ?? '')) {
+      const currentModel = existing?.th?.provider?.model ?? existing?.th?.model ?? '';
+      if (existing && String(args.model) !== String(currentModel)) {
         deny(actor, ws.id, op, String(targetKey), `managed child agent "${actor}" is not allowed to mutate model on existing thread "${targetKey}"`);
       }
     }

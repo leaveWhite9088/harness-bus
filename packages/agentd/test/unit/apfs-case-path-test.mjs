@@ -24,7 +24,7 @@ try {
   } catch {
   }
 
-  symlinkSync(outside, join(mixedRoot, 'escape'));
+  symlinkSync(outside, join(mixedRoot, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => resolveInside(mixedRoot, 'escape/blocked'), /escapes workspace root/);
 
   if (!caseInsensitive) {

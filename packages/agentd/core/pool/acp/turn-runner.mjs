@@ -18,7 +18,7 @@ const NET_CONTINUE =
 const BUSY_CONFLICT_RE =
   /already in[- ]flight|another (?:turn|prompt|request)|still (?:running|in progress)|agent[_ ]busy|turn\.agent_busy|\bbusy\b|正在进行|进行中/i;
 const TRANSIENT_NET_RE =
-  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
+  /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error|tls handshake eof|stream disconnected before completion)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
 async function prepareTurn(client, run, { reset, cwd }) {
   if (reset) {
@@ -96,38 +96,82 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       return await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
     } catch (err) {
       const retries = run.netRetries ?? 0;
-      const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && (run.toolCalls > 0 || run.text.length > 0 || run.thoughtChars > 0);
-      const canRecover =
-        retries < MAX_NET_RETRIES &&
+      const stallRetries = run.stallRetries ?? 0;
+      const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
+      const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && hadProgress;
+      const baseEligible =
         client.run === run &&
         !run.cancelRequested &&
         !client._shuttingDown &&
+        !err.stuckTool &&
+        !err.hardCap;
+      const upstreamStallRecover =
+        baseEligible &&
+        retries < MAX_NET_RETRIES &&
+        (err.upstreamStall || (!err.forced && err.kind === 'timeout' && (run.upstreamRetries ?? 0) > 0));
+      const silentMidTurnRecover =
+        baseEligible &&
+        !upstreamStallRecover &&
+        !err.forced &&
+        err.kind === 'timeout' &&
+        hadProgress &&
+        stallRetries < 1;
+      const netErrRecover =
+        baseEligible &&
         !err.forced &&
         err.kind !== 'timeout' &&
+        retries < MAX_NET_RETRIES &&
         (TRANSIENT_NET_RE.test(err.message) || diedMidStream);
-      if (!canRecover) throw err;
-      run.netRetries = retries + 1;
-      run.netRetried = true;
-      const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
-      const baseWait = retries === 0 ? 2000 : 5000;
+      const canRecover = upstreamStallRecover || silentMidTurnRecover || netErrRecover;
+      if (!canRecover) {
+        if (err.cancelIgnored && client.child && client._forceStop('upstream stall cancel ignored after retries exhausted')) {
+          err.forced = true;
+        }
+        throw err;
+      }
+      const needRestart = upstreamStallRecover || silentMidTurnRecover || !client.child;
+      let attemptLabel = '';
+      if (silentMidTurnRecover) {
+        run.stallRetries = stallRetries + 1;
+        run.netRetried = true;
+        attemptLabel = `${run.stallRetries}/1`;
+      } else {
+        run.netRetries = retries + 1;
+        run.netRetried = true;
+        attemptLabel = `${run.netRetries}/${MAX_NET_RETRIES}`;
+      }
+      const baseWait = (silentMidTurnRecover ? 1000 : retries === 0 ? 2000 : 5000);
       const waitMs = Math.min(baseWait, Math.max(60, Math.floor(timeoutMs / 5)));
-      log(`[${client.name}] transient stream drop (${err.message}); ${hadProgress ? 'continuing' : 'retrying original prompt'} (${run.netRetries}/${MAX_NET_RETRIES}) after ${waitMs}ms`);
+      const reasonTag = upstreamStallRecover ? 'upstream reconnect stall' : silentMidTurnRecover ? 'mid-turn silent stall' : 'transient stream drop';
+      log(`[${client.name}] ${reasonTag} (${err.message}); ${hadProgress ? 'restarting and continuing' : 'restarting and retrying original prompt'} (${attemptLabel}) after ${waitMs}ms`);
       client.tracker.flushPieces(run);
       client.tracker.closeOpenTools(run, err.message);
+      run.upstreamRetry = null;
+      run.upstreamRetries = 0;
+      client.tracker.upstreamRetries = 0;
+      client.tracker.lastUpstreamWarning = null;
+      client.tracker.progress(run, true);
       await new Promise((r) => setTimeout(r, waitMs));
       if (client.run !== run || run.cancelRequested || client._shuttingDown) throw err;
-      if (!client.child) {
+      if (needRestart) {
         const sid = client.sessionId ?? run.sessionId;
         if (!sid) throw err;
         await restartProcessForRecovery(client, sid, client.cwd);
       }
+      const notice = upstreamStallRecover
+        ? hadProgress
+          ? `（上游重连熔断自愈 ${attemptLabel}）上游连续重连无进展，已重启进程并接着刚才的进度继续…`
+          : `（上游重连熔断自愈 ${attemptLabel}）上游连续重连无进展，已重启进程并重发原始任务…`
+        : silentMidTurnRecover
+          ? `（静默卡死自愈 ${attemptLabel}）任务中途长时间无新进展，已重启进程并接着刚才的进度继续…`
+          : hadProgress
+            ? `（网络闪断自动续接 ${attemptLabel}）流连接短暂中断，正在接着刚才的进度继续…`
+            : `（网络闪断自动重试 ${attemptLabel}）首轮请求尚未产出，正在重发原始任务…`;
       appendEntry(client.name, client.sessionId, {
         role: 'user',
         jobId: run.jobId,
         ...meta,
-        text: hadProgress
-          ? `（网络闪断自动续接 ${run.netRetries}/${MAX_NET_RETRIES}）流连接短暂中断，正在接着刚才的进度继续…`
-          : `（网络闪断自动重试 ${run.netRetries}/${MAX_NET_RETRIES}）首轮请求尚未产出，正在重发原始任务…`,
+        text: notice,
         model: run.model,
       });
       client.tracker.lastKind = null;

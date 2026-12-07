@@ -17,7 +17,8 @@ function atomicWrite(file, content) {
   renameSync(tmp, file);
 }
 
-export function skillTargets(home = homedir()) {
+export function skillTargets(home = homedir(), env = process.env) {
+  const e = env ?? {};
   const mk = (id, label, detectDir, skillDir, extra = {}) => ({
     id,
     label,
@@ -29,19 +30,35 @@ export function skillTargets(home = homedir()) {
     customFile: join(skillDir, 'references', 'custom.md'),
     ...extra,
   });
+  const claudeDir = e.CLAUDE_CONFIG_DIR || join(home, '.claude');
+  const codexDir = e.CODEX_HOME || join(home, '.codex');
+  const dshDir = e.DSH_HOME || join(home, '.dsh');
+  const kimiDir = e.KIMI_CODE_HOME || join(home, '.kimi-code');
+  const mcodeDir = e.MINIMAX_DATA_DIR || e.MINIMAX_CONFIG_DIR || join(home, '.minimax');
+  const ocDir = join(e.XDG_CONFIG_HOME || join(home, '.config'), 'opencode');
+  const ocFallbackDir = join(e.XDG_DATA_HOME || join(home, '.local', 'share'), 'opencode');
+  const piAgentDir = e.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
+  const piDetectDir = e.PI_CODING_AGENT_DIR || join(home, '.pi');
+  const qoderDir = e.QODER_HOME || join(home, '.qoder');
+  const grokDir = e.GROK_HOME || join(home, '.grok');
   return [
     mk('shared', 'Shared Agents (.agents)', join(home, '.agents'), join(home, '.agents', 'skills', SKILL_NAME), { alwaysInstall: true }),
     mk('agy', 'Antigravity', join(home, '.gemini'), join(home, '.gemini', 'antigravity', 'skills', SKILL_NAME)),
-    mk('claude', 'Claude Code', join(home, '.claude'), join(home, '.claude', 'skills', SKILL_NAME)),
-    mk('codex', 'OpenAI Codex', join(home, '.codex'), join(home, '.codex', 'skills', SKILL_NAME)),
-    mk('kimi', 'Kimi Code', join(home, '.kimi-code'), join(home, '.kimi-code', 'skills', SKILL_NAME)),
-    mk('opencode', 'OpenCode', join(home, '.config', 'opencode'), join(home, '.config', 'opencode', 'skills', SKILL_NAME), {
-      fallbackDetectDir: join(home, '.local', 'share', 'opencode'),
-    }),
-    mk('pi', 'Pi Coding Agent', join(home, '.pi'), join(home, '.pi', 'agent', 'skills', SKILL_NAME)),
-    mk('qoder', 'Qoder', join(home, '.qoder'), join(home, '.qoder', 'skills', SKILL_NAME)),
-    mk('grok', 'Grok Build', join(home, '.grok'), join(home, '.grok', 'skills', SKILL_NAME)),
+    mk('claude', 'Claude Code', claudeDir, join(claudeDir, 'skills', SKILL_NAME)),
+    mk('codex', 'OpenAI Codex', codexDir, join(codexDir, 'skills', SKILL_NAME)),
+    mk('dsh', 'DeepSeek Harness', dshDir, join(dshDir, 'skills', SKILL_NAME)),
+    mk('kimi', 'Kimi Code', kimiDir, join(kimiDir, 'skills', SKILL_NAME)),
+    mk('mcode', 'MiniMax Code', mcodeDir, join(mcodeDir, 'skills', SKILL_NAME)),
+    mk('opencode', 'OpenCode', ocDir, join(ocDir, 'skills', SKILL_NAME), { fallbackDetectDir: ocFallbackDir }),
+    mk('pi', 'Pi Coding Agent', piDetectDir, join(piAgentDir, 'skills', SKILL_NAME)),
+    mk('qoder', 'Qoder', qoderDir, join(qoderDir, 'skills', SKILL_NAME)),
+    mk('grok', 'Grok Build', grokDir, join(grokDir, 'skills', SKILL_NAME)),
   ];
+}
+
+function resolveEnvForHome(homeDir, env) {
+  if (env !== undefined) return env;
+  return homeDir === homedir() ? process.env : {};
 }
 
 function isDetected(t) {
@@ -53,9 +70,9 @@ function isDetected(t) {
   );
 }
 
-export function statusSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
+export function statusSkills({ homeDir = homedir(), env, onlyTargets = null } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
-  return skillTargets(homeDir)
+  return skillTargets(homeDir, resolveEnvForHome(homeDir, env))
     .filter((t) => !allow || allow.has(t.id))
     .map((t) => ({
       id: t.id,
@@ -72,7 +89,7 @@ export function statusSkills({ homeDir = homedir(), onlyTargets = null } = {}) {
     }));
 }
 
-export function installSkills({ homeDir = homedir(), onlyTargets = null, all = false, resetCustom = false, resetRouting = false } = {}) {
+export function installSkills({ homeDir = homedir(), env, onlyTargets = null, all = false, resetCustom = false, resetRouting = false } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
   const content = readFileSync(SKILL_SOURCE, 'utf8');
   const routingContent = existsSync(ROUTING_SOURCE) ? readFileSync(ROUTING_SOURCE, 'utf8') : null;
@@ -81,7 +98,7 @@ export function installSkills({ homeDir = homedir(), onlyTargets = null, all = f
   const shouldResetCustom = Boolean(resetCustom || resetRouting);
   const rows = [];
 
-  for (const t of skillTargets(homeDir)) {
+  for (const t of skillTargets(homeDir, resolveEnvForHome(homeDir, env))) {
     if (allow && !allow.has(t.id)) continue;
     const present = isDetected(t);
     if (!present && !all && !allow?.has(t.id)) {
@@ -150,12 +167,12 @@ function hasCustomizedCustomFile(customFile, starterNorm) {
   }
 }
 
-export function uninstallSkills({ homeDir = homedir(), onlyTargets = null, purgeCustom = false } = {}) {
+export function uninstallSkills({ homeDir = homedir(), env, onlyTargets = null, purgeCustom = false } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
   const starterNorm = existsSync(CUSTOM_SOURCE) ? readFileSync(CUSTOM_SOURCE, 'utf8').replace(/\r\n/g, '\n').trim() : '';
   const rows = [];
 
-  for (const t of skillTargets(homeDir)) {
+  for (const t of skillTargets(homeDir, resolveEnvForHome(homeDir, env))) {
     if (allow && !allow.has(t.id)) continue;
     if (!existsSync(t.skillFile) && !existsSync(t.skillDir)) {
       rows.push({ id: t.id, label: t.label, removed: false, customPreserved: false, action: 'not installed', skillFile: t.skillFile });

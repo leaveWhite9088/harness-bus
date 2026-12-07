@@ -147,11 +147,19 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
     for (const t of threads) {
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
       const label = t.topic ? `${t.topic}` : `(临时 ${t.id})`;
+      const dirStr = t.dir && t.dir !== '.' ? ` dir=${t.dir}` : '';
+      const provStr = t.provider?.id
+        ? ` provider=${t.provider.id}`
+        : t.providerDetached?.providerId
+          ? ` provider=已失效(${t.providerDetached.providerId})`
+          : '';
       const roleStr = t.role ? ` role=${t.role}` : '';
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
       const modelStr = mTag ? ` model=${mTag}` : '';
       const ctxStr = t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : '';
-      lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${roleStr}${ctxStr} | key=${t.key}`);
+      const flagsStr = [t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
+      const alertStr = flagsStr ? ` [${flagsStr}]` : '';
+      lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${provStr}${roleStr}${dirStr}${ctxStr}${alertStr} | key=${t.key}`);
     }
   }
   return lines.join('\n');
@@ -181,21 +189,37 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
     return lines.join('\n');
   }
   lines.push('');
-  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                PHASE      ELAPSED  IDLE     LAST TOOL');
+  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                PHASE        ELAPSED  IDLE     INFO / LAST TOOL');
   for (const { ws, thread: t } of visible) {
     const state = t.busy ? 'RUNNING' : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
-    const name = t.topic || t.id;
-    const modelStr = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
-    const phase = t.busy ? (t.activity?.phase ?? 'running') : t.unstable ? 'unstable' : '-';
+    const baseName = t.topic || t.id;
+    const name = t.dir && t.dir !== '.' ? `${baseName} (${t.dir})` : baseName;
+    const rawModel = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
+    const modelStr = t.provider?.id ? `${rawModel}@${t.provider.id}` : t.providerDetached ? `需重选(${t.providerDetached.providerId})` : rawModel;
+    const phase = t.busy
+      ? (t.activity?.phase ?? 'running')
+      : t.unstable
+        ? 'unstable'
+        : t.providerDetached
+          ? 'reconfig'
+          : t.interrupted
+            ? 'interrupted'
+            : '-';
     const elapsed = t.busy ? formatDuration(t.activity?.elapsedMs) : '-';
     const idle = t.busy ? formatDuration(t.activity?.idleMs) : '-';
     const tool = t.busy
-      ? oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
-      : t.lastError
-        ? `ERR: ${oneLineClip(t.lastError, 32)}`
-        : '-';
+      ? t.activity?.upstreamRetry
+        ? oneLineClip(`重连(${t.activity.upstreamRetry.count}): ${t.activity.upstreamRetry.message}`, 48)
+        : oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
+      : t.providerDetached
+        ? oneLineClip(`原渠道 ${t.providerDetached.providerId} 已失效，请重选`, 48)
+        : t.interrupted
+          ? '上次服务重启中断'
+          : t.lastError
+            ? `ERR: ${oneLineClip(t.lastError, 32)}`
+            : '-';
     lines.push(
-      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplayMiddle(modelStr, 20)} ${padDisplay(phase, 10)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
+      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplayMiddle(modelStr, 20)} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
     );
   }
   if (folded > 0) {
@@ -271,6 +295,9 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
   lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
+  if (snap.running && snap.upstreamRetry) {
+    lines.push(`上游重连中 (第 ${snap.upstreamRetry.count} 次): ${oneLineClip(snap.upstreamRetry.message, 120)}`);
+  }
   if (snap.running && (snap.phase === 'thought' || (snap.thinkingChars ?? 0) > 0)) {
     const recent = snap.thinkingRecent60s ?? 0;
     const total = snap.thinkingChars ?? 0;
@@ -497,6 +524,66 @@ export function formatProviderTest(res) {
   const hasCliFail = rows.some((r) => !r.ok && !r.skipped);
   if (hasEndpointWarn || hasCliFail) {
     lines.push('提示: 单项预检或工具测试未通过不影响保存配置；部分带特殊请求头限制的中转站仍可由对应工具直连尝试。');
+  }
+  return lines.join('\n');
+}
+
+export function formatThreadDetail(t) {
+  if (!t) return '未找到对应工作线。';
+  const lines = [
+    `=== 工作线详情: ${t.topic || t.id} ===`,
+    `Key: ${t.key}`,
+    `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
+    `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
+    `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
+    `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
+    `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
+    `会话: ${t.sessionId || '(尚未建立)'}`,
+  ];
+  if (t.context?.percent != null) {
+    lines.push(`上下文: ${Math.round(t.context.percent)}% (${t.context.used ?? 0}/${t.context.size ?? 0})`);
+  }
+  if (t.lastError) lines.push(`最近错误: ${t.lastError}`);
+  return lines.join('\n');
+}
+
+export function formatTranscript(res, label = '') {
+  const entries = res?.entries ?? [];
+  const header = `=== 对话历史${label ? `: ${label}` : ''} (显示 ${entries.length} / 共 ${res?.total ?? entries.length} 条${res?.hasMore ? '，还有更多' : ''}) ===`;
+  if (!entries.length) return `${header}\n(暂无持久化对话记录)`;
+  const lines = [header];
+  for (const e of entries) {
+    const ts = e.ts ? e.ts.slice(11, 19) : '';
+    const prefix = `[#${e.seq}${ts ? ` ${ts}` : ''}]`;
+    if (e.role === 'user') {
+      lines.push(`\n${prefix} USER:\n${e.text ?? ''}`);
+    } else if (e.role === 'assistant') {
+      lines.push(`\n${prefix} ASSISTANT:\n${e.text ?? ''}`);
+    } else if (e.role === 'thought') {
+      lines.push(`${prefix} THOUGHT: ${oneLineClip(e.text ?? '', 180)}`);
+    } else if (e.role === 'tool') {
+      const title = e.title || e.kind || e.toolCallId || 'tool';
+      const detail = e.input ? ` — ${oneLineClip(e.input, 100)}` : '';
+      lines.push(`${prefix} TOOL[${e.status ?? 'ok'}] ${title}${detail}`);
+    } else if (e.role === 'error') {
+      lines.push(`${prefix} ERROR: ${e.error || e.text || 'unknown error'}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+export function formatQueue(res) {
+  const waiting = res?.waiting ?? [];
+  const lines = [`=== 排队队列: ${res?.thread ?? '-'} ===`];
+  lines.push(`当前运行: ${res?.running || '(无)'}`);
+  if (!waiting.length) {
+    lines.push('排队中: (空)');
+    return lines.join('\n');
+  }
+  lines.push(`排队中 (${waiting.length}):`);
+  for (const [idx, w] of waiting.entries()) {
+    const prio = w.priority ? ' [置顶]' : '';
+    lines.push(`  ${idx + 1}. ${w.jobId}${prio} — ${oneLineClip(w.text || '(无内容)', 100)}`);
   }
   return lines.join('\n');
 }

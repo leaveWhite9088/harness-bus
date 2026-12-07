@@ -28,7 +28,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const { select, setDrawer, reloadConversation, setCreatingSession } = useUi.getState();
   const resetting = useUi((s) => Boolean(s.creatingSession[t.key]));
   const types = useCliTypes();
-  const { data: roles = [] } = useRoles();
+  const { data: roles = [] } = useRoles(t.cwd);
   const providers = useProviders().data?.providers ?? [];
 
   const [probing, setProbing] = useState(false);
@@ -80,6 +80,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     if (v.effort !== savedBase.effort) patch.effort = v.effort || null;
     if (v.provider !== savedBase.provider || (v.provider && v.providerModel !== savedBase.providerModel)) {
       patch.provider = v.provider ? { id: v.provider, model: v.providerModel || providers.find((p) => p.id === v.provider)?.models[0] } : null;
+    } else if (t.providerDetached && !v.provider) {
+      patch.provider = null;
+      patch.native = true;
     }
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
@@ -156,6 +159,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     }
     try {
       await api('DELETE', `/api/threads/${enc(t.key)}`);
+      draft.clear();
       setDrawer(false);
       select('');
       await qc.invalidateQueries({ queryKey: ['threads'] });
@@ -167,6 +171,11 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   return (
     <>
       <form onSubmit={submit} className="grid gap-2">
+        {t.providerDetached ? (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[12px] leading-relaxed text-amber-800 dark:text-amber-200">
+            原渠道「{t.providerDetached.providerId}」已移除或不再支持当前 CLI，请重新选择供应商和模型，或保持“自带登录”并点击下方按钮确认启用。
+          </div>
+        ) : null}
         <Field label="目录">
           <div className="truncate text-[12px] text-ink-2" title={t.cwd}>
             {t.cwd}
@@ -193,6 +202,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         <Field label="角色">
           <Select
             value={v.role}
+            disabled={busy || saving}
             onChange={(x) => draft.set({ role: x })}
             options={[{ value: '', label: '不指定角色' }, ...roles.map((r) => ({ value: r.id, label: `${r.name} (${r.id})` }))]}
           />
@@ -202,12 +212,14 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
           providerId={v.provider}
           providerModel={v.providerModel}
           endpoint={catalog?.endpoint}
+          disabled={busy || saving}
           onProvider={(id, model) => draft.set({ provider: id, providerModel: model, model: '', effort: '' })}
           onProviderModel={(model) => draft.set({ providerModel: model, effort: '' })}
           effort={{
             value: v.effort,
             onChange: (x) => draft.set({ effort: x }),
             disabled: lazy && modelEffort.isFetching,
+            loading: lazy && modelEffort.isFetching,
             onOpen: lazy ? () => setProbed(probeKey) : undefined,
             options: effortOptions(effortSource?.options, effortSource?.current, savedBase.effort),
           }}
@@ -222,7 +234,12 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             },
           }}
         />
-        <DraftActions dirty={draft.dirty} valid={!busy && !saving} submitText={saving ? '保存中…' : '提交修改'} onUndo={draft.undo} />
+        <DraftActions
+          dirty={draft.dirty || Boolean(t.providerDetached)}
+          valid={!busy && !saving}
+          submitText={saving ? '保存中…' : t.providerDetached && !draft.dirty ? '确认使用自带登录' : '提交修改'}
+          onUndo={draft.undo}
+        />
         {busy ? (
           <p className="m-0 text-[11.5px] leading-relaxed text-warn">
             运行中暂不可修改配置或重置上下文，请先停止或等本轮结束

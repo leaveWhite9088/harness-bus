@@ -64,6 +64,8 @@ export class RunLog {
       openToolCount: 0,
       lastTool: null,
       lastToolInput: null,
+      upstreamRetries: 0,
+      upstreamRetry: null,
       flushed: 0,
       flushedThought: 0,
       segAt: null,
@@ -133,7 +135,14 @@ export class RunLog {
       running: !run.endedAt,
       elapsedMs: (run.endedAt ?? now) - run.startedAt,
       idleMs: !run.endedAt ? Math.max(0, now - (run.lastSignalAt ?? run.startedAt)) : 0,
-      phase: !run.endedAt ? (run.openToolCount > 0 ? 'tool' : run.lastKind || 'starting') : 'finished',
+      phase: !run.endedAt
+        ? run.upstreamRetry
+          ? 'reconnecting'
+          : run.openToolCount > 0
+            ? 'tool'
+            : run.lastKind || 'starting'
+        : 'finished',
+      upstreamRetry: !run.endedAt ? (run.upstreamRetry ?? null) : null,
       lastTool: run.lastTool ?? null,
       lastToolInput: run.lastToolInput ?? null,
       toolCalls: run.toolCalls ?? 0,

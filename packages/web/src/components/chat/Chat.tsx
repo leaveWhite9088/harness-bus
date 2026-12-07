@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUpToLine, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/toast';
-import { useSelectedThread } from '@/hooks/queries';
+import { useSelectedThread, useThreadsQuery } from '@/hooks/queries';
 import { useConversation } from '@/hooks/useConversation';
 import { api, enc } from '@/lib/api';
 import { DEFAULT_VISIBLE_BLOCKS, groupBlocks, sliceVisibleBlocks } from '@/lib/conversation';
@@ -31,6 +31,8 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
 
 export function Chat() {
   const { thread } = useSelectedThread();
+  const threadsQuery = useThreadsQuery();
+  const setDrawer = useUi((s) => s.setDrawer);
   const { items, loading, loadError, retry, send, turn } = useConversation(thread);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -95,6 +97,14 @@ export function Chat() {
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const lastBlock = list.at(-1);
   const lastErrorId = !isBusy && !creating && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
+  const lastUserItem = lastErrorId ? [...items].reverse().find((i) => i.kind === 'user') : undefined;
+  const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
+  const retryFailedTurn = (isInterrupted: boolean) => {
+    const prompt = isInterrupted || !lastUserBeforeError
+      ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
+      : lastUserBeforeError;
+    void send(prompt).catch((err) => toast((err as Error).message || '重试发送失败'));
+  };
 
   const cancelJob = async (key: string, jobId: string) => {
     try {
@@ -130,7 +140,17 @@ export function Chat() {
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
           <div ref={content}>
-            {list.length === 0 ? (
+            {!thread && threadsQuery.isError ? (
+              <div className="mx-auto mt-[14vh] grid max-w-[520px] gap-2.5 px-6">
+                <h2 className="m-0 text-[16px] font-semibold text-ink">无法连接到 Harness Bus 后台</h2>
+                <p className="m-0 text-[13px] text-muted">{(threadsQuery.error as Error)?.message || '请确认本地守护进程或网关正在运行。'}</p>
+                <div>
+                  <Button size="sm" onClick={() => void threadsQuery.refetch()}>
+                    重新连接
+                  </Button>
+                </div>
+              </div>
+            ) : list.length === 0 ? (
               loading ? null : loadError ? (
                 <div className="mx-auto mt-[14vh] grid max-w-[520px] gap-2.5 px-6">
                   <h2 className="m-0 text-[16px] font-semibold text-ink">加载对话记录失败</h2>
@@ -160,7 +180,7 @@ export function Chat() {
                       item={b.item}
                       onRetry={
                         b.item.id === lastErrorId
-                          ? () => void send('请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。')
+                          ? () => retryFailedTurn(b.item.who === '被中断')
                           : undefined
                       }
                     />
@@ -213,6 +233,16 @@ export function Chat() {
           </button>
         ) : null}
       </div>
+      {thread?.providerDetached ? (
+        <div className="mx-auto mb-2 flex w-full max-w-[740px] flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-[12.5px] text-amber-800 dark:text-amber-200">
+          <span>
+            原绑定的第三方渠道「{thread.providerDetached.providerId}」已移除或不再支持当前 CLI，请先重新选择供应商和模型（或确认切回自带登录）。
+          </span>
+          <Button size="sm" onClick={() => setDrawer(true)}>
+            重新配置
+          </Button>
+        </div>
+      ) : null}
       {thread ? (
         <Composer
           threadKey={thread.key}

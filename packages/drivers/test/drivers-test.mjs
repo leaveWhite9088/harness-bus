@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, wantedBinaries, wantedPackages } from '../index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, checkEndpoint, defaultBinDirs, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
+import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -154,8 +156,23 @@ const glmFallback = piEntries(['glm-5.3-custom'], false)[0];
 const dsFallback = piEntries(['deepseek-v4.2-custom'], false)[0];
 check('providers: pi infers zai and deepseek thinkingFormat compat for uncataloged GLM/DeepSeek models', glmFallback.compat?.thinkingFormat === 'zai' && glmFallback.compat?.supportsReasoningEffort === true && dsFallback.compat?.thinkingFormat === 'deepseek' && dsFallback.compat?.requiresReasoningContentOnAssistantMessages === true, JSON.stringify([glmFallback.compat, dsFallback.compat]));
 check('providers: pi keeps "does not reason" for a model it knows, found by the part after the slash', piEntries(['Plain'], true)[0].reasoning === false);
-check('providers: pi refuses a model the provider does not list', (() => { try { getDriver('pi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
-check('providers: kimi refuses a model the provider does not list', (() => { try { getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'M1', dir: 'C:/cfg', env: {} }); return false; } catch { return true; } })());
+check('providers: pi unions an ad-hoc model into models.json instead of refusing it', (() => {
+  const r = getDriver('pi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'adhoc-m3', dir: 'C:/cfg', env: {} });
+  const ids = JSON.parse(r.files[0].content).providers.mm.models.map((m) => m.id);
+  return r.model === 'mm/adhoc-m3' && ids.includes('m1') && ids.includes('adhoc-m3');
+})());
+check('providers: kimi unions an ad-hoc model into config.toml instead of refusing it', (() => {
+  const r = getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'adhoc-m3', dir: 'C:/cfg', env: {} });
+  return r.model === 'adhoc-m3' && r.files[0].content.includes('[models."adhoc-m3"]') && r.files[0].content.includes('[models."m1"]');
+})());
+check('providers: dsh and opencode union an ad-hoc model and opencode clamps output limit for small contexts', (() => {
+  const dshR = getDriver('dsh').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'adhoc-m3', dir: 'C:/cfg', env: {} });
+  const ocR = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 32000, 'adhoc-m3': 512000 } }, endpoint: 'https://e.example/x', model: 'adhoc-m3', dir: 'C:/cfg', env: {} }).env.OPENCODE_CONFIG_CONTENT);
+  return dshR.files[0].content.includes('id: "adhoc-m3"') &&
+    ocR.provider.mm.models['adhoc-m3']?.limit?.output === 65536 &&
+    ocR.provider.mm.models.m1?.limit?.context === 32000 &&
+    ocR.provider.mm.models.m1?.limit?.output === 16000;
+})());
 {
   const mcodeAnthYaml = applied.mcode.files[0]?.content ?? '';
   check(
@@ -371,16 +388,194 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
   check('providers: opencode forwards configured model limit.context', ocCtx.provider.mm.models.m1?.limit?.context === 512000 && !ocCtx.provider.mm.models.m2?.limit, JSON.stringify(ocCtx.provider.mm.models));
 
-  const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null });
+  const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null, dir: 'C:/iso/claude-cfg' });
   check(
-    'providers: claude clears ANTHROPIC_API_KEY and stale model aliases when switching to custom provider',
-    claudeProvNoModel.env.ANTHROPIC_BASE_URL === 'https://relay.example/v1' &&
+    'providers: claude normalizes trailing /v1, isolates CLAUDE_CONFIG_DIR, and clears ANTHROPIC_API_KEY and stale aliases',
+    claudeProvNoModel.env.ANTHROPIC_BASE_URL === 'https://relay.example' &&
+      claudeProvNoModel.env.CLAUDE_CONFIG_DIR === 'C:/iso/claude-cfg' &&
+      claudeProvNoModel.files?.some((f) => f.name === 'settings.json') &&
       claudeProvNoModel.env.ANTHROPIC_AUTH_TOKEN === P.apiKey &&
       claudeProvNoModel.env.ANTHROPIC_API_KEY === null &&
       claudeProvNoModel.env.ANTHROPIC_MODEL === null &&
       claudeProvNoModel.env.ANTHROPIC_DEFAULT_SONNET_MODEL === null,
-    JSON.stringify(claudeProvNoModel.env),
+    JSON.stringify(claudeProvNoModel),
   );
+  const mcodeAnth = getDriver('mcode').provider.apply({
+    provider: P,
+    endpoint: 'https://relay.example/anthropic/v1',
+    model: 'm1',
+    dir: 'C:/iso/mcode-cfg',
+    protocol: 'anthropic',
+  });
+  check(
+    'providers: mcode anthropic-messages strips trailing /v1 to prevent /v1/v1/messages 404',
+    mcodeAnth.files[0].content.includes('baseURL: "https://relay.example/anthropic"') &&
+      !mcodeAnth.files[0].content.includes('/anthropic/v1"'),
+    mcodeAnth.files[0].content,
+  );
+  const dshCompat = getDriver('dsh').provider.apply({
+    provider: { ...P, models: ['deepseek-v4-pro', 'zai-org/GLM-5.3', 'qwen3-coder'] },
+    endpoint: 'https://relay.example/v1',
+    model: 'deepseek-v4-pro',
+    dir: 'C:/iso/dsh-cfg',
+  });
+  const dshYaml = dshCompat.files[0].content;
+  check(
+    'providers: dsh emits model-family thinkingFormat compat for deepseek, zai/glm, and qwen',
+    dshYaml.includes('thinkingFormat: deepseek') &&
+      dshYaml.includes('requiresReasoningContentOnAssistantMessages: true') &&
+      dshYaml.includes('thinkingFormat: zai') &&
+      dshYaml.includes('supportsReasoningEffort: true') &&
+      dshYaml.includes('thinkingFormat: qwen'),
+    dshYaml,
+  );
+
+  // Batch 1 #1: packageBin resolves bin/*.exe from package.json even when POSIX would strip .exe
+  const binTmp = mkdtempSync(join(tmpdir(), 'drivers-pkgbin-'));
+  try {
+    const fakeClaudeDir = join(binTmp, 'claude-code');
+    const fakeOcDir = join(binTmp, 'opencode-ai');
+    mkdirSync(join(fakeClaudeDir, 'bin'), { recursive: true });
+    mkdirSync(join(fakeOcDir, 'bin'), { recursive: true });
+    writeFileSync(join(fakeClaudeDir, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-code', bin: { claude: 'bin/claude.exe' } }));
+    writeFileSync(join(fakeOcDir, 'package.json'), JSON.stringify({ name: 'opencode-ai', bin: { opencode: './bin/opencode.exe' } }));
+    const instPkg = {
+      node: '/usr/bin/node',
+      dir: (n) => (n === '@anthropic-ai/claude-code' ? fakeClaudeDir : n === 'opencode-ai' ? fakeOcDir : '/global/' + n),
+    };
+    const clLaunch = getDriver('claude').launch(instPkg);
+    const ocLaunch = getDriver('opencode').launch(instPkg);
+    check(
+      'claude & opencode launch resolve real bin/*.exe from package.json regardless of OS',
+      clLaunch.env.CLAUDE_CODE_EXECUTABLE.endsWith('/bin/claude.exe') && ocLaunch.cmd.endsWith('/bin/opencode.exe'),
+      JSON.stringify({ cl: clLaunch.env.CLAUDE_CODE_EXECUTABLE, oc: ocLaunch.cmd }),
+    );
+  } finally {
+    rmSync(binTmp, { recursive: true, force: true });
+  }
+
+  // Batch 1 #6: Pi catalog finds hoisted pi-ai and never lets azure/baseten overwrite deepseek/zai thinkingFormat
+  const piTmp = mkdtempSync(join(tmpdir(), 'drivers-pi-hoist-'));
+  try {
+    const scopeDir = join(piTmp, 'node_modules', '@earendil-works');
+    const piCliFile = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+    const dataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+    mkdirSync(join(scopeDir, 'pi-coding-agent', 'dist', 'bundle'), { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(piCliFile, '// fake');
+    writeFileSync(
+      join(dataDir, 'azure.json'),
+      JSON.stringify({
+        'azure-openai-responses': {
+          'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dataDir, 'baseten.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'zai-org/GLM-5.3': { id: 'zai-org/GLM-5.3', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
+        },
+      }),
+    );
+    writeFileSync(
+      join(dataDir, 'deepseek.json'),
+      JSON.stringify({
+        'openai-completions': {
+          'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true } },
+        },
+      }),
+    );
+    const piHoisted = getDriver('pi').provider.apply({
+      provider: { ...P, models: ['deepseek-v4-pro', 'zai-org/GLM-5.3'] },
+      endpoint: 'https://relay.example/v1',
+      model: 'deepseek-v4-pro',
+      dir: piTmp,
+      env: { PI_CLI: piCliFile },
+    });
+    const piModels = JSON.parse(piHoisted.files.find((f) => f.name === 'models.json').content).providers.mm.models;
+    const dsM = piModels.find((m) => m.id === 'deepseek-v4-pro');
+    const glmM = piModels.find((m) => m.id === 'zai-org/GLM-5.3');
+    check(
+      'providers: pi finds hoisted pi-ai catalog and preserves deepseek/zai thinkingFormat against azure/baseten entries',
+      dsM?.maxTokens === 64000 &&
+        dsM?.compat?.thinkingFormat === 'deepseek' &&
+        dsM?.compat?.requiresReasoningContentOnAssistantMessages === true &&
+        glmM?.maxTokens === 64000 &&
+        glmM?.compat?.thinkingFormat === 'zai',
+      JSON.stringify({ dsM, glmM }),
+    );
+  } finally {
+    rmSync(piTmp, { recursive: true, force: true });
+  }
+
+  // Batch 1 #4: checkEndpoint retries with max_completion_tokens on reasoning 400 and falls back to /responses on 404
+  {
+    const bodies = [];
+    const ckReasoning = await checkEndpoint({
+      protocol: 'openai',
+      endpoint: 'https://relay.example.test/v1',
+      apiKey: 'sk-test-12345678',
+      model: 'o3',
+      fetchImpl: async (_url, init) => {
+        const b = JSON.parse(init.body);
+        bodies.push(b);
+        if ('max_tokens' in b) {
+          return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: "Use 'max_completion_tokens' instead." } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'ok' }) };
+      },
+    });
+    check(
+      'probes/provider: checkEndpoint retries with max_completion_tokens when OpenAI reasoning model rejects max_tokens',
+      ckReasoning.ok && bodies.length === 2 && 'max_completion_tokens' in bodies[1],
+      JSON.stringify({ ckReasoning, bodies }),
+    );
+
+    const urls = [];
+    const ckResponsesOnly = await checkEndpoint({
+      protocol: 'openai',
+      endpoint: 'https://resp.example.test/v1',
+      apiKey: 'sk-test-12345678',
+      model: 'gpt-6-sol',
+      fetchImpl: async (url) => {
+        urls.push(url);
+        if (url.endsWith('/chat/completions')) {
+          return { ok: false, status: 404, text: async () => JSON.stringify({ error: { message: 'not found' } }) };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_1' }) };
+      },
+    });
+    check(
+      'probes/provider: checkEndpoint falls back to /responses when /chat/completions returns 404',
+      ckResponsesOnly.ok && urls.length === 2 && urls[1].endsWith('/responses'),
+      JSON.stringify({ ckResponsesOnly, urls }),
+    );
+  }
+
+  // Batch 1 #2: Windows cmd.exe quote breakout & %VAR% expansion defense
+  if (process.platform === 'win32') {
+    const cmdTmp = mkdtempSync(join(tmpdir(), 'drivers-cmd-safe-'));
+    try {
+      const spaceDir = join(cmdTmp, 'dir with space');
+      mkdirSync(spaceDir, { recursive: true });
+      const shim = join(spaceDir, 'echo-argv.cmd');
+      writeFileSync(shim, `@echo off\r\n"${process.execPath}" -e "console.log(JSON.stringify(process.argv.slice(1)))" %*\r\n`, 'utf8');
+      const payload = 'a"b&echo INJECTED_MARKER';
+      const envPayload = '%TEMP%&echo ENV_INJECTED';
+      const s1 = spawnCommandSpec(shim, [payload, envPayload], 'win32');
+      const r1 = spawnSync(s1.cmd, s1.args, { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: s1.windowsVerbatimArguments });
+      const parsed = r1.status === 0 ? JSON.parse(r1.stdout.trim()) : null;
+      check(
+        'bin: spawnCommandSpec prevents cmd.exe quote breakout and %VAR% expansion on Windows .cmd shims',
+        Array.isArray(parsed) && parsed[0] === payload && parsed[1] === envPayload,
+        JSON.stringify({ status: r1.status, stdout: r1.stdout, stderr: r1.stderr }),
+      );
+    } finally {
+      rmSync(cmdTmp, { recursive: true, force: true });
+    }
+  }
 
   const prevCodexCfg = process.env.CODEX_CONFIG;
   process.env.CODEX_CONFIG = JSON.stringify({ custom_flag: 'keep-me', sandbox_mode: 'read-only' });
@@ -523,6 +718,53 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
     const kimiOfficialFile = join(cfgTmp, 'kimi-official.toml');
     writeFileSync(kimiOfficialFile, 'default_provider = "moonshot"\n\n[providers.moonshot]\nbase_url = "https://api.moonshot.cn/v1"\n', 'utf8');
     check('kimi: endpointInfo treats official moonshot host as official', getDriver('kimi').endpointInfo({ file: kimiOfficialFile }).mode === 'official');
+
+    // #7: quote-aware TOML comment stripping in codex & kimi, active default_model max_context_size & truncated wire.jsonl recovery in kimi
+    const codexHashFile = join(cfgTmp, 'codex-hash.toml');
+    writeFileSync(
+      codexHashFile,
+      'model = "gpt-5.4" # trailing comment\nmodel_provider = "myrelay"\n[model_providers.myrelay]\nbase_url = "https://codex-relay.example.test/v1#keep" # comment\n',
+      'utf8',
+    );
+    const codexHashEp = getDriver('codex').endpointInfo({ file: codexHashFile });
+    const kimiHashHome = join(cfgTmp, 'kimi-multi');
+    const kimiHashWire = join(kimiHashHome, 'sessions', 'wd1', 'sess_hash', 'agents', 'main');
+    mkdirSync(kimiHashWire, { recursive: true });
+    writeFileSync(
+      join(kimiHashHome, 'config.toml'),
+      [
+        'default_provider = "relay"',
+        'default_model = "model-b" # active model',
+        '[providers."relay"]',
+        'base_url = "https://kimi-relay.example.test/v1#frag" # trailing',
+        '[models.model-a]',
+        'max_context_size = 32000',
+        '[models.model-b]',
+        'max_context_size = 200000',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      join(kimiHashWire, 'wire.jsonl'),
+      `${JSON.stringify({ type: 'token_counting.measured', tokens: 12345 })}\n` +
+        `${JSON.stringify({ type: 'turn.ended', time: 5000, reason: 'failed', error: { message: 'upstream 502 error' } })}\n` +
+        '{"truncated_crash_line": ',
+      'utf8',
+    );
+    const kimiHashEp = getDriver('kimi').endpointInfo({ file: join(kimiHashHome, 'config.toml') });
+    const kimiMultiUsage = getDriver('kimi').sessionUsage({ sessionId: 'sess_hash', env: { KIMI_CODE_HOME: kimiHashHome } });
+    const kimiPartialErr = getDriver('kimi').turnError({ sessionId: 'sess_hash', env: { KIMI_CODE_HOME: kimiHashHome }, sinceMs: 0 });
+    check(
+      'codex & kimi: TOML endpointInfo preserves # inside quoted URLs while stripping trailing comments',
+      codexHashEp.baseUrl === 'https://codex-relay.example.test/v1#keep' && kimiHashEp.baseUrl === 'https://kimi-relay.example.test/v1#frag',
+      JSON.stringify({ codexHashEp, kimiHashEp }),
+    );
+    check(
+      'kimi: sessionUsage matches default_model max_context_size and turnError ignores truncated trailing JSON lines',
+      kimiMultiUsage?.size === 200000 && kimiPartialErr === 'upstream 502 error',
+      JSON.stringify({ kimiMultiUsage, kimiPartialErr }),
+    );
   } finally {
     rmSync(cfgTmp, { recursive: true, force: true });
   }
@@ -562,6 +804,85 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   } finally {
     await proc.stop();
   }
+
+  // #6a: AcpProcess fast-fails after exit, checks optionId in permission matching, and replies -32601 to unknown inbound requests
+  const exitScript = join(tmpProbe, 'exit-fast.mjs');
+  writeFileSync(exitScript, 'process.exit(1);\n', 'utf8');
+  const deadProc = AcpProcess.start({ cmd: process.execPath, args: [exitScript], cwd: tmpProbe, env: process.env });
+  await new Promise((r) => setTimeout(r, 200));
+  const tDead = Date.now();
+  const deadRes = await deadProc.request('initialize', {}, 2000);
+  const deadMs = Date.now() - tDead;
+  check(
+    'probes/acp: request() resolves immediately with error once child process has already exited',
+    deadMs < 400 && /process ended/i.test(deadRes?.error?.message ?? ''),
+    JSON.stringify({ deadMs, deadRes }),
+  );
+
+  const inboundScript = join(tmpProbe, 'inbound-check.mjs');
+  writeFileSync(
+    inboundScript,
+    `
+    import readline from 'node:readline';
+    const rl = readline.createInterface({ input: process.stdin });
+    let permOpt = null;
+    let unknownCode = null;
+    let initId = null;
+    rl.on('line', (line) => {
+      const msg = JSON.parse(line);
+      if (msg.method === 'initialize') {
+        initId = msg.id;
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'session/request_permission', params: { options: [{ optionId: 'deny_it', kind: 'choice' }, { optionId: 'allow_once', kind: 'choice' }] } }) + '\\n');
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'fs/read_text_file', params: {} }) + '\\n');
+      } else if (msg.id === 10) {
+        permOpt = msg.result?.outcome?.optionId ?? null;
+      } else if (msg.id === 11) {
+        unknownCode = msg.error?.code ?? null;
+      }
+      if (initId != null && permOpt && unknownCode != null) {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: initId, result: { permOpt, unknownCode } }) + '\\n');
+      }
+    });
+    `,
+    'utf8',
+  );
+  const inboundProc = AcpProcess.start({ cmd: process.execPath, args: [inboundScript], cwd: tmpProbe, env: process.env });
+  try {
+    const inRes = await inboundProc.request('initialize', { protocolVersion: 1 }, 3000);
+    check(
+      'probes/acp: permission matcher inspects optionId alongside kind and unknown inbound requests receive -32601',
+      inRes?.result?.permOpt === 'allow_once' && inRes?.result?.unknownCode === -32601,
+      JSON.stringify(inRes),
+    );
+  } finally {
+    await inboundProc.stop();
+  }
+
+  // #6b: testProvider catches exceptions thrown inside driver.provider.apply instead of rejecting uncaught
+  const throwingDriver = {
+    type: 'throw-test',
+    launch: () => ({ cmd: process.execPath, args: [], env: {}, missing: [] }),
+    provider: {
+      protocol: 'openai',
+      scope: 'process',
+      apply() {
+        throw new Error(`boom with ${P.apiKey}`);
+      },
+    },
+  };
+  const tpRes = await testProvider({
+    driver: throwingDriver,
+    install: full,
+    provider: { ...P, endpoints: { openai: 'https://e.example/v1' } },
+    model: 'm1',
+    workRoot: join(tmpProbe, 'tp-throw'),
+  });
+  check(
+    'probes/provider: testProvider catches applyProvider throw and scrubs secret from detail',
+    tpRes.ok === false && tpRes.detail === 'boom with ***',
+    JSON.stringify(tpRes),
+  );
+  rmSync(tmpProbe, { recursive: true, force: true });
 }
 
 // Process-isolation boundary guard: applyProvider refuses global-scope drivers and global hooks, and global helpers are not exported
@@ -614,6 +935,52 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
     refusedHook.ok === false && /global provider hooks/i.test(refusedHook.skipped ?? '') && !existsSync(fakeGlobalDir),
     JSON.stringify(refusedHook),
   );
+}
+
+// AcpProcess.stop() kills detached grandchildren that created their own process group
+{
+  const tmpDir = mkdtempSync(join(tmpdir(), 'drivers-acp-tree-'));
+  const pidFile = join(tmpDir, 'grandchild.pid');
+  const scriptFile = join(tmpDir, 'spawn-grandchild.mjs');
+  writeFileSync(
+    scriptFile,
+    [
+      `import { spawn } from 'node:child_process';`,
+      `import { writeFileSync } from 'node:fs';`,
+      `const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true });`,
+      `writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
+      `setInterval(() => {}, 1000);`,
+    ].join('\n'),
+    'utf8',
+  );
+  let proc = null;
+  let grandchildPid = 0;
+  try {
+    proc = AcpProcess.start({ cmd: process.execPath, args: [scriptFile], cwd: tmpDir, env: process.env });
+    const deadline = Date.now() + 5_000;
+    while (!existsSync(pidFile) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 40));
+    grandchildPid = existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8').trim()) : 0;
+    const parentPid = proc.child?.pid ?? 0;
+    await proc.stop();
+    const parentGone = await waitForProcessExit(parentPid, 2_000, 40);
+    const grandchildGone = grandchildPid > 0 ? await waitForProcessExit(grandchildPid, 2_000, 40) : false;
+    check(
+      'probes/acp: AcpProcess.stop kills both child and detached grandchild process tree',
+      grandchildPid > 0 && parentGone && grandchildGone,
+      JSON.stringify({ parentPid, grandchildPid, parentGone, grandchildGone }),
+    );
+  } finally {
+    if (grandchildPid > 0 && isProcessAlive(grandchildPid)) {
+      try {
+        process.kill(grandchildPid, 'SIGKILL');
+      } catch {
+      }
+    }
+    try {
+      rmSync(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+    } catch {
+    }
+  }
 }
 
 // Structural barrel guard: every CLI lives in its own subdirectory with an index.mjs barrel; nothing loose at top level

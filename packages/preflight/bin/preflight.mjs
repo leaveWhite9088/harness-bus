@@ -24,11 +24,12 @@ const value = (n) => {
   const i = args.indexOf(`--${n}`);
   return i >= 0 ? args[i + 1] : null;
 };
-const command = args.find((a) => !a.startsWith('--') && a !== value('type')) ?? 'check';
+const command = args.find((a) => !a.startsWith('-') && a !== value('type')) ?? 'check';
+const wantsHelp = flag('help') || flag('h') || args.includes('-h');
 
-if (flag('help') || flag('h') || !['check', 'write', 'install', 'probe', 'health'].includes(command)) {
+if (wantsHelp || !['check', 'write', 'install', 'probe', 'health'].includes(command)) {
   console.log(readHelp());
-  process.exit(flag('help') || flag('h') ? 0 : 2);
+  process.exit(wantsHelp ? 0 : 2);
 }
 
 const types = value('type') ? value('type').split(',').map((s) => s.trim()).filter(Boolean) : null;

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { spawnCommandSpec } from '@harness-bus/drivers';
 
 export function installPlan({ detected, prefix, types = null, pin = false }) {
   const wanted = Object.values(detected).filter((d) => {
@@ -14,17 +15,27 @@ export function installPlan({ detected, prefix, types = null, pin = false }) {
   };
 }
 
+function quoteWinArg(arg) {
+  let s = String(arg ?? '');
+  if (/[\r\n\0]/.test(s)) throw new Error('command argument must not contain newlines or NUL bytes');
+  if (!s) return '""';
+  if (/^[A-Za-z0-9_@./:\\=+-]+$/.test(s)) return s;
+  if (!/["&|<>^()%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
+  s = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  s = `"${s}"`;
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  s = s.replace(/([()%!^"<>&|])/g, '^$1');
+  return s;
+}
+
 export function windowsCommandLine({ cmd, args }) {
-  const q = (a) => (/^[A-Za-z0-9_@./:\\=+-]+$/.test(a) ? a : `"${String(a).replace(/"/g, '\\"')}"`);
-  return [cmd, ...args].map(q).join(' ');
+  return [quoteWinArg(cmd), ...args.map(quoteWinArg)].join(' ');
 }
 
 export function runInstall(plan, { spawn = spawnSync, platform = process.platform } = {}) {
   if (!plan.command) return 0;
   mkdirSync(plan.prefix, { recursive: true });
-  const r =
-    platform === 'win32'
-      ? spawn(windowsCommandLine(plan.command), [], { stdio: 'inherit', shell: true, windowsHide: true })
-      : spawn(plan.command.cmd, plan.command.args, { stdio: 'inherit', windowsHide: true });
+  const spec = spawnCommandSpec(plan.command.cmd, plan.command.args, platform);
+  const r = spawn(spec.cmd, spec.args, { stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
   return r.status ?? 1;
 }

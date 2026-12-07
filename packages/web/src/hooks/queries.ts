@@ -79,10 +79,10 @@ export function useProviderName() {
   return (id: string) => list.find((p) => p.id === id)?.name ?? id;
 }
 
-export const useRoles = (enabled = true) =>
+export const useRoles = (cwd?: string, enabled = true) =>
   useQuery({
-    queryKey: ['roles'],
-    queryFn: async () => (await api<{ roles: RoleTemplate[] }>('GET', '/api/roles')).roles,
+    queryKey: ['roles', cwd ?? ''],
+    queryFn: async () => (await api<{ roles: RoleTemplate[] }>('GET', `/api/roles${cwd ? `?cwd=${enc(cwd)}` : ''}`)).roles,
     enabled,
   });
 

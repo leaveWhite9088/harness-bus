@@ -1,3 +1,5 @@
+import type { UpstreamRetryInfo } from '@/lib/types';
+
 export type LiveName =
   | 'threads.changed'
   | 'queue.changed'
@@ -10,6 +12,7 @@ export type LiveName =
   | 'agent.recovered'
   | 'agent.compacted'
   | 'progress'
+  | 'daemon.disconnected'
   | 'reconnected';
 
 export interface LiveEvent {
@@ -22,6 +25,7 @@ export interface LiveEvent {
   toolCalls?: number;
   openTools?: number;
   thinkingChars?: number;
+  upstreamRetry?: UpstreamRetryInfo | null;
   queued?: boolean;
   ahead?: number;
   jobId?: string;

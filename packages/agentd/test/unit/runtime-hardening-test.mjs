@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
 
-const { defaultPosixPipe, killTree } = await import('../../core/base/index.mjs');
+const { defaultPosixPipe, isProcessAlive, killTree, waitForProcessExit } = await import('../../core/base/index.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { handleProcessClose, initProcess, spawnProcess } = await import('../../core/pool/acp/process.mjs');
 const { resolveManagedToken, saved } = await import('../../core/pool/support/index.mjs');
@@ -437,12 +437,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
     const interruptedAfter = readFileSync(interruptedPath, 'utf8');
     const epExistsAfter = existsSync(epFile);
     const epAfter = epExistsAfter ? readFileSync(epFile, 'utf8') : '';
-    let d1Alive = false;
-    try {
-      process.kill(d1.pid, 0);
-      d1Alive = true;
-    } catch {
-    }
+    const d1Alive = isProcessAlive(d1.pid);
 
     check(
       'Gate 3b: concurrent second agentd hitting EADDRINUSE exits 0 without touching journal.jsonl, interrupted.json, or live endpoint file',
@@ -632,6 +627,69 @@ console.log('\n=== runtime hardening & coverage ===\n');
     callCleanupOk && listenerIsoOk && dedupOk && inflightCloseOk && portZeroOk,
     JSON.stringify({ callCleanupOk, listenerIsoOk, dedupOk, inflightCloseOk, portZeroOk }),
   );
+}
+
+// 11. run-isolated stopIsolatedDaemon never blind-kills a stale/reused PID and cleanly stops a live isolated daemon
+{
+  const { stopIsolatedDaemon } = await import('../../scripts/run-isolated.mjs');
+  const staleDir = mkdtempSync(join(tmpdir(), 'hardening-iso-stale-'));
+  const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  try {
+    const stalePipe =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\agentd-stale-${process.pid}-${Date.now()}`
+        : join(staleDir, 'nonexistent.sock');
+    writeFileSync(
+      join(staleDir, 'agentd.endpoint.json'),
+      JSON.stringify({ pid: bystander.pid, transport: 'pipe', path: stalePipe }),
+      'utf8',
+    );
+    const res = await stopIsolatedDaemon({ dataDir: staleDir, pipe: stalePipe });
+    await new Promise((r) => setTimeout(r, 250));
+    const bystanderStillAlive = isProcessAlive(bystander.pid);
+    check(
+      'run-isolated stopIsolatedDaemon refuses to blind-kill a stale/reused PID when the isolated pipe is unreachable',
+      res.mode === 'not-running' && bystanderStillAlive === true,
+      JSON.stringify({ res, bystanderPid: bystander.pid, bystanderStillAlive }),
+    );
+  } finally {
+    if (isProcessAlive(bystander.pid)) killTree(bystander);
+    await waitForProcessExit(bystander.pid, 2_000, 50);
+    rmSync(staleDir, { recursive: true, force: true });
+  }
+
+  const liveDir = mkdtempSync(join(tmpdir(), 'hardening-iso-live-'));
+  const livePipe =
+    process.platform === 'win32'
+      ? `\\\\.\\pipe\\agentd-live-${process.pid}-${Date.now()}`
+      : join(liveDir, 'agentd.sock');
+  const liveEnv = { ...process.env, AGENTD_DATA_DIR: liveDir, AGENTD_PIPE: livePipe, AGENTD_IDLE_MIN: '60' };
+  delete liveEnv.AGENTD_PORT;
+  const liveDaemon = spawn(process.execPath, [join(ROOT, 'daemon', 'agentd.mjs')], {
+    env: liveEnv,
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+  });
+  try {
+    const epFile = join(liveDir, 'agentd.endpoint.json');
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(epFile) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 60));
+    const ready = existsSync(epFile);
+    const stopped = ready ? await stopIsolatedDaemon({ dataDir: liveDir, pipe: livePipe, timeoutMs: 5_000 }) : null;
+    const gone = await waitForProcessExit(liveDaemon.pid, 3_000, 50);
+    check(
+      'run-isolated stopIsolatedDaemon verifies live daemon via its private pipe and shuts it down cleanly',
+      ready && stopped?.mode === 'stopped' && stopped?.pid === liveDaemon.pid && gone,
+      JSON.stringify({ ready, stopped, daemonPid: liveDaemon.pid, gone }),
+    );
+  } finally {
+    if (isProcessAlive(liveDaemon.pid)) killTree(liveDaemon);
+    await waitForProcessExit(liveDaemon.pid, 2_000, 50);
+    rmSync(liveDir, { recursive: true, force: true });
+  }
 }
 
 console.log(process.exitCode ? '\n=> ✗ RUNTIME HARDENING FAILED' : '\n=> ✓ RUNTIME HARDENING OK');

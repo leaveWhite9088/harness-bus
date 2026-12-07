@@ -699,6 +699,131 @@ try {
     );
   }
 
+  // 26. Batch 1 #7 & #8: fanout forwards item.thread & async:true; re-passing same provider keeps model and model-only update prefers current provider
+  {
+    saveProvider({
+      id: 'b1-relay-a',
+      name: 'Relay A',
+      endpoints: { openai: 'https://a.example.test/v1' },
+      apiKey: 'sk-test-b1-relay-aaaa',
+      models: ['shared-m'],
+      types: ['codex'],
+    });
+    saveProvider({
+      id: 'b1-relay-b',
+      name: 'Relay B',
+      endpoints: { openai: 'https://b.example.test/v1' },
+      apiKey: 'sk-test-b1-relay-bbbb',
+      models: ['m-first', 'm-second', 'shared-m'],
+      types: ['codex'],
+    });
+    const pTh = await resolveThread({ cwd: wsRace, topic: 'b1-prov-keep', cli: 'codex', provider: 'b1-relay-b', model: 'm-second' });
+    const pAgent = pool.get(pTh.key);
+    let pShutdowns = 0;
+    Object.defineProperty(pAgent, 'child', { value: { pid: 88801 }, configurable: true });
+    pAgent.shutdown = async () => {
+      pShutdowns += 1;
+      delete pAgent.child;
+    };
+    const repassed = await resolveThread({ cwd: wsRace, topic: 'b1-prov-keep', cli: 'codex', provider: 'b1-relay-b' });
+    check(
+      'Batch 1 #8a: re-passing same provider without model keeps existing model without restarting child',
+      repassed.thread.provider?.id === 'b1-relay-b' && repassed.thread.provider?.model === 'm-second' && pShutdowns === 0,
+      JSON.stringify({ provider: repassed.thread.provider, pShutdowns }),
+    );
+    const sameProvModel = await updateThread(pTh.key, { model: 'shared-m' });
+    check(
+      'Batch 1 #8b: model-only update prefers thread current provider when that provider offers the model',
+      sameProvModel.provider?.id === 'b1-relay-b' && sameProvModel.provider?.model === 'shared-m',
+      JSON.stringify(sameProvModel.provider),
+    );
+
+    const existingFanTh = await resolveThread({ cwd: wsRace, topic: 'b1-fan-target', cli: 'codex' });
+    const existingFanAgent = pool.get(existingFanTh.key);
+    let fanTargetHit = 0;
+    existingFanAgent.startPrompt = (text) => {
+      fanTargetHit += 1;
+      return {
+        jobId: `${existingFanTh.key}-b1fan-${fanTargetHit}`,
+        ahead: 0,
+        done: new Promise((resolve) => setTimeout(() => resolve({ text: `ok:${text}`, sessionId: 's-fan', metrics: { outcome: 'done', durationMs: 10 } }), 40)),
+      };
+    };
+    const rOps = runOps({});
+    const beforeCount = listThreads({ cwd: wsRace }).length;
+    const fanAsyncRes = await rOps.fanout({
+      cwd: wsRace,
+      prompt: 'ping',
+      async: true,
+      targets: [{ thread: existingFanTh.key }],
+    });
+    const afterCount = listThreads({ cwd: wsRace }).length;
+    check(
+      'Batch 1 #7: fanout forwards item.thread without spawning a new ephemeral thread and honors async:true immediately',
+      fanAsyncRes.running === 1 &&
+        fanAsyncRes.succeeded === 0 &&
+        fanAsyncRes.results[0]?.thread === existingFanTh.key &&
+        fanAsyncRes.results[0]?.async === true &&
+        fanTargetHit === 1 &&
+        afterCount === beforeCount,
+      JSON.stringify({ fanAsyncRes, fanTargetHit, beforeCount, afterCount }),
+    );
+    await new Promise((r) => setTimeout(r, 70));
+
+    // Batch 2 #1: removing/narrowing a provider detaches idle bound threads and prompts re-selecting provider & model on reuse, while refusing while busy
+    const { providerOps } = await import('../../daemon/ops/providers.mjs');
+    const pOps = providerOps({});
+    saveProvider({
+      id: 'b2-ephemeral-prov',
+      name: 'B2 Ephemeral',
+      endpoints: { openai: 'https://b2-eph.example/v1' },
+      apiKey: 'sk-test-b2-eph-1111',
+      models: ['m-old'],
+      types: ['codex'],
+    });
+    const detTh = await resolveThread({ cwd: wsRace, topic: 'b2-detach-line', cli: 'codex', provider: 'b2-ephemeral-prov', model: 'm-old' });
+    const detAgent = pool.get(detTh.key);
+    // Busy thread still refuses provider removal
+    Object.defineProperty(detAgent, 'run', { value: { jobId: 'busy-prov-j1' }, configurable: true });
+    let busyProvRmBlocked = false;
+    try {
+      await pOps['provider.remove']({ id: 'b2-ephemeral-prov' });
+    } catch (err) {
+      busyProvRmBlocked = /currently running or queued/.test(err.message);
+    }
+    delete detAgent.run;
+
+    // Idle thread detaches cleanly on provider.remove
+    const rmProvRes = await pOps['provider.remove']({ id: 'b2-ephemeral-prov' });
+    const detachedView = listThreads({ cwd: wsRace }).find((t) => t.key === detTh.key);
+    let reuseBlocked = false;
+    try {
+      await rOps.run({ thread: detTh.key, prompt: 'should require reselect', async: true });
+    } catch (err) {
+      reuseBlocked = /重新选择供应商和模型/.test(err.message);
+    }
+    let startBlocked = false;
+    try {
+      await tOps['thread.start']({ thread: detTh.key });
+    } catch (err) {
+      startBlocked = /重新选择供应商和模型/.test(err.message);
+    }
+    // Re-selecting native login (or another provider) clears providerDetached and unlocks the thread
+    const reconfView = await updateThread(detTh.key, { provider: null, native: true });
+    check(
+      'Batch 2 #1: provider.remove refuses while busy, detaches idle threads, blocks reuse until reconfigured, and clears on reconfigure',
+      busyProvRmBlocked &&
+        rmProvRes.removed === true &&
+        rmProvRes.detachedThreads?.includes(detTh.key) &&
+        detachedView?.provider === null &&
+        detachedView?.providerDetached?.providerId === 'b2-ephemeral-prov' &&
+        reuseBlocked &&
+        startBlocked &&
+        reconfView?.providerDetached === null,
+      JSON.stringify({ busyProvRmBlocked, rmProvRes, detachedView: detachedView?.providerDetached, reuseBlocked, startBlocked, after: reconfView?.providerDetached }),
+    );
+  }
+
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);
 
   await removeThread(e1.key);

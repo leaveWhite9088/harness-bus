@@ -1,4 +1,4 @@
-import { PACKAGE_NAME, buildUpgradeNpmArgs, detectInstallPrefix } from '../../cli/update.mjs';
+import { PACKAGE_NAME, buildUpgradeNpmArgs, detectInstallPrefix } from '../../cli/index.mjs';
 import { check } from '../lib/scheduler.mjs';
 
 console.log('\n=== upgrade install prefix ===\n');

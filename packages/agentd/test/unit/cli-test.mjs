@@ -32,7 +32,9 @@ const {
   parseArgv,
   parseContextMap,
   parseContextSize,
+  parseRoleMarkdown,
   providerHelpText,
+  skillTargets,
   statusSkills,
   uninstallSkills,
   updateCacheFile,
@@ -68,8 +70,9 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const tailFull = parseArgv(['tail', 'job-1', '--mode', 'tools', '--full']);
   const docProbe = parseArgv(['doctor', '--probe', 'codex']);
   const provBools = parseArgv(['provider', 'add', '--discover', '--test', 'my-gw', '--api-key-stdin']);
+  const fanAsync = parseArgv(['fanout', '--targets', 'codex,dsh', '--sync-wait', '0', 'check all']);
   check(
-    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, and provider boolean flags without eating positionals',
+    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, fanout --sync-wait 0, and provider boolean flags without eating positionals',
     shortC.flags.cwd === '/tmp/sub' &&
       shortC.flags['sync-wait'] === '45' &&
       shortC.positionals.join('|') === 'run|hello' &&
@@ -80,8 +83,42 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
       provBools.flags.discover === true &&
       provBools.flags.test === true &&
       provBools.flags['api-key-stdin'] === true &&
-      provBools.positionals.join('|') === 'provider|add|my-gw',
-    JSON.stringify({ shortC, shortCEq, tailFull, docProbe, provBools }),
+      provBools.positionals.join('|') === 'provider|add|my-gw' &&
+      fanAsync.flags['sync-wait'] === '0' &&
+      fanAsync.positionals.join('|') === 'fanout|check all',
+    JSON.stringify({ shortC, shortCEq, tailFull, docProbe, provBools, fanAsync }),
+  );
+  // Batch 1 #9: upgrade restarts daemon before running new init and only falls back to in-process installSkills on spawn error
+  const lifecycleSrc = readFileSync(join(ROOT, 'cli', 'lifecycle.mjs'), 'utf8');
+  const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
+  const restartIdx = upgBlock.indexOf("spawnSync(hbusBin, [...hbusEntryArgs, 'restart']");
+  const initIdx = upgBlock.indexOf("const initRun = spawnSync(hbusBin, [...hbusEntryArgs, ...initArgs]");
+  check(
+    'Batch 1 #9: hbus upgrade restarts daemon before running new init and avoids old-process skill downgrade on protocol error',
+    restartIdx > 0 && initIdx > restartIdx && upgBlock.includes('if (initRun.error)') && !upgBlock.includes('if (initRun.status !== 0)'),
+    JSON.stringify({ restartIdx, initIdx }),
+  );
+
+  // Role Markdown frontmatter & heading parser (agent-assisted role import from user .md file)
+  const fmParsed = parseRoleMarkdown(
+    '---\nname: 安全审计员\nrole: 专注鉴权与注入漏洞\ncli: claude\nmodel: claude-opus-4-6\ndir: packages/api\n---\n\n只读审查，列出高危问题。\n',
+    { filePath: '/tmp/sec-auditor.md' },
+  );
+  const plainParsed = parseRoleMarkdown('# 前端架构师\n\n保持组件单一职责。\n', { filePath: '/tmp/fe-arch.md' });
+  check(
+    'parseRoleMarkdown extracts YAML frontmatter, strips duplicate frontmatter, and falls back to filename id + H1 heading',
+    fmParsed.id === 'sec-auditor' &&
+      fmParsed.name === '安全审计员' &&
+      fmParsed.role === '专注鉴权与注入漏洞' &&
+      fmParsed.type === 'claude' &&
+      fmParsed.model === 'claude-opus-4-6' &&
+      fmParsed.dir === 'packages/api' &&
+      fmParsed.prompt === '只读审查，列出高危问题。' &&
+      !fmParsed.prompt.includes('---') &&
+      plainParsed.id === 'fe-arch' &&
+      plainParsed.name === '前端架构师' &&
+      plainParsed.prompt.includes('保持组件单一职责'),
+    JSON.stringify({ fmParsed, plainParsed }),
   );
   check(
     'parseContextSize and parseContextMap parse K/M suffixes, exact integers, and clear values',
@@ -244,6 +281,36 @@ try {
     'uninstallSkills with purgeCustom=true deletes customized references/custom.md and removes skill folder cleanly',
     purged.find((r) => r.id === 'claude')?.removed === true && !existsSync(join(fakeHome, '.claude', 'skills', 'harness-bus')),
   );
+
+  // Batch 3 #9: skillTargets includes dsh & mcode (11 total targets) and respects custom home env vars
+  const customEnv = {
+    CLAUDE_CONFIG_DIR: join(fakeHome, 'env-claude'),
+    CODEX_HOME: join(fakeHome, 'env-codex'),
+    DSH_HOME: join(fakeHome, 'env-dsh'),
+    KIMI_CODE_HOME: join(fakeHome, 'env-kimi'),
+    MINIMAX_DATA_DIR: join(fakeHome, 'env-mcode'),
+    PI_CODING_AGENT_DIR: join(fakeHome, 'env-pi-agent'),
+    XDG_CONFIG_HOME: join(fakeHome, 'env-xdg'),
+  };
+  mkdirSync(customEnv.DSH_HOME, { recursive: true });
+  mkdirSync(customEnv.MINIMAX_DATA_DIR, { recursive: true });
+  mkdirSync(customEnv.CLAUDE_CONFIG_DIR, { recursive: true });
+  const envTargets = skillTargets(fakeHome, customEnv);
+  const envInstall = installSkills({ homeDir: fakeHome, env: customEnv });
+  check(
+    'skillTargets covers dsh and mcode (11 targets total) and honors custom CLI home env vars',
+    envTargets.length === 11 &&
+      envTargets.some((t) => t.id === 'dsh' && t.skillDir === join(customEnv.DSH_HOME, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'mcode' && t.skillDir === join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'claude' && t.skillDir === join(customEnv.CLAUDE_CONFIG_DIR, 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'opencode' && t.skillDir === join(customEnv.XDG_CONFIG_HOME, 'opencode', 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'pi' && t.skillDir === join(customEnv.PI_CODING_AGENT_DIR, 'skills', 'harness-bus')) &&
+      existsSync(join(customEnv.DSH_HOME, 'skills', 'harness-bus', 'SKILL.md')) &&
+      existsSync(join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus', 'SKILL.md')) &&
+      envInstall.some((r) => r.id === 'dsh' && r.installed) &&
+      envInstall.some((r) => r.id === 'mcode' && r.installed),
+    JSON.stringify(envTargets.map((t) => [t.id, t.skillDir])),
+  );
 } finally {
   rmSync(fakeHome, { recursive: true, force: true });
 }
@@ -380,6 +447,53 @@ try {
       toolsTail.includes('…') &&
       fullToolsTail.includes('\nconsole.log(1234567890);'),
     toolsTail,
+  );
+
+  const reconPs = formatPs({
+    workspaces: [
+      {
+        id: 'ws-demo',
+        label: 'demo',
+        threads: [
+          {
+            id: 'codex-net',
+            topic: 'codex-net',
+            type: 'codex',
+            model: 'gpt-6.2-sol',
+            busy: true,
+            waiting: 0,
+            activity: {
+              phase: 'reconnecting',
+              elapsedMs: 90_000,
+              idleMs: 80_000,
+              upstreamRetry: { count: 2, at: Date.now(), message: 'Reconnecting... 2/5 — tls handshake eof', willRetry: true },
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const reconTail = formatTail(
+    {
+      jobId: 'j-recon-1',
+      thread: 'ws-demo~codex-net',
+      cli: 'codex',
+      running: true,
+      phase: 'reconnecting',
+      elapsedMs: 90_000,
+      idleMs: 80_000,
+      toolCalls: 1,
+      upstreamRetry: { count: 2, at: Date.now(), message: 'Reconnecting... 2/5 — tls handshake eof', willRetry: true },
+    },
+    'tools',
+  );
+  check(
+    'formatPs and formatTail display upstream reconnect count and cause clearly',
+    reconPs.includes('reconnecting') &&
+      reconPs.includes('重连(2)') &&
+      reconTail.includes('运行中(reconnecting)') &&
+      reconTail.includes('上游重连中 (第 2 次): Reconnecting... 2/5 — tls handshake eof'),
+    `${reconPs}\n---\n${reconTail}`,
   );
 
   const truncText = formatRunResult({
@@ -577,11 +691,15 @@ try {
   check('hbus logs does not spawn daemon when stopped', stoppedLogs.status === 0 && stoppedLogsJson?.running === false, stoppedLogs.stdout + stoppedLogs.stderr);
 
   const helpRes = runHbus(['--help']);
+  const threadHelpRes = runHbus(['thread', '--help']);
   check(
-    'hbus --help exits 0 with subcommand reference including -C, HBUS_CWD, --sync-wait, --probe, recover, fanout --provider/--dir, effort, timeout, models, and upgrade',
+    'hbus --help and hbus thread --help list unified thread subcommands (recover/transcript/queue) and core flags',
     helpRes.status === 0 &&
       helpRes.stdout.includes('hbus run') &&
-      helpRes.stdout.includes('hbus recover') &&
+      helpRes.stdout.includes('hbus thread <show|update|reset|probe|recover|transcript|queue>') &&
+      !helpRes.stdout.includes('  hbus recover ') &&
+      !helpRes.stdout.includes('  hbus transcript ') &&
+      !helpRes.stdout.includes('  hbus queue ') &&
       helpRes.stdout.includes('--provider') &&
       helpRes.stdout.includes('--dir') &&
       helpRes.stdout.includes('-C') &&
@@ -592,7 +710,11 @@ try {
       helpRes.stdout.includes('--timeout') &&
       helpRes.stdout.includes('hbus models') &&
       helpRes.stdout.includes('hbus upgrade') &&
-      helpRes.stdout.includes('hbus init'),
+      helpRes.stdout.includes('hbus init') &&
+      threadHelpRes.status === 0 &&
+      threadHelpRes.stdout.includes('hbus thread recover') &&
+      threadHelpRes.stdout.includes('hbus thread transcript') &&
+      threadHelpRes.stdout.includes('hbus thread queue'),
   );
 
   const srcUpgrade = runHbus(['upgrade', '--json']);
@@ -605,11 +727,24 @@ try {
   const blockedRestart = runHbus(['restart'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
   check('managed child agent cannot invoke hbus restart', blockedRestart.status !== 0 && /受管子代理不允许/.test(blockedRestart.stderr + blockedRestart.stdout));
 
-  const blockedRecover = runHbus(['recover', 'core'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
-  check('managed child agent cannot invoke hbus recover', blockedRecover.status !== 0 && /受管子代理不允许/.test(blockedRecover.stderr + blockedRecover.stdout));
+  const blockedRecover = runHbus(['thread', 'recover', 'core'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+  check('managed child agent cannot invoke hbus thread recover', blockedRecover.status !== 0 && /受管子代理不允许/.test(blockedRecover.stderr + blockedRecover.stdout));
 
-  const missingRecover = runHbus(['recover']);
-  check('hbus recover without target exits 2 cleanly', missingRecover.status === 2, missingRecover.stderr);
+  const missingRecover = runHbus(['thread', 'recover']);
+  const missingTranscript = runHbus(['thread', 'transcript']);
+  const missingQueue = runHbus(['thread', 'queue']);
+  const legacyRemoved = [runHbus(['recover']), runHbus(['transcript']), runHbus(['queue'])];
+  check(
+    'unified hbus thread recover/transcript/queue validate missing targets and removed legacy top-level commands exit 2',
+    missingRecover.status === 2 &&
+      missingTranscript.status === 2 &&
+      missingQueue.status === 2 &&
+      legacyRemoved.every((r) => r.status === 2 && /未知子命令/.test(r.stderr)),
+    JSON.stringify({
+      missing: [missingRecover.status, missingTranscript.status, missingQueue.status],
+      legacy: legacyRemoved.map((r) => [r.status, r.stderr.trim()]),
+    }),
+  );
 
   const missingRoleShow = runHbus(['role', 'show']);
   check('hbus role show without id exits 2 cleanly without querying undefined', missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr), missingRoleShow.stderr);
@@ -848,6 +983,18 @@ try {
       updClearEp.stdout + updClearEp.stderr,
     );
 
+    // Batch 2 #4: hbus provider update --discover merges newly discovered models instead of discarding them
+    const updReDiscover = await runHbusAsync(['provider', 'update', 'my-relay', '--openai', `${mockBase}/v1`, '--discover', '--json']);
+    const updReDiscoverJson = updReDiscover.status === 0 ? JSON.parse(updReDiscover.stdout) : null;
+    check(
+      'Batch 2 #4: hbus provider update --discover merges newly discovered remote models into provider.models',
+      updReDiscover.status === 0 &&
+        updReDiscoverJson?.models?.includes('glm-4.7') &&
+        updReDiscoverJson?.models?.includes('gpt-5') &&
+        updReDiscoverJson?.models?.includes('deepseek-r1'),
+      updReDiscover.stdout + updReDiscover.stderr,
+    );
+
     const discSaved = await runHbusAsync(['provider', 'discover', 'my-relay', '--json']);
     const discSavedJson = discSaved.status === 0 ? JSON.parse(discSaved.stdout) : null;
     check(
@@ -881,8 +1028,114 @@ try {
 
   const rmProv = runHbus(['provider', 'remove', 'cli-test-gw']);
   check('user/host agent can remove provider via hbus CLI', rmProv.status === 0);
+
+  // Batch 2 #2, #5, #9 + role .md import: role --help / role add (--file frontmatter auto-id) / remove, invalid ui port
+  const roleHelp = runHbus(['role', '--help']);
+  const roleAdd = runHbus(['role', 'add', 'b2-audit', '--name', 'B2 审计', '--prompt', '专注核查边界条件', '--json']);
+  const roleRm = runHbus(['role', 'remove', 'b2-audit']);
+  const roleMdTmp = mkdtempSync(join(tmpdir(), 'hbus-role-md-'));
+  let roleMdOk = false;
+  try {
+    const roleMdFile = join(roleMdTmp, 'sec-review.md');
+    writeFileSync(
+      roleMdFile,
+      '---\nname: 安全复核官\nrole: 专查越权与注入\ncli: claude\n---\n\n请只读审查并按风险分级输出。\n',
+      'utf8',
+    );
+    const mdImport = runHbus(['role', 'add', '--file', roleMdFile, '--json']);
+    const mdJson = mdImport.status === 0 ? JSON.parse(mdImport.stdout) : null;
+    const mdShow = runHbus(['role', 'show', 'sec-review', '--json']);
+    const mdShowJson = mdShow.status === 0 ? JSON.parse(mdShow.stdout) : null;
+    const mdRm = runHbus(['role', 'remove', 'sec-review']);
+    roleMdOk =
+      mdImport.status === 0 &&
+      mdJson?.id === 'sec-review' &&
+      mdShowJson?.name === '安全复核官' &&
+      mdShowJson?.role === '专查越权与注入' &&
+      mdShowJson?.type === 'claude' &&
+      mdShowJson?.prompt === '请只读审查并按风险分级输出。' &&
+      !String(mdShowJson?.prompt ?? '').includes('---') &&
+      mdRm.status === 0;
+  } finally {
+    rmSync(roleMdTmp, { recursive: true, force: true });
+  }
+  const uiBadPort = runHbus(['ui', '--port', 'abc', '--no-open']);
+  check(
+    'Batch 2 #2 & #5 + role .md import: hbus role --help, role add --file (frontmatter + auto-id), role remove, and invalid --port check',
+    roleHelp.status === 0 &&
+      roleHelp.stdout.includes('hbus role — 角色模板管理') &&
+      roleAdd.status === 0 &&
+      roleRm.status === 0 &&
+      roleMdOk &&
+      uiBadPort.status === 2 &&
+      /无效端口号/.test(uiBadPort.stderr),
+    JSON.stringify({ roleHelpHead: roleHelp.stdout.slice(0, 60), roleAdd: roleAdd.status, roleMdOk, uiBadPort: uiBadPort.stderr }),
+  );
+
+  const b2MetaSample = {
+    clis: ['codex'],
+    workspaces: [
+      {
+        id: 'ws-b2',
+        label: 'b2-app',
+        threads: [
+          {
+            key: 'ws-b2~api',
+            id: 'api',
+            topic: 'api',
+            type: 'codex',
+            dir: 'packages/api',
+            model: 'gpt-5',
+            provider: { id: 'relay-x', model: 'gpt-5' },
+            busy: false,
+            waiting: 0,
+            alive: false,
+            unstable: false,
+            interrupted: { jobId: 'j1', startedAt: new Date().toISOString(), prompt: 'x' },
+          },
+        ],
+      },
+    ],
+  };
+  const b2List = formatList(b2MetaSample);
+  const b2Ps = formatPs(b2MetaSample);
+  check(
+    'Batch 2 #9: formatList and formatPs display provider, subdir, and interrupted markers',
+    b2List.includes('provider=relay-x') &&
+      b2List.includes('dir=packages/api') &&
+      b2List.includes('上次中断') &&
+      b2Ps.includes('@relay-x') &&
+      b2Ps.includes('packages/api') &&
+      b2Ps.includes('interrupted'),
+    `${b2List}\n---\n${b2Ps}`,
+  );
 } finally {
   runHbus(['stop']);
+}
+
+// Batch 2 #3: hbus logs works offline (reads local agentd.log) and still blocks managed child agents
+{
+  const offlineDir = mkdtempSync(join(tmpdir(), 'hbus-offlog-'));
+  const offlinePipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-offlog-${Date.now().toString(36)}` : join(offlineDir, 'dead.sock');
+  const offlineLogFile = join(offlineDir, 'global', 'agentd.log');
+  mkdirSync(dirname(offlineLogFile), { recursive: true });
+  writeFileSync(offlineLogFile, '[agentd] offline line alpha\n[agentd] offline line beta\n');
+  const offEnv = { AGENTD_DATA_DIR: offlineDir, AGENTD_PIPE: offlinePipe };
+  try {
+    const offLogs = runHbus(['logs', '--lines', '5'], offEnv);
+    const offLogsManaged = runHbus(['logs', '--lines', '5'], { ...offEnv, HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
+    check(
+      'Batch 2 #3: hbus logs reads local agentd.log offline and still blocks managed child agents',
+      offLogs.status === 0 &&
+        offLogs.stdout.includes('offline line beta') &&
+        offLogs.stdout.includes(offlineLogFile) &&
+        offLogsManaged.status === 1 &&
+        /受管子代理不允许执行/.test(offLogsManaged.stderr),
+      JSON.stringify({ status: offLogs.status, offLogs: offLogs.stdout, stderr: offLogs.stderr, managed: offLogsManaged.stderr }),
+    );
+  } finally {
+    rmSync(offlineDir, { recursive: true, force: true });
+  }
 }
 
 console.log(process.exitCode ? '\n=> ✗ CLI TESTS BROKEN' : '\n=> ✓ CLI TESTS OK');

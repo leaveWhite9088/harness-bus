@@ -12,7 +12,7 @@
 | 模型家族 | 首选原厂 Harness | 说明 |
 | --- | --- | --- |
 | Claude 系列 | `claude` | 支持官方登录与 Anthropic 兼容渠道 |
-| GPT / Codex 系列 | `codex` | 支持官方登录与 OpenAI 兼容渠道 |
+| GPT / Codex 系列 | `codex` | 支持官方登录与 OpenAI 兼容渠道（需兼容 Responses API `/responses`） |
 | Gemini 系列 | `agy` | 走 Antigravity 官方登录 |
 | DeepSeek 系列 | `dsh` | 支持官方登录与 OpenAI 兼容渠道 |
 | Kimi 系列（含 `kimi-k*`） | `kimi` | 支持官方登录与 OpenAI 兼容渠道 |

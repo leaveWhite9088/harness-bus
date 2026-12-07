@@ -120,5 +120,41 @@ check('a missing folder is nothing to do', pruneRunLogs(join(runsA, 'nope')) ===
   check('workspaceIdsOnDisk tolerates broken symlinks and still lists valid workspaces', ids.includes('a') && ids.includes('b') && !ids.includes('ws-dangling-link'), JSON.stringify(ids));
 }
 
+// Batch 3 #10: size-bounded daemon log rotation & tail reading
+{
+  const { readTailLines, rotateFileIfLarge } = base;
+  const { readDaemonLog } = records;
+  const { readOfflineDaemonLog } = await import('../../client/index.mjs');
+  const logFile = join(GLOBAL_DIR, 'agentd.log');
+  const backupFile = `${logFile}.1`;
+  mkdirSync(GLOBAL_DIR, { recursive: true });
+  const bigLines = Array.from({ length: 200 }, (_, i) => `line-${String(i + 1).padStart(4, '0')}-${'x'.repeat(80)}`);
+  writeFileSync(logFile, `${bigLines.join('\n')}\n`, 'utf8');
+
+  const tail3 = readTailLines(logFile, 3, { maxBytes: 1024 });
+  const liveTail = readDaemonLog(5);
+  const offTail = readOfflineDaemonLog(5);
+  check(
+    'readTailLines / readDaemonLog / readOfflineDaemonLog read bounded tail lines cleanly without partial leading line',
+    tail3.length === 3 &&
+      tail3[0].startsWith('line-0198-') &&
+      tail3[2].startsWith('line-0200-') &&
+      liveTail.lines.length === 5 &&
+      liveTail.lines[4].startsWith('line-0200-') &&
+      offTail.offline === true &&
+      offTail.lines.length === 5 &&
+      offTail.lines[4].startsWith('line-0200-'),
+    JSON.stringify({ tail3, liveTail: liveTail.lines.length, offTail: offTail.lines.length }),
+  );
+
+  const notRotated = rotateFileIfLarge(logFile, 1024 * 1024);
+  const rotated = rotateFileIfLarge(logFile, 1024);
+  check(
+    'rotateFileIfLarge leaves small logs intact and rotates oversized logs to .1 backup',
+    notRotated === false && rotated === true && !existsSync(logFile) && existsSync(backupFile),
+    JSON.stringify({ notRotated, rotated, logExists: existsSync(logFile), bakExists: existsSync(backupFile) }),
+  );
+}
+
 console.log(process.exitCode ? '\n=> ✗ DATA LAYOUT BROKEN' : '\n=> ✓ DATA LAYOUT OK');
 process.exit(process.exitCode ?? 0);

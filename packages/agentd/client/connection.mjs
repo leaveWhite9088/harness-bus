@@ -1,15 +1,27 @@
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GLOBAL_DIR } from '../core/base/index.mjs';
+import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
 import { PROTOCOL, resolveEndpoint } from './protocol.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const NODE_BIN = process.env.MCODE_NODE_BIN || process.execPath;
 const DAEMON = join(ROOT, 'daemon', 'agentd.mjs');
 const LOG = join(GLOBAL_DIR, 'agentd.log');
+
+export const DAEMON_LOG_FILE = LOG;
+
+export function readOfflineDaemonLog(lines = 80) {
+  const file = LOG;
+  if (!existsSync(file)) return { file, lines: [], offline: true };
+  try {
+    return { file, lines: readTailLines(file, lines, { maxLines: 2000 }), offline: true };
+  } catch (err) {
+    return { file, lines: [], offline: true, error: err.message };
+  }
+}
 
 const log = (...a) => process.stderr.write(`[agentd-client] ${a.join(' ')}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -216,6 +228,7 @@ function spawnDaemon() {
   }
   let out = 'ignore';
   try {
+    rotateFileIfLarge(LOG, DAEMON_LOG_MAX_BYTES);
     out = openSync(LOG, 'a');
   } catch {
   }

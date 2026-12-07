@@ -1,10 +1,41 @@
 import { appendLog } from './log-writer.mjs';
 import { TOOL_CALL_AS_TEXT } from '../../base/index.mjs';
+import { log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
 import { entry, inputText, noteSession, outputText, saved } from '../support/index.mjs';
 
 const finished = (status) =>
   status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'canceled' || status === 'error' || status === 'done';
+
+function isMeaningfulActivity(u) {
+  if (!u || typeof u !== 'object') return false;
+  if (u.sessionUpdate === 'agent_message_chunk') return Boolean(u.content?.text);
+  if (u.sessionUpdate === 'agent_thought_chunk') return Boolean(u.content?.text);
+  if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') return true;
+  return false;
+}
+
+function extractUpstreamWarning(u) {
+  if (!u || typeof u !== 'object' || u.sessionUpdate !== 'session_info_update') return null;
+  const meta = u._meta;
+  if (!meta || typeof meta !== 'object') return null;
+  const codexErr = meta.codex?.error;
+  if (codexErr && typeof codexErr === 'object' && codexErr.willRetry) {
+    const raw = [codexErr.message, codexErr.additionalDetails].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
+    return { message: (raw || 'upstream reconnecting').slice(0, 240), willRetry: true };
+  }
+  const jbFail = meta.jetbrains?.air?.sessionFailure;
+  if (jbFail && typeof jbFail === 'object' && jbFail.severity === 'warning' && (jbFail.title || jbFail.details)) {
+    const raw = [jbFail.title, jbFail.details].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
+    return { message: raw.slice(0, 240), willRetry: true };
+  }
+  const genericErr = meta.error;
+  if (genericErr && typeof genericErr === 'object' && genericErr.willRetry) {
+    const raw = String(genericErr.message || genericErr.detail || 'upstream reconnecting').replace(/\s+/g, ' ').trim();
+    return { message: raw.slice(0, 240), willRetry: true };
+  }
+  return null;
+}
 
 function stripClosedCodeSpans(text) {
   return String(text ?? '')
@@ -35,15 +66,24 @@ export class RunTracker {
     this.lastKind = null;
     this.textMark = 0;
     this.lastUsage = null;
+    this.upstreamRetries = 0;
+    this.lastUpstreamWarning = null;
   }
 
   begin() {
     this.lastSignal = Date.now();
     this.openTools.clear();
+    this.upstreamRetries = 0;
+    this.lastUpstreamWarning = null;
   }
 
   quiet() {
-    return { forMs: Date.now() - this.lastSignal, waitingOnTool: this.openTools.size > 0 };
+    return {
+      forMs: Date.now() - this.lastSignal,
+      waitingOnTool: this.openTools.size > 0,
+      upstreamRetries: this.upstreamRetries,
+      upstreamRetryMessage: this.lastUpstreamWarning,
+    };
   }
 
   openToolText() {
@@ -80,16 +120,44 @@ export class RunTracker {
   }
 
   onUpdate(u, sessionId = null) {
+    const meaningful = isMeaningfulActivity(u);
     this._noteSignal(u);
     const prevKind = this.lastKind;
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.lastKind = 'text';
     else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) this.lastKind = 'thought';
     else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') this.lastKind = 'tool';
     const run = this.getRun();
+    if (meaningful) {
+      const hadRetry = Boolean(this.upstreamRetries || run?.upstreamRetry);
+      this.upstreamRetries = 0;
+      this.lastUpstreamWarning = null;
+      if (run) {
+        run.upstreamRetries = 0;
+        run.upstreamRetry = null;
+      }
+      if (hadRetry && run) this.progress(run, true);
+    }
     if (run) {
       run.lastSignalAt = this.lastSignal;
       run.lastKind = this.lastKind;
       run.openToolCount = this.openTools.size;
+    }
+    const upstreamWarn = extractUpstreamWarning(u);
+    if (upstreamWarn) {
+      this.upstreamRetries += 1;
+      this.lastUpstreamWarning = upstreamWarn.message;
+      log(`[${this.name}] upstream reconnect (#${this.upstreamRetries}): ${upstreamWarn.message}`);
+      if (run) {
+        run.upstreamRetries = this.upstreamRetries;
+        run.upstreamRetry = {
+          count: this.upstreamRetries,
+          at: Date.now(),
+          message: upstreamWarn.message,
+          willRetry: upstreamWarn.willRetry,
+        };
+        this.progress(run, true);
+      }
+      return;
     }
     const isTool = u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update';
     if (run && isTool) {
@@ -194,7 +262,7 @@ export class RunTracker {
   }
 
   _noteSignal(u) {
-    this.lastSignal = Date.now();
+    if (isMeaningfulActivity(u)) this.lastSignal = Date.now();
     const id = u.toolCallId ?? null;
     if (u.sessionUpdate === 'tool_call' && id && !finished(u.status)) this.openTools.add(id);
     else if (u.sessionUpdate === 'tool_call_update' && id) {
@@ -290,6 +358,7 @@ export class RunTracker {
       tool: run.lastTool ?? null,
       toolCalls: run.toolCalls ?? 0,
       openTools: this.openTools.size,
+      upstreamRetry: run.upstreamRetry ?? null,
     });
   }
 

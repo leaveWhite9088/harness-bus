@@ -7,6 +7,24 @@ const PKG = '@agentclientprotocol/codex-acp';
 const FULL_ACCESS_MODE = 'agent-full-access';
 const OFFICIAL_OPENAI_RE = /^https?:\/\/api\.openai\.com(?:\/|$)/i;
 
+function stripTomlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < line.length) i += 1;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
 function unquoteToml(raw) {
   const s = String(raw ?? '').trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
@@ -24,7 +42,7 @@ function readCodexEndpointInfo(opts = {}) {
     const root = {};
     const providerUrls = {};
     for (const rawLine of lines) {
-      const line = rawLine.replace(/#.*$/, '').trim();
+      const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
       const sec = /^\[([^\]]+)\]$/.exec(line);
       if (sec) {
@@ -100,8 +118,8 @@ export default {
   description: 'OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.',
   authHint: '运行 "codex login" 完成登录，或运行 "hbus ui" 配置第三方兼容渠道',
 
-  packages: [{ name: PKG, version: '2.12.1' }],
-  verified: { on: '2026-12-01', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.12.1 (codex 0.172.0)' },
+  packages: [{ name: PKG, version: '2.13.0' }],
+  verified: { on: '2026-12-07', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.13.0 (earlier 2.12.1)' },
   capabilities: { compact: '/compact', rules: 'meta' },
 
   launch(install) {

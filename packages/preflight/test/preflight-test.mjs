@@ -1,12 +1,14 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
-import { dataDir, detectBinaries, detectPackages, findMissingPlatformDeps, readPackage } from '../src/detect.mjs';
+import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, globalRoot, readBinaryVersion, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
-import { describeBehaviour, summarize, worst } from '../src/report.mjs';
+import { describeBehaviour, hintsFor, summarize, worst } from '../src/report.mjs';
 import { compareVersions } from '../src/version.mjs';
 
 let failed = 0;
@@ -121,7 +123,20 @@ check('running an empty plan does not call npm', runInstall(installPlan({ detect
 const fake = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), { spawn: (cmd, a) => (ran.push([cmd, a]), { status: 0 }) });
 check('running a plan calls npm once with those arguments', fake === 0 && ran.length === 1 && JSON.stringify(ran[0]).includes(`@earendil-works/pi-coding-agent@${want('@earendil-works/pi-coding-agent')}`));
 check('on Windows a path with a space stays one argument', windowsCommandLine({ cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', '@a/b@1.0.0'] }) === 'npm.cmd install --prefix "C:/Some One/tools" @a/b@1.0.0');
-check('a quote in an argument cannot end the quoting', windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }) === 'npm "x\\"y z"' || windowsCommandLine({ cmd: 'npm', args: ['x"y z'] }).startsWith('npm "x'));
+{
+  const cmdLine = windowsCommandLine({ cmd: 'npm.cmd', args: ['x"y&echo BAD'] });
+  check('a quote or shell metacharacter in an argument is double-escaped for cmd.exe', !/(^|[^^])["&]/.test(cmdLine) && cmdLine.includes('^^^&'), cmdLine);
+}
+if (process.platform === 'win32') {
+  const spaceDir = join(base, 'Program Files Tool');
+  mkdirSync(spaceDir, { recursive: true });
+  const okCmd = join(spaceDir, 'fake-tool.cmd');
+  writeFileSync(okCmd, '@echo off\r\necho fake-tool 2.3.4\r\n');
+  const badCmd = join(spaceDir, 'broken-tool.cmd');
+  writeFileSync(badCmd, '@echo off\r\necho crashed at 9.9.9 1>&2\r\nexit /b 1\r\n');
+  check('readBinaryVersion reads semver from a Windows .cmd inside a path with spaces', readBinaryVersion(okCmd) === '2.3.4', String(readBinaryVersion(okCmd)));
+  check('readBinaryVersion returns null when a Windows .cmd exits non-zero', readBinaryVersion(badCmd) === null, String(readBinaryVersion(badCmd)));
+}
 
 const pf = join(base, 'global', 'clis-probes.json');
 const fakeProbe = async ({ driver }) => ({
@@ -183,8 +198,133 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
 
   const fakeBin = join(base, 'custom-codex.exe');
   writeFileSync(fakeBin, '');
-  const bypass = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_BINARY_PATH: fakeBin } });
-  check('findMissingPlatformDeps honors CODEX_BINARY_PATH override', bypass.length === 0, JSON.stringify(bypass));
+  const bypassReal = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeBin } });
+  const bypassCompat = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_BINARY_PATH: fakeBin } });
+  const fakeDirAsBin = join(base, 'codex-dir-not-file');
+  mkdirSync(fakeDirAsBin, { recursive: true });
+  const rejectDir = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeDirAsBin } });
+  check(
+    'findMissingPlatformDeps honors CODEX_PATH (primary) & CODEX_BINARY_PATH (fallback) and ignores directories',
+    bypassReal.length === 0 && bypassCompat.length === 0 && rejectDir.length === 1,
+    JSON.stringify({ bypassReal, bypassCompat, rejectDir }),
+  );
+
+  // Alpine linuxmusl + extra arch tokens (arm/ppc64/riscv64/s390x)
+  const sharpRoot = join(base, 'alpine-nm', 'node_modules');
+  const sharpDir = join(sharpRoot, 'sharp');
+  mkdirSync(sharpDir, { recursive: true });
+  writeFileSync(
+    join(sharpDir, 'package.json'),
+    JSON.stringify({
+      name: 'sharp',
+      version: '0.33.0',
+      optionalDependencies: {
+        '@img/sharp-linux-x64': '0.33.0',
+        '@img/sharp-linuxmusl-x64': '0.33.0',
+        '@img/sharp-linux-arm': '0.33.0',
+        '@img/sharp-linux-ppc64': '0.33.0',
+        '@img/sharp-linux-riscv64': '0.33.0',
+        '@img/sharp-linux-s390x': '0.33.0',
+      },
+    }),
+  );
+  put(sharpRoot, '@img/sharp-linuxmusl-x64', '0.33.0');
+  const alpineMiss = findMissingPlatformDeps(sharpDir, sharpRoot, { platform: 'linux', arch: 'x64', env: {} });
+  check('findMissingPlatformDeps recognizes linuxmusl and excludes arm/ppc64/riscv64/s390x on linux-x64', alpineMiss.length === 0, JSON.stringify(alpineMiss));
+
+  // pnpm symlinked store sibling node_modules resolution
+  const pnpmStoreNm = join(base, 'pnpm-store', '.pnpm', '@openai+codex@0.172.0', 'node_modules');
+  const pnpmRealCodex = join(pnpmStoreNm, '@openai', 'codex');
+  mkdirSync(pnpmRealCodex, { recursive: true });
+  writeFileSync(
+    join(pnpmRealCodex, 'package.json'),
+    JSON.stringify({ name: '@openai/codex', version: '0.172.0', optionalDependencies: { '@openai/codex-win32-x64': '0.172.0' } }),
+  );
+  put(pnpmStoreNm, '@openai/codex-win32-x64', '0.172.0');
+  const pnpmTopNm = join(base, 'pnpm-top', 'node_modules');
+  mkdirSync(join(pnpmTopNm, '@openai'), { recursive: true });
+  let pnpmLinked = false;
+  try {
+    symlinkSync(pnpmRealCodex, join(pnpmTopNm, '@openai', 'codex'), process.platform === 'win32' ? 'junction' : 'dir');
+    pnpmLinked = true;
+  } catch {
+  }
+  if (pnpmLinked) {
+    const pnpmMiss = findMissingPlatformDeps(join(pnpmTopNm, '@openai', 'codex'), pnpmTopNm, { platform: 'win32', arch: 'x64', env: {} });
+    check('findMissingPlatformDeps resolves sibling optional deps inside pnpm symlinked store', pnpmMiss.length === 0, JSON.stringify(pnpmMiss));
+  }
+
+  // Healthy global copy wins over broken scaffold copy
+  const brokenScaf = join(base, 'broken-scaf', 'node_modules');
+  const healthyGlob = join(base, 'healthy-glob', 'node_modules');
+  const hostOpt = `@openai/codex-${process.platform}-${process.arch}`;
+  put(brokenScaf, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
+  writeFileSync(
+    join(brokenScaf, '@agentclientprotocol', 'codex-acp', 'package.json'),
+    JSON.stringify({ name: '@agentclientprotocol/codex-acp', version: want('@agentclientprotocol/codex-acp'), dependencies: { '@openai/codex': '0.172.0' } }),
+  );
+  mkdirSync(join(brokenScaf, '@openai', 'codex'), { recursive: true });
+  writeFileSync(
+    join(brokenScaf, '@openai', 'codex', 'package.json'),
+    JSON.stringify({ name: '@openai/codex', version: '0.172.0', optionalDependencies: { [hostOpt]: '0.172.0' } }),
+  );
+  put(healthyGlob, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
+  const healthyPick = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [
+      { label: 'scaffold', path: brokenScaf },
+      { label: 'global', path: healthyGlob },
+    ],
+  );
+  check(
+    'detectPackages prefers a healthy copy over a broken copy in an earlier root',
+    healthyPick['@agentclientprotocol/codex-acp'].status === 'ok' && healthyPick['@agentclientprotocol/codex-acp'].source === 'global',
+    JSON.stringify(healthyPick['@agentclientprotocol/codex-acp']),
+  );
+
+  // Multi-path AGENTD_NODE_MODULES & fallback global roots
+  const nmA = join(base, 'multi-nm-a');
+  const nmB = join(base, 'multi-nm-b');
+  mkdirSync(nmB, { recursive: true });
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const grMulti = globalRoot(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } });
+  const drMulti = defaultRoots(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } });
+  check(
+    'globalRoot and defaultRoots split multi-path AGENTD_NODE_MODULES cleanly',
+    grMulti === nmB && drMulti.some((r) => r.path === nmA) && drMulti.some((r) => r.path === nmB),
+    JSON.stringify({ grMulti, drMulti }),
+  );
+  const fakePrefix = join(base, 'custom-npm-prefix');
+  const fakePosixNm = join(fakePrefix, 'lib', 'node_modules');
+  mkdirSync(fakePosixNm, { recursive: true });
+  const grPosixFallback = globalRoot('/nonexistent/bin/node', {
+    env: { NPM_CONFIG_PREFIX: fakePrefix, HOME: base },
+    platform: 'linux',
+    home: base,
+    spawn: () => ({ status: 1, stdout: '' }),
+  });
+  check('globalRoot falls back to NPM_CONFIG_PREFIX/lib/node_modules on POSIX when npm fails', grPosixFallback === fakePosixNm, String(grPosixFallback));
+
+  // #5: preflight -h, Claude hints (env keys & .claude.json), partial summarize, detectBinaries rejects dir
+  const pfBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
+  const pfHelp = spawnSync(process.execPath, [pfBin, '-h'], { encoding: 'utf8', windowsHide: true });
+  check('preflight -h exits 0 with usage text', pfHelp.status === 0 && /preflight \[check/.test(pfHelp.stdout), JSON.stringify({ status: pfHelp.status }));
+  const claudeEnvDir = join(base, 'claude-with-dotfile');
+  mkdirSync(claudeEnvDir, { recursive: true });
+  writeFileSync(join(claudeEnvDir, '.claude.json'), '{}');
+  check(
+    'hintsFor(claude) recognizes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, and .claude.json',
+    hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_API_KEY: 'sk-test-1' }).length === 0 &&
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_AUTH_TOKEN: 'sk-test-2' }).length === 0 &&
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0,
+  );
+  const partialRows = summarize({ codex: drivers.codex }, {}, {}, null, {});
+  check('summarize tolerates partial detected map without crashing', partialRows[0]?.status === 'missing');
+  const binWithDirEnv = detectBinaries(wantedBins.filter((b) => b.name === 'agy'), [], {
+    env: { AGY_BIN: fakeDirAsBin },
+    readVersion: () => '1.5.9',
+  });
+  check('detectBinaries ignores env overrides pointing to a directory', binWithDirEnv.agy.status === 'missing', JSON.stringify(binWithDirEnv.agy));
 
   // Detect on current host platform/arch: create a fake optionalDependency matching host platform+arch
   const hostOptPkg = `@openai/codex-${process.platform}-${process.arch}`;
@@ -240,6 +380,23 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
   });
   check('healthCheckDriver catches adapter startup failure cleanly', badHealth.ok === false && /missing platform binary|exited/i.test(badHealth.error), JSON.stringify(badHealth));
+
+  // #8a: pi health check fails cleanly when PI_CLI entry file does not exist
+  const brokenPiHealth = await healthCheckDriver({
+    driver: drivers.pi,
+    install: {
+      node: process.execPath,
+      dir: (name) => (name === '@earendil-works/pi-coding-agent' ? join(base, 'missing-pi-pkg') : null),
+      version: () => '1.8.0',
+      bin: () => null,
+      binVersion: () => null,
+    },
+  });
+  check(
+    'healthCheckDriver catches missing pi CLI entry instead of returning false-positive ok',
+    brokenPiHealth.ok === false && /pi CLI entry not found/i.test(brokenPiHealth.error ?? ''),
+    JSON.stringify(brokenPiHealth),
+  );
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

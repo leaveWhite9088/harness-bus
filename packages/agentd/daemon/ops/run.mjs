@@ -38,6 +38,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
       effort: base.effort,
       running: base.running,
       phase: base.phase,
+      upstreamRetry: base.upstreamRetry ?? null,
       elapsedMs: base.elapsedMs,
       idleMs: base.idleMs,
       toolCalls: base.toolCalls,
@@ -97,13 +98,17 @@ function resolveDelegationContext({ callerAgent, maxDepth }) {
 function checkCallChain(targetName, { callerAgent, maxDepth }) {
   if (!callerAgent) return { callDepth: 1, callChain: targetName ? [targetName] : [] };
   const { parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
+  const callerWsId = threads.findThreadByKey(callerAgent)?.ws?.id ?? null;
+  const actor = `agent:${callerAgent}`;
   if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
-    throw new Error(`circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`);
+    const detail = `circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`;
+    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName, status: 'denied', detail });
+    throw new Error(detail);
   }
   if (parentDepth >= limit) {
-    throw new Error(
-      `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`,
-    );
+    const detail = `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`;
+    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName ?? null, status: 'denied', detail });
+    throw new Error(detail);
   }
   return {
     callDepth: parentDepth + 1,
@@ -159,7 +164,17 @@ async function executeRun(params, sock) {
   let resolvedMeta = null;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
-    const res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
+    let res;
+    try {
+      res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
+    } catch (err) {
+      if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
+        const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
+        const callerWsId = callerAgent ? (threads.findThreadByKey(callerAgent)?.ws?.id ?? null) : null;
+        appendAudit({ actor, project: callerWsId, op: 'run', target: topic ?? null, status: 'denied', detail: err.message });
+      }
+      throw err;
+    }
     targetKey = res.key;
     resolvedMeta = res.thread;
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
@@ -197,6 +212,8 @@ async function executeRun(params, sock) {
       publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
     }
   }
+
+  threads.assertThreadConfigured(a.name);
 
   if (reset && isManaged) {
     const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
@@ -340,7 +357,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
 
@@ -349,19 +366,22 @@ export function runOps(_ctx) {
         targets.map((t, index) => {
           const item = typeof t === 'string' ? { cli: t } : t;
           const itemPrompt = item.prompt || prompt;
+          const itemAsync = Boolean(item.async ?? isAsync);
           return executeRun(
             {
+              ...(item.thread ? { thread: item.thread } : {}),
               cwd: item.cwd || cwd,
-              topic: item.topic ?? null,
-              cli: item.cli ?? null,
-              role: item.role ?? null,
-              model: item.model ?? null,
-              effort: item.effort ?? null,
-              provider: item.provider,
-              dir: item.dir ?? dir ?? '.',
+              ...(item.topic !== undefined ? { topic: item.topic } : {}),
+              ...(item.cli !== undefined ? { cli: item.cli } : {}),
+              ...(item.role !== undefined ? { role: item.role } : {}),
+              ...(item.model !== undefined ? { model: item.model } : {}),
+              ...(item.effort !== undefined ? { effort: item.effort } : {}),
+              ...(item.provider !== undefined ? { provider: item.provider } : {}),
+              ...(item.dir !== undefined ? { dir: item.dir } : dir !== undefined ? { dir } : {}),
               prompt: itemPrompt,
               timeoutMs: item.timeoutMs ?? timeoutMs,
-              waitMs: item.waitMs ?? waitMs,
+              waitMs: itemAsync ? undefined : (item.waitMs ?? waitMs),
+              ...(itemAsync ? { async: true } : {}),
               reset: item.reset,
               caller,
               callerAgent,
@@ -391,8 +411,8 @@ export function runOps(_ctx) {
 
       return {
         totalMs: Date.now() - startedAt,
-        succeeded: results.filter((r) => r.ok && !r.timedOut).length,
-        running: results.filter((r) => r.ok && r.timedOut).length,
+        succeeded: results.filter((r) => r.ok && !r.timedOut && !r.async).length,
+        running: results.filter((r) => r.ok && (r.timedOut || r.async)).length,
         failed: results.filter((r) => !r.ok).length,
         results,
       };

@@ -37,10 +37,11 @@ type Result = ProviderTest | { error: string };
 export function ProvidersPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { data, isPending } = useProviders();
+  const { data, isPending, isError, error, refetch } = useProviders();
   const providers = data?.providers ?? [];
   const clis = data?.clis ?? [];
   const [edit, setEdit] = useState<{ d: Draft; isNew: boolean } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, Result>>({});
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -54,10 +55,11 @@ export function ProvidersPanel() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!edit) return;
+    if (!edit || saving) return;
     const { d } = edit;
+    setSaving(true);
     try {
-      await api('POST', '/api/providers', {
+      const saved = await api<{ detachedThreads?: string[] }>('POST', '/api/providers', {
         id: edit.isNew ? slug(d.name, providers.map((p) => p.id), 'provider') : d.id,
         name: d.name.trim(),
         apiKey: d.apiKey.trim(),
@@ -71,17 +73,34 @@ export function ProvidersPanel() {
         const { [d.id]: _old, ...rest } = r;
         return rest;
       });
+      toast(
+        saved?.detachedThreads?.length
+          ? `已保存供应商（${saved.detachedThreads.length} 条不再适配的工作线已解绑，下次启用将提示重选）`
+          : '已保存供应商',
+      );
       await qc.invalidateQueries({ queryKey: ['providers'] });
+      await qc.invalidateQueries({ queryKey: ['threads'] });
     } catch (err) {
       toast((err as Error).message);
+    } finally {
+      setSaving(false);
     }
   };
 
   const remove = async (p: Provider) => {
-    if (!(await confirm({ title: `删除供应商「${p.name}」？`, confirmText: '删除', danger: true }))) return;
+    const desc = p.usedBy.length
+      ? `当前有 ${p.usedBy.length} 条绑定工作线，删除后空闲工作线会自动解绑，下次启用时将提示重新选择供应商和模型。`
+      : undefined;
+    if (!(await confirm({ title: `删除供应商「${p.name}」？`, description: desc, confirmText: '删除', danger: true }))) return;
     try {
-      await api('DELETE', `/api/providers/${enc(p.id)}`);
+      const res = await api<{ detachedThreads?: string[] }>('DELETE', `/api/providers/${enc(p.id)}`);
+      toast(
+        res?.detachedThreads?.length
+          ? `已删除供应商，${res.detachedThreads.length} 条工作线已自动解绑`
+          : '已删除供应商',
+      );
       await qc.invalidateQueries({ queryKey: ['providers'] });
+      await qc.invalidateQueries({ queryKey: ['threads'] });
     } catch (err) {
       toast((err as Error).message);
     }
@@ -92,8 +111,10 @@ export function ProvidersPanel() {
     setOpen((s) => new Set(s).add(p.id));
     try {
       const r = await api<ProviderTest>('POST', `/api/providers/${enc(p.id)}/test`, type ? { types: [type] } : {});
-      const good = r.results.filter((x) => x.ok).length;
-      toast(`${p.name}：${good}/${r.results.length} 能用`);
+      const usableTypes = new Set(p.support.filter((s) => s.enabled && s.supported).map((s) => s.type));
+      const relevant = type ? r.results : r.results.filter((x) => usableTypes.has(x.type));
+      const good = relevant.filter((x) => x.ok).length;
+      toast(`${p.name}：${good}/${relevant.length || r.results.length} 能用`);
       setResults((x) => {
         const old = x[p.id];
         if (!type || !old || 'error' in old) return { ...x, [p.id]: r };
@@ -135,9 +156,9 @@ export function ProvidersPanel() {
           </div>
         </div>
         <DialogActions>
-          <Button onClick={() => setEdit(null)}>取消</Button>
-          <Button type="submit" variant="primary" disabled={!valid}>
-            保存
+          <Button disabled={saving} onClick={() => setEdit(null)}>取消</Button>
+          <Button type="submit" variant="primary" disabled={!valid || saving}>
+            {saving ? '保存中…' : '保存'}
           </Button>
         </DialogActions>
       </form>
@@ -150,7 +171,20 @@ export function ProvidersPanel() {
         {providers.map((p) => (
           <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => setEdit({ d: draftOf(p), isNew: false })} onRemove={() => void remove(p)} />
         ))}
-        {!providers.length ? <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty> : null}
+        {!providers.length ? (
+          isError ? (
+            <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
+              <div className="text-danger">加载供应商失败：{(error as Error)?.message || '请检查后台连接'}</div>
+              <div>
+                <Button size="sm" onClick={() => void refetch()}>
+                  重试
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty>
+          )
+        ) : null}
       </ul>
       <div>
         <Button size="sm" onClick={() => setEdit({ d: emptyDraft(clis), isNew: true })}>

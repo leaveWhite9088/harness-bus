@@ -147,9 +147,11 @@ export class AcpTransport {
       let timer = null;
       let watch = null;
       let expired = null;
-      const fail = (message) => {
+      const fail = (message, { upstreamStall = false, hardCap = false } = {}) => {
         expired = new Error(message);
         expired.kind = 'timeout';
+        if (upstreamStall) expired.upstreamStall = true;
+        if (hardCap) expired.hardCap = true;
         clear();
         if (method === 'session/prompt' && params?.sessionId) {
           this.write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: params.sessionId } });
@@ -157,6 +159,11 @@ export class AcpTransport {
         timer = setTimeout(
           () => {
             this.pending.delete(id);
+            if (upstreamStall) {
+              expired.cancelIgnored = true;
+              reject(expired);
+              return;
+            }
             if (method === 'session/prompt' && forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`)) {
               expired.forced = true;
               expired.message += `; it did not answer the cancel, so its process was stopped (a new one starts with the next task). Check what it was working on before sending the task again`;
@@ -171,12 +178,26 @@ export class AcpTransport {
         const started = Date.now();
         const effectiveIdleMs = idleMs;
         const effectiveToolLimit = toolLimitMs ?? stuckToolMs();
+        const maxUpstreamRetries = Number(process.env.AGENTD_MAX_UPSTREAM_RETRIES ?? 3);
         watch = setInterval(() => {
-          if (Date.now() - started > timeoutMs) fail(`ACP ${method} timed out: still running after ${Math.round(timeoutMs / 60000)} min, cancelled`);
-          else if (quiet && !quiet.quiet().waitingOnTool && quiet.quiet().forMs > effectiveIdleMs) {
+          const q = quiet ? quiet.quiet() : null;
+          if (Date.now() - started > timeoutMs) {
+            fail(`ACP ${method} timed out: still running after ${Math.round(timeoutMs / 60000)} min, cancelled`, { hardCap: true });
+          } else if (
+            q &&
+            !q.waitingOnTool &&
+            Number.isFinite(maxUpstreamRetries) &&
+            maxUpstreamRetries > 0 &&
+            (q.upstreamRetries ?? 0) >= maxUpstreamRetries
+          ) {
+            fail(
+              `ACP ${method} aborted: upstream reconnected ${q.upstreamRetries} times with no progress (${q.upstreamRetryMessage || 'connection stalled'}), cancelled`,
+              { upstreamStall: true },
+            );
+          } else if (q && !q.waitingOnTool && q.forMs > effectiveIdleMs) {
             fail(`ACP ${method} timed out: no activity for ${Math.round(effectiveIdleMs / 1000)}s, cancelled`);
-          } else if (quiet && quiet.quiet().waitingOnTool) {
-            if (quiet.quiet().forMs > effectiveToolLimit) {
+          } else if (q && q.waitingOnTool) {
+            if (q.forMs > effectiveToolLimit) {
               // A tool that is open and a CLI that says nothing: usually a command that never ends (a dev server run in the foreground).
               fail(
                 `ACP ${method} cancelled: a tool call has been running for ${effectiveToolLimit >= 60_000 ? `${Math.round(effectiveToolLimit / 60000)} min` : `${Math.round(effectiveToolLimit / 1000)} s`} with no sign of life (${quiet.openToolText?.() || 'unknown'}). ` +

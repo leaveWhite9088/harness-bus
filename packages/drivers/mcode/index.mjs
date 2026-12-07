@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, normalizeAnthropicBase, packageDir } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -59,7 +59,7 @@ function mcodeConfigFile(opts = {}) {
 }
 
 function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
-  const baseUrl = String(endpoint ?? '').trim().replace(/\/+$/, '');
+  const baseUrl = apiFormat === 'anthropic-messages' ? normalizeAnthropicBase(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
   const lines = [
     ...(chosen ? [`defaultModel: ${JSON.stringify(`custom_provider:${id}/${chosen}`)}`] : []),
     'custom_provider:',
@@ -214,10 +214,10 @@ export default {
   description: 'MiniMax Code agent. Slower to start, strong at multi-step coding.',
   authHint: '运行 "mcode" 登录 MiniMax 账号，或运行 "hbus ui" 配置第三方兼容渠道',
 
-  packages: [{ name: PKG, version: '0.7.7' }],
+  packages: [{ name: PKG, version: '0.8.4' }],
   verified: {
-    on: '2026-11-18',
-    note: 'rules channel and MCP servers checked on 0.7.7 (earlier verified on 0.7.6 and 0.6.12)',
+    on: '2026-12-07',
+    note: 'rules channel, MINIMAX_DATA_DIR config.yaml and MCP servers checked on 0.8.4 (earlier verified on 0.7.7)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 

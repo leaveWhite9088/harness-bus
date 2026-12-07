@@ -8,10 +8,10 @@ export default {
   description: 'Alibaba Qoder CLI; native ACP, uses its own qodercli login and model catalog.',
   authHint: '运行 "qodercli login" 完成登录，或设置环境变量 QODER_PERSONAL_ACCESS_TOKEN',
 
-  packages: [{ name: PKG, version: '1.1.105' }],
+  packages: [{ name: PKG, version: '1.1.106' }],
   verified: {
-    on: '2026-12-04',
-    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.105',
+    on: '2026-12-07',
+    note: 'ACP v1 over stdio, --yolo, --append-system-prompt-file, MCP servers, /compact and session/resume checked on 1.1.106 (earlier 1.1.105)',
   },
   capabilities: { compact: '/compact', rules: 'arg' },
 

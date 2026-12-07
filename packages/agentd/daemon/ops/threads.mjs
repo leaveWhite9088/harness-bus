@@ -59,7 +59,17 @@ export function threadOps(ctx) {
 
     'thread.resolve': async (args) => {
       const isManaged = Boolean(args?.callerAgent) || args?.caller === 'managed';
-      const res = await threads.resolveThread({ ...args, allowMutateExisting: !isManaged });
+      let res;
+      try {
+        res = await threads.resolveThread({ ...args, allowMutateExisting: !isManaged });
+      } catch (err) {
+        if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
+          const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
+          const callerWsId = args?.callerAgent ? (threads.findThreadByKey(args.callerAgent)?.ws?.id ?? null) : null;
+          appendAudit({ actor, project: callerWsId, op: 'thread.resolve', target: args?.topic ?? null, status: 'denied', detail: err.message });
+        }
+        throw err;
+      }
       publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: res.key }));
       return res;
     },
@@ -80,6 +90,7 @@ export function threadOps(ctx) {
 
     'thread.start': async (args) => {
       const a = getAgent(resolveKey(args));
+      threads.assertThreadConfigured(a.name);
       await a.serialized(() => a.ensureReady());
       return a.status();
     },
