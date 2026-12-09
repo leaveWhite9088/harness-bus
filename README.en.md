@@ -20,7 +20,7 @@
 <h2 align="center">Stay in your favorite client. Let your agent summon local native CLIs.</h2>
 
 <p align="center">
-  No more juggling terminal tabs. Just state your goal — your main agent autonomously calls local Claude Code, Codex, DeepSeek, and more to build in relay or review in parallel.<br />
+  No more juggling terminal tabs. Just state your goal — your main agent autonomously calls local Claude Code, Codex, DSH, Antigravity, and more to build in relay or review in parallel.<br />
   A model's own native harness always knows it best — zero copy-pasting, zero wrapper compromises.
 </p>
 

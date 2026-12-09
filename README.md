@@ -20,7 +20,7 @@
 <h2 align="center">留在顺手的客户端里，让主代理调度本机多款原生 CLI。</h2>
 
 <p align="center">
-  不用自己开终端切窗口，你只管提需求，主代理会自动调用 Claude、Codex、DeepSeek 等原装工具接力实现、并行会审。<br />
+  不用自己开终端切窗口，你只管提需求，主代理会自动调用 Claude Code、Codex、DSH、Antigravity 等原装工具接力实现、并行会审。<br />
   模型自己的原生 Harness 总是最适合自己的——不复制粘贴，不做套壳妥协。
 </p>
 
