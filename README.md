@@ -27,12 +27,9 @@
   <a href="#核心体验"><ins>核心体验 →</ins></a>
 </h3>
 
-<!-- 上传 demo.mp4 至 GitHub 后，可将此处替换为 user-attachments 视频链接以启用原生内联播放 -->
-<p align="center">
-  <img src="assets/demo-poster.png" alt="Harness Bus 28 秒实机运行演示" width="920" />
-</p>
+https://github.com/user-attachments/assets/1bc6076c-6291-4c6d-8e5a-e0937700a353
 
-<p align="center"><sub>▲ 一句话并行会审 · 轻量仪表盘实时透视与插话接管</sub></p>
+<p align="center"><sub>▲ 28 秒实机演示 · 一句话并行会审 · 轻量仪表盘随时接管</sub></p>
 
 ---
 

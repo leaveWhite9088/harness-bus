@@ -27,12 +27,9 @@
   <a href="#key-features"><ins>Key Features →</ins></a>
 </h3>
 
-<!-- Once demo-en.mp4 is uploaded to GitHub, replace this block with the user-attachments video URL for native inline playback -->
-<p align="center">
-  <img src="assets/demo-poster-en.png" alt="Harness Bus 28-second Live Demo" width="920" />
-</p>
+https://github.com/user-attachments/assets/b70107f9-c019-4e45-a0f5-a870eb59b1a8
 
-<p align="center"><sub>▲ Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
+<p align="center"><sub>▲ 28s Live Walkthrough · Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
 
 ---
 
