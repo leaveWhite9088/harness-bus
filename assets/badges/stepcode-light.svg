@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="149" height="31" viewBox="0 0 149 31" role="img" aria-label="Step Code v0.1.9">
+  <title>Step Code · verified v0.1.9</title>
+  <defs>
+    <clipPath id="c-stepcode-light">
+      <rect x="0.5" y="0.5" width="148" height="29" rx="7.5"/>
+    </clipPath>
+  </defs>
+  <rect x="0.5" y="1.5" width="148" height="29" rx="7.5" fill="#cfc7b5"/>
+  <g clip-path="url(#c-stepcode-light)">
+    <rect x="0" y="0" width="149" height="30" fill="#fffefb"/>
+    <rect x="94" y="0" width="55" height="30" fill="#e8f3f9"/>
+    <line x1="94" y1="0" x2="94" y2="30" stroke="#e5dfd2" stroke-width="1"/>
+    <line x1="1" y1="1.2" x2="148" y2="1.2" stroke="rgba(255,255,255,0.85)" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="148" height="29" rx="7.5" fill="none" stroke="#dbd4c4" stroke-width="1"/>
+  <svg x="8.5" y="7.25" width="15.5" height="15.5" viewBox="0 0 24 24">
+    <path d="M22.012 0h1.032v.927H24v.968h-.956V3.78h-1.032V1.896h-1.878v-.97h1.878V0zM2.6 12.371V1.87h.969v10.502h-.97zm10.423.66h10.95v.918h-6.208v9.579h-4.742V13.03zM5.629 3.333v12.356H0v4.51h10.386V8L20.859 8l-.003-4.668-15.227.001z" fill="url(#stepcode-light-lobe-icons-stepfun-_R_0_)" fill-rule="evenodd"></path><defs><linearGradient gradientUnits="userSpaceOnUse" id="stepcode-light-lobe-icons-stepfun-_R_0_" x1="1.646" x2="18.342" y1="1.916" y2="22.091"><stop stop-color="#01A9FF"></stop><stop offset="1" stop-color="#0160FF"></stop></linearGradient></defs>
+  </svg>
+  <text x="31" y="15.3" dominant-baseline="central" fill="#24262b" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="11.8" font-weight="600" letter-spacing="-0.01em">Step Code</text>
+  <text x="121.5" y="15.5" text-anchor="middle" dominant-baseline="central" fill="#2b5c7a" font-family="ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace" font-size="10.4" font-weight="600">v0.1.9</text>
+</svg>

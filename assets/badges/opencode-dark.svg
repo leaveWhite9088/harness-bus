@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="157" height="31" viewBox="0 0 157 31" role="img" aria-label="OpenCode v1.19.6">
+  <title>OpenCode · verified v1.19.6</title>
+  <defs>
+    <clipPath id="c-opencode-dark">
+      <rect x="0.5" y="0.5" width="156" height="29" rx="7.5"/>
+    </clipPath>
+  </defs>
+  <rect x="0.5" y="1.5" width="156" height="29" rx="7.5" fill="#0e1117"/>
+  <g clip-path="url(#c-opencode-dark)">
+    <rect x="0" y="0" width="157" height="30" fill="#1a1e26"/>
+    <rect x="95" y="0" width="62" height="30" fill="#1f3432"/>
+    <line x1="95" y1="0" x2="95" y2="30" stroke="#2d3340" stroke-width="1"/>
+    <line x1="1" y1="1.2" x2="156" y2="1.2" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="156" height="29" rx="7.5" fill="none" stroke="#323846" stroke-width="1"/>
+  <svg x="8.5" y="7.25" width="15.5" height="15.5" viewBox="0 0 512 512">
+    <rect width="512" height="512" rx="96" fill="#2b2f38"/><path d="M320 224V352H192V224H320Z" fill="#7c828f"/><path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="#f5f7fa"/>
+  </svg>
+  <text x="31" y="15.3" dominant-baseline="central" fill="#eceae3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="11.8" font-weight="600" letter-spacing="-0.01em">OpenCode</text>
+  <text x="126" y="15.5" text-anchor="middle" dominant-baseline="central" fill="#a9d4cd" font-family="ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace" font-size="10.4" font-weight="600">v1.19.6</text>
+</svg>

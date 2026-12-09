@@ -1,0 +1,219 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
+    <img src="assets/logo.png" width="104" alt="Harness Bus" />
+  </picture>
+</p>
+
+<h1 align="center">Harness Bus</h1>
+
+<p align="center">
+  <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
+  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53" alt="Node.js 22+" /></a>
+  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/deps-zero%20runtime-5d4b8c" alt="Zero Runtime Dependencies" />
+</p>
+
+<p align="center"><sub><a href="README.md">简体中文</a> · <strong>English</strong></sub></p>
+
+<h2 align="center">Stay in your favorite client. Orchestrate local native coding CLIs.</h2>
+
+<p align="center">A model's own native harness always knows it best. Let Claude review architecture, Codex write core logic, and DeepSeek &amp; Kimi hunt bugs in parallel —<br />zero window-switching, zero copy-pasting, zero wrapper compromises.</p>
+
+<h3 align="center">
+  <a href="#get-started-in-60-seconds"><ins>Quick Start (60s)</ins></a> &nbsp;·&nbsp;
+  <a href="#supported-native-clis"><ins>Supported CLIs</ins></a> &nbsp;·&nbsp;
+  <a href="#key-features"><ins>Key Features →</ins></a>
+</h3>
+
+<!-- Once demo-en.mp4 is uploaded to GitHub, replace this block with the user-attachments video URL for native inline playback -->
+<p align="center">
+  <img src="assets/demo-poster-en.png" alt="Harness Bus 28-second Live Demo" width="920" />
+</p>
+
+<p align="center"><sub>▲ Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
+
+---
+
+## Key Features
+
+<table>
+<tr>
+<td width="46%" valign="middle">
+
+### Parallel Review in Plain Language
+
+No flags or scripts to memorize. Stay in your favorite AI coding client, ask in plain language, and fan out tasks across multiple local native CLIs simultaneously.
+
+Harness Bus strips verbose reasoning and terminal noise, returning **distilled summaries under 3,000 characters** to your main thread while archiving full transcripts locally in `~/.harness-bus`.
+
+[View workflow overview →](assets/usage.png)
+
+</td>
+<td width="54%">
+  <picture>
+    <source srcset="assets/features/fanout.webp" type="image/webp" />
+    <img src="assets/features/fanout.jpg" alt="Delegating a parallel code review across multiple native CLIs in plain language" width="100%" />
+  </picture>
+</td>
+</tr>
+<tr>
+<td width="46%" valign="middle">
+
+### Lightweight Dashboard &amp; Live Takeover
+
+Invisible in the background until you need it. Run `hbus ui` anytime to open the graph-paper engineering notebook dashboard for long-running tasks.
+
+Watch every active thread at a glance, expand full reasoning traces and tool calls, configure third-party API providers visually, or jump straight into the composer to steer an agent live.
+
+[View full dashboard screenshot →](assets/web-ui-showcase.png)
+
+</td>
+<td width="54%">
+  <picture>
+    <source srcset="assets/features/webui.webp" type="image/webp" />
+    <img src="assets/features/webui.jpg" alt="Graph-paper lightweight dashboard showing live threads, traces, and inline follow-up" width="100%" />
+  </picture>
+</td>
+</tr>
+</table>
+
+**Also in the box:**
+
+- **Named Topic Threads with Prompt Caching**: Reuse a topic (`--topic`) to keep long-lived context and hit upstream prompt caches; omit it to spin up clean parallel threads without cross-talk.
+- **Process-Isolated Third-Party Providers**: Configure a custom endpoint once and inject it across supported CLIs via process-level env/dirs — **never modifies your global host configs**, and never echoes plaintext API keys.
+- **6 Built-in Specialist Roles**: Reviewer, debugger, architect, coder, and more are injected directly into worker CLIs without bloating your main chat; import custom Markdown roles with one command.
+- **Native Protocols &amp; Bounded Self-Healing**: Direct ACP / RPC connections with headless permissions and thinking-format alignment, upstream reconnect visibility, graceful async handoff, and full process-tree cleanup.
+- **Guardrails &amp; Loop Prevention**: Managed sub-agents run with one-time tokens, strict workspace symlink boundaries, and recursion-loop breakers; after a daemon crash, interrupted jobs are recorded and never silently re-run.
+- **Personal Routing &amp; Clean Uninstall**: Override default routing in `references/custom.md` (always preserved across `hbus upgrade`), or run `hbus uninstall` anytime for a spotless exit.
+
+---
+
+## Supported Native CLIs
+
+<a id="supported-clis"></a>
+
+Connected natively via a zero-internal-dependency, pluggable driver layer — independently maintained per vendor and continuously expanding:
+
+<p align="center">
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.337" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.13.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.2.2-rc.5" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.5.9" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/kimi-dark.svg" /><img src="assets/badges/kimi-light.svg" height="31" alt="Kimi Code v2.9.1" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.5" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.107" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
+</p>
+
+<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> use built-in login)</sub></p>
+
+<a id="cli-matrix"></a>
+
+<details>
+<summary><strong>Verified CLI versions, install commands &amp; login reference</strong></summary>
+
+<br />
+
+> Once installed, run `hbus doctor` anytime to compare your local CLI versions against the verified baseline.
+
+| CLI | Tool | Verified Version | Recommended Install | Login |
+| --- | --- | --- | --- | --- |
+| `claude` | Claude Code | `2.1.337` (adapter `0.115.1`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.115.1 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
+| `codex` | Codex | `2.13.0` | `npm install -g @agentclientprotocol/codex-acp@2.13.0` (add `@openai/codex` for official login) | `codex login` |
+| `dsh` | DeepSeek Harness | `0.2.2-rc.5` | `npm install -g @deepseek-ai/dsh@0.2.2-rc.5` | `dsh` |
+| `agy` | Antigravity | `1.5.9` | Install via official Google Antigravity client (override path via `AGY_BIN`) | `agy` |
+| `kimi` | Kimi Code | `2.9.1` | `npm install -g @moonshot-ai/kimi-code@2.9.1` | `kimi login` |
+| `mcode` | MiniMax Code | `0.8.5` | `npm install -g @minimax-ai/code@0.8.5` | `mcode login` |
+| `grok` | Grok Build | `1.0.50` | Install standalone binary from xAI Grok Build (override path via `GROK_BIN`) | `grok login` |
+| `stepcode` | Step Code | `0.1.9` | Install standalone `step` binary from StepFun (override path via `STEP_BIN`) | `step login` |
+| `qoder` | Qoder | `1.1.107` | `npm install -g @qoder-ai/qodercli@1.1.107` | `qodercli login` |
+| `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
+| `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
+
+</details>
+
+---
+
+## Get Started in 60 Seconds
+
+> **Easiest way (Recommended)**: Send this single sentence to whichever AI coding agent you already use — it will install, verify, and set everything up for you:<br />**"Please install `@leavewhite9088/harness-bus` and initialize it following `SETUP_FOR_AI.md`."**
+
+Or run two commands yourself (requires [Node.js 22+](https://nodejs.org) and one or more logged-in local coding CLIs):
+
+```bash
+npm install -g @leavewhite9088/harness-bus   # 1. Install zero-dependency package (exposes `hbus`)
+hbus init                                    # 2. Detect local CLIs, install progressive skills & check daemon
+```
+
+Then go right back to your favorite client — no config edits, no restart needed. For example, speaking directly to Gemini 4 Neon as your coordinator in Antigravity:
+
+- *"Have Claude Code (Opus 5.5) write the architecture and module design, hand it to Codex (ChatGPT Sol 6.2, high reasoning) to implement, then let DeepSeek (DeepSeek 4.1 Flash) review the diff — keep iterating on any review feedback, and once everything is solid, report the implementation and review summary back to me."*
+- *"Pick up where we left off on the race-condition work: have Codex (ChatGPT Sol 6.2, high reasoning) add concurrency edge-case tests, then ask Claude Code (Opus 5.5) to double-check."*
+
+<details>
+<summary><strong>CLI command reference</strong> (your AI agent handles these automatically, or run them manually anytime)</summary>
+
+<br />
+
+```bash
+hbus list                                                           # Show ready local CLIs, built-in roles & active threads
+hbus run --cli codex --role reviewer --topic auth "Review auth"     # Delegate on a persistent topic thread (--stdin / --file supported)
+hbus fanout --targets claude,codex,dsh --role reviewer "Review PR"  # Fan out to multiple native CLIs in parallel
+hbus ps --watch                                                     # Live monitor for active jobs, stages & reconnect status
+hbus ui                                                             # Launch the lightweight browser dashboard on demand
+hbus models codex                                                   # Inspect available models, reasoning efforts & providers
+hbus thread show auth                                               # Thread management (show / update / reset / probe / recover / transcript / queue)
+hbus role add --file ./audit.md                                     # Import a custom role from Markdown
+hbus doctor --probe                                                 # Check local CLIs & skills (--probe runs zero-token adapter handshake)
+hbus auth                                                           # Check login status and print official login instructions
+hbus logs                                                           # Tail daemon logs (works offline without spawning daemon)
+hbus upgrade                                                        # Upgrade smoothly (refreshes official skills, keeps custom.md)
+hbus uninstall                                                      # Cleanly remove skills and stop daemon (--force removes custom.md too)
+```
+
+</details>
+
+---
+
+## Architecture
+
+![Harness Bus Architecture](assets/architecture.png)
+
+- **Zero-Intrusion Entry**: Stay in any native coding client. Layered progressive skills (`SKILL.md`, `routing.md`, `playbooks.md`, plus your never-overwritten `custom.md`) are automatically synced to client and shared skill directories with zero idle context overhead.
+- **Local Singleton Bus (`agentd`)**: Auto-starts on demand to manage named topic threads, persistent protocol worker pools, specialist roles, process-level provider injection, fail-closed security guards, reconnect telemetry, and WAL recovery.
+- **Pluggable Native Drivers**: Zero-internal-dependency per-vendor drivers speaking native ACP / RPC protocols with unified headless permissions and thinking-format preservation.
+
+<details>
+<summary><strong>Source development &amp; container / Kubernetes notes</strong></summary>
+
+<br />
+
+- **Source development**: Clone the repo and run `npm install && npm run build -w @harness-bus/web` (required before opening `hbus ui`), then invoke via `npm run hbus -- <subcommand>`. Run `npm run check` before commits and `npm run release:drivers` to audit pinned CLI versions. If your npm mirror hasn't synced yet, append `--registry=https://registry.npmjs.org`.
+- **Container / Kubernetes**: The bundled `docker compose` stack enables `init: true` (tini as PID 1). If running the daemon via plain `docker run` or Kubernetes Pods, pass `--init` (or use tini) so killed worker process trees are properly reaped and don't linger as zombies.
+
+</details>
+
+---
+
+## Contributors
+
+Thanks to everyone who contributed code, issues, and feedback:
+
+<a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
+</a>
+
+---
+
+<p align="center">
+  <a href="SETUP_FOR_AI.md">AI Setup Guide</a> ·
+  <a href="ARCHITECTURE.md">Architecture</a> ·
+  <a href="AGENTS.md">Engineering Rules</a> ·
+  <a href="reports/report.md">Quality &amp; Security Report</a>
+</p>

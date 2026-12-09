@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="107" height="31" viewBox="0 0 107 31" role="img" aria-label="Pi v1.8.0">
+  <title>Pi · verified v1.8.0</title>
+  <defs>
+    <clipPath id="c-pi-dark">
+      <rect x="0.5" y="0.5" width="106" height="29" rx="7.5"/>
+    </clipPath>
+  </defs>
+  <rect x="0.5" y="1.5" width="106" height="29" rx="7.5" fill="#0e1117"/>
+  <g clip-path="url(#c-pi-dark)">
+    <rect x="0" y="0" width="107" height="30" fill="#1a1e26"/>
+    <rect x="52" y="0" width="55" height="30" fill="#223223"/>
+    <line x1="52" y1="0" x2="52" y2="30" stroke="#2d3340" stroke-width="1"/>
+    <line x1="1" y1="1.2" x2="106" y2="1.2" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="106" height="29" rx="7.5" fill="none" stroke="#323846" stroke-width="1"/>
+  <svg x="8.5" y="7.25" width="15.5" height="15.5" viewBox="0 0 560 560">
+    <g fill="#eceff4"><path  d="M420 280H280V140H0V0H420V280Z"/>
+  <path  d="M560 560H420V280H560V560Z"/>
+  <path  d="M140 560H0V140H140V280H280V420H140V560Z"/></g>
+  </svg>
+  <text x="31" y="15.3" dominant-baseline="central" fill="#eceae3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="11.8" font-weight="600" letter-spacing="-0.01em">Pi</text>
+  <text x="79.5" y="15.5" text-anchor="middle" dominant-baseline="central" fill="#bad9b2" font-family="ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace" font-size="10.4" font-weight="600">v1.8.0</text>
+</svg>

@@ -58,8 +58,11 @@ for (const doc of ['README.md', 'ARCHITECTURE.md']) {
   if (!existsSync(docSrc)) continue;
   const rewritten = readFileSync(docSrc, 'utf8')
     .replace(/(src|srcset)="(assets\/[^"]+)"/g, `$1="${RAW_BASE}/$2"`)
+    .replace(/href="(assets\/[^"]+)"/g, `href="${BLOB_BASE}/$1"`)
     .replace(/!\[([^\]]*)\]\((assets\/[^)]+)\)/g, `![$1](${RAW_BASE}/$2)`)
-    .replace(/\]\(((?:SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`);
+    .replace(/(?<!!)\[([^\]]+)\]\((assets\/[^)]+)\)/g, `[$1](${BLOB_BASE}/$2)`)
+    .replace(/\]\(((?:README(?:\.en)?|SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`)
+    .replace(/href="((?:README(?:\.en)?|SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)"/g, `href="${BLOB_BASE}/$1"`);
   writeFileSync(join(OUT, doc), rewritten, 'utf8');
 }
 
