@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
-export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}`;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HBUS_ENTRY = join(HERE, 'hbus.mjs');
@@ -82,7 +82,7 @@ export function compareSemver(a, b) {
   return 0;
 }
 
-export function readUpdateCache({ dataDir } = {}) {
+function readUpdateCache({ dataDir } = {}) {
   const file = updateCacheFile(dataDir);
   if (!existsSync(file)) return null;
   try {
@@ -105,7 +105,7 @@ export function writeUpdateCache(record, { dataDir } = {}) {
   renameSync(tmp, file);
 }
 
-export function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), intervalMs = CHECK_INTERVAL_MS } = {}) {
+function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), intervalMs = CHECK_INTERVAL_MS } = {}) {
   const cache = readUpdateCache({ dataDir });
   const stale = !cache || !cache.checkedAt || now - cache.checkedAt >= intervalMs;
   const latest = cache?.latest ?? null;
@@ -134,7 +134,7 @@ function fetchViaNpmView(timeoutMs) {
   }
 }
 
-export async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = {}) {
+async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = {}) {
   const isCustomFetch = typeof fetchImpl === 'function';
   const doFetch = isCustomFetch ? fetchImpl : globalThis.fetch;
   const regBase = (process.env.npm_config_registry || '').replace(/\/+$/, '');
@@ -211,7 +211,7 @@ export async function checkForUpdate({
   return { hasUpdate, current: currentVersion, latest: fetched.latest, checkedAt: now, stale: false, fromCache: false, ok: true };
 }
 
-export function formatUpdateNotice({ current, latest }) {
+function formatUpdateNotice({ current, latest }) {
   return `💡 发现 Harness Bus 新版本 ${latest}（当前 ${current}），运行 "hbus upgrade" 即可一键无痛更新（刷新官方技能，自动保留个人 custom.md）。`;
 }
 

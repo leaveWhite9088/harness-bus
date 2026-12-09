@@ -96,7 +96,7 @@ function formatModelTag(model, effort) {
   return '';
 }
 
-export function formatDuration(ms) {
+function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
   if (n < 1000) return `${Math.round(n)}ms`;

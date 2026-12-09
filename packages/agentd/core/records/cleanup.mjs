@@ -5,7 +5,7 @@ import { forgetProject as forgetJournal } from './journal.mjs';
 import { forgetReceipts } from './receipts.mjs';
 import { forgetTranscripts } from './transcripts.mjs';
 
-export const RUN_LOG_KEEP_MS = 14 * 24 * 3600 * 1000;
+const RUN_LOG_KEEP_MS = 14 * 24 * 3600 * 1000;
 
 export function pruneRunLogs(runsDir, keepMs = RUN_LOG_KEEP_MS, now = Date.now()) {
   let removed = 0;

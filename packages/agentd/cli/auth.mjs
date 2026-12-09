@@ -257,7 +257,7 @@ export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon =
   return lines.join('\n');
 }
 
-export function formatDeviceLoginStatus(data) {
+function formatDeviceLoginStatus(data) {
   if (data?.daemonRunning === false) return '守护进程未运行，当前没有进行中的设备码登录。';
   if (data?.cli) {
     if (!data.attempt) {

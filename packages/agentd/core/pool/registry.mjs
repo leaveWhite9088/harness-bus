@@ -34,7 +34,7 @@ function isIdleEvictable(agent, requester, tried) {
   return true;
 }
 
-export function pickIdleEvictionVictim(requester = null, tried = new Set()) {
+function pickIdleEvictionVictim(requester = null, tried = new Set()) {
   let victim = null;
   for (const a of pool.values()) {
     if (!isIdleEvictable(a, requester, tried)) continue;

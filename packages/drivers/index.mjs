@@ -78,7 +78,6 @@ export function cliCatalog() {
 export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, killProcessTree, packageBin, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
-  PROBE_IDS,
   applyProvider,
   checkEndpoint,
   discoverModels,

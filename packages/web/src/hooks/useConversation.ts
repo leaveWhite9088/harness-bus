@@ -195,21 +195,28 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
   }, [pullPage]);
 
-  const load = useCallback(async () => {
-    const cur = threadRef.current;
+  const resetRefs = useCallback((cur: ThreadItem | undefined) => {
     const g = ++gen.current;
     itemsRef.current = [];
     lastSeq.current = 0;
     echoed.current = [];
     starts.current.clear();
     liveAt.current = null;
-    sessionId.current = null;
+    sessionId.current = cur?.sessionId || null;
     pullInflight.current = false;
     pullQueued.current = false;
     liveInflight.current = false;
-    setItems([]);
+    turnRef.current = null;
+    return g;
+  }, []);
+
+  const load = useCallback(async (preGen?: number) => {
+    const cur = threadRef.current;
+    const g = preGen ?? resetRefs(cur);
+    if (g !== gen.current) return;
+    setItems([...itemsRef.current]);
     setLoadError(null);
-    putTurn(null);
+    setTurn(null);
     if (!cur) {
       setLoading(false);
       return;
@@ -225,7 +232,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     } finally {
       if (g === gen.current) setLoading(false);
     }
-  }, [pull]);
+  }, [pull, resetRefs]);
 
   const loadedRef = useRef<{ key: string; version: number } | null>(null);
   const activeSid = thread?.sessionId ?? null;
@@ -239,10 +246,12 @@ export function useConversation(thread: ThreadItem | undefined) {
       let cancelled = false;
       let started = false;
       loadedRef.current = { key: threadKey, version };
+      // Synchronously advance generation & clear stale refs before sibling effects run in this commit.
+      const g = resetRefs(threadRef.current);
       void Promise.resolve().then(() => {
         if (cancelled) return;
         started = true;
-        void load();
+        void load(g);
       });
       return () => {
         cancelled = true;
@@ -262,7 +271,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     } else if (sessionId.current !== activeSid) {
       return scheduleLoad();
     }
-  }, [load, pull, version, threadKey, activeSid]);
+  }, [load, pull, resetRefs, version, threadKey, activeSid]);
 
   const busy = Boolean(thread?.busy);
   useEffect(() => {

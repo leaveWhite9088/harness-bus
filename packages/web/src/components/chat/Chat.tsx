@@ -58,13 +58,22 @@ export function Chat() {
   const retrying = view.key === threadKey ? view.retrying : false;
   const visibleCount = view.key === threadKey ? view.visibleCount : DEFAULT_VISIBLE_BLOCKS;
   const patchView = (patch: Partial<{ away: boolean; retrying: boolean; visibleCount: number }>) =>
-    setView((prev) => ({
-      key: threadKey,
-      away: prev.key === threadKey ? prev.away : false,
-      retrying: prev.key === threadKey ? prev.retrying : false,
-      visibleCount: prev.key === threadKey ? prev.visibleCount : DEFAULT_VISIBLE_BLOCKS,
-      ...patch,
-    }));
+    setView((prev) => {
+      const base =
+        prev.key === threadKey
+          ? prev
+          : { key: threadKey, away: false, retrying: false, visibleCount: DEFAULT_VISIBLE_BLOCKS };
+      const next = { ...base, ...patch };
+      if (
+        prev.key === next.key &&
+        prev.away === next.away &&
+        prev.retrying === next.retrying &&
+        prev.visibleCount === next.visibleCount
+      ) {
+        return prev;
+      }
+      return next;
+    });
   const [busyJobId, setBusyJobId] = useState<string | null>(null);
   const qc = useQueryClient();
   const setDrawer = useUi((s) => s.setDrawer);
@@ -120,7 +129,13 @@ export function Chat() {
     const prevHeight = s?.scrollHeight ?? 0;
     const prevTop = s?.scrollTop ?? 0;
     stick.current = false;
-    patchView({ visibleCount: visibleCount + DEFAULT_VISIBLE_BLOCKS });
+    setView((prev) => {
+      const base =
+        prev.key === threadKey
+          ? prev
+          : { key: threadKey, away: false, retrying: false, visibleCount: DEFAULT_VISIBLE_BLOCKS };
+      return { ...base, visibleCount: base.visibleCount + DEFAULT_VISIBLE_BLOCKS };
+    });
     if (s) {
       requestAnimationFrame(() => {
         s.scrollTop = prevTop + (s.scrollHeight - prevHeight);
@@ -141,6 +156,7 @@ export function Chat() {
   const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
   const retryFailedTurn = async (isInterrupted: boolean) => {
     if (retrying) return;
+    const originKey = threadKey;
     const prompt = isInterrupted || !lastUserBeforeError
       ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
       : lastUserBeforeError;
@@ -150,7 +166,7 @@ export function Chat() {
     } catch (err) {
       toast((err as Error).message || '重试发送失败');
     } finally {
-      patchView({ retrying: false });
+      setView((prev) => (prev.key === originKey && prev.retrying ? { ...prev, retrying: false } : prev));
     }
   };
 

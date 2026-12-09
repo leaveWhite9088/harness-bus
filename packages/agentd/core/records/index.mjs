@@ -1,4 +1,4 @@
-export { RUN_LOG_KEEP_MS, forgetProject, pruneAllRunLogs, pruneRunLogs, readDaemonLog } from './cleanup.mjs';
+export { forgetProject, pruneAllRunLogs, pruneRunLogs, readDaemonLog } from './cleanup.mjs';
 export { clearInterrupted, initJournal, interruptedOf, journalEnd, journalStart, reconcileJournal } from './journal.mjs';
 export { computeMetrics } from './metrics.mjs';
 export { appendAudit, appendReceipt, readAudits, readReceipts } from './receipts.mjs';

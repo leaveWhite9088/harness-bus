@@ -1,4 +1,4 @@
-export { COMPACT_PROMPT, canCompact, contextOf, isCompactCommand } from './compaction.mjs';
+export { canCompact, contextOf, isCompactCommand } from './compaction.mjs';
 export { issueManagedToken, resolveManagedToken, revokeManagedTokens } from './managed-tokens.mjs';
 export { modelName, runMetrics } from './metrics.mjs';
 export { entry, forgetProject, markEphemeral, noteSession, saved, seedContexts, unmarkEphemeral } from './store.mjs';

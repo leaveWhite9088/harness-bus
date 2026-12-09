@@ -49,7 +49,7 @@ function isBinaryCompatible(file, match) {
   }
 }
 
-export function readManifest() {
+function readManifest() {
   try {
     const mtime = statSync(CLIS_FILE).mtimeMs;
     if (mtime !== cached.mtime) {
@@ -62,7 +62,7 @@ export function readManifest() {
   }
 }
 
-export function nodeBin() {
+function nodeBin() {
   return process.env.MCODE_NODE_BIN || readManifest()?.node || process.execPath;
 }
 

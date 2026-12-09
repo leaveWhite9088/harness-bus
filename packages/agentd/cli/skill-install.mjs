@@ -8,7 +8,7 @@ export const SKILL_SOURCE = join(HERE, 'skill', 'SKILL.md');
 export const ROUTING_SOURCE = join(HERE, 'skill', 'references', 'routing.md');
 export const PLAYBOOKS_SOURCE = join(HERE, 'skill', 'references', 'playbooks.md');
 export const CUSTOM_SOURCE = join(HERE, 'skill', 'references', 'custom.md');
-export const SKILL_NAME = 'harness-bus';
+const SKILL_NAME = 'harness-bus';
 
 function atomicWrite(file, content) {
   mkdirSync(dirname(file), { recursive: true });

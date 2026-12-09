@@ -30,7 +30,9 @@ const WEB_COLOR_ALLOWLIST = new Set([
 
 // Public library/programmatic entry exports intentionally kept even if not imported by another repo file.
 const DEAD_EXPORT_ALLOWLIST = new Set([
-  // External programmatic client/preflight helpers kept as part of package APIs.
+  // pi-adapter is launched as a standalone child process; layers-test mandates its barrel export surface.
+  'packages/agentd/pi-adapter/acp-adapter.mjs#ACP_ADAPTER_PATH',
+  'packages/agentd/pi-adapter/acp-adapter.mjs#startAcpAdapter',
 ]);
 
 // ============================================================================
@@ -55,11 +57,11 @@ const stripJsComments = (text) =>
     .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
 
-const stripCssComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '');
+const stripCssComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
 
 function extractSpecifiers(code) {
   const specs = [];
-  for (const m of code.matchAll(/\b(?:import|export)\s+(?:type\s+)?[\s\S]*?\bfrom\s*['"]([^'"]+)['"]/g)) specs.push(m[1]);
+  for (const m of code.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) specs.push(m[1]);
   for (const m of code.matchAll(/\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) specs.push(m[1]);
   for (const m of code.matchAll(/(?:^|\n)\s*import\s+['"]([^'"]+)['"]/g)) specs.push(m[1]);
   return [...new Set(specs)];
@@ -188,7 +190,10 @@ for (const [label, files, aliasRoot] of [
 
   const badDriverImports = [];
   const badDriverFsWrites = [];
-  const FS_WRITE_API_RE = /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|renameSync|rename|copyFileSync|copyFile|chmodSync|chmod|createWriteStream)\b/;
+  const FS_WRITE_IMPORT_RE =
+    /\bimport\s*\{[^}]*\b(?:writeFileSync|writeFile|appendFileSync|appendFile|mkdirSync|mkdir|rmSync|rm|unlinkSync|unlink|renameSync|rename|copyFileSync|copyFile|chmodSync|chmod|createWriteStream)\b[^}]*\}\s*from\s*['"](?:node:)?fs(?:\/promises)?['"]/;
+  const FS_WRITE_CALL_RE =
+    /\b(?:writeFileSync|writeFile|appendFileSync|appendFile|mkdirSync|mkdir|rmSync|unlinkSync|unlink|renameSync|rename|copyFileSync|copyFile|chmodSync|chmod|createWriteStream)\s*\(|\bfs\.rm\s*\(/;
   for (const f of driverProdFiles) {
     const r = rel(f);
     const m = /^packages\/drivers\/([^/]+)\/(.+)$/.exec(r);
@@ -199,7 +204,7 @@ for (const [label, files, aliasRoot] of [
       const ok = spec.startsWith('node:') || spec.startsWith('./') || spec === '../shared/index.mjs';
       if (!ok) badDriverImports.push(`${r} -> ${spec}`);
     }
-    if (FS_WRITE_API_RE.test(code)) {
+    if (FS_WRITE_IMPORT_RE.test(code) || FS_WRITE_CALL_RE.test(code)) {
       badDriverFsWrites.push(`${r} (${cliDir})`);
     }
   }
@@ -225,7 +230,7 @@ for (const [label, files, aliasRoot] of [
     const r = rel(f);
     if (RAW_KILL_ALLOWLIST.has(r)) continue;
     const code = stripJsComments(readFileSync(f, 'utf8'));
-    if (/\.kill\s*\(/.test(code)) rawKills.push(r);
+    if (/(?:\?\.|\.)kill(?:\?\.)?\s*\(/.test(code)) rawKills.push(r);
   }
   check(
     'no raw .kill() in production code outside killTree/killProcessTree implementations (use killTree from core/base or killProcessTree from @harness-bus/drivers)',
@@ -299,6 +304,34 @@ for (const [label, files, aliasRoot] of [
     colorViolations.join('; '),
   );
 
+  function extractApiPathLiterals(code) {
+    const out = [];
+    for (const m of code.matchAll(/(?<![.\w$])api\b/g)) {
+      let i = m.index + m[0].length;
+      while (i < code.length && /\s/.test(code[i])) i += 1;
+      if (code[i] === '<') {
+        let depth = 0;
+        while (i < code.length) {
+          if (code[i] === '<') depth += 1;
+          else if (code[i] === '>') {
+            depth -= 1;
+            if (depth === 0) {
+              i += 1;
+              break;
+            }
+          }
+          i += 1;
+        }
+        while (i < code.length && /\s/.test(code[i])) i += 1;
+      }
+      if (code[i] !== '(') continue;
+      const tail = code.slice(i + 1, i + 260);
+      const argMatch = /^\s*['"][A-Z]+['"]\s*,\s*(['"`])([^'"`]+)\1/.exec(tail);
+      if (argMatch) out.push(argMatch[2]);
+    }
+    return out;
+  }
+
   const networkViolations = [];
   for (const f of webSrcTsFiles) {
     const r = rel(f);
@@ -312,9 +345,9 @@ for (const [label, files, aliasRoot] of [
     for (const m of code.matchAll(/\bnew\s+EventSource\s*\(\s*(['"`])([^'"`]+)\1/g)) {
       if (!m[2].startsWith('/api/')) networkViolations.push(`${r}: EventSource('${m[2]}') must target /api/*`);
     }
-    for (const m of code.matchAll(/\bapi(?:<[^>\n]*>)?\s*\(\s*['"][A-Z]+['"]\s*,\s*(['"`])([^'"`]+)\1/g)) {
-      if (!m[2].startsWith('/api/') && !m[2].startsWith('${')) {
-        networkViolations.push(`${r}: api() path '${m[2]}' must start with /api/`);
+    for (const p of extractApiPathLiterals(code)) {
+      if (!p.startsWith('/api/') && !p.startsWith('${')) {
+        networkViolations.push(`${r}: api() path '${p}' must start with /api/`);
       }
     }
   }
@@ -359,7 +392,7 @@ for (const [label, files, aliasRoot] of [
       names.add(m[1]);
     }
     // Named export list without `from`: `export { a, b as c };`
-    for (const m of code.matchAll(/(?:^|\n)\s*export\s*\{([^}]+)\}\s*(?!from\b)/g)) {
+    for (const m of code.matchAll(/(?:^|\n)\s*export\s*\{([^}]+)\}(?!\s*from\b)/g)) {
       for (const part of m[1].split(',')) {
         const cleaned = part.replace(/\btype\s+/, '').trim();
         if (!cleaned) continue;
@@ -390,13 +423,13 @@ for (const [label, files, aliasRoot] of [
     }
   }
 
-  // Gather every identifier referenced in non-barrel consumer files (excluding the defining file itself).
-  // Specifically check imports, destructuring from dynamic imports, and namespace member reads (`ns.sym`).
+  // Gather every identifier referenced in non-barrel consumer files (excluding the defining file itself
+  // and stripping re-export statements so mixed barrels cannot keep dead exports artificially alive).
   const nonBarrelConsumers = allConsumerFiles.filter((f) => !barrelFiles.has(rel(f)));
   const consumerTokens = new Map(); // fileRel -> Set<word>
   for (const f of nonBarrelConsumers) {
     const r = rel(f);
-    const code = stripJsComments(readFileSync(f, 'utf8'));
+    const code = stripJsComments(readFileSync(f, 'utf8')).replace(/(?:^|\n)\s*export\s*\{[^}]+\}\s*from\s*['"][^'"]+['"]\s*;?/g, '\n');
     const words = new Set();
     for (const m of code.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) words.add(m[0]);
     consumerTokens.set(r, words);

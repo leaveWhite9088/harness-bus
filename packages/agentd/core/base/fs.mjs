@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 let seq = 0;
 
 export const DAEMON_LOG_MAX_BYTES = 5 * 1024 * 1024;
-export const LOG_TAIL_MAX_BYTES = 512 * 1024;
+const LOG_TAIL_MAX_BYTES = 512 * 1024;
 
 export function atomicWriteFile(file, content, { mode = null } = {}) {
   mkdirSync(dirname(file), { recursive: true });

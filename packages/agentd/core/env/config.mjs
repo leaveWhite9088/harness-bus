@@ -58,10 +58,10 @@ function specFor(driver) {
 
 export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getDriver(t))]));
 
-export const AUTH_ERROR_RE =
+const AUTH_ERROR_RE =
   /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
-export function authHintFor(type) {
+function authHintFor(type) {
   return AGENTS[type]?.driver?.authHint ?? null;
 }
 
@@ -118,7 +118,7 @@ export function cliAvailability(install = currentInstall()) {
 
 const HIGH_EFFORT_RE = /^(high|xhigh|max)$/i;
 
-export const DEFAULT_STUCK_TOOL_MS = 300_000;
+const DEFAULT_STUCK_TOOL_MS = 300_000;
 export const controlTimeoutMs = () => {
   const envMs = Number(process.env.AGENTD_CONTROL_TIMEOUT_MS);
   if (envMs > 0) return Math.max(5_000, envMs);

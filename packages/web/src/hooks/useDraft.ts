@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { readStorage, removeStorage, writeStorage } from '@/lib/storage';
 
 function readDraft<T extends Record<string, string>>(key: string, saved: T): T {
@@ -15,12 +15,18 @@ export function useDraft<T extends Record<string, string>>(key: string, saved: T
   const baseValues = useMemo(() => readDraft(key, JSON.parse(savedSig) as T), [key, savedSig]);
   const [edited, setEdited] = useState<{ scope: string; values: T } | null>(null);
   const values = edited?.scope === scope ? edited.values : baseValues;
+  const latestRef = useRef<{ scope: string; values: T }>({ scope, values });
+  useLayoutEffect(() => {
+    latestRef.current = { scope, values };
+  });
 
   const differs = (a: string | undefined, b: string | undefined) => (a ?? '').trim() !== (b ?? '').trim();
   const dirty = (Object.keys(saved) as (keyof T)[]).some((k) => differs(values[k], saved[k]));
 
   const set = (patch: Partial<T>) => {
-    const next = { ...values, ...patch };
+    const cur = latestRef.current.scope === scope ? latestRef.current.values : baseValues;
+    const next = { ...cur, ...patch };
+    latestRef.current = { scope, values: next };
     const keep = Object.fromEntries(
       (Object.keys(saved) as (keyof T)[])
         .filter((k) => !secret.includes(k) && differs(next[k], saved[k]))
@@ -33,10 +39,12 @@ export function useDraft<T extends Record<string, string>>(key: string, saved: T
 
   const undo = () => {
     removeStorage(key);
+    latestRef.current = { scope, values: saved };
     setEdited({ scope, values: saved });
   };
   const clear = () => {
     removeStorage(key);
+    latestRef.current = { scope, values: saved };
     setEdited({ scope, values: saved });
   };
 

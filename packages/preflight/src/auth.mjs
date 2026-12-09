@@ -176,7 +176,7 @@ export function evidenceOf(file, fs = nodeFs) {
   return { state: 'credentials' };
 }
 
-export function resolveStatusCommand(driver, status, install, env = process.env) {
+function resolveStatusCommand(driver, status, install, env = process.env) {
   if (!status || !install) return null;
   if (status.pkg) {
     const dir = install.dir?.(status.pkg) ?? null;
@@ -311,7 +311,7 @@ function parseStatusOutput(mode, stdout, stderr) {
   return parseJsonStatus(stdout, stderr);
 }
 
-export function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
+function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
   if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) };
   let r;
@@ -332,7 +332,7 @@ export function runStatusCommand(driver, spec, { install = null, env = process.e
   return { ...parsed, command: cmd };
 }
 
-export function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
+function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
   if (!cmd) return Promise.resolve({ state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) });
   return new Promise((resolveDone) => {
@@ -545,8 +545,8 @@ export function authGuidance(driver, probe) {
   return lines;
 }
 
-export const AUTH_MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
-export const AUTH_WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
+const AUTH_MARK = { authenticated: '✓', unauthenticated: '✗', unknown: '?', 'not-installed': '·' };
+const AUTH_WORD = { authenticated: '已登录', unauthenticated: '未登录', unknown: '无法判断', 'not-installed': '未安装' };
 
 export function formatAuthReport({ results = [] }) {
   const lines = ['=== Harness Bus 登录状态 ==='];
