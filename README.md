@@ -1,31 +1,34 @@
-<p align="center">
+<div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
     <img src="assets/logo.png" width="104" alt="Harness Bus" />
   </picture>
-</p>
 
-<h1 align="center">Harness Bus</h1>
+  <h1>Harness Bus</h1>
 
-<p align="center">
-  <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
-  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53" alt="Node.js 22+" /></a>
-  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/deps-zero%20runtime-5d4b8c" alt="Zero Runtime Dependencies" />
-</p>
+  <p>
+    <strong>留在顺手的客户端里，一句话调度本机多款原生编程 CLI</strong><br />
+    模型自己的原生 Harness，总是最适合自己的——不切窗口、不复制粘贴、不做套壳妥协，完整保留各家原装实力。
+  </p>
 
-<p align="center"><sub><strong>简体中文</strong> · <a href="README.en.md">English</a></sub></p>
+  <p>
+    <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
+    <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
+    <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53" alt="Node.js 22+" /></a>
+    <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/deps-zero%20runtime-5d4b8c" alt="Zero Runtime Dependencies" />
+  </p>
 
-<h2 align="center">留在顺手的客户端里，调度本机多款原生编程 CLI。</h2>
-
-<p align="center">模型自己的原生 Harness，总是最适合自己的。让 Claude 审架构、Codex 写核心逻辑、DeepSeek 与 Kimi 并行查 Bug——<br />不切窗口、不复制粘贴、不做套壳妥协，完整保留各家原装实力。</p>
-
-<h3 align="center">
-  <a href="#60-秒上手"><ins>60 秒极速上手</ins></a> &nbsp;·&nbsp;
-  <a href="#支持的原生工具"><ins>支持的原生工具</ins></a> &nbsp;·&nbsp;
-  <a href="#核心体验"><ins>核心体验 →</ins></a>
-</h3>
+  <p>
+    <sub>
+      <strong>简体中文</strong> · <a href="README.en.md">English</a>
+      &nbsp;&nbsp;|&nbsp;&nbsp;
+      <a href="#60-秒上手">60 秒上手</a> ·
+      <a href="#支持的原生工具">支持的原生工具</a> ·
+      <a href="#核心体验">核心体验</a>
+    </sub>
+  </p>
+</div>
 
 https://github.com/user-attachments/assets/854b1b30-c115-4339-9614-48c14b282975
 
