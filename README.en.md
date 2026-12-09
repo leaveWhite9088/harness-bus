@@ -1,28 +1,30 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
-    <img src="assets/logo.png" width="52" alt="Harness Bus" valign="middle" />
-  </picture>&nbsp; Harness Bus
+    <img src="assets/logo.png" alt="Harness Bus" width="64" valign="middle" />
+  </picture> Harness Bus
 </h1>
 
 <p align="center">
   <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
-  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-4c5566" alt="Node.js 22+" /></a>
-  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?style=flat&amp;color=2c5896&amp;label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53?style=flat" alt="Node.js 22+" /></a>
+  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2c5896?style=flat" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="macOS, Windows, and Linux" />
 </p>
-
-<p align="center"><sub><a href="README.md">简体中文</a> · <strong>English</strong></sub></p>
-
-<h3 align="center">Stay in your favorite client. Orchestrate local native CLIs.</h3>
-
-<p align="center">A model's own native harness always knows it best — zero window-switching, zero copy-pasting, zero wrapper compromises.</p>
 
 <p align="center">
-  <a href="#get-started-in-60-seconds"><strong>Quick Start →</strong></a> &nbsp;·&nbsp;
-  <a href="#supported-native-clis">Supported CLIs</a> &nbsp;·&nbsp;
-  <a href="#key-features">Key Features</a>
+  <sub><a href="README.md">简体中文</a> · <strong>English</strong></sub>
 </p>
+
+<h2 align="center">One bus for every native coding CLI.</h2>
+
+<p align="center">
+  Open source, zero runtime dependencies. Stay in your favorite coding client and orchestrate your local Claude Code, Codex, DeepSeek, and more in plain language.<br />
+  A model's own native harness always knows it best — zero window-switching, zero wrappers.
+</p>
+
+<h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-clis"><ins>Explore CLIs →</ins></a></h3>
 
 https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 

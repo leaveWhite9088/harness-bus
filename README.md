@@ -1,28 +1,30 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
-    <img src="assets/logo.png" width="52" alt="Harness Bus" valign="middle" />
-  </picture>&nbsp; Harness Bus
+    <img src="assets/logo.png" alt="Harness Bus" width="64" valign="middle" />
+  </picture> Harness Bus
 </h1>
 
 <p align="center">
   <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
-  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-4c5566" alt="Node.js 22+" /></a>
-  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?style=flat&amp;color=2c5896&amp;label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53?style=flat" alt="Node.js 22+" /></a>
+  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2c5896?style=flat" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="macOS, Windows, and Linux" />
 </p>
-
-<p align="center"><sub><strong>简体中文</strong> · <a href="README.en.md">English</a></sub></p>
-
-<h3 align="center">留在顺手的客户端里，调度本机多款原生编程 CLI</h3>
-
-<p align="center">模型自己的原生 Harness 总是最适合自己的——不切窗口，不复制粘贴，完整保留各家原装实力。</p>
 
 <p align="center">
-  <a href="#60-秒上手"><strong>60 秒上手 →</strong></a> &nbsp;·&nbsp;
-  <a href="#支持的原生工具">支持的原生工具</a> &nbsp;·&nbsp;
-  <a href="#核心体验">核心体验</a>
+  <sub><strong>简体中文</strong> · <a href="README.en.md">English</a></sub>
 </p>
+
+<h2 align="center">多款原生 CLI，一线协同。</h2>
+
+<p align="center">
+  开源、零依赖。留在你最顺手的 AI 编程客户端里，用自然语言调度本机多款原生 CLI 并行会审或接力开发。<br />
+  模型自己的原生 Harness，总是最适合自己的——不切窗口、不复制粘贴、不做套壳妥协。
+</p>
+
+<h3 align="center"><a href="#60-秒上手"><ins>60 秒上手</ins></a> &nbsp;·&nbsp; <a href="#支持的原生工具"><ins>探索原生工具 →</ins></a></h3>
 
 https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
