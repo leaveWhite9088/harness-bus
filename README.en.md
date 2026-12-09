@@ -24,7 +24,7 @@
   A model's own native harness always knows it best — zero copy-pasting, zero wrapper compromises.
 </p>
 
-<h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-clis"><ins>Explore CLIs →</ins></a></h3>
+<h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-clis"><ins>Supported CLIs</ins></a> &nbsp;·&nbsp; <a href="#key-features"><ins>Key Features →</ins></a></h3>
 
 https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 

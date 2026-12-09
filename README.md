@@ -24,7 +24,7 @@
   模型自己的原生 Harness 总是最适合自己的——不复制粘贴，不做套壳妥协。
 </p>
 
-<h3 align="center"><a href="#60-秒上手"><ins>60 秒上手</ins></a> &nbsp;·&nbsp; <a href="#支持的原生工具"><ins>探索原生工具 →</ins></a></h3>
+<h3 align="center"><a href="#60-秒上手"><ins>60 秒上手</ins></a> &nbsp;·&nbsp; <a href="#支持的原生工具"><ins>探索原生工具</ins></a> &nbsp;·&nbsp; <a href="#核心体验"><ins>核心体验 →</ins></a></h3>
 
 https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
