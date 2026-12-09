@@ -318,7 +318,9 @@ export function useConversation(thread: ThreadItem | undefined) {
         if (g === gen.current) liveInflight.current = false;
       }
     };
-    void refreshLive().catch(() => {});
+    void Promise.resolve().then(() => {
+      if (active) void refreshLive().catch(() => {});
+    });
     const t = setInterval(() => void refreshLive().catch(() => {}), 1500);
     return () => {
       active = false;

@@ -313,7 +313,7 @@ for (const [label, files, aliasRoot] of [
         let depth = 0;
         while (i < code.length) {
           if (code[i] === '<') depth += 1;
-          else if (code[i] === '>') {
+          else if (code[i] === '>' && code[i - 1] !== '=') {
             depth -= 1;
             if (depth === 0) {
               i += 1;
@@ -326,8 +326,8 @@ for (const [label, files, aliasRoot] of [
       }
       if (code[i] !== '(') continue;
       const tail = code.slice(i + 1, i + 260);
-      const argMatch = /^\s*['"][A-Z]+['"]\s*,\s*(['"`])([^'"`]+)\1/.exec(tail);
-      if (argMatch) out.push(argMatch[2]);
+      const argMatch = /^\s*['"][A-Z]+['"]\s*,\s*(?:'([^']*)'|"([^"]*)"|`([^`]*)`)/.exec(tail);
+      if (argMatch) out.push(argMatch[1] ?? argMatch[2] ?? argMatch[3]);
     }
     return out;
   }
