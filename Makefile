@@ -1,10 +1,13 @@
-.PHONY: check check-security bench test-live
+.PHONY: lint check check-security bench test-live
+
+lint:
+	npm run lint
 
 check-security:
 	node scripts/check-security.mjs
 
-check: check-security
-	npm run test:ci
+check:
+	npm run check
 
 bench:
 	node scripts/bench.mjs

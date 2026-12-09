@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { listWorkspaces, removeThread, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
+const { listWorkspaces, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
 const { stripWinLongPrefix } = await import('../../core/threads/paths.mjs');
 const { getAgent, issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
 const { discoverProviderModels, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
@@ -718,9 +718,18 @@ try {
     }
     return out;
   }
-  const webFiles = collectFiles(join(MONO_ROOT, 'packages', 'web', 'src'));
-  const rawHtmlHits = webFiles.filter((f) => /dangerouslySetInnerHTML|\.innerHTML\s*=/.test(readFileSync(f, 'utf8')));
-  check('Injection-3 (XSS): web frontend source contains zero raw HTML injection sinks', rawHtmlHits.length === 0);
+  const webFiles = [
+    ...collectFiles(join(MONO_ROOT, 'packages', 'web', 'src')),
+    join(MONO_ROOT, 'packages', 'web', 'index.html'),
+  ];
+  const RAW_HTML_SINK_RE =
+    /\bdangerouslySetInnerHTML\b|\.(?:innerHTML|outerHTML)\s*=|\binsertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(|\beval\s*\(|\bnew\s+Function\s*\(|['"]rehype-raw['"]/;
+  const rawHtmlHits = webFiles.filter((f) => RAW_HTML_SINK_RE.test(readFileSync(f, 'utf8')));
+  check(
+    'Injection-3 (XSS): web frontend source and index.html contain zero raw HTML or dynamic code injection sinks',
+    rawHtmlHits.length === 0,
+    rawHtmlHits.join(', '),
+  );
 
   const recA = scopedA[0];
   check(

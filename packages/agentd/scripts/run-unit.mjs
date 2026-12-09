@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const UNIT_DIR = join(ROOT, 'test', 'unit');
-const PRIORITY = ['layers-test.mjs', 'ops-test.mjs', 'security-audit-test.mjs'];
+const PRIORITY = ['layers-test.mjs', 'ops-test.mjs', 'static-guards-test.mjs', 'security-audit-test.mjs'];
 
 const all = readdirSync(UNIT_DIR)
   .filter((f) => f.endsWith('-test.mjs'))
