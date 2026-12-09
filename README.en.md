@@ -1,36 +1,33 @@
-<div align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png" />
     <img src="assets/logo.png" width="104" alt="Harness Bus" />
   </picture>
+</p>
 
-  <h1>Harness Bus</h1>
+<h1 align="center">Harness Bus</h1>
 
-  <p>
-    <strong>Stay in your favorite client. Orchestrate local native coding CLIs in plain language.</strong><br />
-    A model's own native harness always knows it best — zero window-switching, zero copy-pasting, zero wrapper compromises.
-  </p>
+<p align="center">
+  <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
+  <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53" alt="Node.js 22+" /></a>
+  <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/deps-zero%20runtime-5d4b8c" alt="Zero Runtime Dependencies" />
+</p>
 
-  <p>
-    <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
-    <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?color=2c5896&amp;label=npm" alt="npm version" /></a>
-    <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53" alt="Node.js 22+" /></a>
-    <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4c5566" alt="MIT License" /></a>
-    <img src="https://img.shields.io/badge/deps-zero%20runtime-5d4b8c" alt="Zero Runtime Dependencies" />
-  </p>
+<p align="center"><sub><a href="README.md">简体中文</a> · <strong>English</strong></sub></p>
 
-  <p>
-    <sub>
-      <a href="README.md">简体中文</a> · <strong>English</strong>
-      &nbsp;&nbsp;|&nbsp;&nbsp;
-      <a href="#get-started-in-60-seconds">Quick Start</a> ·
-      <a href="#supported-native-clis">Supported CLIs</a> ·
-      <a href="#key-features">Key Features</a>
-    </sub>
-  </p>
-</div>
+<h2 align="center">Stay in your favorite client. Orchestrate local native coding CLIs.</h2>
 
-https://github.com/user-attachments/assets/1c044174-7136-4d2a-bd31-cef95a5a2e00
+<p align="center">A model's own native harness always knows it best. Let Claude review architecture, Codex write core logic, and DeepSeek &amp; Kimi hunt bugs in parallel —<br />zero window-switching, zero copy-pasting, zero wrapper compromises.</p>
+
+<h3 align="center">
+  <a href="#get-started-in-60-seconds"><ins>Quick Start (60s)</ins></a> &nbsp;·&nbsp;
+  <a href="#supported-native-clis"><ins>Supported CLIs</ins></a> &nbsp;·&nbsp;
+  <a href="#key-features"><ins>Key Features →</ins></a>
+</h3>
+
+https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 
 <p align="center"><sub>▲ 27s Live Walkthrough · Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
 
