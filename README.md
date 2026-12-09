@@ -17,11 +17,11 @@
   <sub><strong>简体中文</strong> · <a href="README.en.md">English</a></sub>
 </p>
 
-<h2 align="center">多款原生 CLI，一线协同。</h2>
+<h2 align="center">留在顺手的客户端里，让主代理调度本机多款原生 CLI。</h2>
 
 <p align="center">
-  开源、零依赖。留在你最顺手的 AI 编程客户端里，用自然语言调度本机多款原生 CLI 并行会审或接力开发。<br />
-  模型自己的原生 Harness，总是最适合自己的——不切窗口、不复制粘贴、不做套壳妥协。
+  不用自己开终端切窗口，你只管提需求，主代理会自动调用 Claude、Codex、DeepSeek 等原装工具接力实现、并行会审。<br />
+  模型自己的原生 Harness 总是最适合自己的——不复制粘贴，不做套壳妥协。
 </p>
 
 <h3 align="center"><a href="#60-秒上手"><ins>60 秒上手</ins></a> &nbsp;·&nbsp; <a href="#支持的原生工具"><ins>探索原生工具 →</ins></a></h3>

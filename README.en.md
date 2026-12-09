@@ -17,11 +17,11 @@
   <sub><a href="README.md">简体中文</a> · <strong>English</strong></sub>
 </p>
 
-<h2 align="center">One bus for every native coding CLI.</h2>
+<h2 align="center">Stay in your favorite client. Let your agent summon local native CLIs.</h2>
 
 <p align="center">
-  Open source, zero runtime dependencies. Stay in your favorite coding client and orchestrate your local Claude Code, Codex, DeepSeek, and more in plain language.<br />
-  A model's own native harness always knows it best — zero window-switching, zero wrappers.
+  No more juggling terminal tabs. Just state your goal — your main agent autonomously calls local Claude Code, Codex, DeepSeek, and more to build in relay or review in parallel.<br />
+  A model's own native harness always knows it best — zero copy-pasting, zero wrapper compromises.
 </p>
 
 <h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-clis"><ins>Explore CLIs →</ins></a></h3>
