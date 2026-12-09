@@ -27,9 +27,9 @@
   <a href="#核心体验"><ins>核心体验 →</ins></a>
 </h3>
 
-https://github.com/user-attachments/assets/1bc6076c-6291-4c6d-8e5a-e0937700a353
+https://github.com/user-attachments/assets/854b1b30-c115-4339-9614-48c14b282975
 
-<p align="center"><sub>▲ 28 秒实机演示 · 一句话并行会审 · 轻量仪表盘随时接管</sub></p>
+<p align="center"><sub>▲ 27 秒实机演示 · 一句话并行会审 · 轻量仪表盘随时接管</sub></p>
 
 ---
 

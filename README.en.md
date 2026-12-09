@@ -27,9 +27,9 @@
   <a href="#key-features"><ins>Key Features →</ins></a>
 </h3>
 
-https://github.com/user-attachments/assets/b70107f9-c019-4e45-a0f5-a870eb59b1a8
+https://github.com/user-attachments/assets/1c044174-7136-4d2a-bd31-cef95a5a2e00
 
-<p align="center"><sub>▲ 28s Live Walkthrough · Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
+<p align="center"><sub>▲ 27s Live Walkthrough · Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
 
 ---
 
