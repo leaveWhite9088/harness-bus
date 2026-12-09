@@ -1,7 +1,7 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
-export const SCHEMA = 1;
+const SCHEMA = 1;
 
 const slash = (p) => String(p).replace(/\\/g, '/');
 

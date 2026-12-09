@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useClock } from '@/hooks/useClock';
 import { oneLine, took } from '@/lib/format';
 import type { Item } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -12,7 +12,7 @@ export function ToolGroup({ tools }: { tools: Tool[] }) {
   const running = calls.filter((t) => t.state === 'run').length;
   const failed = calls.filter((t) => t.state === 'fail').length;
   const since = Math.min(...calls.filter((t) => t.state === 'run' && t.startedAt != null).map((t) => t.startedAt as number));
-  const now = useNow(Number.isFinite(since));
+  const now = useClock(Number.isFinite(since));
   return (
     <details className="group -my-1 min-w-0 text-[12.5px] text-muted">
       <summary className="trace-summary flex w-full min-w-0 items-center gap-1.5 whitespace-nowrap">
@@ -31,20 +31,9 @@ export function ToolGroup({ tools }: { tools: Tool[] }) {
   );
 }
 
-function useNow(active: boolean) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [active]);
-  return now;
-}
-
 function ToolLine({ tool }: { tool: Tool }) {
   const running = tool.state === 'run' && tool.startedAt != null;
-  const now = useNow(running);
+  const now = useClock(running);
   const clock =
     running ? `已运行 ${took(Math.max(0, now - (tool.startedAt as number)))}` : tool.startedAt != null && tool.endedAt != null ? took(Math.max(0, tool.endedAt - tool.startedAt)) : '';
   const arg = tool.state === 'run' ? clock || '进行中…' : tool.state === 'fail' ? `失败${clock ? ` · ${clock}` : ''}` : tool.state === 'done' ? clock : oneLine(tool.result ? tool.detail : tool.detail.replace(/[{}"]/g, ''), 100);

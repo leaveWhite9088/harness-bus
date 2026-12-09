@@ -109,8 +109,8 @@ function compatFor(modelId, isAnthropic) {
       requiresReasoningContentOnAssistantMessages: true,
     };
   }
-  if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
-    const noEffort = /(?:^|[\/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[\/_:-])/i.test(s);
+  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+    const noEffort = /(?:^|[/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[/_:-])/i.test(s);
     return {
       supportsStore: false,
       supportsDeveloperRole: false,

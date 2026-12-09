@@ -88,7 +88,7 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
       if (/deepseek/i.test(m)) {
         lines.push('          thinkingFormat: deepseek');
         lines.push('          requiresReasoningContentOnAssistantMessages: true');
-      } else if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(m)) {
+      } else if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(m)) {
         lines.push('          thinkingFormat: zai');
         lines.push('          supportsReasoningEffort: true');
       }

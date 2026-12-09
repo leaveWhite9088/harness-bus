@@ -78,7 +78,7 @@ pi.addListener((rec) => rec.type === 'message_update' && (after = rec.assistantM
 const settled = pi.waitSettled(5000);
 const r = await pi.command('prompt', { message: 'x' });
 check('prompt is answered', r?.disposition === 'started');
-await new Promise((r) => setTimeout(r, 50));
+await new Promise((resolve) => setTimeout(resolve, 50));
 check('streaming is on during the turn', pi.streaming === true);
 await settled;
 check('a waiter resolves at the settle, and streaming is off', pi.streaming === false);
@@ -104,7 +104,7 @@ check('the named commands send the right names', ['compact', 'abort', 'new_sessi
 
 let open = 'pending';
 const noDeadline = pi.waitSettled(0).then(() => (open = 'settled'), (e) => (open = e.message));
-await new Promise((r) => setTimeout(r, 150));
+await new Promise((resolve) => setTimeout(resolve, 150));
 check('a wait with no deadline stays pending', open === 'pending', open);
 const waiter = pi.waitSettled(5000).then(() => 'settled', (e) => e.message);
 const pend = pi.command('die', {}, 5000).then(() => 'answered', (e) => e.message);
@@ -112,7 +112,7 @@ check('a command pending when pi exits fails', /pi rpc exited/.test(await pend))
 check('a waiter pending when pi exits fails too', /exited before the run settled/.test(await waiter));
 await noDeadline;
 check('so does one with no deadline', /exited before the run settled/.test(open), open);
-await new Promise((r) => setTimeout(r, 100));
+await new Promise((resolve) => setTimeout(resolve, 100));
 check('onClose was called with the exit code', closed.join() === '3', closed.join());
 check('and it no longer reports running', pi.running === false && pi.streaming === false);
 

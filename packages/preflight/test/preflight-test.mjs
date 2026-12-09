@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, globalRoot, readBinaryVersion, readPackage } from '../src/detect.mjs';
-import { installPlan, runInstall, windowsCommandLine } from '../src/install.mjs';
+import { installPlan, runInstall } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth } from '../src/auth.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
@@ -138,12 +138,33 @@ const pinned = installPlan({ detected: d, prefix: 'X', pin: true });
 check('--pin also installs the verified version of what differs', pinned.packages.some((p) => p.name === 'opencode-ai') && pinned.packages.every((p) => p.status !== 'ok'));
 const ran = [];
 check('running an empty plan does not call npm', runInstall(installPlan({ detected: d, prefix: 'X' }), { spawn: () => ran.push(1) }) === 0 && ran.length === 0);
-const fake = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), { spawn: (cmd, a) => (ran.push([cmd, a]), { status: 0 }) });
+const fake = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), {
+  spawn: (cmd, a) => {
+    ran.push([cmd, a]);
+    return { status: 0 };
+  },
+});
 check('running a plan calls npm once with those arguments', fake === 0 && ran.length === 1 && JSON.stringify(ran[0]).includes(`@earendil-works/pi-coding-agent@${want('@earendil-works/pi-coding-agent')}`));
-check('on Windows a path with a space stays one argument', windowsCommandLine({ cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', '@a/b@1.0.0'] }) === 'npm.cmd install --prefix "C:/Some One/tools" @a/b@1.0.0');
 {
-  const cmdLine = windowsCommandLine({ cmd: 'npm.cmd', args: ['x"y&echo BAD'] });
-  check('a quote or shell metacharacter in an argument is double-escaped for cmd.exe', !/(^|[^^])["&]/.test(cmdLine) && cmdLine.includes('^^^&'), cmdLine);
+  const winCalls = [];
+  const winPlan = {
+    prefix: join(base, 'Some One', 'tools'),
+    packages: [{ name: '@a/b', version: '1.0.0', status: 'missing' }],
+    command: { cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', 'x"y&echo BAD'] },
+  };
+  const rc = runInstall(winPlan, {
+    platform: 'win32',
+    spawn: (cmd, a, opts) => {
+      winCalls.push({ cmd, a, opts });
+      return { status: 0 };
+    },
+  });
+  const cmdLine = winCalls[0]?.a?.at(-1) ?? '';
+  check(
+    'runInstall on Windows keeps paths with spaces quoted and double-escapes cmd.exe metacharacters',
+    rc === 0 && winCalls[0]?.opts?.windowsVerbatimArguments === true && cmdLine.includes('"C:/Some One/tools"') && cmdLine.includes('^^^&'),
+    cmdLine,
+  );
 }
 if (process.platform === 'win32') {
   const spaceDir = join(base, 'Program Files Tool');
@@ -607,6 +628,20 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       reportText.includes(`install: ${grokMissing.installHint}`),
     JSON.stringify({ claudeMissing, grokMissing }),
   );
+  // preflight install without --yes stays strictly read-only even when plan.packages is empty (e.g. binary-only CLI)
+  {
+    const isoData = join(base, 'readonly-install-data');
+    const preflightBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
+    const ro = spawnSync(process.execPath, [preflightBin, 'install', '--type', 'agy'], {
+      env: { ...process.env, AGENTD_DATA_DIR: isoData },
+      encoding: 'utf8',
+    });
+    check(
+      'preflight install without --yes stays read-only and never writes clis.json even when nothing is queued for npm install',
+      ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')),
+      JSON.stringify({ status: ro.status, manifestExists: existsSync(join(isoData, 'global', 'clis.json')), stderr: ro.stderr }),
+    );
+  }
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');

@@ -7,7 +7,7 @@ interface ToastState {
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-export const useToast = create<ToastState>((set) => ({
+const useToast = create<ToastState>((set) => ({
   message: '',
   show: (message) => {
     set({ message });

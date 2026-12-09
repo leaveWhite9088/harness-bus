@@ -56,9 +56,7 @@ export function ensureReconnect() {
 async function open({ spawnOnDemand = true } = {}) {
   const c = await connect({ spawnOnDemand });
   for (const name of LIVE_EVENTS) {
-    c.on(name, (ev) => {
-      for (const fn of listeners) fn(name, ev);
-    });
+    c.on(name, (ev) => emitLocal(name, ev));
   }
   try {
     await c.call('subscribe', { jobId: '*' });

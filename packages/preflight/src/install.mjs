@@ -15,23 +15,6 @@ export function installPlan({ detected, prefix, types = null, pin = false }) {
   };
 }
 
-function quoteWinArg(arg) {
-  let s = String(arg ?? '');
-  if (/[\r\n\0]/.test(s)) throw new Error('command argument must not contain newlines or NUL bytes');
-  if (!s) return '""';
-  if (/^[A-Za-z0-9_@./:\\=+-]+$/.test(s)) return s;
-  if (!/["&|<>^()%!]/.test(s)) return `"${s.replace(/(\\+)$/, '$1$1')}"`;
-  s = s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
-  s = `"${s}"`;
-  s = s.replace(/([()%!^"<>&|])/g, '^$1');
-  s = s.replace(/([()%!^"<>&|])/g, '^$1');
-  return s;
-}
-
-export function windowsCommandLine({ cmd, args }) {
-  return [quoteWinArg(cmd), ...args.map(quoteWinArg)].join(' ');
-}
-
 export function runInstall(plan, { spawn = spawnSync, platform = process.platform } = {}) {
   if (!plan.command) return 0;
   mkdirSync(plan.prefix, { recursive: true });

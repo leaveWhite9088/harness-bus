@@ -70,7 +70,17 @@ events.writes.length = 0;
 let forced = null;
 const quiet = { begin() { this.at = Date.now(); }, quiet() { return { forMs: Date.now() - this.at, waitingOnTool: false }; } };
 const t0 = Date.now();
-const idle = await settle(t.request('session/prompt', { sessionId: 'S' }, { timeoutMs: 60_000, idleMs: 300, quiet, forceStop: (why) => ((forced = why), true) }));
+const idle = await settle(
+  t.request('session/prompt', { sessionId: 'S' }, {
+    timeoutMs: 60_000,
+    idleMs: 300,
+    quiet,
+    forceStop: (why) => {
+      forced = why;
+      return true;
+    },
+  }),
+);
 check('a silent prompt fails after the idle time', !idle.ok && idle.e.kind === 'timeout' && /no activity for/.test(idle.e.message), idle.e?.message);
 check('it was told to cancel first', events.writes.some((w) => w.method === 'session/cancel' && w.params.sessionId === 'S'));
 check('then, still no answer, its process is given up on', forced && /no answer/.test(forced) && idle.e.forced === true && /process was stopped/.test(idle.e.message), String(forced));

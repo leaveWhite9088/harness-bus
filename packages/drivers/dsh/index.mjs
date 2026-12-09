@@ -11,7 +11,7 @@ function dshCompatLinesFor(model) {
     lines.push('              maxTokensField: max_tokens');
     lines.push('              thinkingFormat: deepseek');
     lines.push('              requiresReasoningContentOnAssistantMessages: true');
-  } else if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+  } else if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
     lines.push('              maxTokensField: max_tokens');
     lines.push('              thinkingFormat: zai');
     lines.push('              supportsReasoningEffort: true');

@@ -96,7 +96,12 @@ export class AcpProcess {
         this.pending.delete(id);
         resolve({ error: { message: `no answer to ${method} within ${Math.round(ms / 1000)}s` } });
       }, ms);
-      this.pending.set(id, { resolve: (m) => (clearTimeout(timer), resolve(m)) });
+      this.pending.set(id, {
+        resolve: (m) => {
+          clearTimeout(timer);
+          resolve(m);
+        },
+      });
       this._write({ jsonrpc: '2.0', id, method, params });
     });
   }

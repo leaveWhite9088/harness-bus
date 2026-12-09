@@ -45,7 +45,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
       env: {
         ...process.env,
         ...launch.env,
-        ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
+        ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
         ...(driver.envFn?.() ?? {}),
         ...(driver.spawnEnv?.({ cwd }) ?? {}),
         ...inj.env,

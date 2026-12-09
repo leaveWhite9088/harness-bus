@@ -163,7 +163,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   const base = {
     ...process.env,
     ...launch.env,
-    ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv'), conversationsDir: join(workRoot, 'conv') }) ?? {}),
+    ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
     ...(driver.spawnEnv?.({ cwd }) ?? {}),
   };
   let ap;

@@ -6,7 +6,7 @@ const ring = [];
 let seq = 0;
 
 const subscribers = new Map();
-export const allSubscribers = new Set();
+const allSubscribers = new Set();
 const clients = new Set();
 const listeners = new Set();
 const MAX_BACKLOG = 32 * 1024 * 1024;

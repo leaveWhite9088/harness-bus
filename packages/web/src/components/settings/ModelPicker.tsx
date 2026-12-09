@@ -1,5 +1,5 @@
 import { Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field } from '@/components/ui/field';
@@ -24,21 +24,29 @@ const ids = (text: string) => [...new Set(text.split(/[,\s]+/).map((x) => x.trim
 
 export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, contexts, onContexts }: Props) {
   const [found, setFound] = useState<string[] | null>(null);
-  const [finding, setFinding] = useState(false);
+  const [findingKey, setFindingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [customModel, setCustomModel] = useState('');
   const chosen = ids(value);
   const chosenRef = useRef(chosen);
-  chosenRef.current = chosen;
   const contextsRef = useRef(contexts);
-  contextsRef.current = contexts;
+  const onChangeRef = useRef(onChange);
+  const onContextsRef = useRef(onContexts);
+  useLayoutEffect(() => {
+    chosenRef.current = chosen;
+    contextsRef.current = contexts;
+    onChangeRef.current = onChange;
+    onContextsRef.current = onContexts;
+  });
   const seq = useRef(0);
-  const ready = (apiKey.trim() || id) && (openai.trim() || anthropic.trim());
+  const ready = Boolean((apiKey.trim() || id) && (openai.trim() || anthropic.trim()));
+  const discoverKey = `${id ?? ''}\0${apiKey.trim()}\0${openai.trim()}\0${anthropic.trim()}`;
+  const isFinding = ready && findingKey === discoverKey;
 
-  const discover = async () => {
+  const discover = useCallback(async () => {
     const mine = ++seq.current;
-    setFinding(true);
+    setFindingKey(discoverKey);
     setError('');
     try {
       const r = await api<{ models: string[]; contexts?: Record<string, number>; errors: Record<string, string> }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
@@ -46,15 +54,15 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       setFound(r.models);
       const latestContexts = contextsRef.current;
       const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !latestContexts[m]);
-      if (stated.length) onContexts({ ...latestContexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
+      if (stated.length) onContextsRef.current({ ...latestContexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
       if (!r.models.length) setError(Object.values(r.errors)[0] ?? '没有找到模型');
-      else if (!chosenRef.current.length && r.models.length <= 12) onChange(r.models.join(', '));
+      else if (!chosenRef.current.length && r.models.length <= 12) onChangeRef.current(r.models.join(', '));
     } catch (e) {
       if (mine === seq.current) setError((e as Error).message);
     } finally {
-      if (mine === seq.current) setFinding(false);
+      if (mine === seq.current) setFindingKey(null);
     }
-  };
+  }, [id, apiKey, openai, anthropic, discoverKey]);
 
   useEffect(
     () => () => {
@@ -66,13 +74,11 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   useEffect(() => {
     if (!ready) {
       seq.current += 1;
-      setFinding(false);
       return;
     }
     const t = setTimeout(() => void discover(), 700);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey, openai, anthropic, id]);
+  }, [ready, discover]);
 
   const list = [...new Set([...(found ?? []), ...chosen])];
   const shown = list.filter((m) => m.toLowerCase().includes(filter.trim().toLowerCase()));
@@ -89,8 +95,8 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       <Field label="模型">
         <div className="grid gap-1">
           <div className="flex items-center gap-2">
-            <Input required className="min-w-0 flex-1" placeholder={finding ? '正在获取…' : ready ? '' : '填好 Key 和地址后自动获取'} value={value} onChange={(e) => onChange(e.target.value)} />
-            {finding ? <Spinner /> : ready ? (
+            <Input required className="min-w-0 flex-1" placeholder={isFinding ? '正在获取…' : ready ? '' : '填好 Key 和地址后自动获取'} value={value} onChange={(e) => onChange(e.target.value)} />
+            {isFinding ? <Spinner /> : ready ? (
               <IconButton label="重新获取" onClick={() => void discover()}>
                 <RefreshCw />
               </IconButton>
@@ -107,7 +113,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       <div className="grid gap-1.5">
         <div className="flex items-center gap-2">
           <Input className="min-w-0 flex-1" placeholder={`搜索 ${list.length} 个，已选 ${chosen.length}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
-          {finding ? (
+          {isFinding ? (
             <Spinner />
           ) : ready ? (
             <IconButton label="重新获取" onClick={() => void discover()}>

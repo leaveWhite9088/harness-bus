@@ -16,6 +16,8 @@
   --line: #e4ded0;
   --line-2: #cfc7b5;
   --hover: #eae4d6;
+  --backdrop: rgba(24, 26, 32, 0.36);
+  --backdrop-soft: rgba(24, 26, 32, 0.22);
 
   /* 2. 点缀色（清透带钢笔墨水沉稳质感的靛蓝 — 保留蓝图蓝通透感，微调偏深靛） */
   --accent: #2c5896;
@@ -95,6 +97,8 @@
   --line: #2b2d34;
   --line-2: #3d404a;
   --hover: #272930;
+  --backdrop: rgba(8, 9, 12, 0.56);
+  --backdrop-soft: rgba(8, 9, 12, 0.36);
 
   --accent: #6da0e0;
   --accent-hover: #8cb7eb;
@@ -159,6 +163,8 @@
   --color-line: var(--line);
   --color-line-2: var(--line-2);
   --color-hover: var(--hover);
+  --color-backdrop: var(--backdrop);
+  --color-backdrop-soft: var(--backdrop-soft);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-ink: var(--accent-ink);
@@ -243,5 +249,4 @@
   .tint-block { @apply m-0 max-h-64 overflow-auto rounded-md border border-line-2/80 bg-code px-3 py-2 font-mono text-xs leading-[1.55] wrap-anywhere whitespace-pre-wrap text-ink-2; }
   .tint-block.ok { @apply border-ok-line bg-ok-bg; }
   .tint-block.bad { @apply border-bad-line bg-bad-bg; }
-  .menu-item { @apply flex w-full flex-col items-start rounded-sm px-2.5 py-1.5 text-left hover:bg-hover aria-selected:bg-hover aria-selected:font-semibold; }
 }

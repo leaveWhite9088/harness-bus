@@ -18,7 +18,7 @@ function safeDecode(text: string): string {
   }
 }
 
-export function normalizeFileHref(raw: string): string {
+function normalizeFileHref(raw: string): string {
   const trimmed = raw.trim();
   if (!FILE_SCHEME_RE.test(trimmed)) return safeDecode(trimmed);
   let rest = trimmed.replace(FILE_SCHEME_RE, '');

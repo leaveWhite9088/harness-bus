@@ -13,7 +13,7 @@ function escapeCmdExe(cmd) {
   return s.replace(/([()%!^"<>&| ])/g, '^$1');
 }
 
-export function quoteCmdArg(arg) {
+function quoteCmdArg(arg) {
   let s = String(arg ?? '');
   if (/[\r\n\0]/.test(s)) throw new Error('command argument must not contain newlines or NUL bytes');
   if (!s) return '""';

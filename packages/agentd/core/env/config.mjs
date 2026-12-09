@@ -58,8 +58,6 @@ function specFor(driver) {
 
 export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getDriver(t))]));
 
-export const driverOf = getDriver;
-
 export const AUTH_ERROR_RE =
   /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
@@ -165,13 +163,6 @@ export const forcedStopWindowMs = () => (Number(CONFIG?.limits?.forcedStopWindow
 
 export function defaultModelFor(type) {
   return CONFIG?.defaultModels?.[type] ?? null;
-}
-
-export function normPath(p) {
-  return String(p ?? '')
-    .replace(/\\/g, '/')
-    .replace(/\/+$/, '')
-    .toLowerCase();
 }
 
 export function flattenOptions(opts = []) {

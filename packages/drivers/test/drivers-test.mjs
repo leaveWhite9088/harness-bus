@@ -571,12 +571,12 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
   try {
     const scopeDir = join(piTmp, 'node_modules', '@earendil-works');
     const piCliFile = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
-    const dataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+    const hoistDataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
     mkdirSync(join(scopeDir, 'pi-coding-agent', 'dist', 'bundle'), { recursive: true });
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(hoistDataDir, { recursive: true });
     writeFileSync(piCliFile, '// fake');
     writeFileSync(
-      join(dataDir, 'azure.json'),
+      join(hoistDataDir, 'azure.json'),
       JSON.stringify({
         'azure-openai-responses': {
           'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
@@ -584,7 +584,7 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
       }),
     );
     writeFileSync(
-      join(dataDir, 'baseten.json'),
+      join(hoistDataDir, 'baseten.json'),
       JSON.stringify({
         'openai-completions': {
           'zai-org/GLM-5.3': { id: 'zai-org/GLM-5.3', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'openai' } },
@@ -592,7 +592,7 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
       }),
     );
     writeFileSync(
-      join(dataDir, 'deepseek.json'),
+      join(hoistDataDir, 'deepseek.json'),
       JSON.stringify({
         'openai-completions': {
           'deepseek-v4-pro': { id: 'deepseek-v4-pro', reasoning: true, maxTokens: 64000, compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true } },
@@ -884,7 +884,6 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
 
 // Probe ACP bidirectional JSON-RPC method-first routing (prevents id=1 collision)
 {
-  const { AcpProcess } = await import('../probes/acp.mjs');
   const tmpProbe = mkdtempSync(join(tmpdir(), 'drivers-acp-probe-'));
   const fakeScript = join(tmpProbe, 'fake-acp.mjs');
   writeFileSync(
@@ -1197,12 +1196,12 @@ if (process.platform !== 'win32') {
   try {
     const scopeDir = join(piB2, 'node_modules', '@earendil-works');
     const piCliFile = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
-    const dataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+    const b2DataDir = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
     mkdirSync(join(scopeDir, 'pi-coding-agent', 'dist', 'bundle'), { recursive: true });
-    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(b2DataDir, { recursive: true });
     writeFileSync(piCliFile, '// fake');
     writeFileSync(
-      join(dataDir, 'zai.json'),
+      join(b2DataDir, 'zai.json'),
       JSON.stringify({
         'openai-completions': {
           'glm-4.7': { id: 'glm-4.7', reasoning: true, contextWindow: 128000, maxTokens: 32768, compat: { thinkingFormat: 'zai', supportsReasoningEffort: false } },
@@ -1210,21 +1209,21 @@ if (process.platform !== 'win32') {
       }),
     );
     writeFileSync(
-      join(dataDir, 'deepseek.json'),
+      join(b2DataDir, 'deepseek.json'),
       JSON.stringify({
         'openai-completions': {
           'deepseek-v4-mega': { id: 'deepseek-v4-mega', reasoning: true, maxTokens: 384000, compat: { thinkingFormat: 'deepseek' } },
         },
       }),
     );
-    const applied = getDriver('pi').provider.apply({
+    const b2Applied = getDriver('pi').provider.apply({
       provider: { ...P, models: ['glm-4.7', 'deepseek-v4-mega'], contexts: { 'deepseek-v4-mega': 64000 } },
       endpoint: 'https://opencode.ai/zen/v1',
       model: 'glm-4.7',
       dir: piB2,
       env: { PI_CLI: piCliFile },
     });
-    const provObj = JSON.parse(applied.files.find((f) => f.name === 'models.json').content).providers.mm;
+    const provObj = JSON.parse(b2Applied.files.find((f) => f.name === 'models.json').content).providers.mm;
     const g47 = provObj.models.find((m) => m.id === 'glm-4.7');
     const dsMega = provObj.models.find((m) => m.id === 'deepseek-v4-mega');
     check(

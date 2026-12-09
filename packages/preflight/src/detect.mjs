@@ -2,10 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findMissingPlatformDeps, prioritizeBinDirs, spawnCommandSpec } from '@harness-bus/drivers';
+import { binaryEnvKey, defaultBinDirs, findBinaries, findMissingPlatformDeps, prioritizeBinDirs, spawnCommandSpec } from '@harness-bus/drivers';
 import { compareVersions } from './version.mjs';
 
-export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findMissingPlatformDeps };
+export { defaultBinDirs, findMissingPlatformDeps };
 
 function isFileSafe(p) {
   if (!p) return false;
@@ -133,7 +133,7 @@ export function detectPackages(wanted, roots, opts = {}) {
         const pkg = readPackage(r.path, w.name);
         if (!pkg) return null;
         const missingPlatformDeps = findMissingPlatformDeps(pkg.dir, r.path, opts);
-        return { ...pkg, rootPath: r.path, source: r.label, missingPlatformDeps, broken: missingPlatformDeps.length > 0 };
+        return { ...pkg, source: r.label, missingPlatformDeps, broken: missingPlatformDeps.length > 0 };
       })
       .filter(Boolean);
     const healthy = found.filter((f) => !f.broken);

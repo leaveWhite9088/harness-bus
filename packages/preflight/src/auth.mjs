@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBinDirs, findBinaryInDirs, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
+import { defaultBinDirs, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
 // hbus only looks; it never logs a CLI in for you, because every one of these logins needs a terminal.
@@ -111,12 +111,7 @@ export function hasCredentialish(value, depth = 0) {
   return Object.entries(value).some(([k, v]) => {
     if (v == null) return false;
     const kind = classifyCredentialKey(k);
-    if (kind === 'leaf') {
-      if (isNonEmptySecretScalar(v)) return true;
-      if (typeof v === 'object') return hasCredentialish(v, depth + 1);
-      return false;
-    }
-    if (kind === 'container') {
+    if (kind === 'leaf' || kind === 'container') {
       if (isNonEmptySecretScalar(v)) return true;
       if (typeof v === 'object') return hasCredentialish(v, depth + 1);
       return false;
@@ -374,7 +369,7 @@ export function runStatusCommandAsync(driver, spec, { install = null, env = proc
     const timeoutMs = spec.status.timeoutMs ?? 10_000;
     const timer = setTimeout(() => {
       try {
-        child.kill('SIGKILL');
+        killProcessTree(child);
       } catch {
       }
       finish({ state: 'unknown', detail: `${cmd.cmd} 状态探测超时（${Math.round(timeoutMs / 1000)}s）`, command: cmd });

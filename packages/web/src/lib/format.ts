@@ -1,17 +1,5 @@
 import type { ModelCatalog, ThreadItem } from './types';
 
-export function relDir(value: string | null | undefined, root?: string): string {
-  const fwd = (x: string) => x.trim().split(String.fromCharCode(92)).join('/');
-  const r = fwd(root ?? '').replace(/\/+$/, '');
-  let d = fwd(value ?? '');
-  if (r && d.toLowerCase() === r.toLowerCase()) d = '.';
-  else if (r && d.toLowerCase().startsWith(r.toLowerCase() + '/')) d = d.slice(r.length + 1);
-  while (d.startsWith('./')) d = d.slice(2);
-  d = d.replace(/\/+$/, '');
-  if (d === '' || d === '.') return './';
-  return d.startsWith('..') || /^([a-z]:|\/)/i.test(d) ? d : './' + d;
-}
-
 export function shortAgo(iso?: string | null, busy = false): string {
   if (busy) return 'now';
   if (!iso) return '';

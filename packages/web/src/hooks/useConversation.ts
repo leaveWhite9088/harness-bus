@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
 import { settleOrphanedTools } from '@/lib/conversation';
@@ -38,7 +38,9 @@ export function useConversation(thread: ThreadItem | undefined) {
   const liveInflight = useRef(false);
   const doneEpoch = useRef(0);
   const threadRef = useRef(thread);
-  threadRef.current = thread;
+  useLayoutEffect(() => {
+    threadRef.current = thread;
+  });
 
   const next = () => `i${++counter.current}`;
   const commit = () => setItems([...itemsRef.current]);
@@ -225,24 +227,42 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
   }, [pull]);
 
-  useEffect(() => {
-    void load();
-  }, [load, version, threadKey]);
-
+  const loadedRef = useRef<{ key: string; version: number } | null>(null);
   const activeSid = thread?.sessionId ?? null;
   useEffect(() => {
+    const needFullLoad =
+      !loadedRef.current ||
+      loadedRef.current.key !== threadKey ||
+      loadedRef.current.version !== version;
+
+    const scheduleLoad = () => {
+      let cancelled = false;
+      let started = false;
+      loadedRef.current = { key: threadKey, version };
+      void Promise.resolve().then(() => {
+        if (cancelled) return;
+        started = true;
+        void load();
+      });
+      return () => {
+        cancelled = true;
+        if (!started) loadedRef.current = null;
+      };
+    };
+
+    if (needFullLoad) return scheduleLoad();
     if (!threadKey) return;
     if (!activeSid) {
-      if (sessionId.current) void load();
+      if (sessionId.current) return scheduleLoad();
       return;
     }
     if (!sessionId.current) {
       sessionId.current = activeSid;
       void pull().catch(() => {});
     } else if (sessionId.current !== activeSid) {
-      void load();
+      return scheduleLoad();
     }
-  }, [threadKey, activeSid, pull, load]);
+  }, [load, pull, version, threadKey, activeSid]);
 
   const busy = Boolean(thread?.busy);
   useEffect(() => {

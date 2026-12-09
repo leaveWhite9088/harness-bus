@@ -115,6 +115,7 @@ export function useLiveEvents() {
               } else if (name === 'job.running') {
                 setActivity(key, { startedAt: Date.now(), upstreamRetry: null });
               } else if (name === 'job.started' && payload.queued) {
+                // Queued jobs do not start active timing until job.running arrives.
               } else if (name === 'progress') {
                 const startedAt = cur?.startedAt ?? Date.now() - (payload.elapsedMs ?? 0);
                 const nextRetry = payload.upstreamRetry ?? null;

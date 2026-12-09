@@ -38,7 +38,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       {children}
       <AD.Root open={opts !== null} onOpenChange={(o) => !o && resolver.current && settle(false)}>
         <AD.Portal>
-          <AD.Overlay className="fixed inset-0 z-[60] bg-black/40" />
+          <AD.Overlay className="fixed inset-0 z-[60] bg-backdrop" />
           <AD.Content className="surface fixed top-1/2 left-1/2 z-[60] w-[min(420px,94vw)] -translate-x-1/2 -translate-y-1/2 p-5">
             <AD.Title className="m-0 text-base font-semibold">{opts?.title}</AD.Title>
             <AD.Description className="mt-2 mb-4 whitespace-pre-wrap text-[13px] text-ink-2">{opts?.description}</AD.Description>

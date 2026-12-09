@@ -147,7 +147,8 @@ export function loadWorkspacesFromDisk() {
         threads: pruneThreadList(loaded),
       };
       workspaces.set(ws.id, ws);
-    } catch {
+    } catch (err) {
+      process.stderr.write(`[threads] 读取工作区 ${name} 失败: ${err?.message ?? err}\n`);
     }
   }
   return [...workspaces.values()];

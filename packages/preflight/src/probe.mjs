@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { AcpProcess, probeDriver } from '@harness-bus/drivers';
 import { dataDir } from './detect.mjs';
 
-export const probesPath = () => process.env.AGENTD_PROBES_FILE || join(dataDir(), 'global', 'clis-probes.json');
+const probesPath = () => process.env.AGENTD_PROBES_FILE || join(dataDir(), 'global', 'clis-probes.json');
 
 export const piAdapterPath = () =>
   process.env.AGENTD_PI_ADAPTER_PATH ||
@@ -28,7 +28,7 @@ export function readProbes(file = probesPath()) {
   }
 }
 
-export function saveProbes(record, file = probesPath()) {
+function saveProbes(record, file = probesPath()) {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.tmp.${process.pid}.${Date.now()}`;
   try {

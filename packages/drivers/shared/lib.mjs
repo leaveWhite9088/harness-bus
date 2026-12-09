@@ -4,8 +4,6 @@ import { join } from 'node:path';
 
 export const slash = (p) => String(p).replace(/\\/g, '/');
 
-export const exe = (name) => (process.platform === 'win32' ? `${name}.exe` : name);
-
 export function packageBin(dir, binName, fallbackRel = `bin/${binName}`) {
   const root = String(dir ?? '');
   try {

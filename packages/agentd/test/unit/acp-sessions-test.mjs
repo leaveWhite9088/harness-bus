@@ -1,7 +1,4 @@
 import '../lib/isolate.mjs';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');

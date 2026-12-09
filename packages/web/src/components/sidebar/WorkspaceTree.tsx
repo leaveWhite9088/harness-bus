@@ -25,14 +25,15 @@ export function WorkspaceTree() {
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
-  const workspaces = data?.workspaces ?? [];
+  const workspaces = data?.workspaces;
   const totalThreads = data?.threads.length ?? 0;
   const activeCount = (data?.threads ?? []).filter((t) => t.busy || t.waiting > 0).length;
 
   const filtered = useMemo(() => {
+    const list = workspaces ?? [];
     const q = query.trim().toLowerCase();
-    if (!q) return workspaces;
-    return workspaces
+    if (!q) return list;
+    return list
       .map((ws) => {
         const wsHit = ws.label.toLowerCase().includes(q) || ws.root.toLowerCase().includes(q);
         const threads = wsHit

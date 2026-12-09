@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
@@ -19,7 +19,9 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
   const [stoppingMap, setStoppingMap] = useState<Record<string, boolean>>({});
   const box = useRef<HTMLTextAreaElement>(null);
   const activeKeyRef = useRef(threadKey);
-  activeKeyRef.current = threadKey;
+  useEffect(() => {
+    activeKeyRef.current = threadKey;
+  }, [threadKey]);
 
   const text = drafts[threadKey] ?? '';
   const sending = Boolean(sendingMap[threadKey]);

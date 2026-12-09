@@ -7,7 +7,7 @@ import { useProviders } from '@/hooks/queries';
 import { formatEndpointHint } from '@/lib/conversation';
 import type { EndpointInfo } from '@/lib/types';
 
-export function useUsableProviders(type: string) {
+function useUsableProviders(type: string) {
   const providers = useProviders().data?.providers ?? [];
   return providers.filter((p) => p.support?.some((s) => s.type === type && s.supported && s.enabled));
 }

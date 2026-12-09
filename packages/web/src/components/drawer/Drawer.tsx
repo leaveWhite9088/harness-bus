@@ -30,7 +30,7 @@ export function Drawer() {
       <div
         aria-hidden
         onClick={() => setDrawer(false)}
-        className="hidden max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-10 max-[900px]:block max-[900px]:bg-black/25"
+        className="hidden max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-10 max-[900px]:block max-[900px]:bg-backdrop-soft"
       />
       <aside
         aria-label="工作线设置"

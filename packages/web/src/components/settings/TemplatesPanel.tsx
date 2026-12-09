@@ -77,7 +77,7 @@ export function TemplatesPanel() {
       cliOptions.push({ value: edit.r.type, label: edit.r.type });
     }
     return (
-      <form onSubmit={submit} className="grid gap-2.5">
+      <form onSubmit={(e) => void submit(e)} className="grid gap-2.5">
         {edit.isNew ? (
           <Field label="标识 ID">
             <Input placeholder="留空自动生成，如 security-audit" value={edit.r.id} onChange={(e) => set({ id: e.target.value })} />

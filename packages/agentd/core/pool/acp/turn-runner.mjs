@@ -110,7 +110,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
           log(`[${client.name}] session lock stayed wedged (${err.message}); restarting process and reattaching ${sid}`);
           await restartProcessForRecovery(client, sid, client.cwd);
           assertNotCancelled(client, run);
-          return await client._request(
+          return client._request(
             'session/prompt',
             { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
             { timeoutMs: hardCapMs, idleMs: timeoutMs, toolLimitMs },

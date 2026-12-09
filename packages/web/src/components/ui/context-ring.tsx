@@ -14,12 +14,16 @@ export function ContextRing({ c, className }: { c?: Context | null; className?: 
     <RT.Provider delayDuration={150}>
       <RT.Root>
         <RT.Trigger asChild>
-          <span role="img" tabIndex={0} aria-label={`上下文已用 ${Math.round(pct)}%`} className={cn('inline-flex shrink-0 rounded-full', tone, className)}>
-            <svg viewBox="0 0 20 20" className="size-4 -rotate-90">
+          <button
+            type="button"
+            aria-label={`上下文已用 ${Math.round(pct)}%`}
+            className={cn('inline-flex shrink-0 cursor-default rounded-full border-0 bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30', tone, className)}
+          >
+            <svg viewBox="0 0 20 20" className="size-4 -rotate-90" aria-hidden="true">
               <circle cx="10" cy="10" r={R} fill="none" strokeWidth="2.5" className="stroke-line-2" />
               <circle cx="10" cy="10" r={R} fill="none" strokeWidth="2.5" strokeLinecap="round" stroke="currentColor" strokeDasharray={C} strokeDashoffset={C * (1 - pct / 100)} />
             </svg>
-          </span>
+          </button>
         </RT.Trigger>
         <RT.Portal>
           <RT.Content side="bottom" sideOffset={6} className="surface z-[80] px-2.5 py-1.5 text-[12.5px] tabular-nums">

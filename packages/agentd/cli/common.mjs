@@ -99,7 +99,7 @@ export const KNOWN_FLAGS = new Set([...BOOL_FLAGS, ...VALUE_FLAGS]);
 // Unified single source of truth for top-level CLI commands, their accepted flags, and positional limits.
 export const COMMAND_SPECS = {
   list: { flags: ['cwd', 'json'], positionals: 0 },
-  models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
+  models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (_rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
   run: {
     flags: ['cwd', 'dir', 'thread', 'topic', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
@@ -108,9 +108,9 @@ export const COMMAND_SPECS = {
     flags: ['cwd', 'dir', 'targets', 'spec-file', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
-  tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
+  tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (_rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
   wait: { flags: ['timeout', 'stall-warn', 'json'], positionals: Infinity },
-  cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'json'], positionals: (rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
+  cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'json'], positionals: (_rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
   ps: { flags: ['cwd', 'all', 'watch', 'interval', 'json'], positionals: 0 },
   auth: {
     flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
@@ -120,7 +120,7 @@ export const COMMAND_SPECS = {
       return undefined;
     },
   },
-  doctor: { flags: ['probe', 'cli', 'json'], positionals: (rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
+  doctor: { flags: ['probe', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
   init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   upgrade: { flags: ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   update: { flags: ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
@@ -212,7 +212,7 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
   return spec.positionals === Infinity ? undefined : spec.positionals;
 }
 
-export const MANAGED_BLOCKED_COMMANDS = new Set([
+const MANAGED_BLOCKED_COMMANDS = new Set([
   'ui',
   'init',
   'upgrade',

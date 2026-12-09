@@ -1,7 +1,7 @@
 import '../lib/isolate.mjs';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { RunLog } = await import('../../core/pool/acp/runs.mjs');

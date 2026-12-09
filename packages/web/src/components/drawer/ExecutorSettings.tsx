@@ -179,7 +179,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
   return (
     <>
-      <form onSubmit={submit} className="grid gap-2">
+      <form onSubmit={(e) => void submit(e)} className="grid gap-2">
         {t.providerDetached ? (
           <div className="notice-warn rounded-md px-2.5 py-2 text-[12px] leading-relaxed">
             原渠道「{t.providerDetached.providerId}」已移除或不再支持当前 CLI，请重新选择供应商和模型，或保持“自带登录”并点击下方按钮确认启用。

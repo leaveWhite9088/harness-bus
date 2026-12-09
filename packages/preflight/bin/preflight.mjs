@@ -13,7 +13,6 @@ import {
   installPlan,
   manifestPath,
   ownPrefix,
-  probeAuth,
   probeAuthAsync,
   readProbes,
   runHealthChecks,
@@ -130,7 +129,7 @@ if (command === 'probe') {
 
 const rows = summarize(drivers, detected, process.env, readProbes(), binaries);
 
-if (command === 'write' || command === 'install') {
+if (command === 'write' || (command === 'install' && flag('yes'))) {
   const file = writeManifest(manifestPath(), buildManifest({ node, detected, binaries }));
   if (!flag('json')) console.log(`\nmanifest written: ${file}`);
 }

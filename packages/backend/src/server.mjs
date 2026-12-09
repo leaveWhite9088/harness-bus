@@ -349,11 +349,12 @@ const server = http.createServer(async (req, res) => {
     json(res, 200, result ?? {});
   } catch (err) {
     if (res.headersSent) return res.end();
+    const errMsg = err?.message ?? String(err);
     const isDaemonConnErr =
-      err.code === 'ECONNREFUSED' ||
-      /agentd (?:connection )?(?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(err.message ?? '');
-    const status = err.status ?? (isDaemonConnErr ? 502 : 400);
-    json(res, status, { error: err.message });
+      err?.code === 'ECONNREFUSED' ||
+      /agentd (?:connection )?(?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(errMsg);
+    const status = err?.status ?? (isDaemonConnErr ? 502 : 400);
+    json(res, status, { error: errMsg });
   }
 });
 

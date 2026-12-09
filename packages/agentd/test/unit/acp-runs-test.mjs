@@ -1,7 +1,5 @@
 import '../lib/isolate.mjs';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 
 const { RunLog, refusedRun } = await import('../../core/pool/acp/runs.mjs');
 const { check } = await import('../lib/scheduler.mjs');

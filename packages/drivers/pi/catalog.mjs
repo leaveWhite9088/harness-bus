@@ -3,14 +3,14 @@ import { dirname, join } from 'node:path';
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-export const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
+const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
 
 const catalogs = new Map();
 
 function preferredProvidersFor(id) {
   const s = String(id ?? '');
   if (/deepseek/i.test(s)) return ['deepseek'];
-  if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return ['zai', 'zhipu'];
+  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return ['zai', 'zhipu'];
   if (/qwen|qwq/i.test(s)) return ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba'];
   if (/claude/i.test(s)) return ['anthropic'];
   if (/gemini/i.test(s)) return ['google', 'google-gemini-cli'];
@@ -99,7 +99,7 @@ function pickMatch(list, id, providerId) {
   return found[0];
 }
 
-export function reasoningFor(id, cli, providerId) {
+function reasoningFor(id, cli, providerId) {
   const list = catalogOf(cli);
   if (!list) return DEFAULT_REASONING;
   const hit = pickMatch(list, id, providerId);
@@ -114,9 +114,9 @@ export function reasoningFor(id, cli, providerId) {
   return { reasoning: true, thinkingLevelMap: map };
 }
 
-export function inferPiCompat(id) {
+function inferPiCompat(id) {
   const s = String(id ?? '');
-  if (/(?:^|[\/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
+  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
     return {
       supportsStore: false,
       supportsDeveloperRole: false,

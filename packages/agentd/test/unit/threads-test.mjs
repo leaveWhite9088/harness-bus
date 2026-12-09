@@ -656,8 +656,8 @@ try {
     const wsIso = join(tmp, 'ws-ephemeral-iso');
     mkDir(wsIso, { recursive: true });
     const eph = await resolveThread({ cwd: wsIso, cli: 'pi' });
-    const ephAgent = pool.get(eph.key);
-    const ephRun = ephAgent.runs.begin(`${eph.key}-j1`, { sessionId: 'S-EPH', model: null });
+    const isoEphAgent = pool.get(eph.key);
+    const ephRun = isoEphAgent.runs.begin(`${eph.key}-j1`, { sessionId: 'S-EPH', model: null });
     const probeInst = buildInstance({ id: 'probe-pi-test', type: 'pi', cwd: wsIso, ephemeral: true, probe: true });
     const probeRun = probeInst.runs.begin('probe-pi-test-j1', { sessionId: 'S-P', model: null });
     const ephProvDir = workspacePath(eph.key, 'provider-config', instanceIdOf(eph.key));
@@ -680,16 +680,16 @@ try {
     const wsBusyRm = join(tmp, 'ws-busy-remove');
     mkDir(wsBusyRm, { recursive: true });
     const busyTh = await resolveThread({ cwd: wsBusyRm, topic: 'busy-rm', cli: 'codex' });
-    const busyAgent = pool.get(busyTh.key);
+    const busyRmAgent = pool.get(busyTh.key);
     let rejectPendingRun = null;
-    busyAgent.startPrompt = () => ({
+    busyRmAgent.startPrompt = () => ({
       jobId: `${busyTh.key}-busyrm-1`,
       ahead: 0,
       done: new Promise((_res, rej) => {
         rejectPendingRun = rej;
       }),
     });
-    busyAgent.shutdown = async () => {
+    busyRmAgent.shutdown = async () => {
       const err = new Error('cancelled during remove');
       err.kind = 'cancelled';
       rejectPendingRun?.(err);
@@ -754,9 +754,9 @@ try {
         done: new Promise((resolve) => setTimeout(() => resolve({ text: `ok:${text}`, sessionId: 's-fan', metrics: { outcome: 'done', durationMs: 10 } }), 40)),
       };
     };
-    const rOps = runOps({});
+    const fanOps = runOps({});
     const beforeCount = listThreads({ cwd: wsRace }).length;
-    const fanAsyncRes = await rOps.fanout({
+    const fanAsyncRes = await fanOps.fanout({
       cwd: wsRace,
       prompt: 'ping',
       async: true,

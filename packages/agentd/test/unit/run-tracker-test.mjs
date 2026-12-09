@@ -1,7 +1,4 @@
 import '../lib/isolate.mjs';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 
 const { RunTracker } = await import('../../core/pool/acp/run-tracker.mjs');
 const { readTranscript } = await import('../../core/records/transcripts.mjs');

@@ -97,7 +97,7 @@ const e2 = await run('plain');
 const f2 = entries(e2.sessionId).filter((e) => e.role !== 'user').slice(-1)[0];
 check('a run with no tool calls is one entry with the whole text', f2.role === 'assistant' && !f2.piece && f2.text === 'just an answer');
 
-const bad = await run('dies');
+await run('dies');
 const f3 = entries(a.sessionId).filter((e) => e.role !== 'user').slice(-5);
 check('a failed run keeps what was said so far, in order', f3.map((e) => e.role).join() === 'assistant,tool,tool,assistant,error' && f3[0].text === 'half an answer.' && f3[3].text === 'and then', brief(f3));
 check('and ends with the error', entries(a.sessionId).at(-1).role === 'error' && /went away/.test(entries(a.sessionId).at(-1).error));

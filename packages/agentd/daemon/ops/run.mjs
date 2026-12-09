@@ -366,8 +366,8 @@ async function executeRun(params, sock) {
     let timer = null;
     const outcome = await Promise.race([
       settled,
-      new Promise((resolve) => {
-        timer = setTimeout(() => resolve({ timedOut: true }), remainingWait);
+      new Promise((resolveTimeout) => {
+        timer = setTimeout(() => resolveTimeout({ timedOut: true }), remainingWait);
       }),
     ]);
     if (timer) clearTimeout(timer);
@@ -537,7 +537,7 @@ export function runOps(_ctx) {
         return { reason: 'disconnected' };
       }
 
-      return new Promise((resolve) => {
+      return new Promise((resolveWait) => {
         let done = false;
         let off = () => {};
         let timeoutTimer = null;
@@ -552,7 +552,7 @@ export function runOps(_ctx) {
           sock?.off?.('close', onSockClose);
           if (timeoutTimer) clearTimeout(timeoutTimer);
           if (pollTimer) clearInterval(pollTimer);
-          resolve(payload);
+          resolveWait(payload);
         };
 
         sock?.once?.('close', onSockClose);

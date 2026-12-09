@@ -11,8 +11,6 @@ const NODE_BIN = process.env.MCODE_NODE_BIN || process.execPath;
 const DAEMON = join(ROOT, 'daemon', 'agentd.mjs');
 const LOG = join(GLOBAL_DIR, 'agentd.log');
 
-export const DAEMON_LOG_FILE = LOG;
-
 export function readOfflineDaemonLog(lines = 80) {
   const file = LOG;
   if (!existsSync(file)) return { file, lines: [], offline: true };

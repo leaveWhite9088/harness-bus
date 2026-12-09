@@ -11,7 +11,6 @@ export {
   cliAvailability,
   controlTimeoutMs,
   defaultModelFor,
-  driverOf,
   effortOf,
   enrichAuthError,
   flattenOptions,
@@ -23,7 +22,6 @@ export {
   isEffortOption,
   log,
   maxRunMs,
-  normPath,
   stuckToolMs,
 } from './config.mjs';
 export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, nodeBin, piPaths, readManifest } from './install.mjs';

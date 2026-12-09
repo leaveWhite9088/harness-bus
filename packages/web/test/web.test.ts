@@ -10,7 +10,7 @@ import {
   sliceVisibleBlocks,
 } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { effortOptions, modelLabel, modelName, parseSize, relDir, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { effortOptions, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme } from '../src/lib/theme.ts';
@@ -112,9 +112,7 @@ test('formatEndpointHint formats official and custom endpoints cleanly', () => {
   assert.equal(custom?.detail, 'https://relay.example.test/v1 · 默认模型 deepseek-r1');
 });
 
-test('format helpers normalize paths, durations, sizes, model labels, and effort options', () => {
-  assert.equal(relDir('E:\\repo\\packages\\web', 'E:\\repo'), './packages/web');
-  assert.equal(relDir('E:\\repo', 'E:\\repo'), './');
+test('format helpers normalize durations, sizes, model labels, and effort options', () => {
   assert.equal(took(500), '0.5 秒');
   assert.equal(took(59_600), '1 分 0 秒');
   assert.equal(took(75_000), '1 分 15 秒');

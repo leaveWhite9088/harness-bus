@@ -20,7 +20,7 @@ export interface Widths {
   settings: number;
 }
 
-export const DEFAULT_WIDTHS: Widths = { side: 272, settings: 340 };
+const DEFAULT_WIDTHS: Widths = { side: 272, settings: 340 };
 export const WIDTH_LIMITS: Record<keyof Widths, [number, number]> = { side: [200, 440], settings: [280, 620] };
 
 function loadWidths(): Widths {

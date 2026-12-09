@@ -148,7 +148,7 @@ export function ProvidersPanel() {
     const label = 'grid-cols-[5.5em_minmax(0,1fr)]';
     const valid = edit.d.name.trim() && edit.d.models.trim() && (edit.d.openai.trim() || edit.d.anthropic.trim()) && (!edit.isNew || edit.d.apiKey.trim());
     return (
-      <form onSubmit={submit} className="grid gap-2.5">
+      <form onSubmit={(e) => void submit(e)} className="grid gap-2.5">
         <Field label="名称" className={label}>
           <Input required autoFocus value={edit.d.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -194,25 +194,24 @@ export function ProvidersPanel() {
 
   return (
     <div className="grid gap-3">
-      <ul className="m-0 grid list-none gap-2 p-0">
-        {providers.map((p) => (
-          <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => openEdit(draftOf(p), false)} onRemove={() => void remove(p)} />
-        ))}
-        {!providers.length ? (
-          isError ? (
-            <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
-              <div className="text-danger">加载供应商失败：{(error as Error)?.message || '请检查后台连接'}</div>
-              <div>
-                <Button size="sm" onClick={() => void refetch()}>
-                  重试
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty>
-          )
-        ) : null}
-      </ul>
+      {providers.length ? (
+        <ul className="m-0 grid list-none gap-2 p-0">
+          {providers.map((p) => (
+            <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => openEdit(draftOf(p), false)} onRemove={() => void remove(p)} />
+          ))}
+        </ul>
+      ) : isError ? (
+        <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
+          <div className="text-danger">加载供应商失败：{(error as Error)?.message || '请检查后台连接'}</div>
+          <div>
+            <Button size="sm" onClick={() => void refetch()}>
+              重试
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty>
+      )}
       <div>
         <Button size="sm" disabled={isPending || isError} onClick={() => openEdit(emptyDraft(clis), true)}>
           ＋ 添加供应商

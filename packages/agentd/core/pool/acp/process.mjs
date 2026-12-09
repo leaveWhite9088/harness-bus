@@ -173,7 +173,8 @@ export async function shutdownProcess(client, { clearQueue = false, dispose = fa
   }
   client.stopping = true;
   client._shuttingDown = true;
-  const stopTask = (async () => {
+  let stopTask;
+  stopTask = (async () => {
     try {
       await client.transport.stop();
     } finally {

@@ -75,7 +75,7 @@ export function cliCatalog() {
   return Object.values(drivers).map((d) => describeDriverInstall(d));
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, packageBin, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
+export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, killProcessTree, packageBin, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
   PROBE_IDS,
