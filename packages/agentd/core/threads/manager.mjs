@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
@@ -22,8 +23,6 @@ import {
   saveWorkspace,
   upsertWorkspace,
 } from './store.mjs';
-
-const DEFAULT_CLI_ORDER = ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'mcode', 'pi', 'agy', 'qoder', 'grok', 'stepcode'];
 
 let threadHooks = null;
 export function setThreadHooks(hooks) {

@@ -21,4 +21,4 @@ export {
   maxRunMs,
   stuckToolMs,
 } from './config.mjs';
-export { CLIS_FILE, candidateNodeModuleRoots, currentInstall, piPaths } from './install.mjs';
+export { CLIS_FILE, candidateNodeModuleRoots, currentInstall } from './install.mjs';

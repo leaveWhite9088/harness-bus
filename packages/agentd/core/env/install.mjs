@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
+import { PLATFORM_DEPS_BYPASS_ENV_KEYS } from '@harness-bus/catalog';
 import {
   binaryEnvKey,
   defaultBinDirs,
   fallbackNodeModuleRoots,
   findBinaryInDirs,
   findMissingPlatformDeps,
-  getDriver,
   isFileSafe,
   probeNpmGlobalRoot,
   readJsonSafe,
@@ -113,7 +113,8 @@ export function currentInstall() {
     } catch {
       return null;
     }
-    const cacheKey = `${dir}|${rootDir ?? ''}|${mtime}|${process.env.CODEX_PATH ?? ''}|${process.env.CODEX_BINARY_PATH ?? ''}`;
+    const bypassSig = PLATFORM_DEPS_BYPASS_ENV_KEYS.map((k) => process.env[k] ?? '').join('|');
+    const cacheKey = `${dir}|${rootDir ?? ''}|${mtime}|${bypassSig}`;
     const now = Date.now();
     const cachedAt = healthyPkgCache.get(cacheKey);
     if (cachedAt && now - cachedAt < HEALTHY_PKG_TTL_MS) {
@@ -174,8 +175,4 @@ export function currentInstall() {
       return m?.path && isFileSafe(m.path) ? (m.version ?? null) : null;
     },
   };
-}
-
-export function piPaths() {
-  return getDriver('pi').paths(currentInstall());
 }

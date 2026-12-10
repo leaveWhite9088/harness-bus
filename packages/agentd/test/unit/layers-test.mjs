@@ -122,11 +122,29 @@ check(
   usesDrivers.every((f) => DRIVERS_ALLOWED.some((p) => f.startsWith(p))),
   usesDrivers.filter((f) => !DRIVERS_ALLOWED.some((p) => f.startsWith(p))).join(', '),
 );
-const driverCode = sources(join(ROOT, '..', 'drivers'))
+const driverPkgRefs = sources(join(ROOT, '..', 'drivers'))
   .filter((f) => !/[\\/]test[\\/]/.test(f))
-  .map((f) => stripJsComments(readFileSync(f, 'utf8')))
-  .join('\n');
-check('the drivers package imports nothing of the scaffold', !/@harness-bus|\.\.\/agentd/.test(driverCode), 'a driver imports outside itself');
+  .flatMap((f) => packagesOf(f).map((spec) => ({ file: rel(f), spec })))
+  .filter((x) => x.spec !== '@harness-bus/catalog');
+const driverAgentdRefs = sources(join(ROOT, '..', 'drivers'))
+  .filter((f) => !/[\\/]test[\\/]/.test(f))
+  .filter((f) => /\.\.\/agentd/.test(stripJsComments(readFileSync(f, 'utf8'))));
+check(
+  'the drivers package imports nothing of the scaffold (only @harness-bus/catalog from Layer 0)',
+  driverPkgRefs.length === 0 && driverAgentdRefs.length === 0,
+  [...driverPkgRefs.map((x) => `${x.file} -> ${x.spec}`), ...driverAgentdRefs.map(rel)].join('; '),
+);
+
+const catalogProd = sources(join(ROOT, '..', 'catalog')).filter((f) => !/[\\/]test[\\/]/.test(f));
+const badCatalogRefs = catalogProd.filter((f) => {
+  const code = stripJsComments(readFileSync(f, 'utf8'));
+  return /@harness-bus|\.\.\/|['"](?:node:)?(?:fs|child_process)(?:\/promises)?['"]/.test(code);
+});
+check(
+  'the catalog package (Layer 0) has zero upward/internal dependencies and zero fs or process imports',
+  catalogProd.length > 0 && badCatalogRefs.length === 0,
+  badCatalogRefs.map(rel).join(', '),
+);
 
 const resolveNode = (spec) =>
   graph.has(spec)

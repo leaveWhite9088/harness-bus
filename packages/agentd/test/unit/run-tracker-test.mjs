@@ -1,4 +1,5 @@
 import '../lib/isolate.mjs';
+import { getDriver } from '@harness-bus/drivers';
 
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { RunLog } = await import('../../core/pool/acp/runs.mjs');
@@ -155,7 +156,11 @@ check(
   );
 
   const rWarn = logStore.begin('job-warn-1', { sessionId: 'S-WARN', model: 'gpt-6-sol' });
-  const tWarn = new RunTracker({ name: 'ws-t~warn', getRun: () => rWarn });
+  const tWarn = new RunTracker({
+    name: 'ws-t~warn',
+    getRun: () => rWarn,
+    parseSessionWarning: getDriver('codex').parseSessionWarning,
+  });
   const warnEvents = [];
   tWarn.sink = (_jobId, p) => warnEvents.push(p);
   tWarn.begin();
@@ -168,13 +173,23 @@ check(
   tWarn.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'recovered text' } });
   const qAfterRecover = tWarn.quiet();
   const snapAfterRecover = logStore.tail('job-warn-1', () => ({ outcome: null }));
+  const tGenericWarn = new RunTracker({ name: 'ws-t~generic-warn', getRun: () => rWarn });
+  tGenericWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { error: { message: 'retrying upstream', willRetry: true } } });
+  const codexClient = new AcpClient('ws-t~codex-wire', { type: 'codex', driver: getDriver('codex') });
+  codexClient.tracker.onUpdate({
+    sessionUpdate: 'session_info_update',
+    _meta: { codex: { error: { message: 'Reconnecting... 1/5', additionalDetails: 'eof', willRetry: true } } },
+  });
   check(
-    'session_info_update retry warnings surface via tail/progress without resetting idle timer and clear on real progress',
+    'session_info_update retry warnings surface via driver hook, AcpClient wiring, or generic meta without resetting idle timer and clear on real progress',
     qDuringWarn.forMs >= 100 && qDuringWarn.upstreamRetries === 2 && snapDuringWarn.phase === 'reconnecting' && snapDuringWarn.upstreamRetry?.count === 2 &&
       /stream disconnected/.test(snapDuringWarn.upstreamRetry?.message ?? '') &&
       warnEvents.some((e) => e.upstreamRetry?.count === 1 && /tls handshake eof/.test(e.upstreamRetry.message)) &&
-      qAfterRecover.upstreamRetries === 0 && snapAfterRecover.upstreamRetry === null && snapAfterRecover.phase === 'text',
-    JSON.stringify({ qDuringWarn, snapDuringWarn, qAfterRecover, snapAfterRecover }),
+      qAfterRecover.upstreamRetries === 0 && snapAfterRecover.upstreamRetry === null && snapAfterRecover.phase === 'text' &&
+      tGenericWarn.quiet().upstreamRetries === 1 &&
+      codexClient.tracker.quiet().upstreamRetries === 1 &&
+      /Reconnecting\.\.\. 1\/5 — eof/.test(codexClient.tracker.quiet().upstreamRetryMessage ?? ''),
+    JSON.stringify({ qDuringWarn, snapDuringWarn, qAfterRecover, snapAfterRecover, generic: tGenericWarn.quiet(), codexWire: codexClient.tracker.quiet() }),
   );
 
   // R-9: pre-completed tool_call and clearOpenTools stamp endedAt so tail openToolMs stays 0

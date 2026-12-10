@@ -29,7 +29,7 @@ const tool = () => { const tid = 't' + Math.random(); upd({ sessionUpdate: 'tool
       } else if (current.startsWith('upstream-stall')) {
         if (process.env.RECOVER_AFTER_RESTART !== 'done') {
           tool();
-          for (let i = 1; i <= 3; i += 1) upd({ sessionUpdate: 'session_info_update', _meta: { codex: { error: { message: 'Reconnecting... ' + i + '/5', additionalDetails: 'tls handshake eof', willRetry: true } } } });
+          for (let i = 1; i <= 3; i += 1) upd({ sessionUpdate: 'session_info_update', _meta: { error: { message: 'Reconnecting... ' + i + '/5 — tls handshake eof', willRetry: true } } });
           continue;
         }
         say('healed-after-upstream-stall');

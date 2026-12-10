@@ -1,0 +1,1087 @@
+{
+  "defaultCliOrder": [
+    "claude",
+    "codex",
+    "dsh",
+    "kimi",
+    "opencode",
+    "mcode",
+    "pi",
+    "agy",
+    "qoder",
+    "grok",
+    "stepcode"
+  ],
+  "skillTargetOrder": [
+    "shared",
+    "agy",
+    "claude",
+    "codex",
+    "dsh",
+    "kimi",
+    "mcode",
+    "opencode",
+    "pi",
+    "qoder",
+    "grok",
+    "stepcode"
+  ],
+  "modelFamilies": [
+    {
+      "family": "deepseek",
+      "pattern": "deepseek",
+      "flags": "i"
+    },
+    {
+      "family": "zai",
+      "pattern": "(?:^|[/_:-])glm[-_.\\d]|zai|zhipu",
+      "flags": "i"
+    },
+    {
+      "family": "qwen",
+      "pattern": "qwen|qwq",
+      "flags": "i"
+    }
+  ],
+  "sharedSkillTarget": {
+    "id": "shared",
+    "label": "Shared Agents (.agents)",
+    "dir": {
+      "env": [],
+      "home": ".agents"
+    },
+    "alwaysInstall": true,
+    "verified": {
+      "on": "2026-12-09",
+      "version": "pi 1.8.0 / qoder 1.1.108 / dsh 0.2.2-rc.5 / kimi 2.9.1 / stepcode 0.1.9"
+    }
+  },
+  "clis": [
+    {
+      "type": "mcode",
+      "label": "MiniMax Code",
+      "description": "MiniMax Code agent. Slower to start, strong at multi-step coding.",
+      "authHint": "运行 \"mcode\" 登录 MiniMax 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "@minimax-ai/code",
+          "version": "0.8.7"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-09",
+        "note": "rules channel, MINIMAX_DATA_DIR config.yaml and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.7 (earlier verified on 0.7.7)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "arg"
+      },
+      "auth": {
+        "login": "mcode login",
+        "envKeys": [
+          "MINIMAX_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "MINIMAX_DATA_DIR",
+            "MINIMAX_CONFIG_DIR"
+          ],
+          "home": ".minimax"
+        },
+        "credentials": [
+          "auth/*/*/*/auth.json",
+          "auth/credentials.enc",
+          "local-runtime.auth.json"
+        ],
+        "deviceLogin": {
+          "pkg": "@minimax-ai/code",
+          "entry": "cli.js",
+          "args": [
+            "login",
+            "--no-browser"
+          ],
+          "requiresCode": true,
+          "regions": [
+            "cn",
+            "global"
+          ],
+          "regionFlag": "--region"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "MINIMAX_DATA_DIR",
+            "MINIMAX_CONFIG_DIR"
+          ],
+          "home": ".minimax"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "0.8.5"
+        }
+      },
+      "provider": {
+        "protocol": "anthropic",
+        "protocols": [
+          "openai",
+          "anthropic"
+        ],
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "family": "MiniMax 系列（含 `MiniMax-M*`）",
+        "note": "支持官方登录与 Anthropic/OpenAI 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#e5ddf3",
+          "ink": "#5d4b8c"
+        },
+        "dark": {
+          "bg": "#352f4a",
+          "ink": "#cdc1ee"
+        }
+      }
+    },
+    {
+      "type": "dsh",
+      "label": "DeepSeek Harness",
+      "description": "DeepSeek Harness agent. Fast startup and short answers.",
+      "authHint": "运行 \"dsh\" 完成登录授权，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "@deepseek-ai/dsh",
+          "version": "0.2.2-rc.5"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-07",
+        "note": "rules and ACP runtime checked on 0.2.2-rc.5 (earlier 0.2.2-rc.1)"
+      },
+      "capabilities": {
+        "compact": null,
+        "rules": "prompt"
+      },
+      "auth": {
+        "login": "dsh",
+        "envKeys": [
+          "DEEPSEEK_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "DSH_HOME"
+          ],
+          "home": ".dsh"
+        },
+        "credentials": [
+          ".credentials.yaml"
+        ]
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "DSH_HOME"
+          ],
+          "home": ".dsh"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "0.2.2-rc.5"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "family": "DeepSeek 系列",
+        "note": "支持官方登录与 OpenAI 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#dae7f4",
+          "ink": "#3c618c"
+        },
+        "dark": {
+          "bg": "#263649",
+          "ink": "#aac7e8"
+        }
+      }
+    },
+    {
+      "type": "opencode",
+      "label": "OpenCode",
+      "description": "OpenCode. Speaks ACP natively; many providers.",
+      "authHint": "运行 \"opencode\" 完成模型登录授权，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "opencode-ai",
+          "version": "1.19.6"
+        }
+      ],
+      "verified": {
+        "on": "2026-11-18",
+        "note": "rules and /compact checked on 1.19.6 (earlier 1.19.1)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "env"
+      },
+      "auth": {
+        "login": "opencode auth login",
+        "envKeys": [],
+        "dir": {
+          "env": [
+            "XDG_DATA_HOME"
+          ],
+          "home": ".local/share/opencode",
+          "subdir": "opencode"
+        },
+        "credentials": [
+          "auth.json"
+        ],
+        "status": {
+          "pkg": "opencode-ai",
+          "bin": "opencode",
+          "fallback": "bin/opencode.exe",
+          "args": [
+            "auth",
+            "list"
+          ],
+          "parse": "opencode",
+          "timeoutMs": 10000
+        },
+        "deviceLogin": {
+          "pkg": "opencode-ai",
+          "bin": "opencode",
+          "fallback": "bin/opencode.exe",
+          "args": [
+            "auth",
+            "login"
+          ],
+          "env": {
+            "NO_BROWSER": "1"
+          },
+          "requiresCode": true,
+          "providerFlag": "-p",
+          "methodFlag": "-m",
+          "presets": {
+            "openai": {
+              "provider": "openai",
+              "method": "ChatGPT Pro/Plus (headless)"
+            }
+          },
+          "defaultPreset": "openai"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "XDG_CONFIG_HOME"
+          ],
+          "home": ".config/opencode",
+          "subdir": "opencode"
+        },
+        "fallbackDetectDir": {
+          "env": [
+            "XDG_DATA_HOME"
+          ],
+          "home": ".local/share/opencode",
+          "subdir": "opencode"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "1.19.6"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "genericFallback": true
+      },
+      "theme": {
+        "light": {
+          "bg": "#d4e9e4",
+          "ink": "#3d706a"
+        },
+        "dark": {
+          "bg": "#243d3b",
+          "ink": "#a9d4cd"
+        }
+      }
+    },
+    {
+      "type": "claude",
+      "label": "Claude Code",
+      "description": "Claude Code through the ACP adapter. Uses the endpoint and login configured in ~/.claude/settings.json.",
+      "authHint": "运行 \"claude\" 完成官方登录，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "@agentclientprotocol/claude-agent-acp",
+          "version": "0.116.0"
+        },
+        {
+          "name": "@anthropic-ai/claude-code",
+          "version": "2.1.337"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-09",
+        "note": "rules and /compact checked on adapter 0.116.0 with Claude Code 2.1.337 (earlier 0.108.0 + 2.1.327)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "meta"
+      },
+      "auth": {
+        "login": "claude auth login",
+        "envKeys": [
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "CLAUDE_CODE_OAUTH_TOKEN"
+        ],
+        "dir": {
+          "env": [
+            "CLAUDE_CONFIG_DIR"
+          ],
+          "home": ".claude"
+        },
+        "credentials": [
+          ".credentials.json"
+        ],
+        "status": {
+          "pkg": "@anthropic-ai/claude-code",
+          "bin": "claude",
+          "fallback": "bin/claude.exe",
+          "args": [
+            "auth",
+            "status"
+          ],
+          "parse": "json",
+          "timeoutMs": 8000
+        },
+        "hint": {
+          "extraFiles": [
+            "settings.json",
+            ".claude.json"
+          ],
+          "homeFallbackFile": ".claude.json",
+          "missingFile": "settings.json",
+          "message": "no {file}: the endpoint and login of Claude Code are not configured here"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "CLAUDE_CONFIG_DIR"
+          ],
+          "home": ".claude"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "note": "未实测：仅第三方 CLI 内置文档佐证 (~/.claude/skills/*/SKILL.md)"
+        }
+      },
+      "provider": {
+        "protocol": "anthropic",
+        "scope": "process"
+      },
+      "routing": {
+        "family": "Claude 系列",
+        "note": "支持官方登录与 Anthropic 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#f6e0cf",
+          "ink": "#9a5b34"
+        },
+        "dark": {
+          "bg": "#443328",
+          "ink": "#f0c5a7"
+        }
+      }
+    },
+    {
+      "type": "codex",
+      "label": "Codex",
+      "skillLabel": "OpenAI Codex",
+      "description": "OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.",
+      "authHint": "运行 \"codex login\" 完成登录，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "@agentclientprotocol/codex-acp",
+          "version": "2.13.0"
+        }
+      ],
+      "companionPackages": [
+        {
+          "name": "@openai/codex",
+          "purpose": "official login and codex login status"
+        }
+      ],
+      "platformDepsBypass": [
+        {
+          "pkg": "@openai/codex",
+          "envKeys": [
+            "CODEX_PATH",
+            "CODEX_BINARY_PATH"
+          ]
+        }
+      ],
+      "install": {
+        "note": "官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp"
+      },
+      "verified": {
+        "on": "2026-12-07",
+        "note": "rules, /compact, CODEX_CONFIG and full-access headless mode checked on 2.13.0 (earlier 2.12.1)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "meta"
+      },
+      "auth": {
+        "login": "codex login",
+        "envKeys": [
+          "OPENAI_API_KEY",
+          "CODEX_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "CODEX_HOME"
+          ],
+          "home": ".codex"
+        },
+        "credentials": [
+          "auth.json"
+        ],
+        "status": {
+          "optionalBin": "codex",
+          "args": [
+            "login",
+            "status"
+          ],
+          "parse": "codex",
+          "envFallback": true,
+          "timeoutMs": 8000
+        },
+        "deviceLogin": {
+          "optionalBin": "codex",
+          "args": [
+            "login",
+            "--device-auth"
+          ],
+          "env": {
+            "NO_BROWSER": "1"
+          },
+          "requiresCode": true,
+          "missingHint": "未检测到 codex 命令，请先安装 @openai/codex（npm install -g @openai/codex）"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "CODEX_HOME"
+          ],
+          "home": ".codex"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "note": "未实测：仅第三方 CLI 内置文档佐证 (~/.codex/skills/*/SKILL.md)"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "responses"
+      },
+      "routing": {
+        "family": "GPT / Codex 系列",
+        "note": "支持官方登录与 OpenAI 兼容渠道（需兼容 Responses API `/responses`）"
+      },
+      "theme": {
+        "light": {
+          "bg": "#e6e3da",
+          "ink": "#4a4f5c"
+        },
+        "dark": {
+          "bg": "#2d3442",
+          "ink": "#c6d0df"
+        }
+      }
+    },
+    {
+      "type": "pi",
+      "label": "Pi",
+      "skillLabel": "Pi Coding Agent",
+      "description": "A separate pi instance, exposed through an ACP adapter over pi RPC mode.",
+      "authHint": "运行 \"hbus ui\" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证",
+      "packages": [
+        {
+          "name": "@earendil-works/pi-coding-agent",
+          "version": "1.8.0"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-07",
+        "note": "rpc mode, rules, /compact and project dispatcher checked on 1.8.0 (earlier 1.5.2)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "env"
+      },
+      "auth": {
+        "login": "pi auth login <provider>",
+        "envKeys": [],
+        "dir": {
+          "env": [
+            "PI_CODING_AGENT_DIR"
+          ],
+          "home": ".pi/agent"
+        },
+        "credentials": [
+          "auth.json"
+        ],
+        "status": {
+          "cli": true,
+          "args": [
+            "--list-models"
+          ],
+          "parse": "models",
+          "timeoutMs": 15000
+        },
+        "hint": {
+          "extraFiles": [
+            "models.json"
+          ],
+          "message": "pi has no credentials or custom models in {dir}"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "PI_CODING_AGENT_DIR"
+          ],
+          "home": ".pi/agent"
+        },
+        "detectDir": {
+          "env": [
+            "PI_CODING_AGENT_DIR"
+          ],
+          "home": ".pi"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "1.8.0"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "genericFallback": true
+      },
+      "theme": {
+        "light": {
+          "bg": "#dbe9d5",
+          "ink": "#4b7549"
+        },
+        "dark": {
+          "bg": "#293b2a",
+          "ink": "#bad9b2"
+        }
+      }
+    },
+    {
+      "type": "kimi",
+      "label": "Kimi Code",
+      "description": "Moonshot AI coding agent; native ACP.",
+      "authHint": "运行 \"kimi\" 登录 Kimi 账号，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [
+        {
+          "name": "@moonshot-ai/kimi-code",
+          "version": "2.9.1"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-08",
+        "note": "ACP v1 over stdio, rules in first prompt, /compact and custom provider checked on 2.9.1 (earlier 2.6.3)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "prompt"
+      },
+      "auth": {
+        "login": "kimi login",
+        "envKeys": [
+          "KIMI_API_KEY",
+          "MOONSHOT_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "KIMI_CODE_HOME"
+          ],
+          "home": ".kimi-code"
+        },
+        "credentials": [
+          "credentials/kimi-code.json"
+        ],
+        "status": {
+          "pkg": "@moonshot-ai/kimi-code",
+          "bin": "kimi",
+          "fallback": "dist/main.mjs",
+          "args": [
+            "provider",
+            "list"
+          ],
+          "parse": "kimi",
+          "envFallback": true,
+          "timeoutMs": 10000
+        },
+        "deviceLogin": {
+          "pkg": "@moonshot-ai/kimi-code",
+          "entry": "dist/main.mjs",
+          "args": [
+            "login"
+          ],
+          "env": {
+            "KIMI_CODE_NO_AUTO_UPDATE": "1"
+          },
+          "suppressBrowserPath": true,
+          "requiresCode": true,
+          "regions": [
+            "mainland-cn",
+            "global"
+          ],
+          "regionFlag": "--region"
+        },
+        "hint": {
+          "extraFiles": [
+            "config.toml",
+            "credentials"
+          ],
+          "message": "kimi has no login or config in {dir}"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "KIMI_CODE_HOME"
+          ],
+          "home": ".kimi-code"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "2.9.1"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "family": "Kimi 系列（含 `kimi-k*`）",
+        "note": "支持官方登录与 OpenAI 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#f4dde6",
+          "ink": "#8a4162"
+        },
+        "dark": {
+          "bg": "#432a36",
+          "ink": "#ebbad0"
+        }
+      }
+    },
+    {
+      "type": "agy",
+      "label": "Antigravity",
+      "description": "Google Antigravity CLI; native ACP, uses its own Google login.",
+      "authHint": "运行 \"agy\" 或在 Antigravity 客户端中完成官方登录（暂不支持第三方中转渠道）",
+      "packages": [],
+      "binaries": [
+        {
+          "name": "agy",
+          "version": "1.5.9"
+        }
+      ],
+      "binaryDirs": [
+        {
+          "platform": "win32",
+          "env": "LOCALAPPDATA",
+          "envSubdir": [
+            "agy",
+            "bin"
+          ],
+          "homeSubdir": [
+            "AppData",
+            "Local",
+            "agy",
+            "bin"
+          ]
+        }
+      ],
+      "install": {
+        "note": "通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径）"
+      },
+      "verified": {
+        "on": "2026-11-14",
+        "note": "ACP v1 over stdio, _meta.antigravity.systemPrompt.append and /compact checked on 1.5.9"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "meta"
+      },
+      "auth": {
+        "login": "agy",
+        "envKeys": [],
+        "dir": {
+          "env": [
+            "AGY_CONFIG_DIR"
+          ],
+          "home": ".gemini/antigravity-cli"
+        },
+        "credentials": [],
+        "note": "Antigravity 登录态托管在桌面客户端/系统钥匙串中，无法仅凭本地配置文件离线判定",
+        "hint": {
+          "extraFiles": [
+            "settings.json",
+            "jetski_state.pbtxt"
+          ],
+          "message": "agy has no local settings in {dir} (login itself is managed by the desktop app / system keychain)"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [],
+          "home": ".gemini/config"
+        },
+        "legacyDir": {
+          "home": ".gemini/antigravity"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "1.5.26"
+        }
+      },
+      "routing": {
+        "family": "Gemini 系列",
+        "note": "走 Antigravity 官方登录"
+      },
+      "theme": {
+        "light": {
+          "bg": "#dde3f6",
+          "ink": "#3f5194"
+        },
+        "dark": {
+          "bg": "#29304d",
+          "ink": "#b8c6f2"
+        }
+      }
+    },
+    {
+      "type": "qoder",
+      "label": "Qoder",
+      "description": "Alibaba Qoder CLI; native ACP, uses its own qodercli login and model catalog.",
+      "authHint": "运行 \"qodercli login\" 完成登录，或设置环境变量 QODER_PERSONAL_ACCESS_TOKEN",
+      "packages": [
+        {
+          "name": "@qoder-ai/qodercli",
+          "version": "1.1.109"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-09",
+        "note": "ACP v1 over stdio, --yolo, --append-system-prompt-file, /compact and session/resume checked on 1.1.109 (earlier 1.1.105)"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "arg"
+      },
+      "auth": {
+        "login": "qodercli login",
+        "envKeys": [
+          "QODER_PERSONAL_ACCESS_TOKEN",
+          "QODER_SDK_ACCESS_TOKEN"
+        ],
+        "dir": {
+          "env": [
+            "QODER_CONFIG_DIR"
+          ],
+          "home": ".qoder"
+        },
+        "credentials": [
+          ".auth/user"
+        ],
+        "deviceLogin": {
+          "pkg": "@qoder-ai/qodercli",
+          "entry": "bundle/qodercli.js",
+          "args": [
+            "login"
+          ],
+          "env": {
+            "NO_BROWSER": "1"
+          },
+          "requiresCode": false
+        },
+        "hint": {
+          "message": "qoder has no login in {dir}: run \"qodercli login\" or set QODER_PERSONAL_ACCESS_TOKEN / QODER_SDK_ACCESS_TOKEN"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "QODER_CONFIG_DIR"
+          ],
+          "home": ".qoder"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "1.1.108"
+        }
+      },
+      "routing": {
+        "family": "Qoder 系列",
+        "note": "走 Qoder 官方登录"
+      },
+      "theme": {
+        "light": {
+          "bg": "#d6eef5",
+          "ink": "#2c677a"
+        },
+        "dark": {
+          "bg": "#223b44",
+          "ink": "#9ed7e8"
+        }
+      }
+    },
+    {
+      "type": "grok",
+      "label": "Grok Build",
+      "description": "xAI Grok Build CLI; native ACP, supports custom OpenAI and Anthropic providers.",
+      "authHint": "运行 \"grok login\" 登录、设置 XAI_API_KEY，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [],
+      "binaries": [
+        {
+          "name": "grok",
+          "version": "1.0.50"
+        }
+      ],
+      "binaryDirs": [
+        {
+          "homeSubdir": [
+            ".grok",
+            "bin"
+          ]
+        }
+      ],
+      "install": {
+        "note": "按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径）"
+      },
+      "verified": {
+        "on": "2026-12-04",
+        "note": "ACP v1 over stdio, --always-approve, --no-leader, /compact, session/resume and GROK_HOME custom provider checked on 1.0.50"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "prompt"
+      },
+      "auth": {
+        "login": "grok login",
+        "envKeys": [
+          "XAI_API_KEY",
+          "GROK_CODE_XAI_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "GROK_HOME"
+          ],
+          "home": ".grok"
+        },
+        "credentials": [
+          "auth.json",
+          "credentials.json"
+        ],
+        "status": {
+          "bin": "grok",
+          "args": [
+            "models"
+          ],
+          "parse": "grok",
+          "timeoutMs": 8000
+        },
+        "deviceLogin": {
+          "bin": "grok",
+          "args": [
+            "login",
+            "--device-auth"
+          ],
+          "env": {
+            "NO_BROWSER": "1",
+            "GROK_DISABLE_AUTOUPDATER": "1"
+          },
+          "requiresCode": true
+        },
+        "hint": {
+          "extraFiles": [
+            "config.toml"
+          ],
+          "message": "grok has no login or config in {dir}: run \"grok login\", set XAI_API_KEY / GROK_CODE_XAI_API_KEY, or bind a custom provider"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "GROK_HOME"
+          ],
+          "home": ".grok"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "1.0.107"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "protocols": [
+          "openai",
+          "anthropic"
+        ],
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "family": "Grok 系列",
+        "note": "支持官方登录与 OpenAI/Anthropic 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#efe3d2",
+          "ink": "#7a5228"
+        },
+        "dark": {
+          "bg": "#3f3326",
+          "ink": "#e8c79e"
+        }
+      }
+    },
+    {
+      "type": "stepcode",
+      "label": "Step Code",
+      "description": "StepFun Step Code CLI; Pi-compatible RPC mode via ACP adapter, supports custom OpenAI and Anthropic providers.",
+      "authHint": "运行 \"step login\" 完成阶跃账号登录、设置 STEP_API_KEY，或运行 \"hbus ui\" 配置第三方兼容渠道",
+      "packages": [],
+      "binaries": [
+        {
+          "name": "step",
+          "version": "0.1.9"
+        }
+      ],
+      "binaryDirs": [
+        {
+          "homeSubdir": [
+            ".stepcode",
+            "bin"
+          ]
+        }
+      ],
+      "binaryMatch": {
+        "preferDirs": [
+          ".stepcode/bin"
+        ],
+        "rejectVersionPattern": "\\bsmallstep\\b",
+        "rejectVersionFlags": "i"
+      },
+      "install": {
+        "note": "按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep）"
+      },
+      "verified": {
+        "on": "2026-12-07",
+        "note": "RPC mode via ACP adapter, --include-live-events, full-access approval bypass, rules in first prompt, /compact, session/resume and STEP_CODING_AGENT_DIR custom provider checked on 0.1.9"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "prompt"
+      },
+      "auth": {
+        "login": "step login",
+        "envKeys": [
+          "STEP_API_KEY"
+        ],
+        "dir": {
+          "env": [
+            "STEP_CODING_AGENT_DIR"
+          ],
+          "home": ".stepcode",
+          "fromEnv": "parent"
+        },
+        "credentials": [
+          "auth.json",
+          "step-login.json"
+        ],
+        "status": {
+          "bin": "step",
+          "args": [
+            "login",
+            "status",
+            "--json"
+          ],
+          "parse": "json",
+          "timeoutMs": 10000
+        },
+        "hint": {
+          "extraFiles": [
+            "models.json",
+            "config.toml"
+          ],
+          "message": "stepcode has no login or config in {dir}: run \"step login\", set STEP_API_KEY, or bind a custom provider"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "STEP_CODING_AGENT_DIR"
+          ],
+          "home": ".stepcode",
+          "fromEnv": "resolve"
+        },
+        "verified": {
+          "on": "2026-12-09",
+          "version": "0.1.9"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "protocols": [
+          "openai",
+          "anthropic"
+        ],
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "family": "Step 系列（阶跃星辰）",
+        "note": "支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#dcebf4",
+          "ink": "#2b5c7a"
+        },
+        "dark": {
+          "bg": "#233847",
+          "ink": "#a6d0eb"
+        }
+      }
+    }
+  ]
+}

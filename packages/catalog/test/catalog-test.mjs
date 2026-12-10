@@ -1,0 +1,159 @@
+import { join, resolve } from 'node:path';
+import {
+  CLI_SPECS,
+  CLI_TYPES,
+  DEFAULT_CLI_ORDER,
+  PLATFORM_DEPS_BYPASS_ENV_KEYS,
+  buildSkillTargetSpecs,
+  cliBinaryDirs,
+  cliCapabilityGroups,
+  describeCliInstall,
+  detectModelFamily,
+  getCliSpec,
+  platformDepsBypassEnvFor,
+  resolveDirSpec,
+} from '../index.mjs';
+
+let failed = 0;
+const check = (name, ok, detail = '') => {
+  console.log(`  ${ok ? '✓' : '✗'} ${name}${ok || !detail ? '' : `  (${detail})`}`);
+  if (!ok) failed += 1;
+};
+
+console.log('\n=== catalog ===\n');
+
+check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 11 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
+check(
+  'DEFAULT_CLI_ORDER covers CLI_TYPES exactly with zero duplicates',
+  DEFAULT_CLI_ORDER.length === CLI_TYPES.length &&
+    new Set(DEFAULT_CLI_ORDER).size === CLI_TYPES.length &&
+    CLI_TYPES.every((t) => DEFAULT_CLI_ORDER.includes(t)),
+  DEFAULT_CLI_ORDER.join(','),
+);
+check(
+  'CLI_SPECS are deeply frozen against accidental caller mutation',
+  Object.isFrozen(CLI_SPECS) &&
+    Object.isFrozen(getCliSpec('codex').auth) &&
+    Object.isFrozen(getCliSpec('codex').auth.envKeys) &&
+    Object.isFrozen(getCliSpec('stepcode').binaryMatch.preferDirs),
+);
+check(
+  'every CLI spec carries required identity, auth, skill, theme, and verified metadata',
+  CLI_SPECS.every(
+    (c) =>
+      c.type &&
+      c.label &&
+      c.description &&
+      c.authHint &&
+      c.auth?.login &&
+      c.auth?.dir &&
+      c.skill?.dir &&
+      c.skill?.verified?.on &&
+      c.verified?.on &&
+      c.theme?.light?.bg &&
+      c.theme?.light?.ink &&
+      c.theme?.dark?.bg &&
+      c.theme?.dark?.ink &&
+      (c.packages.length > 0 || c.binaries.length > 0),
+  ),
+);
+
+check(
+  'platformDepsBypassEnvFor exposes Codex bypass keys and aggregates them',
+  platformDepsBypassEnvFor('@openai/codex').join(',') === 'CODEX_PATH,CODEX_BINARY_PATH' &&
+    platformDepsBypassEnvFor('unknown-pkg').length === 0 &&
+    PLATFORM_DEPS_BYPASS_ENV_KEYS.includes('CODEX_PATH') &&
+    PLATFORM_DEPS_BYPASS_ENV_KEYS.includes('CODEX_BINARY_PATH'),
+  JSON.stringify(PLATFORM_DEPS_BYPASS_ENV_KEYS),
+);
+
+check(
+  'cliBinaryDirs preserves platform-specific candidate binary order',
+  (() => {
+    const win = cliBinaryDirs({ LOCALAPPDATA: 'C:/LocalApp' }, 'C:/Users/me', 'win32');
+    const posix = cliBinaryDirs({}, '/home/me', 'darwin');
+    return (
+      win.length === 3 &&
+      win[0] === join('C:/LocalApp', 'agy', 'bin') &&
+      win[1] === join('C:/Users/me', '.grok', 'bin') &&
+      win[2] === join('C:/Users/me', '.stepcode', 'bin') &&
+      posix.length === 2 &&
+      posix[0] === join('/home/me', '.grok', 'bin') &&
+      posix[1] === join('/home/me', '.stepcode', 'bin')
+    );
+  })(),
+);
+
+check(
+  'resolveDirSpec supports env overrides, subdir mode, parent mode, and resolve mode',
+  resolveDirSpec(getCliSpec('stepcode').auth.dir, { STEP_CODING_AGENT_DIR: join('/tmp/sc', 'agent') }, '/home/me', { resolveEnv: true }) === resolve('/tmp/sc') &&
+    resolveDirSpec(getCliSpec('stepcode').skill.dir, { STEP_CODING_AGENT_DIR: join('/tmp/sc', 'agent') }, '/home/me') === resolve('/tmp/sc', 'agent') &&
+    resolveDirSpec(getCliSpec('opencode').auth.dir, { XDG_DATA_HOME: '/tmp/xdg' }, '/home/me', { resolveEnv: true }) === resolve('/tmp/xdg', 'opencode') &&
+    resolveDirSpec(getCliSpec('qoder').auth.dir, { QODER_CONFIG_DIR: '/tmp/q', QODER_HOME: '/tmp/wrong' }, '/home/me', { resolveEnv: true }) === resolve('/tmp/q'),
+);
+
+check(
+  'buildSkillTargetSpecs generates all 12 targets with dynamic skillName, legacy agy migration, and verified provenance',
+  (() => {
+    const targets = buildSkillTargetSpecs('/home/me', {});
+    const customTargets = buildSkillTargetSpecs('/home/me', {}, 'custom-skill');
+    const agy = targets.find((t) => t.id === 'agy');
+    const agyCustom = customTargets.find((t) => t.id === 'agy');
+    const pi = targets.find((t) => t.id === 'pi');
+    return (
+      targets.length === 12 &&
+      targets[0].id === 'shared' &&
+      targets[0].alwaysInstall === true &&
+      CLI_TYPES.every((t) => targets.some((x) => x.id === t)) &&
+      agy?.skillDir === join('/home/me', '.gemini', 'config', 'skills', 'harness-bus') &&
+      agy?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'harness-bus') &&
+      agyCustom?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'custom-skill') &&
+      pi?.detectDir === join('/home/me', '.pi') &&
+      pi?.skillDir === join('/home/me', '.pi', 'agent', 'skills', 'harness-bus')
+    );
+  })(),
+);
+
+check(
+  'describeCliInstall derives npm/binary install metadata and provider protocols cleanly',
+  (() => {
+    const claude = describeCliInstall(getCliSpec('claude'));
+    const grok = describeCliInstall(getCliSpec('grok'));
+    return (
+      claude?.kind === 'npm' &&
+      claude.installCommand.includes('@anthropic-ai/claude-code@') &&
+      claude.providerProtocols.join(',') === 'anthropic' &&
+      grok?.kind === 'binary' &&
+      grok.installCommand === null &&
+      grok.providerProtocols.join(',') === 'openai,anthropic'
+    );
+  })(),
+);
+
+check(
+  'detectModelFamily recognizes deepseek, zai/glm, and qwen families cleanly',
+  detectModelFamily('deepseek-reasoner') === 'deepseek' &&
+    detectModelFamily('glm-5') === 'zai' &&
+    detectModelFamily('zhipu/glm-4.7') === 'zai' &&
+    detectModelFamily('qwen3-coder') === 'qwen' &&
+    detectModelFamily('gpt-5') === null,
+);
+
+const groups = cliCapabilityGroups();
+check(
+  'cliCapabilityGroups derives accurate capability breakdowns from CLI_SPECS',
+  groups.total === 11 &&
+    groups.skillTargetTotal === 12 &&
+    groups.npmTypes.length === 8 &&
+    groups.binaryTypes.length === 3 &&
+    groups.providerTypes.length === 9 &&
+    groups.nativeOnlyTypes.join(',') === 'agy,qoder' &&
+    groups.statusCommandTypes.length === 7 &&
+    groups.deviceLoginTypes.length === 6 &&
+    groups.openaiChatTypes.includes('dsh') &&
+    !groups.openaiChatTypes.includes('codex'),
+  JSON.stringify(groups),
+);
+
+console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ CATALOG OK');
+process.exit(failed ? 1 : 0);

@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { RULES_IN_PROMPT, binaryPath, contextWindowOf, detectModelFamily, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, detectModelFamily, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
 
 const BIN = 'step';
 const OFFICIAL_STEP_RE = /^https?:\/\/api\.stepfun\.(?:com|ai)(?:\/|$)/i;
@@ -62,34 +62,7 @@ function stepCompatFor(modelId) {
   return { supportsStore: false, supportsDeveloperRole: false };
 }
 
-export default {
-  type: 'stepcode',
-  label: 'Step Code',
-  description: 'StepFun Step Code CLI; Pi-compatible RPC mode via ACP adapter, supports custom OpenAI and Anthropic providers.',
-  authHint: '运行 "step login" 完成阶跃账号登录、设置 STEP_API_KEY，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'step login',
-    envKeys: ['STEP_API_KEY'],
-    // STEP_CODING_AGENT_DIR points at <root>/agent while the credentials sit in <root>.
-    dir: { env: ['STEP_CODING_AGENT_DIR'], home: '.stepcode', fromEnv: 'parent' },
-    credentials: ['auth.json', 'step-login.json'],
-    // step answers for itself, without a model call and without a terminal.
-    status: { bin: 'step', args: ['login', 'status', '--json'], parse: 'json', timeoutMs: 10_000 },
-  },
-
-  packages: [],
-  binaries: [{ name: BIN, version: '0.1.9' }],
-  install: { note: '按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep）' },
-  binaryMatch: {
-    preferDirs: ['.stepcode/bin'],
-    rejectVersionRe: /\bsmallstep\b/i,
-  },
-  verified: {
-    on: '2026-12-07',
-    note: 'RPC mode via ACP adapter, --include-live-events, full-access approval bypass, rules in first prompt, /compact, session/resume and STEP_CODING_AGENT_DIR custom provider checked on 0.1.9',
-  },
-  capabilities: { compact: '/compact', rules: 'prompt' },
-
+export default defineDriver('stepcode', {
   launch(install, ctx) {
     const missing = [];
     const bin = binaryPath(install, BIN, missing);
@@ -133,9 +106,6 @@ export default {
   endpointInfo: readStepEndpointInfo,
 
   provider: {
-    protocol: 'openai',
-    protocols: ['openai', 'anthropic'],
-    scope: 'process',
     apply({ provider, endpoint, model, dir, protocol = 'openai' }) {
       const modelIds = providerModels(provider, model);
       const chosen = model || modelIds[0] || null;
@@ -200,4 +170,4 @@ export default {
   rules() {
     return RULES_IN_PROMPT;
   },
-};
+});

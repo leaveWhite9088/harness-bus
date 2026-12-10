@@ -15,15 +15,12 @@ function isMeaningfulActivity(u) {
   return false;
 }
 
-function extractUpstreamWarning(u) {
+function extractUpstreamWarning(u, parseSessionWarning = null) {
   if (!u || typeof u !== 'object' || u.sessionUpdate !== 'session_info_update') return null;
   const meta = u._meta;
   if (!meta || typeof meta !== 'object') return null;
-  const codexErr = meta.codex?.error;
-  if (codexErr && typeof codexErr === 'object' && codexErr.willRetry) {
-    const raw = [codexErr.message, codexErr.additionalDetails].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
-    return { message: (raw || 'upstream reconnecting').slice(0, 240), willRetry: true };
-  }
+  const driverWarn = parseSessionWarning?.(meta);
+  if (driverWarn) return driverWarn;
   const jbFail = meta.jetbrains?.air?.sessionFailure;
   if (jbFail && typeof jbFail === 'object' && jbFail.severity === 'warning' && (jbFail.title || jbFail.details)) {
     const raw = [jbFail.title, jbFail.details].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
@@ -52,12 +49,13 @@ function paragraphSeparator(prev, next) {
 }
 
 export class RunTracker {
-  constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null }) {
+  constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null, parseSessionWarning = null }) {
     this.name = name;
     this.getRun = getRun;
     this.getContextSize = getContextSize;
     this.isCompacting = isCompacting;
     this.onAutoCompact = onAutoCompact;
+    this.parseSessionWarning = parseSessionWarning;
     this.sink = null;
     this.lastSignal = Date.now();
     this.openTools = new Set();
@@ -142,7 +140,7 @@ export class RunTracker {
       run.lastKind = this.lastKind;
       run.openToolCount = this.openTools.size;
     }
-    const upstreamWarn = extractUpstreamWarning(u);
+    const upstreamWarn = extractUpstreamWarning(u, this.parseSessionWarning);
     if (upstreamWarn) {
       this.upstreamRetries += 1;
       this.lastUpstreamWarning = upstreamWarn.message;

@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildSkillTargetSpecs } from '@harness-bus/catalog';
 import { atomicWriteText } from './common.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -33,72 +34,8 @@ function removeDirIfEmpty(dir) {
   }
 }
 
-// Each target carries `verified` = the CLI build we actually checked the path against (not the driver pin),
-// so a future audit can tell how stale an entry is without re-reading every CLI bundle.
 export function skillTargets(home = homedir(), env = process.env) {
-  const e = env ?? {};
-  const mk = (id, label, detectDir, skillDir, extra = {}) => ({
-    id,
-    label,
-    detectDir,
-    skillDir,
-    skillFile: join(skillDir, 'SKILL.md'),
-    routingFile: join(skillDir, 'references', 'routing.md'),
-    playbooksFile: join(skillDir, 'references', 'playbooks.md'),
-    customFile: join(skillDir, 'references', 'custom.md'),
-    ...extra,
-  });
-  const std = (id, label, dir, extra) => mk(id, label, dir, join(dir, 'skills', SKILL_NAME), extra);
-  // qoder resolves its global config dir from QODER_CONFIG_DIR (QODER_HOME only moves its cache/id file).
-  const qoderDir = e.QODER_CONFIG_DIR || join(home, '.qoder');
-  // Step Code loads user skills from <agentDir>/skills (and ~/.stepcode/skills); STEP_CODING_AGENT_DIR points at the agent dir itself.
-  const stepOverride = String(e.STEP_CODING_AGENT_DIR ?? '').trim();
-  const stepDir = stepOverride ? resolve(stepOverride) : join(home, '.stepcode');
-  // Antigravity 1.5.x discovers machine-local customizations under ~/.gemini/config (its app data lives in ~/.gemini/antigravity-cli).
-  const agyConfigDir = join(home, '.gemini', 'config');
-  const agyLegacyDir = join(home, '.gemini', 'antigravity', 'skills', SKILL_NAME);
-  const piAgentDir = e.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
-  return [
-    std('shared', 'Shared Agents (.agents)', join(home, '.agents'), {
-      alwaysInstall: true,
-      verified: { on: '2026-12-09', version: 'pi 1.8.0 / qoder 1.1.108 / dsh 0.2.2-rc.5 / kimi 2.9.1 / stepcode 0.1.9' },
-    }),
-    std('agy', 'Antigravity', agyConfigDir, {
-      legacy: { skillDir: agyLegacyDir },
-      verified: { on: '2026-12-09', version: '1.5.26' },
-    }),
-    std('claude', 'Claude Code', e.CLAUDE_CONFIG_DIR || join(home, '.claude'), {
-      verified: { on: '2026-12-09', note: '未实测：仅第三方 CLI 内置文档佐证 (~/.claude/skills/*/SKILL.md)' },
-    }),
-    std('codex', 'OpenAI Codex', e.CODEX_HOME || join(home, '.codex'), {
-      verified: { on: '2026-12-09', note: '未实测：仅第三方 CLI 内置文档佐证 (~/.codex/skills/*/SKILL.md)' },
-    }),
-    std('dsh', 'DeepSeek Harness', e.DSH_HOME || join(home, '.dsh'), {
-      verified: { on: '2026-12-09', version: '0.2.2-rc.5' },
-    }),
-    std('kimi', 'Kimi Code', e.KIMI_CODE_HOME || join(home, '.kimi-code'), {
-      verified: { on: '2026-12-09', version: '2.9.1' },
-    }),
-    std('mcode', 'MiniMax Code', e.MINIMAX_DATA_DIR || e.MINIMAX_CONFIG_DIR || join(home, '.minimax'), {
-      verified: { on: '2026-12-09', version: '0.8.5' },
-    }),
-    std('opencode', 'OpenCode', join(e.XDG_CONFIG_HOME || join(home, '.config'), 'opencode'), {
-      fallbackDetectDir: join(e.XDG_DATA_HOME || join(home, '.local', 'share'), 'opencode'),
-      verified: { on: '2026-12-09', version: '1.19.6' },
-    }),
-    mk('pi', 'Pi Coding Agent', e.PI_CODING_AGENT_DIR || join(home, '.pi'), join(piAgentDir, 'skills', SKILL_NAME), {
-      verified: { on: '2026-12-09', version: '1.8.0' },
-    }),
-    std('qoder', 'Qoder', qoderDir, {
-      verified: { on: '2026-12-09', version: '1.1.108' },
-    }),
-    std('grok', 'Grok Build', e.GROK_HOME || join(home, '.grok'), {
-      verified: { on: '2026-12-09', version: '1.0.107' },
-    }),
-    std('stepcode', 'Step Code', stepDir, {
-      verified: { on: '2026-12-09', version: '0.1.9' },
-    }),
-  ];
+  return buildSkillTargetSpecs(home, env, SKILL_NAME);
 }
 
 function resolveEnvForHome(homeDir, env) {

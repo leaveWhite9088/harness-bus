@@ -1509,5 +1509,33 @@ await withTmp('drivers-regressions-', async (regTmp) => {
   );
 });
 
+// Driver-owned runtime hooks reclaimed from preflight/core (auth.status.parse, codex.parseSessionWarning, pi.providerEnv)
+{
+  check(
+    'every driver with auth.status declares either "json" or a parser function (no dangling parser string)',
+    Object.values(drivers).every((d) => {
+      const p = d.auth?.status?.parse;
+      return !d.auth?.status || p === undefined || p === 'json' || typeof p === 'function';
+    }) && ['opencode', 'codex', 'pi', 'kimi', 'grok'].every((t) => typeof getDriver(t).auth?.status?.parse === 'function'),
+  );
+  const codexWarn = getDriver('codex').parseSessionWarning({
+    codex: { error: { message: 'Reconnecting... 1/5', additionalDetails: 'tls eof', willRetry: true } },
+  });
+  check(
+    'codex: parseSessionWarning parses retryable codex errors and ignores non-retryable metadata',
+    codexWarn?.willRetry === true &&
+      codexWarn.message === 'Reconnecting... 1/5 — tls eof' &&
+      getDriver('codex').parseSessionWarning({ codex: { threadStatus: { type: 'active' } } }) === null,
+    JSON.stringify(codexWarn),
+  );
+  const piEnvDefault = getDriver('pi').providerEnv(full, {});
+  const piEnvKeep = getDriver('pi').providerEnv(full, { PI_CLI: 'C:/custom/cli.js' });
+  check(
+    'pi: providerEnv injects PI_CLI from install only when unset',
+    piEnvDefault?.PI_CLI?.endsWith('pi-coding-agent/dist/bundle/cli.js') && Object.keys(piEnvKeep).length === 0,
+    JSON.stringify({ piEnvDefault, piEnvKeep }),
+  );
+}
+
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

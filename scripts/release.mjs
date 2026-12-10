@@ -25,6 +25,8 @@ const FALLBACK_RE = /(const FALLBACK_VERSION\s*=\s*['"])([^'"]+)(['"];)/;
 const BUNDLE_REQUIRED_FILES = [
   'package.json',
   'bin/hbus.mjs',
+  'packages/catalog/clis.json',
+  'packages/catalog/index.mjs',
   'packages/agentd/package.json',
   'packages/agentd/cli/skill/SKILL.md',
   'packages/agentd/cli/skill/references/routing.md',
@@ -280,7 +282,7 @@ Usage:
   (For recommended CLI version checks/updates, use: node scripts/release-drivers.mjs [--update])
 
 Options for prepare:
-  --sync-drivers        Auto-update outdated CLI npm versions in packages/drivers before gates & commit
+  --sync-drivers        Auto-update outdated CLI npm versions in packages/catalog/clis.json before gates & commit
   --skip-driver-check   Skip npm registry freshness check for recommended CLI versions
   --dry-run             Preview version changes without writing files or running gates
   --skip-gates          Skip local test/build gates

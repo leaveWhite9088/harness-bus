@@ -1,34 +1,22 @@
-import { binaryPath, contextWindowOf, normalizeAnthropicBase, openCodeHeaders, providerModels, RULES_IN_PROMPT } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, normalizeAnthropicBase, openCodeHeaders, providerModels } from '../shared/index.mjs';
 
 const BIN = 'grok';
 
-export default {
-  type: 'grok',
-  label: 'Grok Build',
-  description: 'xAI Grok Build CLI; native ACP, supports custom OpenAI and Anthropic providers.',
-  authHint: '运行 "grok login" 登录、设置 XAI_API_KEY，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'grok login',
-    envKeys: ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY'],
-    dir: { env: ['GROK_HOME'], home: '.grok' },
-    credentials: ['auth.json', 'credentials.json'],
-    status: { bin: 'grok', args: ['models'], parse: 'grok', timeoutMs: 8_000 },
-    deviceLogin: {
-      bin: 'grok',
-      args: ['login', '--device-auth'],
-      env: { NO_BROWSER: '1', GROK_DISABLE_AUTOUPDATER: '1' },
-      requiresCode: true,
-    },
-  },
+function parseGrokStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
+  if (/\bnot authenticated\b/i.test(text)) {
+    return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
+  }
+  const usingMatch = /you are using\s+([^\r\n.]+)/i.exec(text) || /authenticated as\s+([^\r\n.]+)/i.exec(text);
+  if (usingMatch) {
+    return { state: 'authenticated', detail: `该 CLI 自报已登录（${usingMatch[1].trim()}）` };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
+}
 
-  packages: [],
-  binaries: [{ name: BIN, version: '1.0.50' }],
-  install: { note: '按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径）' },
-  verified: {
-    on: '2026-12-04',
-    note: 'ACP v1 over stdio, --always-approve, --no-leader, /compact, MCP servers, session/resume and GROK_HOME custom provider checked on 1.0.50',
+export default defineDriver('grok', {
+  auth: {
+    status: { parse: parseGrokStatus },
   },
-  capabilities: { compact: '/compact', rules: 'prompt' },
 
   launch(install) {
     const missing = [];
@@ -46,9 +34,6 @@ export default {
   },
 
   provider: {
-    protocol: 'openai',
-    protocols: ['openai', 'anthropic'],
-    scope: 'process',
     apply({ provider, endpoint, model, dir, protocol = 'openai' }) {
       const models = providerModels(provider, model);
       const chosen = model || models[0] || null;
@@ -97,4 +82,4 @@ export default {
   rules() {
     return RULES_IN_PROMPT;
   },
-};
+});

@@ -1,54 +1,29 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describeDriverInstall, drivers as allDrivers } from '@harness-bus/drivers';
-import { authDirOf } from './auth.mjs';
+import { authDirOf, expandEntryPaths } from './auth.mjs';
 import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
 
 export const worst = (statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
-const HINT_RULES = {
-  claude: {
-    files: ['settings.json', '.claude.json'],
-    extraCheck: (env, home) => !env.CLAUDE_CONFIG_DIR && existsSync(join(home, '.claude.json')),
-    message: (dir) => `no ${join(dir, 'settings.json')}: the endpoint and login of Claude Code are not configured here`,
-  },
-  pi: { files: ['auth.json', 'models.json'], message: (dir) => `pi has no credentials or custom models in ${dir}` },
-  kimi: { files: ['config.toml', 'credentials'], message: (dir) => `kimi has no login or config in ${dir}` },
-  agy: { files: ['settings.json', 'jetski_state.pbtxt'], message: (dir) => `agy has no login or settings in ${dir}` },
-  qoder: {
-    nonEmptyDir: '.auth',
-    message: (dir) => `qoder has no login in ${join(dir, '.auth')}: run "qodercli login" or set QODER_PERSONAL_ACCESS_TOKEN`,
-  },
-  grok: {
-    files: ['auth.json', 'credentials.json', 'config.toml'],
-    message: (dir) => `grok has no login or config in ${dir}: run "grok login", set XAI_API_KEY, or bind a custom provider`,
-  },
-  stepcode: {
-    files: ['auth.json', 'models.json', 'config.toml'],
-    message: (dir) => `stepcode has no login or config in ${dir}: run "step login", set STEP_API_KEY, or bind a custom provider`,
-  },
-};
-
 export function hintsFor(type, env = process.env) {
-  const rule = HINT_RULES[type];
   const spec = allDrivers[type]?.auth;
-  if (!rule || !spec) return [];
-  if (spec.envKeys?.some((k) => Boolean(env[k]))) return [];
+  const hint = spec?.hint;
+  if (!spec || !hint) return [];
+  if (spec.envKeys?.some((k) => Boolean(String(env?.[k] ?? '').trim()))) return [];
   const home = homedir();
   const dir = authDirOf(spec, env, home);
   if (!dir) return [];
-  if (rule.nonEmptyDir) {
-    try {
-      const target = join(dir, rule.nonEmptyDir);
-      if (existsSync(target) && readdirSync(target).length > 0) return [];
-    } catch {}
-    return [rule.message(dir)];
-  }
-  const hasAny = rule.files.some((f) => existsSync(join(dir, f))) || Boolean(rule.extraCheck?.(env, home));
-  return hasAny ? [] : [rule.message(dir)];
+  const candidates = [...(spec.credentials ?? []), ...(hint.extraFiles ?? [])];
+  const hasAny = candidates.some((entry) => expandEntryPaths(dir, entry, home).some((c) => existsSync(c.file)));
+  const dirEnvOverridden = (spec.dir?.env ?? []).some((k) => Boolean(String(env?.[k] ?? '').trim()));
+  const hasHomeFallback = Boolean(hint.homeFallbackFile && !dirEnvOverridden && existsSync(join(home, hint.homeFallbackFile)));
+  if (hasAny || hasHomeFallback) return [];
+  const file = hint.missingFile ? join(dir, hint.missingFile) : dir;
+  return [String(hint.message).replaceAll('{dir}', dir).replaceAll('{file}', file)];
 }
 
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {

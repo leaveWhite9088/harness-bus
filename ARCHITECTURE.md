@@ -39,15 +39,16 @@
 1. **免改私有配置、免重启、平时零上下文税**：`hbus` 作为系统普通可执行命令被任意具备终端能力的原生客户端直接调用；一主三辅分层渐进式技能由随升级自动刷新的 **3 份官方文件**（`SKILL.md`、`references/routing.md`、`references/playbooks.md`）与最高优先级、升级永不覆盖的 **1 份个人定制文件**（`references/custom.md`）组成，由 `skill-install.mjs` 自动识别并分发至 **12 类目标**（`shared` `~/.agents`、`agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，全面尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR`/`MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME`/`XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_CONFIG_DIR`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量）；
 2. **原生继承子进程环境与工作目录**：命令行子进程天然携带当前目录（亦支持 `-C`/`--cwd` 与 `HBUS_CWD`）与 `HARNESS_BUS_MANAGED_AGENT` / `HARNESS_BUS_MANAGED_TOKEN` 标记，实现免建项委托、防套娃成环与受管子代理权限隔离；
 3. **超时自动体面转异步**：`hbus run` 默认短时同步等待（90s）、`hbus fanout` 默认 180s（可用 `--sync-wait` 覆盖），超时绝不取消后台任务，体面退出并返回 `jobId` 与当前阶段，随后由 `hbus wait` / `hbus tail` 零延迟事件收结果；
-4. **单包零依赖发行与驱动版本保鲜**：通过 `npm run release:build` 将运行时四包与预构建静态仪表盘收口为单一公开 npm 包 `@leavewhite9088/harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；由 `scripts/release.mjs` 负责全仓版本校验（`npm run release:check`）与五步门禁发版流水线（`npm run release:prepare <ver> -- --sync-drivers`），由独立脚本 `scripts/release-drivers.mjs` 负责推荐 CLI npm 版本在线巡检与批量同步（`npm run release:drivers [-- --update]`）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键平滑升级与技能刷新。
+4. **单包零依赖发行与驱动版本保鲜**：通过 `npm run release:build` 将运行时五包与预构建静态仪表盘收口为单一公开 npm 包 `@leavewhite9088/harness-bus`（提供 `hbus` 与 `harness-bus` 命令）；由 `scripts/release.mjs` 负责全仓版本校验（`npm run release:check`）与五步门禁发版流水线（`npm run release:prepare <ver> -- --sync-drivers`），由独立脚本 `scripts/release-drivers.mjs` 负责推荐 CLI npm 版本在线巡检与批量同步（`npm run release:drivers [-- --update]`）；终端交互内置 24 小时缓存的后台更新检测，并支持 `hbus upgrade` 一键平滑升级与技能刷新。
 
 ---
 
-## 二、开发态五包与单向分层
+## 二、开发态六包与单向分层
 
 | 包名 | 入口 | 职责边界 |
 | --- | --- | --- |
-| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 零依赖可插拔驱动层：按厂商一工具一子目录（`<cli>/index.mjs`），当前收录 **11 款**原生 CLI（8 款 npm 分发 + `agy`/`grok`/`stepcode` 3 款独立二进制），公共探测与辅助函数收口在 `shared/`，协议与渠道探活收口在 `probes/`，封装启动命令、无头沙盒对齐、规则注入、进程级第三方渠道配置生成、模型探活与用量读取 |
+| `@harness-bus/catalog` | `packages/catalog/index.mjs` | Layer 0 纯数据零依赖上游清单：集中声明全部 **11 款**原生 CLI 的包名/独立二进制及已验证版本、目录与环境变量规则、凭据与提示线索、12 类技能分发目标、模型族正则、能力分组、渠道协议与仪表盘主题色，零文件/进程 I/O |
+| `@harness-bus/drivers` | `packages/drivers/index.mjs` | 可插拔原生驱动层（仅依赖 `@harness-bus/catalog`）：按厂商一工具一子目录（`<cli>/index.mjs`），当前收录 **11 款**原生 CLI（8 款 npm 分发 + `agy`/`grok`/`stepcode` 3 款独立二进制），公共探测与辅助函数收口在 `shared/`，协议与渠道探活收口在 `probes/`，封装启动命令、无头沙盒对齐、规则注入、进程级第三方渠道配置生成、登录状态解析、上游告警解析、模型探活与用量读取 |
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本（含 Step Code 与 Smallstep 重名区分），支持 `--probe` 零消耗握手校验 |
 | `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**30 条** `/api` 端点：29 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |

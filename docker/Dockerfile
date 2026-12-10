@@ -3,6 +3,7 @@ FROM node:22-alpine AS web-builder
 WORKDIR /build
 
 COPY package.json package-lock.json ./
+COPY packages/catalog/package.json packages/catalog/
 COPY packages/agentd/package.json packages/agentd/
 COPY packages/backend/package.json packages/backend/
 COPY packages/drivers/package.json packages/drivers/
@@ -31,6 +32,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY package.json ./
+COPY packages/catalog/ packages/catalog/
 COPY packages/drivers/ packages/drivers/
 COPY packages/preflight/ packages/preflight/
 COPY packages/agentd/ packages/agentd/
@@ -39,6 +41,7 @@ COPY --from=web-builder /build/packages/web/dist/ packages/web/dist/
 
 # Wire workspace symlinks (runtime packages have zero external npm dependencies) and prepare data dir
 RUN mkdir -p /app/node_modules/@harness-bus /data /run/speclock && \
+    ln -s /app/packages/catalog /app/node_modules/@harness-bus/catalog && \
     ln -s /app/packages/drivers /app/node_modules/@harness-bus/drivers && \
     ln -s /app/packages/preflight /app/node_modules/@harness-bus/preflight && \
     ln -s /app/packages/agentd /app/node_modules/@harness-bus/agentd && \

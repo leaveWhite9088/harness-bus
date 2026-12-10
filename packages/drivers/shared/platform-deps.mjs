@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { platformDepsBypassEnvFor } from '@harness-bus/catalog';
 import { isFileSafe, readJsonSafe } from './lib.mjs';
 
 const OS_TOKENS = {
@@ -46,7 +47,8 @@ export function findMissingPlatformDeps(pkgDir, rootDir = null, { platform = pro
   const checkOne = (dir, extraRoots) => {
     const json = readJsonSafe(join(dir, 'package.json'));
     if (!json || typeof json !== 'object') return json;
-    if (json.name === '@openai/codex' && (isFileSafe(env?.CODEX_PATH) || isFileSafe(env?.CODEX_BINARY_PATH))) {
+    const bypassKeys = platformDepsBypassEnvFor(json.name);
+    if (bypassKeys.some((k) => isFileSafe(env?.[k]))) {
       return json;
     }
     const optKeys = Object.keys(json.optionalDependencies ?? {});

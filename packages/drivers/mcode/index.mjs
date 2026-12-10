@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, detectModelFamily, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -207,40 +207,7 @@ function readMcodeEndpointInfo(opts = {}) {
   }
 }
 
-export default {
-  type: 'mcode',
-  label: 'MiniMax Code',
-  description: 'MiniMax Code agent. Slower to start, strong at multi-step coding.',
-  authHint: '运行 "mcode" 登录 MiniMax 账号，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'mcode login',
-    envKeys: ['MINIMAX_API_KEY'],
-    dir: { env: ['MINIMAX_DATA_DIR', 'MINIMAX_CONFIG_DIR'], home: '.minimax' },
-    // 0.8.5 writes <dataDir>/auth/<buildEnv>/<region>/<clientId>/auth.json; clientId is dynamic, so match
-    // it by segment. Only auth.json is matched on purpose: auth.lock exists before any login and
-    // auth-state.json is metadata, so neither may be read as a credential.
-    credentials: [
-      'auth/*/*/*/auth.json',
-      'auth/credentials.enc',
-      'local-runtime.auth.json',
-    ],
-    deviceLogin: {
-      pkg: PKG,
-      entry: 'cli.js',
-      args: ['login', '--no-browser'],
-      requiresCode: true,
-      regions: ['cn', 'global'],
-      regionFlag: '--region',
-    },
-  },
-
-  packages: [{ name: PKG, version: '0.8.7' }],
-  verified: {
-    on: '2026-12-09',
-    note: 'rules channel, MINIMAX_DATA_DIR config.yaml, MCP servers and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.7 (earlier verified on 0.7.7)',
-  },
-  capabilities: { compact: '/compact', rules: 'arg' },
-
+export default defineDriver('mcode', {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
@@ -250,9 +217,6 @@ export default {
   endpointInfo: readMcodeEndpointInfo,
 
   provider: {
-    protocol: 'anthropic',
-    protocols: ['openai', 'anthropic'],
-    scope: 'process',
     apply({ provider, endpoint, model, dir, protocol = 'anthropic' }) {
       const models = providerModels(provider, model);
       const chosen = model || models[0] || null;
@@ -277,4 +241,4 @@ export default {
   rules({ file }) {
     return file ? { ...NO_RULES, args: ['--append-system-prompt-file', file] } : RULES_IN_PROMPT;
   },
-};
+});

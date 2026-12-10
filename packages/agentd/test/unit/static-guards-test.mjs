@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CLI_TYPES, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { driverTypes } from '@harness-bus/drivers';
 import { skillTargets } from '../../cli/skill-install.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -77,6 +78,7 @@ function findCycles(fileList, aliasRoot = null) {
 
 console.log('\n=== static guards ===\n');
 
+const catalogProdFiles = walkFiles(join(MONO_ROOT, 'packages', 'catalog'), /\.mjs$/).filter((f) => !rel(f).includes('/test/'));
 const driverProdFiles = walkFiles(join(MONO_ROOT, 'packages', 'drivers'), /\.mjs$/).filter((f) => !rel(f).includes('/test/'));
 const preflightProdFiles = ['src', 'bin'].flatMap((d) => walkFiles(join(MONO_ROOT, 'packages', 'preflight', d), /\.mjs$/));
 const backendProdFiles = walkFiles(join(MONO_ROOT, 'packages', 'backend', 'src'), /\.mjs$/);
@@ -85,6 +87,7 @@ const webSrcTsFiles = walkFiles(webSrcRoot, /\.(?:ts|tsx)$/);
 const agentdProdFiles = ['core', 'daemon', 'client', 'pi-adapter', 'cli'].flatMap((d) => walkFiles(join(AGENTD_ROOT, d), /\.mjs$/));
 
 for (const [label, files, aliasRoot] of [
+  ['packages/catalog', catalogProdFiles, null],
   ['packages/drivers', driverProdFiles, null],
   ['packages/preflight', preflightProdFiles, null],
   ['packages/backend', backendProdFiles, null],
@@ -116,16 +119,30 @@ for (const [label, files, aliasRoot] of [
     badBackend.join('; '),
   );
 
+  const badCatalog = [];
+  for (const f of catalogProdFiles) {
+    const code = stripJsComments(readFileSync(f, 'utf8'));
+    for (const spec of extractSpecifiers(code)) {
+      const ok = spec === 'node:path' || spec.startsWith('./');
+      if (!ok) badCatalog.push(`${rel(f)} -> ${spec}`);
+    }
+  }
+  check(
+    'catalog (Layer 0) only imports node:path or ./ files (pure data, zero I/O or external deps)',
+    catalogProdFiles.length > 0 && badCatalog.length === 0,
+    badCatalog.join('; '),
+  );
+
   const badPreflight = [];
   for (const f of preflightProdFiles) {
     const code = stripJsComments(readFileSync(f, 'utf8'));
     for (const spec of extractSpecifiers(code)) {
-      const ok = spec.startsWith('node:') || spec.startsWith('.') || spec === '@harness-bus/drivers';
+      const ok = spec.startsWith('node:') || spec.startsWith('.') || spec === '@harness-bus/drivers' || spec === '@harness-bus/catalog';
       if (!ok) badPreflight.push(`${rel(f)} -> ${spec}`);
     }
   }
   check(
-    'preflight only imports node:*, relative files, or @harness-bus/drivers',
+    'preflight only imports node:*, relative files, @harness-bus/catalog, or @harness-bus/drivers',
     badPreflight.length === 0,
     badPreflight.join('; '),
   );
@@ -182,33 +199,39 @@ for (const [label, files, aliasRoot] of [
 }
 
 // ============================================================================
-// 4. Pool & daemon must not hardcode CLI names; DEFAULT_CLI_ORDER stays in sync
+// 4. Core, daemon & preflight must not hardcode CLI names; catalog stays in sync with drivers
 // ============================================================================
 {
   const driverNameAlt = driverTypes.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const hardcodedCliRe = new RegExp(`(?:===|!==|==|!=)\\s*['"](?:${driverNameAlt})['"]|['"](?:${driverNameAlt})['"]\\s*(?:===|!==|==|!=)`);
-  const poolAndDaemonFiles = [
-    ...walkFiles(join(AGENTD_ROOT, 'core', 'pool'), /\.mjs$/),
+  const cliAgnosticFiles = [
+    ...walkFiles(join(AGENTD_ROOT, 'core'), /\.mjs$/),
     ...walkFiles(join(AGENTD_ROOT, 'daemon'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'preflight', 'src'), /\.mjs$/),
   ];
   const cliHits = [];
-  for (const f of poolAndDaemonFiles) {
+  for (const f of cliAgnosticFiles) {
     const code = stripJsComments(readFileSync(f, 'utf8'));
     if (hardcodedCliRe.test(code)) cliHits.push(rel(f));
   }
   check(
-    'core/pool and daemon never branch on hardcoded CLI names (inspect driver capabilities/hooks instead)',
+    'agentd core, daemon, and preflight/src never branch on hardcoded CLI names (inspect driver capabilities/hooks or @harness-bus/catalog instead)',
     cliHits.length === 0,
     cliHits.join('; '),
   );
 
-  const mgrText = stripJsComments(readFileSync(join(AGENTD_ROOT, 'core', 'threads', 'manager.mjs'), 'utf8'));
-  const orderMatch = /const\s+DEFAULT_CLI_ORDER\s*=\s*\[([^\]]+)\]/.exec(mgrText);
-  const orderList = orderMatch ? [...orderMatch[1].matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
-  const missingFromOrder = driverTypes.filter((t) => !orderList.includes(t));
-  const unknownInOrder = orderList.filter((t) => !driverTypes.includes(t));
+  const missingInDrivers = CLI_TYPES.filter((t) => !driverTypes.includes(t));
+  const extraInDrivers = driverTypes.filter((t) => !CLI_TYPES.includes(t));
   check(
-    'DEFAULT_CLI_ORDER in core/threads/manager.mjs stays in exact sync with packages/drivers driverTypes',
+    '@harness-bus/catalog CLI_TYPES stays in exact 1:1 sync with @harness-bus/drivers driverTypes',
+    missingInDrivers.length === 0 && extraInDrivers.length === 0 && CLI_TYPES.join() === driverTypes.join(),
+    missingInDrivers.length || extraInDrivers.length ? JSON.stringify({ missingInDrivers, extraInDrivers }) : `${CLI_TYPES.join()} vs ${driverTypes.join()}`,
+  );
+
+  const missingFromOrder = driverTypes.filter((t) => !DEFAULT_CLI_ORDER.includes(t));
+  const unknownInOrder = DEFAULT_CLI_ORDER.filter((t) => !driverTypes.includes(t));
+  check(
+    '@harness-bus/catalog DEFAULT_CLI_ORDER stays in exact sync with packages/drivers driverTypes',
     missingFromOrder.length === 0 && unknownInOrder.length === 0,
     missingFromOrder.length || unknownInOrder.length ? JSON.stringify({ missingFromOrder, unknownInOrder }) : '',
   );
@@ -305,6 +328,7 @@ for (const [label, files, aliasRoot] of [
 // ============================================================================
 {
   const exportableFiles = [
+    ...catalogProdFiles,
     ...agentdProdFiles,
     ...driverProdFiles,
     ...preflightProdFiles,
@@ -316,6 +340,7 @@ for (const [label, files, aliasRoot] of [
     ...walkFiles(join(MONO_ROOT, 'scripts'), /\.mjs$/),
     ...walkFiles(join(AGENTD_ROOT, 'test'), /\.mjs$/),
     ...walkFiles(join(AGENTD_ROOT, 'scripts'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'catalog', 'test'), /\.mjs$/),
     ...walkFiles(join(MONO_ROOT, 'packages', 'drivers', 'test'), /\.mjs$/),
     ...walkFiles(join(MONO_ROOT, 'packages', 'preflight', 'test'), /\.mjs$/),
     ...walkFiles(join(MONO_ROOT, 'packages', 'backend', 'test'), /\.mjs$/),

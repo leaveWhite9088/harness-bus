@@ -1,4 +1,4 @@
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, packageBin, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, packageBin, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = 'opencode-ai';
 
@@ -6,36 +6,20 @@ function parseOpencodeConfig(env) {
   try { return JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}'); } catch { return {}; }
 }
 
-export default {
-  type: 'opencode',
-  label: 'OpenCode',
-  description: 'OpenCode. Speaks ACP natively; many providers.',
-  authHint: '运行 "opencode" 完成模型登录授权，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'opencode auth login',
-    envKeys: [],
-    dir: { env: ['XDG_DATA_HOME'], home: '.local/share/opencode', subdir: 'opencode' },
-    credentials: ['auth.json'],
-    status: { pkg: PKG, bin: 'opencode', fallback: 'bin/opencode.exe', args: ['auth', 'list'], parse: 'opencode', timeoutMs: 10_000 },
-    deviceLogin: {
-      pkg: PKG,
-      bin: 'opencode',
-      fallback: 'bin/opencode.exe',
-      args: ['auth', 'login'],
-      env: { NO_BROWSER: '1' },
-      requiresCode: true,
-      providerFlag: '-p',
-      methodFlag: '-m',
-      presets: {
-        openai: { provider: 'openai', method: 'ChatGPT Pro/Plus (headless)' },
-      },
-      defaultPreset: 'openai',
-    },
-  },
+function parseOpencodeStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
+  const m = /(\d+)\s+credentials?\b/i.exec(text);
+  if (m) {
+    const n = Number(m[1]);
+    if (n > 0) return { state: 'authenticated', detail: `该 CLI 已配置 ${n} 项凭证` };
+    return { state: 'unauthenticated', detail: '该 CLI 报告 0 项凭证（未登录）' };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的凭证列表' };
+}
 
-  packages: [{ name: PKG, version: '1.19.6' }],
-  verified: { on: '2026-11-18', note: 'rules, MCP servers and /compact checked on 1.19.6 (earlier 1.19.1)' },
-  capabilities: { compact: '/compact', rules: 'env' },
+export default defineDriver('opencode', {
+  auth: {
+    status: { parse: parseOpencodeStatus },
+  },
 
   launch(install) {
     const missing = [];
@@ -44,8 +28,6 @@ export default {
   },
 
   provider: {
-    protocol: 'openai',
-    scope: 'process',
     apply({ provider, endpoint, model, env = {} }) {
       const base = parseOpencodeConfig(env);
       const models = Object.fromEntries(
@@ -70,4 +52,4 @@ export default {
     const instructions = [...(Array.isArray(base.instructions) ? base.instructions : []), file];
     return { ...NO_RULES, env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, instructions }) } };
   },
-};
+});

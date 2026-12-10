@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, normalizeAnthropicBase, packageBin, packageDir } from '../shared/index.mjs';
+import { NO_RULES, defineDriver, normalizeAnthropicBase, packageBin, packageDir } from '../shared/index.mjs';
 
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';
@@ -35,26 +35,7 @@ function readEndpointInfo() {
   return { mode: 'custom', ...(baseUrl ? { baseUrl } : {}), ...(hasModels ? { models } : {}) };
 }
 
-export default {
-  type: 'claude',
-  label: 'Claude Code',
-  description: 'Claude Code through the ACP adapter. Uses the endpoint and login configured in ~/.claude/settings.json.',
-  authHint: '运行 "claude" 完成官方登录，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'claude auth login',
-    envKeys: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
-    dir: { env: ['CLAUDE_CONFIG_DIR'], home: '.claude' },
-    credentials: ['.credentials.json'],
-    status: { pkg: CLI, bin: 'claude', fallback: 'bin/claude.exe', args: ['auth', 'status'], parse: 'json', timeoutMs: 8_000 },
-  },
-
-  packages: [
-    { name: ADAPTER, version: '0.116.0' },
-    { name: CLI, version: '2.1.337' },
-  ],
-  verified: { on: '2026-12-09', note: 'rules, MCP servers and /compact checked on adapter 0.116.0 with Claude Code 2.1.337 (earlier 0.108.0 + 2.1.327)' },
-  capabilities: { compact: '/compact', rules: 'meta' },
-
+export default defineDriver('claude', {
   launch(install) {
     const missing = [];
     const adapter = packageDir(install, ADAPTER, missing);
@@ -72,8 +53,6 @@ export default {
   endpointInfo: readEndpointInfo,
 
   provider: {
-    protocol: 'anthropic',
-    scope: 'process',
     apply({ provider, endpoint, model, dir }) {
       const env = {
         ...(dir ? { CLAUDE_CONFIG_DIR: dir } : {}),
@@ -92,4 +71,4 @@ export default {
   rules({ text }) {
     return { ...NO_RULES, meta: { systemPrompt: { append: text } } };
   },
-};
+});

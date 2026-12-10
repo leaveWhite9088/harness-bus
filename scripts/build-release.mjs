@@ -26,7 +26,7 @@ mkdirSync(join(OUT, 'packages'), { recursive: true });
 
 const SKIP = new Set(['node_modules', 'test', 'data', '.DS_Store']);
 const filterCopy = (src) => !SKIP.has(basename(src));
-for (const pkg of ['drivers', 'preflight', 'agentd', 'backend']) {
+for (const pkg of ['catalog', 'drivers', 'preflight', 'agentd', 'backend']) {
   cpSync(join(ROOT, 'packages', pkg), join(OUT, 'packages', pkg), { recursive: true, filter: filterCopy });
 }
 cpSync(webDist, join(OUT, 'packages', 'web', 'dist'), { recursive: true });
@@ -52,6 +52,7 @@ for (const doc of ['README.md', 'ARCHITECTURE.md']) {
 
 // Rewrite internal workspace specifiers (@harness-bus/*) to relative ESM paths for standalone zero-dependency npm install.
 const TARGETS = {
+  '@harness-bus/catalog': join(OUT, 'packages', 'catalog', 'index.mjs'),
   '@harness-bus/drivers': join(OUT, 'packages', 'drivers', 'index.mjs'),
   '@harness-bus/agentd/client': join(OUT, 'packages', 'agentd', 'client', 'index.mjs'),
 };
@@ -112,7 +113,7 @@ const releasePkg = {
   bugs: {
     url: `https://github.com/${REPO_SLUG}/issues`,
   },
-  engines: { node: '>=22.0.0' },
+  engines: { node: '>=22.12.0' },
   publishConfig: {
     registry: 'https://registry.npmjs.org',
     access: 'public',

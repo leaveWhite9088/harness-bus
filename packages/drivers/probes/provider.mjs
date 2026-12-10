@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { normalizeAnthropicBase, openCodeHeaders, slash } from '../shared/index.mjs';
 import { AcpProcess } from './acp.mjs';
 
@@ -152,8 +153,9 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   const t0 = Date.now();
   const out = (ok, detail, extra = {}) => {
     let text = scrub(detail, [provider.apiKey]);
-    if (!ok && !extra.skipped && type === 'codex' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
-      text = `${text}（提示：Codex 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 opencode/dsh/pi/mcode/kimi/grok/stepcode）`;
+    if (!ok && !extra.skipped && driver.provider?.wireApi === 'responses' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
+      const alts = cliCapabilityGroups().openaiChatTypes.join('/');
+      text = `${text}（提示：${driver.label || type} 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 ${alts}）`;
     }
     return { type, ok, detail: text, ms: Date.now() - t0, ...extra };
   };
