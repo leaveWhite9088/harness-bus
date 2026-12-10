@@ -209,6 +209,48 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
   } finally {
     await c.close();
   }
+
+  // 3. AGENTD_VERIFY_BACKEND=1 genuinely launches backend binary on initialize and surfaces startup crashes
+  const crashingJs = join(tmp, 'crash-step.mjs');
+  writeFileSync(crashingJs, `console.error('unknown flag: --include-live-events'); process.exit(2);\n`, 'utf8');
+  const crashingBin = writeBinWrapper(tmp, 'crash-step', crashingJs);
+  const cBad = createAcpClient({
+    ...process.env,
+    PI_RPC_BIN: crashingBin,
+    PI_ADAPTER_NAME: 'stepcode',
+    PI_SESSION_DIR: join(tmp, 'crash-sess'),
+    AGENTD_BASE_CWD: workDir,
+    AGENTD_VERIFY_BACKEND: '1',
+  });
+  try {
+    const initBad = await cBad.request('initialize', { protocolVersion: 1 });
+    check(
+      'AGENTD_VERIFY_BACKEND=1 catches backend startup crash on initialize with real stderr',
+      Boolean(initBad?.error?.message?.includes('backend startup failed')) && /unknown flag: --include-live-events/.test(initBad.error.message),
+      JSON.stringify(initBad),
+    );
+  } finally {
+    await cBad.close();
+  }
+
+  const cGood = createAcpClient({
+    ...process.env,
+    PI_RPC_BIN: binWrapper,
+    PI_ADAPTER_NAME: 'stepcode',
+    PI_SESSION_DIR: join(tmp, 'verify-ok-sess'),
+    AGENTD_BASE_CWD: workDir,
+    AGENTD_VERIFY_BACKEND: '1',
+  });
+  try {
+    const initGood = await cGood.request('initialize', { protocolVersion: 1 });
+    check(
+      'AGENTD_VERIFY_BACKEND=1 succeeds on initialize when backend binary answers get_state',
+      initGood?.result?.agentInfo?.name === 'stepcode',
+      JSON.stringify(initGood),
+    );
+  } finally {
+    await cGood.close();
+  }
 });
 
 console.log(process.exitCode ? '\n=> ✗ STEPCODE ADAPTER BROKEN' : '\n=> ✓ STEPCODE ADAPTER OK');

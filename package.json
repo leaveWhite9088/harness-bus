@@ -26,6 +26,7 @@
     "preflight": "node packages/preflight/bin/preflight.mjs",
     "release:check": "node scripts/release.mjs --check",
     "catalog:sync": "node scripts/catalog-sync.mjs",
+    "audit:upstream": "node scripts/audit-upstream.mjs",
     "release:drivers": "node scripts/release-drivers.mjs",
     "release:prepare": "node scripts/release.mjs prepare",
     "release:build": "npm run build -w @harness-bus/web && node scripts/build-release.mjs",

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcpProcess, applyProvider, binaryEnvKey, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, probeDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
 import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
@@ -1536,6 +1536,56 @@ await withTmp('drivers-regressions-', async (regTmp) => {
     JSON.stringify({ piEnvDefault, piEnvKeep }),
   );
 }
+
+// probeDriver executes rules.new, rules.resume, and read-only headless tool.read verification
+await withTmp('drivers-probe-tool-', async (tmp) => {
+  const fakeAcp = join(tmp, 'fake-probe-acp.mjs');
+  writeFileSync(
+    fakeAcp,
+    `import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import readline from 'node:readline';
+let cwd = process.cwd();
+let ruleLine = '';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-probe', version: '1.0' } } });
+  else if (m.method === 'session/new' || m.method === 'session/resume') {
+    cwd = m.params?.cwd || cwd;
+    out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S-PROBE-1' } });
+  } else if (m.method === 'session/prompt') {
+    const prompt = (m.params?.prompt ?? []).map((p) => p.text ?? '').join('');
+    const markerMatch = /ZEBRA-[A-Z0-9]+/.exec(prompt);
+    if (markerMatch) ruleLine = markerMatch[0];
+    let text = 'OK\\n' + (ruleLine || 'ZEBRA-FAKE');
+    if (prompt.includes('probe-token.txt')) {
+      text = process.env.FAIL_TOOL_READ === '1' ? 'permission denied' : readFileSync(join(cwd, 'probe-token.txt'), 'utf8').trim();
+    }
+    out({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: m.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+    out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});`,
+    'utf8',
+  );
+  const makeFakeDriver = (failToolRead) => ({
+    type: 'fake',
+    packages: [{ name: '@fake/cli', version: '1.0.0' }],
+    launch: () => ({ cmd: process.execPath, args: [fakeAcp], env: failToolRead ? { FAIL_TOOL_READ: '1' } : {}, missing: [] }),
+    rules: () => ({ args: [], env: {}, meta: null, prefix: true }),
+  });
+  const okProbe = await probeDriver({ driver: makeFakeDriver(false), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-ok'), promptTimeoutMs: 10_000 });
+  const failProbe = await probeDriver({ driver: makeFakeDriver(true), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-fail'), promptTimeoutMs: 10_000 });
+  check(
+    'probeDriver verifies start, rules.new, rules.resume, and read-only headless tool.read (failing cleanly when read is blocked)',
+    okProbe.ok === true &&
+      okProbe.checks.map((c) => c.id).join(',') === 'start,rules.new,rules.resume,tool.read' &&
+      failProbe.ok === false &&
+      failProbe.checks.find((c) => c.id === 'tool.read')?.ok === false,
+    JSON.stringify({ okProbe: okProbe.checks, failProbe: failProbe.checks }),
+  );
+});
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

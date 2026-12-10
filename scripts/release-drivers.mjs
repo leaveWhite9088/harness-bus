@@ -205,6 +205,62 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   return { changedFiles, dryRun, nextCatalog: data };
 }
 
+export function syncVerifiedFromProbes(
+  root = DEFAULT_ROOT,
+  probeResults = {},
+  { types = null, dryRun = false, date = new Date().toISOString().slice(0, 10) } = {},
+) {
+  const abs = join(root, CATALOG_REL_PATH);
+  if (!existsSync(abs)) return { recorded: [], skipped: [], changedFiles: [], dryRun };
+  const prev = readFileSync(abs, 'utf8');
+  const eol = prev.includes('\r\n') ? '\r\n' : '\n';
+  const trailing = /\r?\n$/.test(prev) ? eol : '';
+  const data = JSON.parse(prev);
+  const allow = types?.length ? new Set(types) : null;
+  const recorded = [];
+  const skipped = [];
+
+  for (const cli of data.clis ?? []) {
+    if (allow && !allow.has(cli.type)) continue;
+    const probe = probeResults?.[cli.type];
+    if (!probe) continue;
+    if (!probe.ok || probe.skipped) {
+      skipped.push({ driver: cli.type, reason: probe.skipped || 'probe did not pass' });
+      continue;
+    }
+    const versions = probe.versions ?? {};
+    const items = [...(cli.packages ?? []), ...(cli.binaries ?? [])];
+    if (!items.length || !items.every((it) => isValidSemver(versions[it.name]))) {
+      skipped.push({ driver: cli.type, reason: 'incomplete or non-semver versions in probe record' });
+      continue;
+    }
+    for (const it of items) it.version = String(versions[it.name]).trim();
+    const checkIds = Array.isArray(probe.checks) ? probe.checks.filter((c) => c.ok).map((c) => c.id) : [];
+    const verSummary = items.length === 1 ? items[0].version : items.map((it) => `${it.name}@${it.version}`).join(' + ');
+    const probeDay = typeof probe.at === 'string' && /^\d{4}-\d{2}-\d{2}/.test(probe.at) ? probe.at.slice(0, 10) : date;
+    cli.verified = {
+      on: probeDay,
+      note: `${checkIds.length ? checkIds.join(', ') : 'behaviour probes'} verified on ${verSummary}`,
+    };
+    recorded.push({ driver: cli.type, on: probeDay, versions: Object.fromEntries(items.map((it) => [it.name, it.version])) });
+  }
+
+  const next = `${JSON.stringify(data, null, 2).replace(/\n/g, eol)}${trailing}`;
+  const changedFiles = [];
+  if (next !== prev) {
+    changedFiles.push(CATALOG_REL_PATH);
+    if (!dryRun) writeFileSync(abs, next, 'utf8');
+  }
+  const docRes = recorded.length ? syncDriverDocs(root, { dryRun, rawCatalog: data }) : { changedFiles: [] };
+  return {
+    recorded,
+    skipped,
+    changedFiles: [...new Set([...changedFiles, ...docRes.changedFiles])],
+    dryRun,
+    nextCatalog: data,
+  };
+}
+
 export function renderCliNotesSummary(catalog = []) {
   if (!Array.isArray(catalog) || catalog.length === 0) return '';
   const items = catalog.map((entry) => {
@@ -228,11 +284,13 @@ function printUsage() {
   console.log(`Harness Bus Recommended CLI Version Checker
 
 Usage:
-  node scripts/release-drivers.mjs [--update] [--sync-docs] [--dry-run] [--json]
+  node scripts/release-drivers.mjs [--update] [--sync-docs] [--from-probes <file>] [--type <a,b>] [--dry-run] [--json]
       Check pinned CLI npm package versions in packages/catalog/clis.json against npm registry,
       inspect companion packages & local standalone binary versions, and surface stale verification dates;
       with --update, bump outdated entries in packages/catalog/clis.json (without faking verified.on/note)
       and refresh all derived docs, badges, skill manuals, and theme rules;
+      with --from-probes <file>, write back passing probe versions & verified.on/note from clis-probes.json
+      and refresh all derived artifacts;
       with --sync-docs, refresh all derived artifacts from packages/catalog/clis.json offline.
 `);
 }
@@ -246,6 +304,40 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   const wantSyncDocs = argv.includes('--sync-docs');
   const dryRun = argv.includes('--dry-run');
   const asJson = argv.includes('--json');
+  const argVal = (flag) => {
+    const idx = argv.indexOf(flag);
+    return idx >= 0 && argv[idx + 1] && !argv[idx + 1].startsWith('--') ? argv[idx + 1] : null;
+  };
+  const fromProbesFile = argVal('--from-probes');
+  if (argv.includes('--from-probes') && !fromProbesFile) {
+    throw new Error('--from-probes requires a path to clis-probes.json');
+  }
+  const typeArg = argVal('--type');
+  if (argv.includes('--type') && !typeArg) {
+    throw new Error('--type requires a comma-separated list of CLI types');
+  }
+  const onlyTypes = typeArg?.split(',').map((s) => s.trim()).filter(Boolean) ?? null;
+
+  if (fromProbesFile) {
+    const probeJson = JSON.parse(readFileSync(fromProbesFile, 'utf8'));
+    const res = syncVerifiedFromProbes(root, probeJson?.results ?? {}, { types: onlyTypes, dryRun });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    for (const r of res.recorded) {
+      console.log(`✓ ${r.driver.padEnd(9)} verified on ${r.on}: ${Object.entries(r.versions).map(([k, v]) => `${k}@${v}`).join(' + ')}`);
+    }
+    for (const s of res.skipped) {
+      console.log(`· ${s.driver.padEnd(9)} skipped (${s.reason})`);
+    }
+    if (res.changedFiles.length) {
+      console.log(`\n${dryRun ? '[dry-run] ' : ''}Updated ${res.changedFiles.length} file(s): ${res.changedFiles.join(', ')}`);
+    } else {
+      console.log('\n✓ No catalog changes needed from probe record.');
+    }
+    return;
+  }
 
   if (wantSyncDocs && !wantUpdate) {
     const docRes = syncDriverDocs(root, { dryRun });

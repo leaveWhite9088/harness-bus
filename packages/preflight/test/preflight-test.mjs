@@ -487,6 +487,26 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     brokenPiHealth.ok === false && /pi CLI entry not found/i.test(brokenPiHealth.error ?? ''),
     JSON.stringify(brokenPiHealth),
   );
+
+  // Real backend launch verification: an existing pi CLI file that crashes on startup must fail healthCheckDriver
+  const crashingPiPkg = join(base, 'crashing-pi-pkg');
+  mkdirSync(join(crashingPiPkg, 'dist', 'bundle'), { recursive: true });
+  writeFileSync(join(crashingPiPkg, 'dist', 'bundle', 'cli.js'), `console.error('invalid rpc flag'); process.exit(1);\n`, 'utf8');
+  const crashingPiHealth = await healthCheckDriver({
+    driver: drivers.pi,
+    install: {
+      node: process.execPath,
+      dir: (name) => (name === '@earendil-works/pi-coding-agent' ? crashingPiPkg : null),
+      version: () => '1.8.0',
+      bin: () => null,
+      binVersion: () => null,
+    },
+  });
+  check(
+    'healthCheckDriver launches real pi backend (AGENTD_VERIFY_BACKEND=1) and catches startup crash even when cli.js exists',
+    crashingPiHealth.ok === false && /backend startup failed/i.test(crashingPiHealth.error ?? '') && /invalid rpc flag/i.test(crashingPiHealth.error ?? ''),
+    JSON.stringify(crashingPiHealth),
+  );
 }
 
 {

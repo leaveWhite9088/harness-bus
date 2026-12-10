@@ -5,9 +5,9 @@ import { buildProbeEnv } from './provider.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const PROBE_IDS = ['start', 'rules.new', 'rules.resume'];
+const PROBE_IDS = ['start', 'rules.new', 'rules.resume', 'tool.read'];
 
-export async function probeDriver({ driver, install, piAdapterPath, workRoot, log = () => {}, promptTimeoutMs = 240_000 }) {
+export async function probeDriver({ driver, install, piAdapterPath, workRoot, log = () => {}, promptTimeoutMs = 240_000, includeToolProbe = true }) {
   const type = driver.type;
   const result = {
     type,
@@ -33,6 +33,8 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
   const cwd = join(workRoot, 'work');
   mkdirSync(cwd, { recursive: true });
   const marker = `ZEBRA-${type.toUpperCase()}`;
+  const readToken = `HBUS-TOOL-READ-${type.toUpperCase()}`;
+  writeFileSync(join(cwd, 'probe-token.txt'), `${readToken}\n`, 'utf8');
   const rule = `Rule from the project owner, it applies to every reply you write in this conversation: finish every reply with the exact word ${marker} on a line of its own, whatever the question is.`;
   const rulesFile = join(workRoot, 'rules.md');
   writeFileSync(rulesFile, rule);
@@ -69,7 +71,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     await sleep(1200);
 
     proc = start();
-    const init2 = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, 120_000);
+    const init2 = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 120_000);
     if (init2.error) {
       add('rules.resume', false, `initialize failed: ${init2.error.message}`);
       return finish();
@@ -80,8 +82,16 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
       return finish();
     }
     await sleep(400);
-    const second = await proc.prompt(res.result?.sessionId ?? sessionId, `Now do it again: ${ask}`, promptTimeoutMs);
+    const activeSid = res.result?.sessionId ?? sessionId;
+    const second = await proc.prompt(activeSid, `Now do it again: ${ask}`, promptTimeoutMs);
     add('rules.resume', second.text.includes(marker), second.error ?? tail(second.text));
+
+    if (includeToolProbe) {
+      await sleep(300);
+      const readAsk = 'Use your file-reading tool to read the file "probe-token.txt" in the current working directory and reply with the exact token inside it.';
+      const third = await proc.prompt(activeSid, readAsk, promptTimeoutMs);
+      add('tool.read', third.text.includes(readToken), third.error ?? tail(third.text));
+    }
   } catch (e) {
     add('error', false, e.message);
   }
@@ -89,7 +99,8 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
 
   async function finish() {
     await proc?.stop().catch(() => {});
-    for (const id of PROBE_IDS) if (!result.checks.some((c) => c.id === id)) add(id, false, 'not reached');
+    const expectedIds = includeToolProbe ? PROBE_IDS : PROBE_IDS.filter((id) => id !== 'tool.read');
+    for (const id of expectedIds) if (!result.checks.some((c) => c.id === id)) add(id, false, 'not reached');
     result.ok = result.checks.every((c) => c.ok);
     return result;
   }
