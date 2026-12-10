@@ -5,12 +5,12 @@ import { isFileSafe, readJsonSafe } from './lib.mjs';
 
 const OS_TOKENS = {
   win32: ['win32', 'windows'],
-  darwin: ['darwin', 'macos'],
+  darwin: ['darwin', 'macos', 'osx'],
   linux: ['linux', 'linuxmusl'],
 };
 
-const ALL_OS_RE = /(?:^|[-_/@])(win32|windows|darwin|macos|linuxmusl|linux)(?:$|[-_])/i;
-const ALL_ARCH_RE = /(?:^|[-_/@])(x64|arm64|ia32|amd64|aarch64|ppc64le|ppc64|riscv64|s390x|loong64|mips64el|mips64|arm|x86)(?:$|[-_])/i;
+const ALL_OS_RE = /(?:^|[-_/@])(win32|windows|darwin|macos|osx|linuxmusl|linux)(?:$|[-_])/i;
+const ALL_ARCH_RE = /(?:^|[-_/@])(x86_64|x86-64|x64|arm64|ia32|amd64|aarch64|ppc64le|ppc64|riscv64|s390x|loong64|mips64el|mips64|arm|x86)(?:$|[-_])/i;
 
 function matchesCurrentPlatform(pkgName, platform, arch) {
   const osMatch = ALL_OS_RE.exec(pkgName);
@@ -20,7 +20,7 @@ function matchesCurrentPlatform(pkgName, platform, arch) {
   const archMatch = ALL_ARCH_RE.exec(pkgName);
   if (!archMatch) return true;
   const a = archMatch[1].toLowerCase();
-  const norm = a === 'amd64' ? 'x64' : a === 'aarch64' ? 'arm64' : a === 'x86' ? 'ia32' : a;
+  const norm = a === 'amd64' || a === 'x86_64' || a === 'x86-64' ? 'x64' : a === 'aarch64' ? 'arm64' : a === 'x86' ? 'ia32' : a;
   return norm === arch;
 }
 

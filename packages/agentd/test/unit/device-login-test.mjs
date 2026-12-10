@@ -1,9 +1,8 @@
 import '../lib/isolate.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-const { isProcessAlive } = await import('../../core/base/index.mjs');
+const { defaultPosixPipe, isProcessAlive } = await import('../../core/base/index.mjs');
 const { buildDeviceLoginInvocation, createDeviceLoginManager, issueManagedToken, parseDeviceLoginOutput, sanitizeLoginError, supportedDeviceLoginClis } = await import('../../core/pool/index.mjs');
 const { resolveThread } = await import('../../core/threads/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
@@ -145,7 +144,7 @@ else if (m === 'fail') { console.error('boom https://secret.test/x?token=TOPSECR
 
   // 5. CLI + real isolated daemon E2E & zero disk leak
   const isoData = join(tmp, 'e2e-data');
-  const isoPipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-dl-${process.pid}-${Date.now()}` : join(tmpdir(), `hbus-dl-${process.pid}-${Date.now()}.sock`);
+  const isoPipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-dl-${process.pid}-${Date.now()}` : defaultPosixPipe(isoData);
   const fakeCodex = writeBinWrapper(tmp, 'codex', fakeScript);
   const hbus = (args, extra = {}) => runHbus(args, { dataDir: isoData, env: { AGENTD_PIPE: isoPipe, CODEX_BIN: fakeCodex, FAKE_MODE: 'hold', ...extra }, timeout: 25_000 });
 

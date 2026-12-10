@@ -88,11 +88,11 @@ export function resolveDirSpec(dir, env = {}, home = '', { resolveEnv = false } 
   return dir.home ? join(home, ...dir.home.split('/')) : null;
 }
 
-export function cliBinaryDirs(env = {}, baseHome = '', platform = 'linux') {
+function collectCliPlatformDirs(field, env = {}, baseHome = '', platform = 'linux') {
   const out = [];
   const e = env ?? {};
   for (const c of CLI_SPECS) {
-    for (const d of c.binaryDirs ?? []) {
+    for (const d of c[field] ?? []) {
       if (d.platform && d.platform !== platform) continue;
       if (d.env && e[d.env]) {
         out.push(join(e[d.env], ...(d.envSubdir ?? [])));
@@ -102,6 +102,14 @@ export function cliBinaryDirs(env = {}, baseHome = '', platform = 'linux') {
     }
   }
   return out;
+}
+
+export function cliBinaryDirs(env = {}, baseHome = '', platform = 'linux') {
+  return collectCliPlatformDirs('binaryDirs', env, baseHome, platform);
+}
+
+export function cliNodeModuleDirs(env = {}, baseHome = '', platform = 'linux') {
+  return collectCliPlatformDirs('nodeModuleDirs', env, baseHome, platform);
 }
 
 export function buildSkillTargetSpecs(home, env = {}, skillName = 'harness-bus') {

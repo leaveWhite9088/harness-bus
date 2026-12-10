@@ -10,9 +10,25 @@ const ADAPTER_NAME = String(process.env.PI_ADAPTER_NAME || 'pi').trim() || 'pi';
 const ADAPTER_TITLE = String(process.env.PI_ADAPTER_TITLE || `${ADAPTER_NAME} (RPC adapter)`).trim();
 const NODE_BIN = process.env.PI_NODE_BIN || process.execPath;
 const RPC_BIN = String(process.env.PI_RPC_BIN || '').trim() || null;
-const PI_CLI =
-  process.env.PI_CLI ||
-  join(dirname(NODE_BIN), 'node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+function resolvePiCli() {
+  if (process.env.PI_CLI) return process.env.PI_CLI;
+  const rel = join('@earendil-works', 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+  const winPath = join(dirname(NODE_BIN), 'node_modules', rel);
+  if (process.platform === 'win32') return winPath;
+  const posixPath = join(dirname(dirname(NODE_BIN)), 'lib', 'node_modules', rel);
+  const candidates = [
+    posixPath,
+    ...(process.platform === 'darwin'
+      ? [
+          ...(process.env.HOMEBREW_PREFIX ? [join(process.env.HOMEBREW_PREFIX, 'lib', 'node_modules', rel)] : []),
+          join('/opt/homebrew/lib/node_modules', rel),
+          join('/usr/local/lib/node_modules', rel),
+        ]
+      : []),
+    winPath,
+  ];
+  return candidates.find((p) => existsSync(p)) ?? posixPath;
+}
 const AUTO_APPROVE_UI = process.env.PI_RPC_AUTO_APPROVE_UI === '1';
 const UI_DIALOG_METHODS = new Set(['confirm', 'select', 'input', 'editor']);
 
@@ -110,7 +126,7 @@ class AdapterPi extends PiRpc {
     const baseArgs = ['--mode', 'rpc', '--session-dir', SESSION_DIR, ...EXTRA_RPC_ARGS];
     if (process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE) baseArgs.push('--append-system-prompt', process.env.AGENTD_APPEND_SYSTEM_PROMPT_FILE);
     const cmd = RPC_BIN || NODE_BIN;
-    const args = RPC_BIN ? baseArgs : [PI_CLI, ...baseArgs];
+    const args = RPC_BIN ? baseArgs : [resolvePiCli(), ...baseArgs];
     log(`spawning ${ADAPTER_NAME} rpc (cwd=${this.cwd})`);
     this.start({ cmd, args, cwd: this.cwd, env: process.env });
   }
@@ -328,7 +344,8 @@ const cancelling = new Set();
 async function handle(method, params, id) {
   switch (method) {
     case 'initialize': {
-      const targetEntry = RPC_BIN || PI_CLI;
+      const piCli = resolvePiCli();
+      const targetEntry = RPC_BIN || piCli;
       let hasEntry = false;
       try {
         hasEntry = existsSync(targetEntry) && statSync(targetEntry).isFile();
@@ -336,7 +353,7 @@ async function handle(method, params, id) {
         hasEntry = false;
       }
       if (!hasEntry) {
-        replyError(id, -32000, RPC_BIN ? `${ADAPTER_NAME} binary not found: ${RPC_BIN}` : `pi CLI entry not found: ${PI_CLI}`);
+        replyError(id, -32000, RPC_BIN ? `${ADAPTER_NAME} binary not found: ${RPC_BIN}` : `pi CLI entry not found: ${piCli}`);
         return;
       }
       if (process.env.AGENTD_VERIFY_BACKEND === '1') {
@@ -570,7 +587,7 @@ export function startAcpAdapter() {
 
 const realPath = (p) => {
   try {
-    return realpathSync(p);
+    return (realpathSync.native ?? realpathSync)(p);
   } catch {
     return resolve(p);
   }

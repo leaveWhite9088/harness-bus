@@ -334,14 +334,33 @@ export function runPreflightAsync(subArgs) {
   });
 }
 
-export function openBrowser(url, { platform = process.platform } = {}) {
-  const [cmd, args] = platform === 'win32'
-    ? ['cmd', ['/c', 'start', '', url]]
-    : [platform === 'darwin' ? 'open' : 'xdg-open', [url]];
+export function resolveBrowserOpener(url, { platform = process.platform, env = process.env } = {}) {
+  if (platform === 'win32') return { cmd: 'cmd', args: ['/c', 'start', '', url] };
+  const custom = String(env?.BROWSER ?? '')
+    .split(':')
+    .map((s) => s.trim())
+    .find(Boolean);
+  if (platform === 'darwin') {
+    const isSsh = Boolean(env?.SSH_CONNECTION || env?.SSH_CLIENT || env?.SSH_TTY);
+    if (isSsh) return custom ? { cmd: custom, args: [url] } : null;
+    return { cmd: 'open', args: [url] };
+  }
+  if (custom) return { cmd: custom, args: [url] };
+  if (env?.DISPLAY || env?.WAYLAND_DISPLAY) return { cmd: 'xdg-open', args: [url] };
+  if (platform === 'linux' && (env?.WSL_DISTRO_NAME || env?.WSL_INTEROP)) {
+    return { cmd: 'cmd.exe', args: ['/c', 'start', '', url] };
+  }
+  return null;
+}
+
+export function openBrowser(url, { platform = process.platform, env = process.env } = {}) {
+  const opener = resolveBrowserOpener(url, { platform, env });
+  if (!opener) return false;
   try {
-    // A missing opener (no xdg-open on a headless Linux box) is reported as an async 'error' event, not a throw.
-    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+    spawn(opener.cmd, opener.args, { detached: true, stdio: 'ignore', windowsHide: true, env }).on('error', () => {}).unref();
+    return true;
   } catch {
+    return false;
   }
 }
 

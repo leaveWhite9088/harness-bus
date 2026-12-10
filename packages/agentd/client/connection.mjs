@@ -3,8 +3,10 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, attachLineReader, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
+import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, attachLineReader, readTailLines, rotateFileIfLarge, terminateChild } from '../core/base/index.mjs';
 import { PROTOCOL, resolveEndpoint } from './protocol.mjs';
+
+export { terminateChild };
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const NODE_BIN = process.env.MCODE_NODE_BIN || process.execPath;

@@ -225,11 +225,19 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+function nativeRealpath(p) {
+  try {
+    return (realpathSync.native ?? realpathSync)(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
 function isInsideDist(target) {
   const rel = relative(WEB_DIST, target);
   if (rel.startsWith('..') || isAbsolute(rel)) return false;
   if (!existsSync(target)) return true;
-  const realRel = relative(realpathSync(WEB_DIST), realpathSync(target));
+  const realRel = relative(nativeRealpath(WEB_DIST), nativeRealpath(target));
   return !realRel.startsWith('..') && !isAbsolute(realRel);
 }
 
@@ -283,7 +291,7 @@ function tryServeStatic(pathname, res, headOnly = false) {
     throw err;
   }
   res.writeHead(200, {
-    'content-type': MIME[extname(target)] || 'application/octet-stream',
+    'content-type': MIME[extname(target).toLowerCase()] || 'application/octet-stream',
     'cache-control': isAssetPath && target !== indexPath ? 'public, max-age=31536000, immutable' : 'no-store',
   });
   res.end(headOnly ? undefined : content);

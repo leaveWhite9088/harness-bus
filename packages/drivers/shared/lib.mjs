@@ -48,16 +48,26 @@ export function readJsonSafe(file) {
   try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-export function packageBin(dir, binName, fallbackRel = `bin/${binName}`) {
+export function packageBin(dir, binName, fallbackRel = null, platform = process.platform) {
   const root = String(dir ?? '');
   const pkg = readJsonSafe(join(root, 'package.json'));
   const raw = typeof pkg?.bin === 'string' ? pkg.bin : pkg?.bin?.[binName];
   if (raw) return slash(join(root, raw));
-  for (const rel of [`bin/${binName}.exe`, `bin/${binName}`, fallbackRel]) {
+  const defaultRel =
+    platform === 'win32'
+      ? fallbackRel || `bin/${binName}.exe`
+      : fallbackRel && !/\.exe$/i.test(fallbackRel)
+        ? fallbackRel
+        : `bin/${binName}`;
+  const candidates =
+    platform === 'win32'
+      ? [`bin/${binName}.exe`, `bin/${binName}.cmd`, `bin/${binName}`, defaultRel]
+      : [`bin/${binName}`, defaultRel, fallbackRel];
+  for (const rel of new Set(candidates.filter(Boolean))) {
     const candidate = join(root, rel);
     if (existsSync(candidate)) return slash(candidate);
   }
-  return slash(join(root, fallbackRel));
+  return slash(join(root, defaultRel));
 }
 
 export const normalizeAnthropicBase = (base) => String(base ?? '').replace(/\/+$/, '').replace(/\/v1$/i, '');

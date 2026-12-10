@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { NO_RULES, contextWindowOf, defineDriver, packageDir, parseToml, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@agentclientprotocol/codex-acp';
@@ -28,12 +28,14 @@ function readCodexEndpointInfo(opts = {}) {
 function resolvePlaywrightBrowsersPath(env = process.env) {
   const explicit = String(env.PLAYWRIGHT_BROWSERS_PATH ?? '').trim();
   if (explicit) return explicit;
+  const xdgCache = String(env.XDG_CACHE_HOME ?? '').trim();
+  const unixHome = String(env.HOME ?? '').trim() || homedir();
   const candidate =
     process.platform === 'win32'
       ? join(env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright')
       : process.platform === 'darwin'
-        ? join(homedir(), 'Library', 'Caches', 'ms-playwright')
-        : join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ms-playwright');
+        ? join(unixHome, 'Library', 'Caches', 'ms-playwright')
+        : join(xdgCache && isAbsolute(xdgCache) ? xdgCache : join(unixHome, '.cache'), 'ms-playwright');
   return existsSync(candidate) ? candidate : null;
 }
 

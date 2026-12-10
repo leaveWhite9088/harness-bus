@@ -199,7 +199,13 @@ try {
 
     // Verify BACKEND_ALLOW_GATEWAY_HOST=1, ALLOWED_ORIGIN CORS header, and BACKEND_SPAWN_DAEMON=0 -> 502.
     const PORT2 = PORT + 1;
-    const deadPipe = process.platform === 'win32' ? `\\\\.\\pipe\\agentd-dead-${Date.now().toString(36)}` : join(wsRoot, 'dead.sock');
+    const candidateDeadSock = join(wsRoot, 'dead.sock');
+    const deadPipe =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\agentd-dead-${Date.now().toString(36)}`
+        : Buffer.byteLength(candidateDeadSock) <= 100
+          ? candidateDeadSock
+          : `/tmp/agentd-dead-${process.pid}-${Date.now().toString(36)}.sock`;
     await withServer(
       PORT2,
       { BACKEND_ALLOW_GATEWAY_HOST: '1', BACKEND_SPAWN_DAEMON: '0', ALLOWED_ORIGIN: 'http://127.0.0.1:5173', AGENTD_DATA_DIR: join(wsRoot, 'no-daemon-data'), AGENTD_PIPE: deadPipe, AGENTD_PORT: undefined },
