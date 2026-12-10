@@ -1,7 +1,40 @@
-import { basename, extname } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, dirname, extname, resolve } from 'node:path';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
+
+const COMMON_BARE_DEP_DIRS = new Set(['node_modules', '.venv', 'venv', 'vendor', 'target', '.pnpm-store', '.yarn', 'bower_components']);
+
+export function parseSymlinkDirsFlag(raw, cwd, { platform = process.platform } = {}) {
+  const out = [];
+  for (const chunk of String(raw ?? '').split(',')) {
+    const trimmed = chunk.trim();
+    if (!trimmed) continue;
+    if (!/\s/.test(trimmed)) {
+      out.push(trimmed);
+      continue;
+    }
+    if (cwd && existsSync(resolve(cwd, trimmed))) {
+      out.push(trimmed);
+      continue;
+    }
+    const parent = dirname(trimmed);
+    if (cwd && parent !== '.' && parent !== trimmed && /\s/.test(parent) && existsSync(resolve(cwd, parent))) {
+      out.push(trimmed);
+      continue;
+    }
+    const parts = trimmed.split(/\s+/).filter(Boolean);
+    const looksLikeDepToken = (p) =>
+      Boolean((cwd && existsSync(resolve(cwd, p))) || p.includes('/') || p.includes('\\') || COMMON_BARE_DEP_DIRS.has(p.toLowerCase()));
+    const splitLooksValid =
+      parts.length > 1 &&
+      ((cwd && parts.every((p) => existsSync(resolve(cwd, p)))) || (platform === 'win32' && parts.every(looksLikeDepToken)));
+    if (splitLooksValid) out.push(...parts);
+    else out.push(trimmed);
+  }
+  return [...new Set(out)];
+}
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'dir', 'type', 'cli', 'model']);
 
@@ -135,14 +168,14 @@ async function runThreadCli({ rest, flags, io, print }) {
         ...callerMeta(),
       }),
     );
-    print(res, formatThreadDiff(res));
+    print(res, formatThreadDiff(res, { isFull: Boolean(flags.full) }));
     return 0;
   }
   if (sub === 'absorb') {
     if (!target) return fail('请指定要收编隔离改动的会话主题名或 thread key，例如: hbus thread absorb api-fix');
     const res = await withDaemon((c) => c.call('thread.absorb', { ...targetSpecOf(target, flags), ...callerMeta() }));
     print(res, formatThreadAbsorb(res));
-    return 0;
+    return res?.conflicted ? 1 : 0;
   }
   if (sub === 'discard') {
     if (!target) return fail('请指定要放弃隔离房间的会话主题名或 thread key，例如: hbus thread discard api-fix');
@@ -169,7 +202,7 @@ async function runThreadCli({ rest, flags, io, print }) {
       patch.symlinkDirs = [];
       hasPatch = true;
     } else if (strVal(flags['symlink-dirs'])) {
-      patch.symlinkDirs = String(flags['symlink-dirs']).split(',').map((s) => s.trim()).filter(Boolean);
+      patch.symlinkDirs = parseSymlinkDirsFlag(flags['symlink-dirs'], cwd);
       hasPatch = true;
     }
     if (flags['clear-setup']) {
@@ -216,7 +249,14 @@ async function runThreadCli({ rest, flags, io, print }) {
     }
     if (hasPatch) patch.set = true;
     const res = await withDaemon((c) => c.call('thread.isolation', patch));
-    print(res, hasPatch ? `已保存当前工作区私有隔离配置:\n${formatIsolationConfig(res)}` : formatIsolationConfig(res));
+    const missingLinks =
+      hasPatch && res?.workspaceRoot && Array.isArray(res?.config?.symlinkDirs)
+        ? res.config.symlinkDirs.filter((d) => !existsSync(resolve(res.workspaceRoot, d)))
+        : [];
+    const missingNote = missingLinks.length
+      ? `\n提示: 以下快捷链接目录当前在主目录中尚未存在（建房时将自动跳过）: ${missingLinks.join(', ')}`
+      : '';
+    print(res, `${hasPatch ? `已保存当前工作区私有隔离配置:\n${formatIsolationConfig(res)}` : formatIsolationConfig(res)}${missingNote}`);
     return 0;
   }
   if (sub === 'transcript') {

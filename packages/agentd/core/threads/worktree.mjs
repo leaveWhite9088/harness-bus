@@ -597,6 +597,7 @@ export async function diffRoom(ws, th, { maxDiffChars = 8_000, includePatch = tr
       files: [],
       patch: '',
       patchTruncated: false,
+      patchOmittedChars: 0,
     };
   }
   const snapBase = iso.baseCommit;
@@ -678,6 +679,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       worktreeRoot: iso.slotPath,
       baseCommit: iso.baseCommit,
       roomId: `${ws.id}-${th.id}`,
+      roomLabel: th.topic || th.id,
       excludePaths: iso.linkedDirs ?? [],
       beforeWriteHook,
     });

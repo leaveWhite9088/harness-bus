@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
-import { instanceIdOf, workspacePath } from '../base/index.mjs';
+import { displayModelLabel, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
@@ -299,6 +299,17 @@ export function findThread({ key, cwd, topic }) {
   return { ws, th, key: k, agent: pool.get(k) ?? null };
 }
 
+export function findThreadsByTopicAcrossWorkspaces(topic) {
+  const trimmed = String(topic ?? '').trim();
+  if (!trimmed) return [];
+  const matches = [];
+  for (const ws of allWorkspaces()) {
+    const th = ws.threads.find((t) => t.topic === trimmed || t.id === trimmed);
+    if (th) matches.push({ ws, th, key: keyOf(ws.id, th.id) });
+  }
+  return matches;
+}
+
 function viewThread(ws, th, liveByKey) {
   const key = keyOf(ws.id, th.id);
   const live = liveByKey.get(key) ?? null;
@@ -315,10 +326,10 @@ function viewThread(ws, th, liveByKey) {
     cwd: activeCwdOf(ws, th),
     isolation: viewIsolation(th.isolation),
     role: th.role ?? null,
-    model: live?.model ?? th.provider?.model ?? th.model ?? null,
+    model: th.provider?.model || displayModelLabel(live?.model) || displayModelLabel(th.model) || null,
     preferModel: th.provider ? null : (th.model ?? null),
     effort: th.effort ?? null,
-    activeEffort: live?.effort ?? th.effort ?? null,
+    activeEffort: cleanEffort(live?.effort) ?? th.effort ?? null,
     provider: th.provider ?? null,
     providerDetached: th.providerDetached ?? null,
     sessionId: live?.sessionId ?? th.sessionId ?? null,
@@ -747,6 +758,8 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
       mode: 'worktree',
       state: 'pending_review',
       autoCleaned: false,
+      repoRoot: th.isolation.repoRoot,
+      workspaceRoot: ws.root,
       slotPath: th.isolation.slotPath,
       baseCommit: th.isolation.baseCommit,
       diff: summary,
@@ -755,22 +768,44 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
   });
 }
 
-export function assertThreadCanReset(key) {
+export function resetThreadContextLazy(key) {
   return withThreadIsoLock(key, async () => {
     const found = findThreadByKey(key);
-    if (!found) return;
+    if (!found) throw new Error(`unknown thread "${key}"`);
     const { ws, th, agent } = found;
-    if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return;
-    const diff = await diffRoom(ws, th, { includePatch: false });
-    if (diff.hasChanges) {
-      throw new Error(
-        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-      );
+    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+      throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
     }
-    await teardownRoom(ws, th, {
-      stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-      persist: () => persistWorkspace(ws),
-    });
+    if (isWorktreeThread(th) && (hasActiveWorktree(th) || th.isolation?.baseCommit || th.isolation?.ports || th.isolation?.baseRefName)) {
+      if (hasActiveWorktree(th)) {
+        const diff = await diffRoom(ws, th, { includePatch: false });
+        if (diff.hasChanges) {
+          throw new Error(
+            `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
+          );
+        }
+      }
+      await teardownRoom(ws, th, {
+        stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
+        persist: () => persistWorkspace(ws),
+      });
+    } else if (agent?.child) {
+      await agent.shutdown({ clearQueue: false }).catch(() => {});
+    }
+    th.sessionId = null;
+    if (agent) {
+      agent.sessionId = null;
+      agent.preferSession = null;
+      if (agent.tracker) agent.tracker.lastUsage = null;
+    }
+    touchThread(ws, th);
+    persistWorkspace(ws);
+    return {
+      thread: key,
+      workspaceId: ws.id,
+      sessionId: null,
+      cwd: resolve(ws.root, th.dir || '.'),
+    };
   });
 }
 
@@ -786,6 +821,7 @@ export async function diffThreadWorktree(key, { maxDiffChars = 8_000, includePat
   return {
     thread: key,
     topic: th.topic ?? null,
+    workspaceRoot: ws.root,
     ...diff,
     ...(depNotice ? { dependencyNotice: depNotice } : {}),
   };
@@ -805,7 +841,7 @@ export function absorbThreadWorktree(key, { beforeWriteHook = null } = {}) {
       onTouch: () => touchThread(ws, th),
       beforeWriteHook,
     });
-    return { thread: key, topic: th.topic ?? null, ...res };
+    return { thread: key, topic: th.topic ?? null, workspaceRoot: ws.root, ...res };
   });
 }
 

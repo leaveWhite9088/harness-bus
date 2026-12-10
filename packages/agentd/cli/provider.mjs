@@ -1,4 +1,4 @@
-import { callerMeta, readStdinText, strVal, withDaemon } from './common.mjs';
+import { callerMeta, readStdinText, splitListArg, strVal, withDaemon } from './common.mjs';
 import {
   formatEndpointSummary,
   formatModelWithCtx,
@@ -10,9 +10,7 @@ import {
 
 const VALID_PROTOCOLS = new Set(['openai', 'anthropic']);
 
-function splitList(raw) {
-  return [...new Set(String(raw ?? '').split(/[,\s]+/).map((s) => s.trim()).filter(Boolean))];
-}
+const splitList = (raw) => splitListArg(raw, { unique: true });
 
 function scrubSecret(text, secrets = []) {
   return [...secrets]
@@ -35,8 +33,11 @@ export function parseContextSize(raw) {
 
 export function parseContextMap(raw) {
   const out = {};
-  const items = String(raw ?? '')
-    .split(',')
+  const normalized = String(raw ?? '')
+    .replace(/\s*=\s*/g, '=')
+    .replace(/(\d)\s+([km])(?=$|[,\s])/gi, '$1$2');
+  const items = normalized
+    .split(/[,\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
   for (const item of items) {

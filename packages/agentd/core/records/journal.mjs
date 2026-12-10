@@ -18,10 +18,21 @@ function append(project, rec) {
   }
 }
 
-export const journalStart = ({ jobId, agent, project, prompt, taskId = null, attempt = null, retryOf = null }) => {
+export const journalStart = ({ jobId, agent, project, prompt, taskId = null, attempt = null, retryOf = null, cli = null, topic = null }) => {
   const where = project ?? projectIdOf(agent);
   projectOfJob.set(jobId, where);
-  append(where, { kind: 'start', jobId, agent, project: project ?? null, prompt: typeof prompt === 'string' ? prompt.slice(0, 160) : null, taskId, attempt, retryOf });
+  append(where, {
+    kind: 'start',
+    jobId,
+    agent,
+    project: project ?? null,
+    prompt: typeof prompt === 'string' ? prompt.slice(0, 160) : null,
+    taskId,
+    attempt,
+    retryOf,
+    ...(cli ? { cli: String(cli) } : {}),
+    ...(topic ? { topic: String(topic) } : {}),
+  });
 };
 
 export const journalEnd = (jobId) => {
@@ -96,7 +107,18 @@ export function reconcileJournal() {
     } catch {
       continue;
     }
-    const mine = [...open.values()].map((r) => ({ jobId: r.jobId, agent: r.agent, project: r.project, prompt: r.prompt, startedAt: r.ts, taskId: r.taskId ?? null, attempt: r.attempt ?? null, retryOf: r.retryOf ?? null }));
+    const mine = [...open.values()].map((r) => ({
+      jobId: r.jobId,
+      agent: r.agent,
+      project: r.project,
+      prompt: r.prompt,
+      startedAt: r.ts,
+      taskId: r.taskId ?? null,
+      attempt: r.attempt ?? null,
+      retryOf: r.retryOf ?? null,
+      ...(r.cli ? { cli: r.cli } : {}),
+      ...(r.topic ? { topic: r.topic } : {}),
+    }));
     if (mine.length) {
       for (const j of mine) interrupted[j.agent] = j;
       // Persist interrupted receipts before truncating the journal so a mid-reconcile crash cannot drop them.

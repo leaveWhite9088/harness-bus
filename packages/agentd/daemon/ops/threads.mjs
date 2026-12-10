@@ -10,6 +10,21 @@ function resolveKey(args) {
   if (args?.cwd && args?.topic) {
     const found = threads.findThread({ cwd: args.cwd, topic: args.topic });
     if (found) return found.key;
+    const isManaged = Boolean(args?._scopedWorkspaceId || args?.callerAgent || args?.caller === 'managed');
+    if (!isManaged) {
+      const elsewhere = threads.findThreadsByTopicAcrossWorkspaces(args.topic);
+      if (elsewhere.length === 1) {
+        throw new Error(
+          `unknown thread "${args.topic}" in "${args.cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
+        );
+      }
+      if (elsewhere.length > 1) {
+        throw new Error(
+          `unknown thread "${args.topic}" in "${args.cwd}"（其他工作区存在 ${elsewhere.length} 个同名会话，请补加 -C <工作区目录> 或使用完整 key，例如: ${elsewhere[0].key}）`,
+        );
+      }
+    }
+    throw new Error(`unknown thread "${args.topic}" in "${args.cwd}"`);
   }
   throw new Error('thread key (or cwd + topic) is required');
 }
@@ -111,10 +126,13 @@ export function threadOps(ctx) {
       if (a.inUse || a.waitingJobs().length > 0) {
         throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }
-      await threads.assertThreadCanReset(a.name);
-      const prep = await threads.prepareThreadExecution(a.name);
-      const sessionId = await a.newSession(prep.isolated ? prep.cwd : args.cwd);
       const found = threads.findThreadByKey(a.name);
+      if (found && (found.th?.isolation?.mode === 'worktree' || !a.child)) {
+        const resetRes = await threads.resetThreadContextLazy(a.name);
+        publish(allocEvent('threads.changed', { workspaceId: resetRes.workspaceId ?? a.project, thread: a.name, sessionId: null }));
+        return { thread: a.name, sessionId: null, cwd: resetRes.cwd };
+      }
+      const sessionId = await a.newSession(args.cwd);
       publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
       return { thread: a.name, sessionId, cwd: a.cwd };
     },

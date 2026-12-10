@@ -1,4 +1,51 @@
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+
 const AUTH_HINT_RE = /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
+
+function canonDirPath(p) {
+  const abs = resolve(String(p));
+  let real = abs;
+  try {
+    real = realpathSync.native(abs);
+  } catch {
+  }
+  const clean = real.replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? clean.toLowerCase() : clean;
+}
+
+function sameDirPath(a, b) {
+  if (!a || !b) return false;
+  return canonDirPath(a) === canonDirPath(b);
+}
+
+function quoteRefIfNeeded(ref) {
+  if (!ref) return '';
+  return /\s/.test(ref) ? `"${ref.replace(/"/g, '\\"')}"` : ref;
+}
+
+export function threadCommandRef(res, invokeCwd = process.cwd()) {
+  const topic = res?.topic ? String(res.topic) : '';
+  const key = res?.thread ? String(res.thread) : '';
+  const wsRoot = res?.workspaceRoot || res?.isolation?.workspaceRoot || res?.isolation?.repoRoot || res?.repoRoot || null;
+  if (topic && (!wsRoot || sameDirPath(wsRoot, invokeCwd))) return quoteRefIfNeeded(topic);
+  if (key) return quoteRefIfNeeded(key);
+  return quoteRefIfNeeded(topic);
+}
+
+function formatLocalHms(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(11, 19);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatLocalMdHm(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(5, 16).replace('T', ' ');
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 function isWideCodePoint(cp) {
   return (
@@ -83,11 +130,31 @@ function oneLineClip(str, max = 120) {
 
 function formatModelTag(model, effort) {
   const m = model ? String(model).trim() : '';
-  const e = effort ? String(effort).trim() : '';
+  const rawE = effort ? String(effort).trim() : '';
+  const e = rawE && rawE !== 'default' ? rawE : '';
   if (m && e) return `${m}(${e})`;
   if (m) return m;
   if (e) return `(${e})`;
   return '';
+}
+
+function padModelColumn(rawModel, providerId, targetWidth) {
+  const full = providerId ? `${rawModel}@${providerId}` : rawModel;
+  if (!providerId || displayWidth(full) <= targetWidth) {
+    return padDisplayMiddle(full, targetWidth);
+  }
+  // Keep `@` visible and preserve the full model name before clipping the provider suffix.
+  const minProv = Math.min(displayWidth(providerId), Math.max(6, Math.floor(targetWidth * 0.28)));
+  const modelBudget = Math.max(4, targetWidth - 1 - minProv);
+  const mPart = padDisplayMiddle(rawModel, modelBudget).trimEnd();
+  const pPart = padDisplay(providerId, Math.max(1, targetWidth - 1 - displayWidth(mPart))).trimEnd();
+  const combined = `${mPart}@${pPart}`;
+  return combined + ' '.repeat(Math.max(0, targetWidth - displayWidth(combined)));
+}
+
+function formatIsoRunningPrefix(iso) {
+  if (!iso || iso.mode !== 'worktree') return '';
+  return iso.ports ? `[隔离 :${iso.ports.start}-${iso.ports.end}]` : '[隔离]';
 }
 
 function formatDuration(ms) {
@@ -195,7 +262,10 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   return lines.join('\n');
 }
 
-export function formatPs({ workspaces = [] }, { all = false } = {}) {
+export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all = false } = {}) {
+  if (daemonRunning === false) {
+    return 'Harness Bus 状态: 守护进程当前未运行（已保存会话将在下次派活或运行 "hbus list" 时按需拉起；常驻看板请运行 "hbus ui"）';
+  }
   const rows = workspaces.flatMap((w) =>
     (w.threads ?? []).map((t) => ({
       ws: w.label || w.id,
@@ -220,13 +290,15 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
     return lines.join('\n');
   }
   lines.push('');
-  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                PHASE        ELAPSED  IDLE     INFO / LAST TOOL');
+  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                        PHASE        ELAPSED  IDLE     INFO / LAST TOOL');
   for (const { ws, thread: t } of visible) {
     const state = t.busy ? 'RUNNING' : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
     const baseName = t.topic || t.id;
     const name = t.dir && t.dir !== '.' ? `${baseName} (${t.dir})` : baseName;
     const rawModel = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
-    const modelStr = t.provider?.id ? `${rawModel}@${t.provider.id}` : t.providerDetached ? `需重选(${t.providerDetached.providerId})` : rawModel;
+    const modelCell = t.provider?.id
+      ? padModelColumn(rawModel, t.provider.id, 28)
+      : padDisplayMiddle(t.providerDetached ? `需重选(${t.providerDetached.providerId})` : rawModel, 28);
     const phase = t.busy
       ? (t.activity?.phase ?? 'running')
       : t.unstable
@@ -238,10 +310,12 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
             : '-';
     const elapsed = t.busy ? formatDuration(t.activity?.elapsedMs) : '-';
     const idle = t.busy ? formatDuration(t.activity?.idleMs) : '-';
+    const isoPrefix = t.busy ? formatIsoRunningPrefix(t.isolation) : '';
+    const liveDetail = t.activity?.upstreamRetry
+      ? `重连(${t.activity.upstreamRetry.count}): ${t.activity.upstreamRetry.message}`
+      : t.activity?.openToolSummary || t.activity?.tool || '';
     const tool = t.busy
-      ? t.activity?.upstreamRetry
-        ? oneLineClip(`重连(${t.activity.upstreamRetry.count}): ${t.activity.upstreamRetry.message}`, 48)
-        : oneLineClip(t.activity?.openToolSummary || t.activity?.tool || '-', 48)
+      ? oneLineClip([isoPrefix, liveDetail].filter(Boolean).join(' ') || '-', 56)
       : t.providerDetached
         ? oneLineClip(`原渠道 ${t.providerDetached.providerId} 已失效，请重选`, 48)
         : t.interrupted
@@ -250,7 +324,7 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
             ? `ERR: ${oneLineClip(t.lastError, 32)}`
             : formatIsoStateLabel(t.isolation) || '-';
     lines.push(
-      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplayMiddle(modelStr, 20)} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
+      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${modelCell} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
     );
   }
   if (folded > 0) {
@@ -260,13 +334,17 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
   return lines.join('\n');
 }
 
-export function formatRunResult(res) {
+export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const lines = [];
   const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
   const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
     const why = res.timedOut ? '已超出同步等待时限，任务仍在后台继续运行' : '任务已在后台异步启动';
     lines.push(`${head} — ${why}`);
+    if (res.isolation?.mode === 'worktree') {
+      const slot = res.isolation.slotPath ? ` (${res.isolation.slotPath})` : '';
+      lines.push(`隔离房间: ${formatIsoStateLabel(res.isolation)}${slot}`);
+    }
     if (res.tail) {
       lines.push(`当前阶段: ${res.tail.phase ?? 'starting'} | 已用时 ${formatDuration(res.tail.elapsedMs)} | 工具调用 ${res.tail.toolCalls ?? 0} 次`);
       if (res.tail.openToolSummary) lines.push(`进行中工具: ${oneLineClip(res.tail.openToolSummary, 120)}`);
@@ -278,7 +356,7 @@ export function formatRunResult(res) {
   const tools = res.metrics?.toolCalls ?? 0;
   const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
   lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
-  const isoLine = formatIsoTurnLine(res.isolation, res.topic || res.thread);
+  const isoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res, invokeCwd));
   if (isoLine) lines.push(isoLine);
   const body = res.reply?.text ?? res.text ?? '';
   if (body) {
@@ -291,7 +369,7 @@ export function formatRunResult(res) {
   return lines.join('\n');
 }
 
-export function formatFanoutResult(res) {
+export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
   const lines = [];
   lines.push(
     `=== 并行扇出汇总 (${formatDuration(res.totalMs)}) — 完成 ${res.succeeded} · 运行中 ${res.running} · 失败 ${res.failed} ===`,
@@ -309,12 +387,13 @@ export function formatFanoutResult(res) {
     }
     if (r.timedOut || r.async) {
       lines.push(`--- [${tag}] 仍在后台运行 (job=${r.jobId}) ---`);
+      if (r.isolation?.mode === 'worktree') lines.push(`隔离房间: ${formatIsoStateLabel(r.isolation)}`);
       lines.push(`查看进度: hbus tail ${r.jobId} --mode tools | 等待完成: hbus wait ${r.jobId}`);
       continue;
     }
     const dur = formatDuration(r.metrics?.durationMs);
     lines.push(`--- [${tag}] 完成 (${dur}, ${r.metrics?.toolCalls ?? 0} 次工具, job=${r.jobId}, thread=${r.thread}) ---`);
-    const isoLine = formatIsoTurnLine(r.isolation, r.topic || r.thread);
+    const isoLine = formatIsoTurnLine(r.isolation, threadCommandRef(r, invokeCwd));
     if (isoLine) lines.push(isoLine);
     lines.push(r.reply?.text ?? r.text ?? '(无输出)');
   }
@@ -566,10 +645,11 @@ export function formatProviderTest(res) {
 
 export function formatThreadDetail(t) {
   if (!t) return '未找到对应会话。';
+  const displayDir = t.isolation?.mode === 'worktree' && t.workspaceRoot ? t.workspaceRoot : t.cwd;
   const lines = [
     `=== 会话详情: ${t.topic || t.id} ===`,
     `Key: ${t.key}`,
-    `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
+    `目录: ${displayDir}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
     `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
     `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
@@ -603,7 +683,7 @@ export function formatThreadDetail(t) {
   return lines.join('\n');
 }
 
-export function formatThreadDiff(res) {
+export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd() } = {}) {
   if (!res) return '未找到隔离房间差异。';
   const label = res.topic || res.thread;
   if (!res.active) {
@@ -629,10 +709,19 @@ export function formatThreadDiff(res) {
   if (res.patch) {
     lines.push('', '差异内容:', res.patch);
   }
+  if (res.patchTruncated) {
+    const ref = threadCommandRef(res, invokeCwd);
+    const baseRef = res.baseCommit ? ` ${res.baseCommit}` : '';
+    lines.push(
+      isFull
+        ? `提示: 差异超过单次显示上限，可在隔离房间运行 git -C "${res.slotPath}" status 及 git -C "${res.slotPath}" diff${baseRef} 查看完整改动（未追踪新文件请一并查看）。`
+        : `提示: 差异已截断，运行 "hbus thread diff ${ref} --full" 可查看更多完整差异。`,
+    );
+  }
   return lines.join('\n');
 }
 
-export function formatThreadAbsorb(res) {
+export function formatThreadAbsorb(res, { invokeCwd = process.cwd() } = {}) {
   if (!res) return '收编未返回结果。';
   const label = res.topic || res.thread;
   if (res.conflicted) {
@@ -645,6 +734,8 @@ export function formatThreadAbsorb(res) {
     }
     if (res.dependencyNotice) lines.push('', `依赖提醒: ${res.dependencyNotice}`);
     if (res.hint) lines.push('', res.hint);
+    const ref = threadCommandRef(res, invokeCwd);
+    if (ref) lines.push(`清理命令: hbus thread discard ${ref}`);
     return lines.join('\n');
   }
   if (!res.changed) {
@@ -680,7 +771,7 @@ export function formatTranscript(res, label = '') {
   if (!entries.length) return `${header}\n(暂无持久化对话记录)`;
   const lines = [header];
   for (const e of entries) {
-    const ts = e.ts ? e.ts.slice(11, 19) : '';
+    const ts = e.ts ? formatLocalHms(e.ts) : '';
     const prefix = `[#${e.seq}${ts ? ` ${ts}` : ''}]`;
     if (e.role === 'user') {
       lines.push(`\n${prefix} USER:\n${e.text ?? ''}`);
@@ -780,7 +871,7 @@ export function formatStats(report) {
   if (recent.length) {
     lines.push('', `最近回执 (${recent.length}):`);
     for (const r of recent) {
-      const ts = r.ts ? r.ts.slice(5, 16).replace('T', ' ') : '-';
+      const ts = r.ts ? formatLocalMdHm(r.ts) : '-';
       const mark = r.status === 'done' ? '✓' : r.status === 'cancelled' ? '·' : '✗';
       const dur = r.durationMs != null ? formatDuration(r.durationMs) : '-';
       const tokText = r.tokens?.total ? ` ${formatTokenCount(r.tokens.total)}tok` : '';
