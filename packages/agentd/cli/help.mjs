@@ -19,8 +19,8 @@ export function helpText() {
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属会话',
     '',
     '会话管理（统一入口，运行 hbus thread --help 查看详情）:',
-    '  hbus thread <show|update|reset|diff|absorb|discard|probe|recover|transcript|queue> <topic|key> [选项]',
-    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃、探活、解除熔断、查历史或管理排队',
+    '  hbus thread <show|update|reset|diff|absorb|discard|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
+    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃/私有隔离配置、探活、解除熔断、查历史或管理排队',
     '',
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
@@ -31,7 +31,7 @@ export function helpText() {
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
-    '  hbus doctor [--probe [cli]] [--json]       体检本机工具、守护进程与技能安装状态（--probe 拉起适配器做零消耗握手）',
+    '  hbus doctor [--probe [cli]] [--prune-worktrees] [--json]  体检本机工具、守护进程、孤儿工作树与技能状态',
     '  hbus logs [--lines <N>]                    查看守护进程日志（未启动时离线直读本地日志，不拉起进程）',
     '  hbus restart                               重启守护进程',
     '  hbus stop                                  停止守护进程',
@@ -86,6 +86,14 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
   hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
   hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
+  hbus thread isolation [show|set|reset] [-C <dir>] [选项] [--json]
+      查看或配置当前工作区私有隔离选项（存于本机数据目录，绝不写入代码仓库）：
+      --symlink-dirs <a,b> | --clear-symlink-dirs  配置共享依赖快捷链接白名单（如 node_modules）
+      --setup <cmd> | --clear-setup                配置建房后私有初始化钩子
+      --cleanup <cmd> | --clear-cleanup            配置拆房前私有清理钩子
+      --hook-timeout <秒>                          钩子超时（5-600，默认 120）
+      --cooldown-hours <小时>                      无人认领漂移冲突清理冷却期（默认 24）
+      --ttl-days <天>                              保底超期清盘天数（默认 7）
   hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  原地探活并刷新模型列表
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
   hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
@@ -302,8 +310,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
   doctor: `hbus doctor — 本机体检（只读，不派活）
 
 用法:
-  hbus doctor [--json]                体检守护进程状态、原生 CLI 探测与技能安装状态
-  hbus doctor --probe [cli] [--json]  额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）
+  hbus doctor [--json]                  体检守护进程状态、原生 CLI 探测、孤儿工作树与技能安装状态
+  hbus doctor --probe [cli] [--json]    额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）
+  hbus doctor --prune-worktrees [--json]  安全清理异常宕机遗留的未登记孤儿隔离工作树（先解绑共享依赖链接，绝不误伤主仓）
 
 说明:
   doctor 不接受位置参数（--probe 除外，最多一个 CLI 名称）。

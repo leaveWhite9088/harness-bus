@@ -48,6 +48,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    hbus thread diff <topic|key> [-C <目录>] [--full]                         # 查看隔离房间相对起点快照的净改动清单与差异
    hbus thread absorb <topic|key> [-C <目录>]                                # 无痕三方收编净改动回当前分支并拆房（冲突时交回主目录就地解决）
    hbus thread discard <topic|key> [-C <目录>] [--force]                     # 放弃改动并拆除隔离房间（主目录零污染）
+   hbus thread isolation [show|set|reset] [-C <目录>]                        # 查看或配置该工作区私有隔离选项（共享依赖快捷链接与私有 setup/cleanup 钩子）
    hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看会话持久化完整对话历史
    hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该会话的排队任务
    ```

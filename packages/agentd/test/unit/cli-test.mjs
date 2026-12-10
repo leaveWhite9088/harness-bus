@@ -563,9 +563,9 @@ try {
   check(
     'hbus --help and hbus thread --help list unified thread subcommands (recover/transcript/queue) and core flags',
     helpRes.status === 0 && threadHelpRes.status === 0 &&
-      ['hbus run', 'hbus thread <show|update|reset|diff|absorb|discard|probe|recover|transcript|queue>', '--provider', '--worktree', '--dir', '-C', 'HBUS_CWD', '--sync-wait', '--probe', '--effort', '--timeout', 'hbus models', 'hbus upgrade', 'hbus init'].every((s) => helpRes.stdout.includes(s)) &&
+      ['hbus run', 'hbus thread <show|update|reset|diff|absorb|discard|isolation|probe|recover|transcript|queue>', '--provider', '--worktree', '--dir', '-C', 'HBUS_CWD', '--sync-wait', '--probe', '--prune-worktrees', '--effort', '--timeout', 'hbus models', 'hbus upgrade', 'hbus init'].every((s) => helpRes.stdout.includes(s)) &&
       ['  hbus recover ', '  hbus transcript ', '  hbus queue '].every((s) => !helpRes.stdout.includes(s)) &&
-      ['hbus thread diff', 'hbus thread absorb', 'hbus thread discard', 'hbus thread recover', 'hbus thread transcript', 'hbus thread queue'].every((s) => threadHelpRes.stdout.includes(s)),
+      ['hbus thread diff', 'hbus thread absorb', 'hbus thread discard', 'hbus thread isolation', 'hbus thread recover', 'hbus thread transcript', 'hbus thread queue'].every((s) => threadHelpRes.stdout.includes(s)),
     helpRes.stderr || threadHelpRes.stderr || helpRes.stdout.slice(0, 240),
   );
 

@@ -55,6 +55,7 @@ export function boot() {
         onExit: (agent, info) => publishLive('agent.exit', { thread: agent.name, agent: agent.name, ...info }),
         onForcedStop: (agent, info) => publishLive('agent.forced-stop', { thread: agent.name, agent: agent.name, ...info }),
         onCompact: (agent, info) => publishLive('agent.compacted', { thread: agent.name, agent: agent.name, ...info }),
+        onThreadsChanged: (info) => publish(allocEvent('threads.changed', info)),
       });
       onEvent((ev) => {
         if (ev.event === 'job.started' || ev.event === 'job.done') stats.lastActivity = Date.now();

@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { discardThreadWorktree, listWorkspaces, prepareThreadExecution, removeThread, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
+const { discardThreadWorktree, listWorkspaces, prepareThreadExecution, removeThread, resolveInside, resolveThread, setWorkspaceIsolationConfig, updateThread } = await import('../../core/threads/index.mjs');
 const { stripWinLongPrefix } = await import('../../core/threads/paths.mjs');
 const { getAgent, issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
 const { discoverProviderModels, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
@@ -91,7 +91,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const scopedA = sys.receipts({ limit: 50, workspace: wsA }).receipts;
     check('SEC-02 receipts query scoped by workspace returns only that workspace records (0 cross-workspace leak)', scopedA.length === 1 && scopedA[0].agent === resA.key);
 
-    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'thread.diff', 'thread.absorb', 'thread.discard', 'daemon.shutdown', 'audits', 'future.unknownOp'];
+    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'thread.diff', 'thread.absorb', 'thread.discard', 'thread.isolation', 'thread.orphans', 'daemon.shutdown', 'audits', 'future.unknownOp'];
     check(
       'SEC-03, SEC-08 & H2: fail-closed guard blocks managed child agent admin/mutation/unknown ops',
       deniedOps.every((op) => throwsMatch(() => scopeArgs(op, asA({ thread: resA.key })))),
@@ -250,7 +250,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const io = { out: () => {}, err: (m) => cliErrors.push(m) };
     const cliExits = [];
     await withEnv({ HARNESS_BUS_MANAGED_AGENT: resA.key, HARNESS_BUS_MANAGED_TOKEN: undefined }, async () => {
-      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'diff', 'coder'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder']]) {
+      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'diff', 'coder'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder'], ['thread', 'isolation', 'set', '--setup', 'echo pwn']]) {
         cliExits.push(await runCli(argv, io));
       }
     });
@@ -427,6 +427,10 @@ await withTmp('sec-wsA-', async (rootA) =>
       execFileSync('git', ['add', '-A'], { cwd: wtRepo, env: gitEnv, windowsHide: true });
       execFileSync('git', ['commit', '-m', 'init'], { cwd: wtRepo, env: gitEnv, windowsHide: true });
 
+      mkdirSync(join(wtRepo, 'node_modules', 'pkg'), { recursive: true });
+      writeFileSync(join(wtRepo, 'node_modules', 'pkg', 'index.js'), 'export const dep = 1;\n', 'utf8');
+      setWorkspaceIsolationConfig({ cwd: wtRepo, symlinkDirs: ['node_modules'] });
+
       const iso1 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-1', role: 'coder' });
       const iso2 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-2', role: 'coder' });
       const prep1 = await prepareThreadExecution(iso1.key);
@@ -435,6 +439,7 @@ await withTmp('sec-wsA-', async (rootA) =>
       const asIso1 = (extra = {}) => ({ callerAgent: iso1.key, callerToken: tokIso1, ...extra });
 
       const mainEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: wtRepo })), /escapes workspace root/);
+      const junctionEscapeBlocked = throwsMatch(() => scopeArgs('run', asIso1({ cwd: prep1.cwd, dir: 'node_modules', topic: 'junc-esc', prompt: 'hi' })), /escapes workspace root/);
       const siblingEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: prep2.cwd })), /escapes workspace root/);
       const siblingThreadBlocked = throwsMatch(() => scopeArgs('thread.get', asIso1({ thread: iso2.key })), /cannot access sibling room/);
       const siblingCancelBlocked = throwsMatch(() => scopeArgs('thread.cancel', asIso1({ thread: iso2.key })), /cannot access sibling room/);
@@ -448,8 +453,9 @@ await withTmp('sec-wsA-', async (rootA) =>
       const ownSlotScopedOk = scopedListRes.threads.length === 1 && scopedListRes.threads[0].key === iso1.key;
       const runForcedIso = scopeArgs('run', asIso1({ cwd: prep1.cwd, prompt: 'hi' })).isolate === true;
       check(
-        'Worktree-SEC: isolated managed child agent is locked to its own room (main repo, sibling room/thread/cancel, direct bypass, baseRef override, absorb & discard all denied; list scoped to self)',
+        'Worktree-SEC: isolated managed child agent is locked to its own room (main repo, mounted junction, sibling room/thread/cancel, direct bypass, baseRef override, absorb & discard all denied; list scoped to self)',
         mainEscapeBlocked &&
+          junctionEscapeBlocked &&
           siblingEscapeBlocked &&
           siblingThreadBlocked &&
           siblingCancelBlocked &&
@@ -462,6 +468,7 @@ await withTmp('sec-wsA-', async (rootA) =>
           runForcedIso,
         JSON.stringify({
           mainEscapeBlocked,
+          junctionEscapeBlocked,
           siblingEscapeBlocked,
           siblingThreadBlocked,
           siblingCancelBlocked,
