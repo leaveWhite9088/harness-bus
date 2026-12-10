@@ -329,12 +329,23 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       }
       // Try cancelling by exact jobId first (covers real jobIds with '~', waitingJobs, and cross-cwd tasks).
       if (!isExplicitTopic) {
+        let unknownJob = false;
         try {
           return await c.call('thread.cancel', { jobId: target, ...callerMeta() });
         } catch (err) {
           if (!/unknown job/i.test(err?.message ?? '')) throw err;
+          unknownJob = true;
         }
-        if (String(target).includes('~')) return c.call('thread.cancel', { thread: target, ...callerMeta() });
+        if (String(target).includes('~')) {
+          try {
+            return await c.call('thread.cancel', { thread: target, ...callerMeta() });
+          } catch (err) {
+            if (unknownJob && /unknown thread/i.test(err?.message ?? '') && /~.+-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/.test(String(target))) {
+              return { cancelled: false, jobId: target, reason: 'not running' };
+            }
+            throw err;
+          }
+        }
       }
       const byTopic = await c.call('thread.list', { cwd, ...callerMeta() });
       const found = (byTopic.threads ?? []).find(
@@ -344,7 +355,22 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       const isJob = found.activity?.jobId === target || (found.waitingJobs ?? []).some((w) => w.jobId === target);
       return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
     });
-    print(res, flags.remove ? `已移除会话: ${res?.removed || target}` : `已发送取消信号: ${target}`);
+    if (flags.remove) {
+      print(res, `已移除会话: ${res?.removed || target}`);
+      return 0;
+    }
+    if (res?.cancelled === false) {
+      const rawReason = String(res.reason ?? '').trim();
+      const why = /no active (?:session|run)/i.test(rawReason)
+        ? '当前会话空闲，没有正在运行的任务'
+        : /not running/i.test(rawReason)
+          ? '该任务已结束或不在运行/排队中'
+          : rawReason || '未找到运行中的任务';
+      print(res, `未取消任务: ${target}（${why}）`);
+      return 1;
+    }
+    const okMsg = res?.queued ? `已从排队队列移出任务: ${res.jobId || target}` : `已发送取消信号: ${target}`;
+    print(res, okMsg);
     return 0;
   }
 

@@ -121,10 +121,14 @@ export class RunTracker {
     const meaningful = isMeaningfulActivity(u);
     this._noteSignal(u);
     const prevKind = this.lastKind;
-    if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.lastKind = 'text';
-    else if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) this.lastKind = 'thought';
+    const isTextChunk = u.sessionUpdate === 'agent_message_chunk' && Boolean(u.content?.text);
+    const isThoughtChunk = u.sessionUpdate === 'agent_thought_chunk' && Boolean(u.content?.text);
+    if (isTextChunk) this.lastKind = 'text';
+    else if (isThoughtChunk) this.lastKind = 'thought';
     else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') this.lastKind = 'tool';
     const run = this.getRun();
+    const retiredTools = Boolean(run && (isTextChunk || isThoughtChunk) && this.openTools.size > 0);
+    if (retiredTools) this._retireOpenTools(run);
     if (meaningful) {
       const hadRetry = Boolean(this.upstreamRetries || run?.upstreamRetry);
       this.upstreamRetries = 0;
@@ -163,14 +167,14 @@ export class RunTracker {
       return;
     }
 
-    if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
+    if (isTextChunk) {
       const sep = prevKind !== 'text' ? paragraphSeparator(this.streamedText, u.content.text) : '';
       this.streamedText += sep + u.content.text;
-      this._text(u.content.text, sep);
+      this._text(u.content.text, sep, retiredTools);
       return;
     }
-    if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) {
-      this._thought(u.content.text);
+    if (isThoughtChunk) {
+      this._thought(u.content.text, retiredTools);
       return;
     }
     if (u.sessionUpdate === 'usage_update') {
@@ -248,6 +252,7 @@ export class RunTracker {
         if (clippedIn && !rec.input) rec.input = clippedIn;
         if (u.status) rec.status = u.status;
         if (done && !rec.endedAt) rec.endedAt = Date.now();
+        else if (!done && (u.status === 'in_progress' || u.status === 'pending')) rec.endedAt = null;
       }
       if (rec.input) run.lastToolInput = rec.input;
       if (run.sessionId && fullIn) rec.input = fullIn;
@@ -277,7 +282,7 @@ export class RunTracker {
     }
   }
 
-  _text(text, sep = '') {
+  _text(text, sep = '', forceProgress = false) {
     const run = this.getRun();
     if (!run) return;
     if (run.firstChunkAt == null) run.firstChunkAt = Date.now();
@@ -294,10 +299,10 @@ export class RunTracker {
     run.text += text;
     run.chunks += 1;
     if (run.logFile) appendLog(run.logFile, text);
-    this.progress(run);
+    this.progress(run, forceProgress);
   }
 
-  _thought(text) {
+  _thought(text, forceProgress = false) {
     const run = this.getRun();
     if (!run) return;
     const now = Date.now();
@@ -313,7 +318,7 @@ export class RunTracker {
     }
     run.thoughtTailBuf = `${run.thoughtTailBuf ?? ''}${text}`.slice(-512);
     if (run.thought.length < 20_000) run.thought += text;
-    this.progress(run);
+    this.progress(run, forceProgress);
   }
 
   progress(run, force = false) {
@@ -347,6 +352,27 @@ export class RunTracker {
     }
     run.flushed = run.text.length;
     run.segAt = null;
+  }
+
+  // Some ACP CLIs (e.g. Kimi Code) omit explicit `completed` updates for some read-only tool calls
+  // before starting the next LLM generation turn. Retire orphaned open tools once fresh thought/text arrives.
+  _retireOpenTools(run) {
+    const now = Date.now();
+    for (const id of this.openTools) {
+      const rec = run?.tools?.get(id);
+      if (rec) {
+        if (!rec.endedAt) rec.endedAt = now;
+        if (!finished(rec.status)) rec.status = 'completed';
+      }
+    }
+    for (const rec of run?.toolTrace ?? []) {
+      if (!rec.endedAt && this.openTools.has(rec.id)) {
+        rec.endedAt = now;
+        if (!finished(rec.status)) rec.status = 'completed';
+      }
+    }
+    this.openTools.clear();
+    if (run) run.openToolCount = 0;
   }
 
   clearOpenTools(run) {
