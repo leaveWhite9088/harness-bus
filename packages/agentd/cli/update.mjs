@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { atomicWriteText, isManagedCliEnv } from './common.mjs';
 
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -98,11 +99,10 @@ function readUpdateCache({ dataDir } = {}) {
 }
 
 export function writeUpdateCache(record, { dataDir } = {}) {
-  const file = updateCacheFile(dataDir);
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.hbus-tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify({ checkedAt: Number(record.checkedAt) || Date.now(), latest: record.latest ?? null }, null, 2)}\n`, 'utf8');
-  renameSync(tmp, file);
+  atomicWriteText(
+    updateCacheFile(dataDir),
+    `${JSON.stringify({ checkedAt: Number(record.checkedAt) || Date.now(), latest: record.latest ?? null }, null, 2)}\n`,
+  );
 }
 
 function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), intervalMs = CHECK_INTERVAL_MS } = {}) {
@@ -142,13 +142,10 @@ async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = {}) {
 
   let directErr = 'fetch unavailable';
   if (typeof doFetch === 'function') {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    timer.unref?.();
     try {
       const res = await doFetch(targetUrl, {
         headers: { Accept: 'application/vnd.npm.install-v1+json, application/json' },
-        signal: ctrl.signal,
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (res.ok) {
         const data = await res.json();
@@ -165,9 +162,7 @@ async function fetchLatestVersion({ url, timeoutMs = 2500, fetchImpl } = {}) {
         if (res.status === 404) return { ok: false, error: 'HTTP 404 (not published)' };
       }
     } catch (e) {
-      directErr = e?.name === 'AbortError' ? 'timeout' : String(e?.message || e);
-    } finally {
-      clearTimeout(timer);
+      directErr = e?.name === 'AbortError' || e?.name === 'TimeoutError' ? 'timeout' : String(e?.message || e);
     }
   }
 
@@ -218,8 +213,7 @@ function formatUpdateNotice({ current, latest }) {
 const SKIP_NOTICE_COMMANDS = new Set(['upgrade', 'update', 'uninstall', 'stop', 'version', '__bg-update-check', 'ui']);
 
 export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = false, now = Date.now(), spawnBg = true } = {}) {
-  if (asJson || SKIP_NOTICE_COMMANDS.has(command)) return null;
-  if (process.env.HARNESS_BUS_MANAGED_AGENT || process.env.HARNESS_BUS_MANAGED_TOKEN) return null;
+  if (asJson || SKIP_NOTICE_COMMANDS.has(command) || isManagedCliEnv()) return null;
 
   const info = getCachedUpdateNotice({ currentVersion, dataDir, now });
   const allowBg =

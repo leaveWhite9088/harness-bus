@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
 import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
@@ -70,13 +70,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   }
 
   if (cmd === 'init') {
-    const pre = runPreflight(['write', '--json']);
-    let preData = null;
-    try {
-      preData = JSON.parse(pre.stdout);
-    } catch {
-      preData = { rows: [], raw: pre.stdout, error: pre.stderr };
-    }
+    const pre = await runPreflightAsync(['write', '--json']);
+    const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout, error: pre.stderr });
     const preflightError =
       pre.status !== 0 ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim() : null;
     const skillRows = installSkills({
@@ -152,20 +147,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       flags.probe ? runPreflightAsync(['health', '--json', ...(targetCli ? ['--type', targetCli] : [])]) : Promise.resolve(null),
       isRunning(),
     ]);
-    let preData = null;
-    try {
-      preData = JSON.parse(pre.stdout);
-    } catch {
-      preData = { rows: [], raw: pre.stdout };
-    }
-    let healthData = null;
-    if (hRes) {
-      try {
-        healthData = JSON.parse(hRes.stdout);
-      } catch {
-        healthData = { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' };
-      }
-    }
+    const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout });
+    const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
     const authReport = authRes.ok ? authRes.report : null;
     const skills = statusSkills();
     const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), ...(authReport ? { auth: authReport } : {}), skills };
@@ -346,29 +329,22 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
 
     const childStdio = flags.json ? 'ignore' : 'inherit';
+    const runSpec = (spec, env = process.env) =>
+      spawnSync(spec.cmd, spec.args, { stdio: childStdio, windowsVerbatimArguments: spec.windowsVerbatimArguments, env });
     if (!flags.json) io.out(`正在从 npm 安装 ${PACKAGE_NAME}@${target} ...`);
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const installPrefix = detectInstallPrefix(MONO_ROOT);
-    const npmSpec = winCmdSpec(npmBin, buildUpgradeNpmArgs(target, { installPrefix }));
-    const inst = spawnSync(npmSpec.cmd, npmSpec.args, {
-      stdio: childStdio,
-      windowsVerbatimArguments: npmSpec.windowsVerbatimArguments,
-      env: process.env,
-    });
+    const inst = runSpec(winCmdSpec(npmBin, buildUpgradeNpmArgs(target, { installPrefix })));
     if (inst.status !== 0) {
-      if (flags.json) {
-        print({ ok: false, upgraded: false, target, npmExitCode: inst.status ?? 1 }, '');
-      } else {
-        io.err(`npm 全局安装失败（退出码 ${inst.status ?? 1}），请检查网络或权限后重试。`);
-      }
+      if (flags.json) print({ ok: false, upgraded: false, target, npmExitCode: inst.status ?? 1 }, '');
+      else io.err(`npm 全局安装失败（退出码 ${inst.status ?? 1}），请检查网络或权限后重试。`);
       return inst.status ?? 1;
     }
 
     if (target !== 'latest') {
       try {
         writeUpdateCache({ checkedAt: Date.now(), latest: target });
-      } catch {
-      }
+      } catch {}
     }
 
     const localHbusEntry = join(AGENTD_ROOT, 'cli', 'hbus.mjs');
@@ -376,25 +352,15 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
     const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
-    // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
+    const upgradeEnv = { ...process.env, HBUS_NO_UPDATE_CHECK: '1' };
     let restartExitCode = 0;
     if (daemonWasRunning) {
-      const restartSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart']);
-      const restartRun = spawnSync(restartSpec.cmd, restartSpec.args, {
-        stdio: childStdio,
-        windowsVerbatimArguments: restartSpec.windowsVerbatimArguments,
-        env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
-      });
+      const restartRun = runSpec(winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart']), upgradeEnv);
       restartExitCode = restartRun.status ?? (restartRun.error ? 1 : 0);
     }
 
     const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
-    const initSpec = winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs]);
-    const initRun = spawnSync(initSpec.cmd, initSpec.args, {
-      stdio: childStdio,
-      windowsVerbatimArguments: initSpec.windowsVerbatimArguments,
-      env: { ...process.env, HBUS_NO_UPDATE_CHECK: '1' },
-    });
+    const initRun = runSpec(winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs]), upgradeEnv);
     // Only fall back to in-process installSkills if the newly installed binary itself could not be spawned;
     // never overwrite upgraded skills with the old process's bundled copies on daemon/protocol errors.
     if (initRun.error) {

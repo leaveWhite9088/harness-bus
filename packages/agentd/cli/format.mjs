@@ -17,29 +17,27 @@ function isWideCodePoint(cp) {
   );
 }
 
+const charWidth = (ch) => (isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1);
+
 export function displayWidth(str) {
   let w = 0;
-  for (const ch of String(str ?? '')) {
-    w += isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
-  }
+  for (const ch of String(str ?? '')) w += charWidth(ch);
   return w;
 }
 
 export function padDisplay(str, targetWidth) {
-  const s = String(str ?? '');
   let out = '';
   let w = 0;
-  for (const ch of s) {
-    const cw = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+  for (const ch of String(str ?? '')) {
+    const cw = charWidth(ch);
     if (w + cw > targetWidth) {
       if (targetWidth >= 1 && w < targetWidth) {
         out += '…';
         w += 1;
       } else if (out.length > 0) {
         const last = [...out].pop();
-        const lw = isWideCodePoint(last.codePointAt(0) ?? 0) ? 2 : 1;
         out = out.slice(0, -last.length) + '…';
-        w = w - lw + 1;
+        w = w - charWidth(last) + 1;
       }
       break;
     }
@@ -56,28 +54,24 @@ export function padDisplayMiddle(str, targetWidth) {
   if (targetWidth <= 3) return padDisplay(s, targetWidth);
   const chars = [...s];
   const budget = targetWidth - 1;
-  const tailBudget = Math.max(4, Math.min(8, Math.floor(budget * 0.42)));
-  const headBudget = budget - tailBudget;
+  const headBudget = budget - Math.max(4, Math.min(8, Math.floor(budget * 0.42)));
   let head = '';
   let hw = 0;
   for (const ch of chars) {
-    const cw = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
+    const cw = charWidth(ch);
     if (hw + cw > headBudget) break;
     head += ch;
     hw += cw;
   }
   const tailChars = [];
   let tw = 0;
-  const remainForTail = budget - hw;
   for (let i = chars.length - 1; i >= 0; i -= 1) {
-    const ch = chars[i];
-    const cw = isWideCodePoint(ch.codePointAt(0) ?? 0) ? 2 : 1;
-    if (tw + cw > remainForTail) break;
-    tailChars.unshift(ch);
+    const cw = charWidth(chars[i]);
+    if (tw + cw > budget - hw) break;
+    tailChars.unshift(chars[i]);
     tw += cw;
   }
-  const out = `${head}…${tailChars.join('')}`;
-  return out + ' '.repeat(Math.max(0, targetWidth - (hw + 1 + tw)));
+  return `${head}…${tailChars.join('')}${' '.repeat(Math.max(0, targetWidth - (hw + 1 + tw)))}`;
 }
 
 function oneLineClip(str, max = 120) {
@@ -120,35 +114,34 @@ export function authFixHint(cli, errMessage, hintMap = null, { providerId = null
   return `提示：${target} 当前走的是原生自带登录，可能尚未登录或凭证已失效。请在终端运行对应官方登录命令完成授权，或运行 "hbus ui" / "hbus provider add" 配置第三方兼容渠道。`;
 }
 
-export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
-  const lines = [];
-  lines.push('=== Harness Bus 可用能力 ===');
-  if (Array.isArray(cliStatus) && cliStatus.length) {
-    const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
-    const broken = cliStatus.filter((c) => !c.installed && c.broken);
-    const missing = cliStatus.filter((c) => !c.installed && !c.broken).map((c) => c.type);
-    lines.push(`已就绪工具 (${installed.length}): ${installed.length ? installed.join(', ') : '(暂无，请先安装至少一款受支持的原生 CLI)'}`);
-    if (broken.length) {
-      lines.push(`安装不完整工具 (${broken.length}): ${broken.map((c) => c.type).join(', ')}`);
-      for (const c of broken) {
-        if (c.brokenHint) lines.push(`  ✗ ${c.type}: ${c.brokenHint}`);
-      }
+export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂无)', withBrokenHints = false, emptyFallback = '(无)' } = {}) {
+  if (!Array.isArray(cliStatus) || !cliStatus.length) {
+    return [`原生工具: ${clis.length ? clis.join(', ') : emptyFallback}`];
+  }
+  const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
+  const broken = cliStatus.filter((c) => !c.installed && c.broken);
+  const missing = cliStatus.filter((c) => !c.installed && !c.broken).map((c) => c.type);
+  const lines = [`已就绪工具 (${installed.length}): ${installed.length ? installed.join(', ') : emptyReady}`];
+  if (broken.length) {
+    lines.push(`安装不完整工具 (${broken.length}): ${broken.map((c) => c.type).join(', ')}`);
+    if (withBrokenHints) {
+      for (const c of broken) if (c.brokenHint) lines.push(`  ✗ ${c.type}: ${c.brokenHint}`);
     }
-    if (missing.length) lines.push(`未安装工具 (${missing.length}): ${missing.join(', ')}`);
-  } else {
-    lines.push(`原生工具: ${clis.length ? clis.join(', ') : '(无)'}`);
   }
-  if (providers.length) {
-    lines.push(`第三方渠道: ${providers.map((p) => `${p.id}(${(p.types ?? []).join('/')})`).join(', ')}`);
-  }
-  lines.push('');
-  lines.push('推荐角色 (--role):');
-  for (const r of roles) {
-    const cliTag = r.type ? ` [默认 ${r.type}]` : '';
-    const srcTag = r.source && r.source !== 'builtin' ? ` (${r.source})` : '';
-    lines.push(`  - ${r.id.padEnd(12)} ${r.name}${cliTag}${srcTag}: ${r.role || ''}`.trimEnd());
-  }
-  lines.push('');
+  if (missing.length) lines.push(`未安装工具 (${missing.length}): ${missing.join(', ')}`);
+  return lines;
+}
+
+export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
+  const lines = [
+    '=== Harness Bus 可用能力 ===',
+    ...formatCliStatusLines(cliStatus, clis, { emptyReady: '(暂无，请先安装至少一款受支持的原生 CLI)', withBrokenHints: true }),
+    ...(providers.length ? [`第三方渠道: ${providers.map((p) => `${p.id}(${(p.types ?? []).join('/')})`).join(', ')}`] : []),
+    '',
+    '推荐角色 (--role):',
+    ...roles.map((r) => `  - ${r.id.padEnd(12)} ${r.name}${r.type ? ` [默认 ${r.type}]` : ''}${r.source && r.source !== 'builtin' ? ` (${r.source})` : ''}: ${r.role || ''}`.trimEnd()),
+    '',
+  ];
   const threads = workspaces.flatMap((w) => w.threads ?? []);
   if (!threads.length) {
     lines.push('当前目录活跃会话: (暂无，派活时传 --topic <主题名> 自动创建)');
@@ -156,20 +149,12 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
     lines.push(`会话 (${threads.length}):`);
     for (const t of threads) {
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
-      const label = t.topic ? `${t.topic}` : `(临时 ${t.id})`;
-      const dirStr = t.dir && t.dir !== '.' ? ` dir=${t.dir}` : '';
-      const provStr = t.provider?.id
-        ? ` provider=${t.provider.id}`
-        : t.providerDetached?.providerId
-          ? ` provider=已失效(${t.providerDetached.providerId})`
-          : '';
-      const roleStr = t.role ? ` role=${t.role}` : '';
+      const provStr = t.provider?.id ? ` provider=${t.provider.id}` : t.providerDetached?.providerId ? ` provider=已失效(${t.providerDetached.providerId})` : '';
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
-      const modelStr = mTag ? ` model=${mTag}` : '';
-      const ctxStr = t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : '';
       const flagsStr = [t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
-      const alertStr = flagsStr ? ` [${flagsStr}]` : '';
-      lines.push(`  - [${state}] ${label} | ${t.type}${modelStr}${provStr}${roleStr}${dirStr}${ctxStr}${alertStr} | key=${t.key}`);
+      lines.push(
+        `  - [${state}] ${t.topic || `(临时 ${t.id})`} | ${t.type}${mTag ? ` model=${mTag}` : ''}${provStr}${t.role ? ` role=${t.role}` : ''}${t.dir && t.dir !== '.' ? ` dir=${t.dir}` : ''}${t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : ''}${flagsStr ? ` [${flagsStr}]` : ''} | key=${t.key}`,
+      );
     }
   }
   return lines.join('\n');
@@ -394,7 +379,7 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
   return lines.join('\n');
 }
 
-export function formatContextSize(n) {
+function formatContextSize(n) {
   const num = Number(n);
   if (!Number.isFinite(num) || num <= 0) return '';
   if (num >= 1_000_000 && num % 100_000 === 0) return `${num / 1_000_000}M`;
@@ -402,16 +387,13 @@ export function formatContextSize(n) {
   return String(Math.round(num));
 }
 
-function formatEndpointSummary(endpoints = {}) {
-  const parts = [];
-  if (endpoints?.openai) parts.push(`openai=${endpoints.openai}`);
-  if (endpoints?.anthropic) parts.push(`anthropic=${endpoints.anthropic}`);
-  return parts.length ? parts.join(' | ') : '(未配置端点)';
+export function formatEndpointSummary(endpoints = {}, empty = '(未配置端点)') {
+  const parts = ['openai', 'anthropic'].filter((k) => endpoints?.[k]).map((k) => `${k}=${endpoints[k]}`);
+  return parts.length ? parts.join(' | ') : empty;
 }
 
-function formatModelWithCtx(model, contexts = {}) {
-  const ctx = contexts?.[model];
-  const tag = ctx ? formatContextSize(ctx) : '';
+export function formatModelWithCtx(model, contexts = {}) {
+  const tag = contexts?.[model] ? formatContextSize(contexts[model]) : '';
   return tag ? `${model}(${tag})` : model;
 }
 

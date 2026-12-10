@@ -44,18 +44,23 @@ function scanText(text) {
   return count;
 }
 
+function reportScan(label, hits) {
+  console.log(`  ${hits === 0 ? '✓' : '✗'} ${label} …… ${hits === 0 ? '通过（0 命中）' : `失败（${hits} 命中）`}`);
+  if (hits > 0) failed = true;
+}
+
+const scanFiles = (files) => files.reduce((sum, f) => sum + scanText(readFileSync(f, 'utf8')), 0);
+
 console.log('=== [1/3] SEC-05 明文密钥泄漏扫描 ===');
 
 let historyHits = 0;
 try {
-  const gitLog = execFileSync('git', ['log', '-p', '--all'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  historyHits = scanText(gitLog);
+  historyHits = scanText(execFileSync('git', ['log', '-p', '--all'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
 } catch (err) {
   console.error('  ✗ 无法读取 Git 提交历史:', err.message);
   failed = true;
 }
-console.log(`  ${historyHits === 0 ? '✓' : '✗'} 扫描提交历史 …… ${historyHits === 0 ? '通过（0 命中）' : `失败（${historyHits} 命中）`}`);
-if (historyHits > 0) failed = true;
+reportScan('扫描提交历史', historyHits);
 
 const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
   .trim()
@@ -63,37 +68,27 @@ const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' 
   .filter((f) => f && !/\.(png|jpg|jpeg|gif|ico|woff2?)$/i.test(f))
   .map((f) => join(ROOT, f))
   .filter((p) => existsSync(p));
-const distFiles = walkFiles(join(ROOT, 'packages', 'web', 'dist'));
-let distHits = 0;
-for (const f of [...new Set([...tracked, ...distFiles])]) {
-  distHits += scanText(readFileSync(f, 'utf8'));
-}
-console.log(`  ${distHits === 0 ? '✓' : '✗'} 扫描工作区与前端产物 …… ${distHits === 0 ? '通过（0 命中）' : `失败（${distHits} 命中）`}`);
-if (distHits > 0) failed = true;
+reportScan('扫描工作区与前端产物', scanFiles([...new Set([...tracked, ...walkFiles(join(ROOT, 'packages', 'web', 'dist'))])]));
 
 function collectRuntimeArtifactFiles(baseDir) {
   if (!existsSync(baseDir)) return [];
-  const globalDir = join(baseDir, 'global');
-  const workspacesDir = join(baseDir, 'workspaces');
-  const globalFiles = walkFiles(globalDir).filter((f) => f.endsWith('.log') || /[\\/]audit\.jsonl$/i.test(f));
-  const wsFiles = walkFiles(workspacesDir).filter((f) => /\.(?:log|jsonl|md)$/i.test(f));
-  return [...globalFiles, ...wsFiles];
+  return [
+    ...walkFiles(join(baseDir, 'global')).filter((f) => f.endsWith('.log') || /[\\/]audit\.jsonl$/i.test(f)),
+    ...walkFiles(join(baseDir, 'workspaces')).filter((f) => /\.(?:log|jsonl|md)$/i.test(f)),
+  ];
 }
 
 const dataDir = process.env.AGENTD_DATA_DIR ? resolve(process.env.AGENTD_DATA_DIR) : join(homedir(), '.harness-bus');
-const logFiles = [
-  ...new Set([
-    ...walkFiles(join(ROOT, 'logs')),
-    ...collectRuntimeArtifactFiles(dataDir),
-    ...collectRuntimeArtifactFiles(join(ROOT, 'packages', 'agentd', 'data')),
+reportScan(
+  '扫描运行日志',
+  scanFiles([
+    ...new Set([
+      ...walkFiles(join(ROOT, 'logs')),
+      ...collectRuntimeArtifactFiles(dataDir),
+      ...collectRuntimeArtifactFiles(join(ROOT, 'packages', 'agentd', 'data')),
+    ]),
   ]),
-];
-let logHits = 0;
-for (const f of logFiles) {
-  logHits += scanText(readFileSync(f, 'utf8'));
-}
-console.log(`  ${logHits === 0 ? '✓' : '✗'} 扫描运行日志 …… ${logHits === 0 ? '通过（0 命中）' : `失败（${logHits} 命中）`}`);
-if (logHits > 0) failed = true;
+);
 
 console.log('\n=== [2/3] SEC-06 依赖漏洞基线审计 ===');
 

@@ -1,5 +1,7 @@
+import { callerMeta, readStdinText, strVal, withDaemon } from './common.mjs';
 import {
-  formatContextSize,
+  formatEndpointSummary,
+  formatModelWithCtx,
   formatProviderDiscover,
   formatProviderList,
   formatProviderShow,
@@ -83,30 +85,19 @@ function resolveEndpoints(flags) {
   if (flags.openai !== undefined) endpoints.openai = String(flags.openai).trim();
   if (flags.anthropic !== undefined) endpoints.anthropic = String(flags.anthropic).trim();
 
-  const baseUrlRaw = flags['base-url'] !== undefined
-    ? String(flags['base-url']).trim()
-    : flags.url !== undefined
-      ? String(flags.url).trim()
-      : '';
-
-  if (flags.protocol !== undefined) {
-    const p = String(flags.protocol).trim().toLowerCase();
-    if (!VALID_PROTOCOLS.has(p)) {
-      throw new Error(`--protocol 仅支持 openai 或 anthropic，收到: "${flags.protocol}"`);
-    }
+  const baseUrlRaw = flags['base-url'] !== undefined ? String(flags['base-url']).trim() : flags.url !== undefined ? String(flags.url).trim() : '';
+  const explicitProto = flags.protocol !== undefined ? String(flags.protocol).trim().toLowerCase() : null;
+  if (explicitProto !== null && !VALID_PROTOCOLS.has(explicitProto)) {
+    throw new Error(`--protocol 仅支持 openai 或 anthropic，收到: "${flags.protocol}"`);
   }
 
   let inferredProtocol = null;
   if (baseUrlRaw) {
-    const explicitProto = flags.protocol ? String(flags.protocol).trim().toLowerCase() : null;
     const proto = explicitProto || (/\/anthropic(?:\/|$)/i.test(baseUrlRaw) ? 'anthropic' : 'openai');
-    if (endpoints[proto]) {
-      throw new Error(`--base-url 与 --${proto} 不能同时指定`);
-    }
+    if (endpoints[proto]) throw new Error(`--base-url 与 --${proto} 不能同时指定`);
     endpoints[proto] = baseUrlRaw;
     inferredProtocol = proto;
   }
-
   return { endpoints, inferredProtocol };
 }
 
@@ -116,8 +107,7 @@ async function resolveApiKey(flags, readStdin) {
   const hasDirect = flags['api-key'] !== undefined;
   const hasEnv = flags['api-key-env'] !== undefined;
   const hasStdin = Boolean(flags['api-key-stdin']);
-  const count = Number(hasDirect) + Number(hasEnv) + Number(hasStdin);
-  if (count > 1) {
+  if (Number(hasDirect) + Number(hasEnv) + Number(hasStdin) > 1) {
     throw new Error('--api-key、--api-key-env 与 --api-key-stdin 只能三选一');
   }
   let apiKey = null;
@@ -132,29 +122,19 @@ async function resolveApiKey(flags, readStdin) {
     if (!apiKey) throw new Error(`环境变量 "${varName}" 未设置或为空`);
     source = 'env';
   } else if (hasStdin) {
-    const raw = await readStdin();
-    apiKey = String(raw ?? '').replace(/[\r\n]+$/, '').trim();
+    apiKey = String((await readStdin()) ?? '').replace(/[\r\n]+$/, '').trim();
     if (!apiKey) throw new Error('从标准输入未读取到有效的 API Key');
     source = 'stdin';
   }
-  if (apiKey && apiKey.startsWith('!')) {
-    throw new Error('API Key 不能以 "!" 开头');
-  }
+  if (apiKey?.startsWith('!')) throw new Error('API Key 不能以 "!" 开头');
   return { apiKey, source };
 }
 
 function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, discoveredCount = null, discoveredAdded = 0 } = {}) {
-  const models = (saved.models ?? []).map((m) => {
-    const ctx = saved.contexts?.[m];
-    return ctx ? `${m}(${formatContextSize(ctx)})` : m;
-  });
-  const endpoints = [
-    saved.endpoints?.openai ? `openai=${saved.endpoints.openai}` : null,
-    saved.endpoints?.anthropic ? `anthropic=${saved.endpoints.anthropic}` : null,
-  ].filter(Boolean);
+  const models = (saved.models ?? []).map((m) => formatModelWithCtx(m, saved.contexts));
   const lines = [
     `${isUpdate ? '已更新' : '已保存'}第三方渠道 "${saved.id}"${saved.name && saved.name !== saved.id ? ` (${saved.name})` : ''} (key=${saved.keyHint || '已脱敏'})`,
-    `  地址: ${endpoints.join(' | ') || '(无)'}`,
+    `  地址: ${formatEndpointSummary(saved.endpoints, '(无)')}`,
     `  模型 (${models.length}): ${models.join(', ') || '(无)'}`,
     `  启用 CLI: ${(saved.types ?? []).join(', ') || '(无)'}`,
   ];
@@ -168,6 +148,34 @@ function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, dis
     lines.push('安全提示: 密钥已脱敏落盘；日常也可通过 --api-key-env <环境变量>、--api-key-stdin 或 "hbus ui" 本地表单录入。');
   }
   return lines.join('\n');
+}
+
+function parseExplicitContexts(flags) {
+  const raw = strVal(flags.contexts) || strVal(flags.context);
+  return raw ? parseContextMap(raw) : {};
+}
+
+function applyContextOverrides(contexts, explicit) {
+  for (const [m, sz] of Object.entries(explicit)) {
+    if (sz > 0) contexts[m] = sz;
+    else delete contexts[m];
+  }
+}
+
+function patchListFlag(existing, name, replaceVal, addVal, removeVal) {
+  const hasReplace = replaceVal !== undefined && replaceVal !== true;
+  const hasAdd = addVal !== undefined && addVal !== true;
+  const hasRemove = removeVal !== undefined && removeVal !== true;
+  if (hasReplace && (hasAdd || hasRemove)) {
+    throw new Error(`--${name} 不能与 --add-${name} / --remove-${name} 同时使用`);
+  }
+  let list = hasReplace ? splitList(replaceVal) : [...(existing ?? [])];
+  if (hasAdd) list = [...new Set([...list, ...splitList(addVal)])];
+  if (hasRemove) {
+    const drop = new Set(splitList(removeVal));
+    list = list.filter((x) => !drop.has(x));
+  }
+  return { list, replaced: hasReplace, touched: hasReplace || hasAdd || hasRemove };
 }
 
 function hasTestFailure(testRes) {
@@ -223,9 +231,37 @@ export function providerHelpText() {
   ].join('\n');
 }
 
-export async function runProviderCli({ rest, flags, io, print, withDaemon, callerMeta, readStdin }) {
+export async function runProviderCli({
+  cmd,
+  rest,
+  flags,
+  io,
+  print,
+  withDaemon: runDaemon = withDaemon,
+  callerMeta: getMeta = callerMeta,
+  readStdin = readStdinText,
+}) {
+  if (cmd && cmd !== 'provider') return null;
   const sub = rest[0] || 'list';
   const secrets = [];
+  const pickId = (flagFirst = false) =>
+    flagFirst ? strVal(flags.id).trim() || String(rest[1] ?? '').trim() : String(rest[1] ?? '').trim() || strVal(flags.id).trim();
+  const finishSaved = async (saved, summaryOpts, testTypes = null) => {
+    if (flags.test) {
+      const testRes = await runDaemon((c) =>
+        c.call('provider.test', {
+          id: saved.id,
+          ...(strVal(flags.model) ? { model: String(flags.model) } : {}),
+          ...(testTypes?.length ? { types: testTypes } : {}),
+          ...getMeta(),
+        }),
+      );
+      print({ ...saved, test: testRes }, `${summarizeSavedProvider(saved, summaryOpts)}\n\n${formatProviderTest(testRes)}`);
+      return hasTestFailure(testRes) ? 1 : 0;
+    }
+    print(saved, summarizeSavedProvider(saved, summaryOpts));
+    return 0;
+  };
 
   try {
     if (sub === 'help' || sub === '--help' || sub === '-h') {
@@ -234,18 +270,18 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
     }
 
     if (sub === 'list' || sub === 'ls') {
-      const res = await withDaemon((c) => c.call('provider.list', { ...callerMeta() }));
+      const res = await runDaemon((c) => c.call('provider.list', { ...getMeta() }));
       print(res, formatProviderList(res));
       return 0;
     }
 
     if (sub === 'show' || sub === 'get') {
-      const id = rest[1] || (flags.id && flags.id !== true ? String(flags.id) : '');
+      const id = pickId();
       if (!id) {
         io.err('请指定要查看的渠道 id，例如: hbus provider show my-relay');
         return 2;
       }
-      const res = await withDaemon((c) => c.call('provider.list', { ...callerMeta() }));
+      const res = await runDaemon((c) => c.call('provider.list', { ...getMeta() }));
       const found = (res.providers ?? []).find((p) => p.id === id);
       if (!found) {
         const known = (res.providers ?? []).map((p) => p.id).join(', ');
@@ -257,7 +293,7 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
     }
 
     if (sub === 'discover' || sub === 'probe') {
-      const id = (flags.id && flags.id !== true ? String(flags.id) : '') || (rest[1] ? String(rest[1]) : '');
+      const id = pickId(true);
       const { endpoints } = resolveEndpoints(flags);
       const { apiKey } = await resolveApiKey(flags, readStdin);
       if (apiKey) secrets.push(apiKey);
@@ -265,25 +301,23 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
         io.err('用法: hbus provider discover [已有渠道id] [--openai <url> | --anthropic <url> | --base-url <url>] [--api-key <key> | --api-key-env <VAR> | --api-key-stdin]');
         return 2;
       }
-      const res = await withDaemon((c) =>
+      const res = await runDaemon((c) =>
         c.call('provider.discover', {
           ...(id ? { id } : {}),
           ...(Object.keys(endpoints).length ? { endpoints } : {}),
           ...(apiKey ? { apiKey } : {}),
-          ...callerMeta(),
+          ...getMeta(),
         }),
       );
       print(res, formatProviderDiscover(res, { id: id || null, endpoints }));
-      const hasErrors = Object.keys(res?.errors ?? {}).length > 0;
-      return (res?.models?.length ?? 0) === 0 && hasErrors ? 1 : 0;
+      return (res?.models?.length ?? 0) === 0 && Object.keys(res?.errors ?? {}).length > 0 ? 1 : 0;
     }
 
     if (sub === 'add' || sub === 'save') {
-      const explicitId = (flags.id && flags.id !== true ? String(flags.id).trim() : '') || (rest[1] ? String(rest[1]).trim() : '');
+      const explicitId = pickId(true);
       const { endpoints } = resolveEndpoints(flags);
       const { apiKey, source: keySource } = await resolveApiKey(flags, readStdin);
       if (apiKey) secrets.push(apiKey);
-
       if (!explicitId && !Object.keys(endpoints).length) {
         io.err('用法: hbus provider add [id] --openai <url>|--anthropic <url>|--base-url <url> --api-key <key> (--models m1,m2 | --discover) [--types codex,dsh] [--test]');
         return 2;
@@ -291,35 +325,28 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
 
       let id = explicitId;
       if (!id) {
-        const listed = await withDaemon((c) => c.call('provider.list', { ...callerMeta() }));
-        const taken = (listed.providers ?? []).map((p) => p.id);
-        id = slugFromHint(flags.name && flags.name !== true ? String(flags.name) : '', endpoints, taken);
+        const listed = await runDaemon((c) => c.call('provider.list', { ...getMeta() }));
+        id = slugFromHint(strVal(flags.name), endpoints, (listed.providers ?? []).map((p) => p.id));
       }
 
-      let models = flags.models && flags.models !== true ? splitList(flags.models) : [];
-      const explicitContexts = flags.contexts && flags.contexts !== true
-        ? parseContextMap(flags.contexts)
-        : flags.context && flags.context !== true
-          ? parseContextMap(flags.context)
-          : {};
+      let models = strVal(flags.models) ? splitList(flags.models) : [];
+      const explicitContexts = parseExplicitContexts(flags);
       let contexts = {};
       let discoveredCount = null;
 
       if (flags.discover) {
-        const disc = await withDaemon((c) =>
+        const disc = await runDaemon((c) =>
           c.call('provider.discover', {
             ...(explicitId ? { id: explicitId } : {}),
             ...(Object.keys(endpoints).length ? { endpoints } : {}),
             ...(apiKey ? { apiKey } : {}),
-            ...callerMeta(),
+            ...getMeta(),
           }),
         );
         discoveredCount = (disc.models ?? []).length;
         if (!models.length) {
           if (!discoveredCount) {
-            const errDetail = Object.entries(disc.errors ?? {})
-              .map(([k, v]) => `${k}: ${v}`)
-              .join('; ');
+            const errDetail = Object.entries(disc.errors ?? {}).map(([k, v]) => `${k}: ${v}`).join('; ');
             throw new Error(`远端未探测到可用模型${errDetail ? `（${errDetail}）` : ''}；请改用 --models m1,m2 手动指定`);
           }
           models = disc.models;
@@ -327,58 +354,36 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
         contexts = { ...(disc.contexts ?? {}) };
       }
 
-      for (const [m, sz] of Object.entries(explicitContexts)) {
-        if (sz > 0) contexts[m] = sz;
-        else delete contexts[m];
-      }
-
+      applyContextOverrides(contexts, explicitContexts);
       if (!models.length) {
         io.err('缺少模型列表：请传入 --models m1,m2，或加 --discover 自动从远端拉取可用模型。');
         return 2;
       }
 
-      const types = flags.types && flags.types !== true ? splitList(flags.types) : undefined;
-      const spec = {
-        id,
-        name: flags.name && flags.name !== true ? String(flags.name).trim() : id,
-        endpoints,
-        ...(apiKey ? { apiKey } : {}),
-        models,
-        ...(Object.keys(contexts).length ? { contexts } : {}),
-        ...(types !== undefined ? { types } : {}),
-        ...callerMeta(),
-      };
-      const saved = await withDaemon((c) => c.call('provider.save', spec));
-
-      if (flags.test) {
-        const testRes = await withDaemon((c) =>
-          c.call('provider.test', {
-            id: saved.id,
-            ...(flags.model && flags.model !== true ? { model: String(flags.model) } : {}),
-            ...(types?.length ? { types } : {}),
-            ...callerMeta(),
-          }),
-        );
-        const combined = { ...saved, test: testRes };
-        print(
-          combined,
-          `${summarizeSavedProvider(saved, { keySource, discoveredCount })}\n\n${formatProviderTest(testRes)}`,
-        );
-        return hasTestFailure(testRes) ? 1 : 0;
-      }
-
-      print(saved, summarizeSavedProvider(saved, { keySource, discoveredCount }));
-      return 0;
+      const types = strVal(flags.types) ? splitList(flags.types) : undefined;
+      const saved = await runDaemon((c) =>
+        c.call('provider.save', {
+          id,
+          name: strVal(flags.name).trim() || id,
+          endpoints,
+          ...(apiKey ? { apiKey } : {}),
+          models,
+          ...(Object.keys(contexts).length ? { contexts } : {}),
+          ...(types !== undefined ? { types } : {}),
+          ...getMeta(),
+        }),
+      );
+      return finishSaved(saved, { keySource, discoveredCount }, types);
     }
 
     if (sub === 'update' || sub === 'set' || sub === 'edit') {
-      const id = (flags.id && flags.id !== true ? String(flags.id).trim() : '') || (rest[1] ? String(rest[1]).trim() : '');
+      const id = pickId(true);
       if (!id) {
         io.err('用法: hbus provider update <id> [--name <名称>] [--openai <url>] [--anthropic <url>] [--api-key <key>] [--models ...|--add-models ...|--remove-models ...] [--contexts m=200k] [--types ...|--add-types ...|--remove-types ...] [--test]');
         return 2;
       }
 
-      const listed = await withDaemon((c) => c.call('provider.list', { ...callerMeta() }));
+      const listed = await runDaemon((c) => c.call('provider.list', { ...getMeta() }));
       const existing = (listed.providers ?? []).find((p) => p.id === id);
       if (!existing) {
         io.err(`未找到渠道 "${id}"；如需新建请使用 "hbus provider add ${id} ..."。`);
@@ -393,56 +398,22 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
       if (flags['clear-openai']) delete nextEndpoints.openai;
       if (flags['clear-anthropic']) delete nextEndpoints.anthropic;
 
-      const hasModelsReplace = flags.models !== undefined && flags.models !== true;
-      const hasAddModels = flags['add-models'] !== undefined && flags['add-models'] !== true;
-      const hasRemoveModels = flags['remove-models'] !== undefined && flags['remove-models'] !== true;
-      if (hasModelsReplace && (hasAddModels || hasRemoveModels)) {
-        throw new Error('--models 不能与 --add-models / --remove-models 同时使用');
-      }
-      let nextModels = hasModelsReplace ? splitList(flags.models) : [...(existing.models ?? [])];
-      if (hasAddModels) {
-        nextModels = [...new Set([...nextModels, ...splitList(flags['add-models'])])];
-      }
-      if (hasRemoveModels) {
-        const drop = new Set(splitList(flags['remove-models']));
-        nextModels = nextModels.filter((m) => !drop.has(m));
-      }
+      const modelsPatch = patchListFlag(existing.models, 'models', flags.models, flags['add-models'], flags['remove-models']);
+      const typesPatch = patchListFlag(existing.types, 'types', flags.types, flags['add-types'], flags['remove-types']);
+      const nextModels = modelsPatch.list;
+      const nextTypes = typesPatch.list;
 
-      const hasTypesReplace = flags.types !== undefined && flags.types !== true;
-      const hasAddTypes = flags['add-types'] !== undefined && flags['add-types'] !== true;
-      const hasRemoveTypes = flags['remove-types'] !== undefined && flags['remove-types'] !== true;
-      if (hasTypesReplace && (hasAddTypes || hasRemoveTypes)) {
-        throw new Error('--types 不能与 --add-types / --remove-types 同时使用');
-      }
-      let nextTypes = hasTypesReplace ? splitList(flags.types) : [...(existing.types ?? [])];
-      if (hasAddTypes) {
-        nextTypes = [...new Set([...nextTypes, ...splitList(flags['add-types'])])];
-      }
-      if (hasRemoveTypes) {
-        const drop = new Set(splitList(flags['remove-types']));
-        nextTypes = nextTypes.filter((t) => !drop.has(t));
-      }
-
-      const explicitContexts = flags.contexts && flags.contexts !== true
-        ? parseContextMap(flags.contexts)
-        : flags.context && flags.context !== true
-          ? parseContextMap(flags.context)
-          : {};
+      const explicitContexts = parseExplicitContexts(flags);
       const nextContexts = { ...(existing.contexts ?? {}) };
       let discoveredCount = null;
       let discoveredAdded = 0;
       if (flags.discover) {
-        const disc = await withDaemon((c) =>
-          c.call('provider.discover', {
-            id,
-            endpoints: nextEndpoints,
-            ...(apiKey ? { apiKey } : {}),
-            ...callerMeta(),
-          }),
+        const disc = await runDaemon((c) =>
+          c.call('provider.discover', { id, endpoints: nextEndpoints, ...(apiKey ? { apiKey } : {}), ...getMeta() }),
         );
         const remoteModels = Array.isArray(disc.models) ? disc.models : [];
         discoveredCount = remoteModels.length;
-        if (!hasModelsReplace) {
+        if (!modelsPatch.replaced) {
           const seen = new Set(nextModels);
           for (const m of remoteModels) {
             if (!seen.has(m)) {
@@ -456,23 +427,16 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
           if (!nextContexts[m] && disc.contexts?.[m]) nextContexts[m] = disc.contexts[m];
         }
       }
-      for (const [m, sz] of Object.entries(explicitContexts)) {
-        if (sz > 0) nextContexts[m] = sz;
-        else delete nextContexts[m];
-      }
+      applyContextOverrides(nextContexts, explicitContexts);
 
-      const nextName = flags.name && flags.name !== true ? String(flags.name).trim() : existing.name;
+      const nextName = strVal(flags.name).trim() || existing.name;
       const touched =
         flags.name !== undefined ||
         Object.keys(deltaEndpoints).length > 0 ||
         Boolean(flags['clear-openai'] || flags['clear-anthropic']) ||
         Boolean(apiKey) ||
-        hasModelsReplace ||
-        hasAddModels ||
-        hasRemoveModels ||
-        hasTypesReplace ||
-        hasAddTypes ||
-        hasRemoveTypes ||
+        modelsPatch.touched ||
+        typesPatch.touched ||
         Object.keys(explicitContexts).length > 0 ||
         Boolean(flags.discover);
 
@@ -482,7 +446,7 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
       }
 
       const saved = touched
-        ? await withDaemon((c) =>
+        ? await runDaemon((c) =>
             c.call('provider.save', {
               id,
               name: nextName,
@@ -491,38 +455,21 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
               models: nextModels,
               contexts: nextContexts,
               types: nextTypes,
-              ...callerMeta(),
+              ...getMeta(),
             }),
           )
         : existing;
 
-      if (flags.test) {
-        const testRes = await withDaemon((c) =>
-          c.call('provider.test', {
-            id: saved.id,
-            ...(flags.model && flags.model !== true ? { model: String(flags.model) } : {}),
-            ...callerMeta(),
-          }),
-        );
-        const combined = { ...saved, test: testRes };
-        print(
-          combined,
-          `${summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount, discoveredAdded })}\n\n${formatProviderTest(testRes)}`,
-        );
-        return hasTestFailure(testRes) ? 1 : 0;
-      }
-
-      print(saved, summarizeSavedProvider(saved, { isUpdate: true, keySource, discoveredCount, discoveredAdded }));
-      return 0;
+      return finishSaved(saved, { isUpdate: true, keySource, discoveredCount, discoveredAdded });
     }
 
     if (sub === 'remove' || sub === 'rm') {
-      const id = rest[1] || (flags.id && flags.id !== true ? String(flags.id) : '');
+      const id = pickId();
       if (!id) {
         io.err('请指定要删除的渠道 id。');
         return 2;
       }
-      const res = await withDaemon((c) => c.call('provider.remove', { id: String(id), ...callerMeta() }));
+      const res = await runDaemon((c) => c.call('provider.remove', { id: String(id), ...getMeta() }));
       const detachedNote = res?.detachedThreads?.length
         ? `（已自动解绑 ${res.detachedThreads.length} 个会话，下次启用时将提示重选渠道和模型: ${res.detachedThreads.join(', ')}）`
         : '';
@@ -531,17 +478,17 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
     }
 
     if (sub === 'test') {
-      const id = rest[1] || (flags.id && flags.id !== true ? String(flags.id) : '');
+      const id = pickId();
       if (!id) {
         io.err('请指定要测试的渠道 id。');
         return 2;
       }
-      const res = await withDaemon((c) =>
+      const res = await runDaemon((c) =>
         c.call('provider.test', {
           id: String(id),
-          ...(flags.model && flags.model !== true ? { model: String(flags.model) } : {}),
-          ...(flags.types && flags.types !== true ? { types: splitList(flags.types) } : {}),
-          ...callerMeta(),
+          ...(strVal(flags.model) ? { model: String(flags.model) } : {}),
+          ...(strVal(flags.types) ? { types: splitList(flags.types) } : {}),
+          ...getMeta(),
         }),
       );
       print(res, formatProviderTest(res));

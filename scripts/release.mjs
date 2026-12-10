@@ -3,11 +3,23 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkDriverDocs, checkDriverVersions, loadCliCatalog, renderCliNotesSummary, syncDriverDocs, syncDriverVersions } from './release-drivers.mjs';
+import {
+  SEMVER_RE,
+  checkDriverDocs,
+  checkDriverVersions,
+  compareSemver,
+  isMainScript,
+  isValidSemver,
+  loadCliCatalog,
+  renderCliNotesSummary,
+  syncDriverDocs,
+  syncDriverVersions,
+} from './release-drivers.mjs';
+
+export { SEMVER_RE, compareSemver, isValidSemver };
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
-export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
 const FALLBACK_RE = /(const FALLBACK_VERSION\s*=\s*['"])([^'"]+)(['"];)/;
 const BUNDLE_REQUIRED_FILES = [
@@ -22,39 +34,6 @@ const BUNDLE_REQUIRED_FILES = [
   'README.md',
   'LICENSE',
 ];
-
-export function isValidSemver(value) {
-  return typeof value === 'string' && SEMVER_RE.test(value.trim());
-}
-
-export function compareSemver(a, b) {
-  const ma = SEMVER_RE.exec(String(a || '').trim());
-  const mb = SEMVER_RE.exec(String(b || '').trim());
-  if (!ma || !mb) throw new Error(`Invalid semver comparison: "${a}" vs "${b}"`);
-  for (let i = 1; i <= 3; i += 1) {
-    const diff = Number(ma[i]) - Number(mb[i]);
-    if (diff !== 0) return diff > 0 ? 1 : -1;
-  }
-  const pa = ma[4] || '';
-  const pb = mb[4] || '';
-  if (!pa && !pb) return 0;
-  if (!pa) return 1;
-  if (!pb) return -1;
-  const paParts = pa.split('.');
-  const pbParts = pb.split('.');
-  for (let i = 0; i < Math.max(paParts.length, pbParts.length); i += 1) {
-    if (paParts[i] === undefined) return -1;
-    if (pbParts[i] === undefined) return 1;
-    const na = /^\d+$/.test(paParts[i]) ? Number(paParts[i]) : null;
-    const nb = /^\d+$/.test(pbParts[i]) ? Number(pbParts[i]) : null;
-    if (na !== null && nb !== null) {
-      if (na !== nb) return na > nb ? 1 : -1;
-    } else if (paParts[i] !== pbParts[i]) {
-      return paParts[i] > pbParts[i] ? 1 : -1;
-    }
-  }
-  return 0;
-}
 
 export function listWorkspaceDirs(root = DEFAULT_ROOT) {
   const pkgsDir = join(root, 'packages');
@@ -255,43 +234,29 @@ function runNpm(root, args) {
   }
 }
 
+const RELEASE_BOOL_FLAGS = new Set([
+  'check', 'commit', 'dry-run', 'help', 'skip-driver-check', 'skip-gates', 'sync-drivers', 'tag', 'allow-dirty',
+]);
+
 function parseCliArgs(argv) {
   const positionals = [];
   const flags = {};
-  const boolFlags = new Set([
-    'check',
-    'commit',
-    'dry-run',
-    'help',
-    'skip-driver-check',
-    'skip-gates',
-    'sync-drivers',
-    'tag',
-    'allow-dirty',
-  ]);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '-h') {
       flags.help = true;
-      continue;
-    }
-    if (arg.startsWith('--')) {
+    } else if (arg.startsWith('--')) {
       const eq = arg.indexOf('=');
-      if (eq > 2) {
-        flags[arg.slice(2, eq)] = arg.slice(eq + 1);
-      } else {
+      if (eq > 2) flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+      else {
         const key = arg.slice(2);
         const next = argv[i + 1];
-        if (!boolFlags.has(key) && next !== undefined && !next.startsWith('--')) {
+        if (!RELEASE_BOOL_FLAGS.has(key) && next !== undefined && !next.startsWith('--')) {
           flags[key] = next;
           i += 1;
-        } else {
-          flags[key] = true;
-        }
+        } else flags[key] = true;
       }
-      continue;
-    }
-    positionals.push(arg);
+    } else positionals.push(arg);
   }
   return { positionals, flags };
 }
@@ -488,17 +453,17 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     if (!flags['skip-gates']) {
-      console.log('\n=== [1/5] 本地安全扫描与核心单测 (npm run check) ===');
-      runNpm(root, ['run', 'check']);
-      console.log('\n=== [2/5] 前端类型检查 ===');
-      runNpm(root, ['run', 'typecheck', '-w', '@harness-bus/web']);
-      console.log('\n=== [3/5] 前端核心单元测试 ===');
-      runNpm(root, ['test', '-w', '@harness-bus/web']);
-      console.log('\n=== [4/5] 后端接口测试 ===');
-      runNpm(root, ['test', '-w', '@harness-bus/backend']);
-      console.log('\n=== [5/5] 独立发版包构建与产物校验 ===');
-      runNpm(root, ['run', 'release:build']);
-
+      const gates = [
+        ['[1/5] 本地安全扫描与核心单测 (npm run check)', ['run', 'check']],
+        ['[2/5] 前端类型检查', ['run', 'typecheck', '-w', '@harness-bus/web']],
+        ['[3/5] 前端核心单元测试', ['test', '-w', '@harness-bus/web']],
+        ['[4/5] 后端接口测试', ['test', '-w', '@harness-bus/backend']],
+        ['[5/5] 独立发版包构建与产物校验', ['run', 'release:build']],
+      ];
+      for (const [label, args] of gates) {
+        console.log(`\n=== ${label} ===`);
+        runNpm(root, args);
+      }
       const bundle = verifyReleaseBundle(root, targetVersion);
       if (!bundle.ok) {
         console.error('✗ 发版产物校验失败：');
@@ -549,12 +514,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   process.exit(1);
 }
 
-const isMain = process.argv[1]
-  && (process.platform === 'win32'
-    ? resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase()
-    : resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url)));
-
-if (isMain) {
+if (isMainScript(import.meta.url)) {
   Promise.resolve()
     .then(() => main())
     .catch((err) => {

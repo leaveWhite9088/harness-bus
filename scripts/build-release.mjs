@@ -1,5 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -24,28 +24,12 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(join(OUT, 'bin'), { recursive: true });
 mkdirSync(join(OUT, 'packages'), { recursive: true });
 
-function copyFiltered(src, dest, skipNames = new Set()) {
-  if (!existsSync(src)) return;
-  const st = statSync(src);
-  if (st.isDirectory()) {
-    mkdirSync(dest, { recursive: true });
-    for (const name of readdirSync(src)) {
-      if (skipNames.has(name)) continue;
-      copyFiltered(join(src, name), join(dest, name), skipNames);
-    }
-    return;
-  }
-  mkdirSync(dirname(dest), { recursive: true });
-  cpSync(src, dest);
-}
-
 const SKIP = new Set(['node_modules', 'test', 'data', '.DS_Store']);
-
-copyFiltered(join(ROOT, 'packages', 'drivers'), join(OUT, 'packages', 'drivers'), SKIP);
-copyFiltered(join(ROOT, 'packages', 'preflight'), join(OUT, 'packages', 'preflight'), SKIP);
-copyFiltered(join(ROOT, 'packages', 'agentd'), join(OUT, 'packages', 'agentd'), SKIP);
-copyFiltered(join(ROOT, 'packages', 'backend'), join(OUT, 'packages', 'backend'), SKIP);
-copyFiltered(webDist, join(OUT, 'packages', 'web', 'dist'));
+const filterCopy = (src) => !SKIP.has(basename(src));
+for (const pkg of ['drivers', 'preflight', 'agentd', 'backend']) {
+  cpSync(join(ROOT, 'packages', pkg), join(OUT, 'packages', pkg), { recursive: true, filter: filterCopy });
+}
+cpSync(webDist, join(OUT, 'packages', 'web', 'dist'), { recursive: true });
 
 for (const doc of ['SETUP_FOR_AI.md', 'LICENSE']) {
   const src = join(ROOT, doc);

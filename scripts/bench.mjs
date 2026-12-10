@@ -117,31 +117,22 @@ try {
 
   console.log(`\n=== Load Benchmark (VUS=${VUS}, duration=${DURATION_MS / 1000}s/endpoint, seededReceipts=${SEED_COUNT}) ===\n`);
 
-  const r1 = await runStage('POST /api/threads (会话解析)', async () => {
-    const res = await fetch(`${base}/api/threads`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-harness-bus': '1' },
-      body: JSON.stringify({ cwd: projRoot, topic: 'bench-topic', cli: 'dsh' }),
-    });
+  const hit = (path, init) => async () => {
+    const res = await fetch(`${base}${path}`, init);
     await res.arrayBuffer();
     return res.status === 200;
-  });
-
-  const r2 = await runStage('GET /api/threads (会话池查询)', async () => {
-    const res = await fetch(`${base}/api/threads`);
-    await res.arrayBuffer();
-    return res.status === 200;
-  });
-
-  const r3 = await runStage('GET /api/receipts?workspace=bench (回执检索)', async () => {
-    const res = await fetch(`${base}/api/receipts?workspace=bench&limit=50`);
-    await res.arrayBuffer();
-    return res.status === 200;
-  });
+  };
+  const stages = [
+    ['POST /api/threads (会话解析)', '/api/threads', { method: 'POST', headers: { 'content-type': 'application/json', 'x-harness-bus': '1' }, body: JSON.stringify({ cwd: projRoot, topic: 'bench-topic', cli: 'dsh' }) }],
+    ['GET /api/threads (会话池查询)', '/api/threads'],
+    ['GET /api/receipts?workspace=bench (回执检索)', '/api/receipts?workspace=bench&limit=50'],
+  ];
+  const results = [];
+  for (const [name, path, init] of stages) results.push(await runStage(name, hit(path, init)));
 
   console.log('| 接口场景 | 并发 VUS | 完成请求数 | 吞吐 (QPS) | P50 (ms) | P95 (ms) | 错误率 |');
   console.log('| --- | --- | --- | --- | --- | --- | --- |');
-  for (const r of [r1, r2, r3]) {
+  for (const r of results) {
     console.log(`| ${r.name} | ${r.vus} | ${r.total} | ${r.qps} | ${r.p50} | ${r.p95} | ${r.errRate} |`);
   }
 } finally {

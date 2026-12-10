@@ -6,14 +6,11 @@ import {
   KNOWN_FLAGS,
   TOP_LEVEL_COMMANDS,
   allowedFlagsFor,
-  callerMeta,
   findMissingValueFlag,
   isManagedCliEnv,
   managedBlockedLabel,
   maxPositionals,
   parseArgv,
-  readStdinText,
-  withDaemon,
 } from './common.mjs';
 import { runDispatchCli } from './dispatch.mjs';
 import { helpText, subHelpText } from './help.mjs';
@@ -58,6 +55,17 @@ function positionalHint(name) {
   return TOP_LEVEL_COMMANDS.has(name) ? `如需执行该命令请写成 "hbus ${name}"；` : '';
 }
 
+function showHelpTopic(topic, io) {
+  const sub = topic ? subHelpText(topic) : null;
+  if (topic && !sub) {
+    io.err(`未知帮助主题: "${topic}"。以下是全部命令：`);
+    io.out(helpText());
+    return 2;
+  }
+  io.out(sub || helpText());
+  return 0;
+}
+
 async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   const cmd = positionals[0];
   const rest = positionals.slice(1);
@@ -66,13 +74,8 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
 
   if (flags.help || (!cmd && !flags.version && !Object.keys(flags).length && !unknownShortFlags.length)) {
     const topic = cmd === 'help' ? rest[0] || 'help' : cmd;
-    const sub = topic ? subHelpText(topic) : null;
-    if (cmd === 'help' && topic && !sub) {
-      io.err(`未知帮助主题: "${topic}"。以下是全部命令：`);
-      io.out(helpText());
-      return 2;
-    }
-    io.out(sub || helpText());
+    if (cmd === 'help') return showHelpTopic(topic, io);
+    io.out((topic && subHelpText(topic)) || helpText());
     return 0;
   }
 
@@ -100,19 +103,10 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
 
   if (cmd === 'help') {
     if (rest.length > 1) {
-      const extra = String(rest[1]);
-      io.err(`未知参数: "${extra}"。hbus help 最多接受 1 个位置参数；运行 "hbus help --help" 查看用法。`);
+      io.err(`未知参数: "${rest[1]}"。hbus help 最多接受 1 个位置参数；运行 "hbus help --help" 查看用法。`);
       return 2;
     }
-    const topic = rest[0] || null;
-    const sub = topic ? subHelpText(topic) : null;
-    if (topic && !sub) {
-      io.err(`未知帮助主题: "${topic}"。以下是全部命令：`);
-      io.out(helpText());
-      return 2;
-    }
-    io.out(sub || helpText());
-    return 0;
+    return showHelpTopic(rest[0] || null, io);
   }
 
   const missingFlag = findMissingValueFlag(flags);
@@ -155,12 +149,8 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
     }
   }
 
-  if (cmd === 'provider') {
-    return runProviderCli({ rest, flags, io, print, withDaemon, callerMeta, readStdin: readStdinText });
-  }
-
   const ctx = { cmd, rest, flags, io, print, readCurrentVersion };
-  for (const handler of [runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
+  for (const handler of [runProviderCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
     const result = await handler(ctx);
     if (result !== null) return result;
   }

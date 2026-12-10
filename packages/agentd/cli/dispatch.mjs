@@ -1,8 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
-import { callerMeta, resolveCwd, resolvePromptText, withDaemon } from './common.mjs';
-import { authFixHint, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { callerMeta, resolveCwd, resolvePromptText, strVal, withDaemon } from './common.mjs';
+import { authFixHint, formatCliStatusLines, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+
+function partitionCliStatus(cliStatus, fallbackTypes = []) {
+  const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
+  const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
+  const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
+  return {
+    installedClis,
+    ...(brokenClis.length ? { brokenClis } : {}),
+    missingClis,
+    ...(cliStatus ? { cliStatus } : {}),
+  };
+}
+
+function parseRunTiming(flags, defaultSec) {
+  const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
+  const waitSec = rawWait !== undefined ? Number(rawWait) : defaultSec;
+  const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
+  const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : defaultSec * 1000);
+  const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+  return { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs: Math.max(900_000, (waitMs ?? 0) + 30_000) };
+}
+
+function providerPatchOf(flags) {
+  if (flags.native || flags['clear-provider'] || flags.provider === '') return { provider: null };
+  return strVal(flags.provider) ? { provider: String(flags.provider) } : {};
+}
 
 export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   if (cmd === 'list') {
@@ -14,48 +40,23 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         c.call('provider.list', { ...callerMeta() }),
       ]);
       const cliStatus = Array.isArray(th.clis) ? th.clis : null;
-      const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : th.types;
-      const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
-      const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
-      return {
-        clis: th.types,
-        installedClis,
-        ...(brokenClis.length ? { brokenClis } : {}),
-        missingClis,
-        ...(cliStatus ? { cliStatus } : {}),
-        roles: rl.roles,
-        workspaces: th.workspaces,
-        providers: pv.providers,
-      };
+      return { clis: th.types, ...partitionCliStatus(cliStatus, th.types), roles: rl.roles, workspaces: th.workspaces, providers: pv.providers };
     });
     print(data, formatList(data));
     return 0;
   }
 
   if (cmd === 'models') {
-    const cli = rest[0] || (flags.cli ? String(flags.cli) : '');
+    const cli = rest[0] || strVal(flags.cli);
     const refresh = Boolean(flags.refresh);
     let hintMap = null;
     try {
       const data = await withDaemon(async (c) => {
-        const [hello, pv] = await Promise.all([
-          c.call('hello', { ...callerMeta() }),
-          c.call('provider.list', { ...callerMeta() }),
-        ]);
+        const [hello, pv] = await Promise.all([c.call('hello', { ...callerMeta() }), c.call('provider.list', { ...callerMeta() })]);
         const cliStatus = Array.isArray(hello.clis) ? hello.clis : null;
         hintMap = cliStatus ? Object.fromEntries(cliStatus.filter((x) => x.authHint).map((x) => [x.type, x.authHint])) : null;
         if (!cli) {
-          const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : (hello.types ?? []);
-          const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
-          const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
-          return {
-            clis: hello.types ?? [],
-            installedClis,
-            ...(brokenClis.length ? { brokenClis } : {}),
-            missingClis,
-            ...(cliStatus ? { cliStatus } : {}),
-            providers: pv.providers ?? [],
-          };
+          return { clis: hello.types ?? [], ...partitionCliStatus(cliStatus, hello.types ?? []), providers: pv.providers ?? [] };
         }
         if (!(hello.types ?? []).includes(cli)) {
           throw new Error(`未知原生工具 "${cli}"；可选: ${(hello.types ?? []).join(', ')}`);
@@ -78,13 +79,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       if (!cli) {
         const lines = [
           '=== 可查询模型的原生工具 ===',
-          ...(data.cliStatus
-            ? [
-                `已就绪工具 (${data.installedClis.length}): ${data.installedClis.length ? data.installedClis.join(', ') : '(暂无)'}`,
-                ...(data.brokenClis?.length ? [`安装不完整工具 (${data.brokenClis.length}): ${data.brokenClis.join(', ')}`] : []),
-                ...(data.missingClis.length ? [`未安装工具 (${data.missingClis.length}): ${data.missingClis.join(', ')}`] : []),
-              ]
-            : [`原生工具: ${data.clis.join(', ')}`]),
+          ...formatCliStatusLines(data.cliStatus, data.clis, { emptyFallback: '' }),
           '查看某一款的详细模型与推理强度: hbus models <cli> [--refresh]',
           '',
           `已配置第三方渠道 (${data.providers.length}):`,
@@ -147,14 +142,9 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const explicitCwd = Boolean(flags.cwd && flags.cwd !== true);
-    const cwd = flags.thread && !explicitCwd ? undefined : resolveCwd(flags);
-    const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
-    const waitSec = rawWait !== undefined ? Number(rawWait) : 90;
-    const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
-    const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : 90_000);
-    const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
-    const rpcTimeoutMs = Math.max(900_000, (waitMs ?? 0) + 30_000);
+    const cwd = flags.thread && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
+    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
+    const provPatch = providerPatchOf(flags);
     try {
       const res = await withDaemon((c) =>
         c.call(
@@ -167,11 +157,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
             ...(flags.role ? { role: String(flags.role) } : {}),
             ...(flags.model ? { model: String(flags.model) } : {}),
             ...(flags.effort ? { effort: String(flags.effort) } : {}),
-            ...(flags.native || flags['clear-provider'] || flags.provider === ''
-              ? { provider: null }
-              : flags.provider && flags.provider !== true
-                ? { provider: String(flags.provider) }
-                : {}),
+            ...provPatch,
             ...(flags.dir ? { dir: String(flags.dir) } : {}),
             ...(flags.reset ? { reset: true } : {}),
             ...(effectiveAsync ? { async: true } : {}),
@@ -187,12 +173,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       return 0;
     } catch (err) {
       io.err(`执行失败: ${err.message}`);
-      const provId = flags.native || flags['clear-provider'] || flags.provider === ''
-        ? null
-        : flags.provider && flags.provider !== true
-          ? String(flags.provider)
-          : null;
-      const hint = authFixHint(flags.cli, err.message, null, { providerId: provId });
+      const hint = authFixHint(flags.cli, err.message, null, { providerId: provPatch.provider ?? null });
       if (hint) io.err(hint);
       return 1;
     }
@@ -200,14 +181,9 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
 
   if (cmd === 'fanout') {
     const cwd = resolveCwd(flags);
-    const providerPatch =
-      flags.native || flags['clear-provider'] || flags.provider === ''
-        ? { provider: null }
-        : flags.provider && flags.provider !== true
-          ? { provider: String(flags.provider) }
-          : {};
+    const providerPatch = providerPatchOf(flags);
     let targets = [];
-    if (flags['spec-file'] && flags['spec-file'] !== true) {
+    if (strVal(flags['spec-file'])) {
       const parsed = JSON.parse(readFileSync(resolve(String(flags['spec-file'])), 'utf8'));
       if (!Array.isArray(parsed)) {
         io.err('任务清单文件 (--spec-file) 必须为 JSON 数组。');
@@ -215,24 +191,17 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       }
       targets = parsed.map((item) => {
         if (typeof item === 'string') return { cli: item, ...providerPatch };
-        if (item && typeof item === 'object' && item.provider === undefined && 'provider' in providerPatch) {
-          return { ...item, ...providerPatch };
-        }
-        return item;
+        return item && typeof item === 'object' && item.provider === undefined && 'provider' in providerPatch ? { ...item, ...providerPatch } : item;
       });
-    } else if (flags.targets && flags.targets !== true) {
-      targets = String(flags.targets)
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((cli) => ({
-          cli,
-          ...(flags.role && flags.role !== true ? { role: String(flags.role) } : {}),
-          ...(flags.model && flags.model !== true ? { model: String(flags.model) } : {}),
-          ...(flags.effort && flags.effort !== true ? { effort: String(flags.effort) } : {}),
-          ...providerPatch,
-          ...(flags.dir && flags.dir !== true ? { dir: String(flags.dir) } : {}),
-        }));
+    } else if (strVal(flags.targets)) {
+      const shared = {
+        ...(strVal(flags.role) ? { role: String(flags.role) } : {}),
+        ...(strVal(flags.model) ? { model: String(flags.model) } : {}),
+        ...(strVal(flags.effort) ? { effort: String(flags.effort) } : {}),
+        ...providerPatch,
+        ...(strVal(flags.dir) ? { dir: String(flags.dir) } : {}),
+      };
+      targets = String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean).map((cli) => ({ cli, ...shared }));
     }
     if (!targets.length) {
       io.err('缺少并行目标：请指定 --targets claude,codex 或 --spec-file <json>。');
@@ -240,18 +209,13 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     }
     const needsPrompt = Boolean(flags.file || flags.stdin || rest.length > 0 || targets.some((t) => !t || typeof t !== 'object' || !t.prompt));
     const prompt = needsPrompt ? await resolvePromptText(rest, flags) : '';
-    const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
-    const waitSec = rawWait !== undefined ? Number(rawWait) : 180;
-    const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
-    const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : 180_000);
-    const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
-    const rpcTimeoutMs = Math.max(900_000, (waitMs ?? 0) + 30_000);
+    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 180);
     const res = await withDaemon((c) =>
       c.call(
         'fanout',
         {
           cwd,
-          ...(flags.dir && flags.dir !== true ? { dir: String(flags.dir) } : {}),
+          ...(strVal(flags.dir) ? { dir: String(flags.dir) } : {}),
           prompt: prompt || undefined,
           targets,
           ...(effectiveAsync ? { async: true } : {}),
