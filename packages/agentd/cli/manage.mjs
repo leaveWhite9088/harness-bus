@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
-import { basename, extname, resolve } from 'node:path';
+import { basename, dirname, extname, resolve } from 'node:path';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
+
+const COMMON_BARE_DEP_DIRS = new Set(['node_modules', '.venv', 'venv', 'vendor', 'target', '.pnpm-store', '.yarn', 'bower_components']);
 
 export function parseSymlinkDirsFlag(raw, cwd, { platform = process.platform } = {}) {
   const out = [];
@@ -17,11 +19,17 @@ export function parseSymlinkDirsFlag(raw, cwd, { platform = process.platform } =
       out.push(trimmed);
       continue;
     }
+    const parent = dirname(trimmed);
+    if (cwd && parent !== '.' && parent !== trimmed && existsSync(resolve(cwd, parent))) {
+      out.push(trimmed);
+      continue;
+    }
     const parts = trimmed.split(/\s+/).filter(Boolean);
+    const looksLikeDepToken = (p) =>
+      Boolean((cwd && existsSync(resolve(cwd, p))) || p.includes('/') || p.includes('\\') || COMMON_BARE_DEP_DIRS.has(p.toLowerCase()));
     const splitLooksValid =
       parts.length > 1 &&
-      ((cwd && parts.every((p) => existsSync(resolve(cwd, p)))) ||
-        (platform === 'win32' && parts.some((p) => (cwd && existsSync(resolve(cwd, p))) || p.includes('/') || p.includes('\\'))));
+      ((cwd && parts.every((p) => existsSync(resolve(cwd, p)))) || (platform === 'win32' && parts.every(looksLikeDepToken)));
     if (splitLooksValid) out.push(...parts);
     else out.push(trimmed);
   }

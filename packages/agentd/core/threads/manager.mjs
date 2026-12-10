@@ -768,25 +768,6 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
   });
 }
 
-export function assertThreadCanReset(key) {
-  return withThreadIsoLock(key, async () => {
-    const found = findThreadByKey(key);
-    if (!found) return;
-    const { ws, th, agent } = found;
-    if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return;
-    const diff = await diffRoom(ws, th, { includePatch: false });
-    if (diff.hasChanges) {
-      throw new Error(
-        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-      );
-    }
-    await teardownRoom(ws, th, {
-      stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-      persist: () => persistWorkspace(ws),
-    });
-  });
-}
-
 export function resetThreadContextLazy(key) {
   return withThreadIsoLock(key, async () => {
     const found = findThreadByKey(key);
@@ -795,12 +776,14 @@ export function resetThreadContextLazy(key) {
     if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
       throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
     }
-    if (isWorktreeThread(th) && hasActiveWorktree(th)) {
-      const diff = await diffRoom(ws, th, { includePatch: false });
-      if (diff.hasChanges) {
-        throw new Error(
-          `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-        );
+    if (isWorktreeThread(th) && (hasActiveWorktree(th) || th.isolation?.baseCommit || th.isolation?.ports || th.isolation?.baseRefName)) {
+      if (hasActiveWorktree(th)) {
+        const diff = await diffRoom(ws, th, { includePatch: false });
+        if (diff.hasChanges) {
+          throw new Error(
+            `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
+          );
+        }
       }
       await teardownRoom(ws, th, {
         stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
@@ -813,6 +796,7 @@ export function resetThreadContextLazy(key) {
     if (agent) {
       agent.sessionId = null;
       agent.preferSession = null;
+      if (agent.tracker) agent.tracker.lastUsage = null;
     }
     touchThread(ws, th);
     persistWorkspace(ws);

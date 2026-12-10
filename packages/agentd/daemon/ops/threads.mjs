@@ -127,7 +127,7 @@ export function threadOps(ctx) {
         throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }
       const found = threads.findThreadByKey(a.name);
-      if (found?.th?.isolation?.mode === 'worktree' || !a.child) {
+      if (found && (found.th?.isolation?.mode === 'worktree' || !a.child)) {
         const resetRes = await threads.resetThreadContextLazy(a.name);
         publish(allocEvent('threads.changed', { workspaceId: resetRes.workspaceId ?? a.project, thread: a.name, sessionId: null }));
         return { thread: a.name, sessionId: null, cwd: resetRes.cwd };

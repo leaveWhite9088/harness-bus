@@ -1,23 +1,36 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const AUTH_HINT_RE = /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
+function canonDirPath(p) {
+  const abs = resolve(String(p));
+  let real = abs;
+  try {
+    real = realpathSync.native(abs);
+  } catch {
+  }
+  const clean = real.replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? clean.toLowerCase() : clean;
+}
+
 function sameDirPath(a, b) {
   if (!a || !b) return false;
-  const norm = (p) => {
-    const s = resolve(String(p)).replace(/[\\/]+$/, '');
-    return process.platform === 'win32' ? s.toLowerCase() : s;
-  };
-  return norm(a) === norm(b);
+  return canonDirPath(a) === canonDirPath(b);
+}
+
+function quoteRefIfNeeded(ref) {
+  if (!ref) return '';
+  return /\s/.test(ref) ? `"${ref.replace(/"/g, '\\"')}"` : ref;
 }
 
 export function threadCommandRef(res, invokeCwd = process.cwd()) {
   const topic = res?.topic ? String(res.topic) : '';
   const key = res?.thread ? String(res.thread) : '';
   const wsRoot = res?.workspaceRoot || res?.isolation?.workspaceRoot || res?.isolation?.repoRoot || res?.repoRoot || null;
-  if (topic && (!wsRoot || sameDirPath(wsRoot, invokeCwd))) return topic;
-  if (key) return key;
-  return topic || '';
+  if (topic && (!wsRoot || sameDirPath(wsRoot, invokeCwd))) return quoteRefIfNeeded(topic);
+  if (key) return quoteRefIfNeeded(key);
+  return quoteRefIfNeeded(topic);
 }
 
 function formatLocalHms(iso) {
@@ -698,9 +711,10 @@ export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd(
   }
   if (res.patchTruncated) {
     const ref = threadCommandRef(res, invokeCwd);
+    const baseRef = res.baseCommit ? ` ${res.baseCommit}` : '';
     lines.push(
       isFull
-        ? `提示: 差异超过单次显示上限，可直接在隔离房间运行 git -C "${res.slotPath}" diff 查看完整补丁。`
+        ? `提示: 差异超过单次显示上限，可在隔离房间运行 git -C "${res.slotPath}" status 及 git -C "${res.slotPath}" diff${baseRef} 查看完整改动（未追踪新文件请一并查看）。`
         : `提示: 差异已截断，运行 "hbus thread diff ${ref} --full" 可查看更多完整差异。`,
     );
   }

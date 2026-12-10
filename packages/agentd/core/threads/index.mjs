@@ -1,6 +1,5 @@
 export {
   absorbThreadWorktree,
-  assertThreadCanReset,
   assertThreadConfigured,
   detachThreadsForProvider,
   diffThreadWorktree,

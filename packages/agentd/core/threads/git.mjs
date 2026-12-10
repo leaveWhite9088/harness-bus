@@ -324,6 +324,7 @@ export async function computeNetDiff(
       files: [],
       patch: '',
       patchTruncated: false,
+      patchOmittedChars: 0,
       roomCommit: snap.commitHash,
       roomTree: snap.treeHash,
       skippedLargeFiles: snap.skippedLargeFiles,
@@ -555,15 +556,16 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
   }
 }
 
-function labelConflictMarkers(repoRoot, conflictPaths, mainCommit, roomCommit, roomLabel) {
-  if (!/^[0-9a-f]{40}$/i.test(String(mainCommit ?? '')) || !/^[0-9a-f]{40}$/i.test(String(roomCommit ?? ''))) return;
+const HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
+
+function labelConflictMarkers(repoRoot, conflictPaths, { mainCommit, baseCommit, roomCommit, roomLabel }) {
+  if (!HEX_OID_RE.test(String(mainCommit ?? '')) || !HEX_OID_RE.test(String(roomCommit ?? ''))) return;
+  const hasBaseOid = HEX_OID_RE.test(String(baseCommit ?? ''));
   const cleanLabel = String(roomLabel || 'worktree').replace(/[\r\n]+/g, ' ').trim() || 'worktree';
-  const oursNeedle = `<<<<<<< ${mainCommit}`;
-  const theirsNeedle = `>>>>>>> ${roomCommit}`;
-  const oursRe = new RegExp(`^${oursNeedle}(?=\\r?$)`, 'gm');
-  const theirsRe = new RegExp(`^${theirsNeedle}(?=\\r?$)`, 'gm');
-  const oursRepl = '<<<<<<< 主目录 (current)';
-  const theirsRepl = `>>>>>>> 隔离房间 (${cleanLabel})`;
+  const oursRe = new RegExp(`^(<{7,}) ${mainCommit}(?=\\r?$)`, 'gm');
+  const baseRe = hasBaseOid ? new RegExp(`^(\\|{7,}) ${baseCommit}(?=\\r?$)`, 'gm') : null;
+  const theirsRe = new RegExp(`^(>{7,}) ${roomCommit}(?=\\r?$)`, 'gm');
+  const decoder = new TextDecoder('utf-8', { fatal: true });
   for (const rel of conflictPaths ?? []) {
     let leaf;
     try {
@@ -576,9 +578,18 @@ function labelConflictMarkers(repoRoot, conflictPaths, mainCommit, roomCommit, r
     try {
       const buf = readFileSync(leaf);
       if (buf.includes(0)) continue;
-      const text = buf.toString('utf8');
-      if (!text.includes(oursNeedle) && !text.includes(theirsNeedle)) continue;
-      const updated = text.replace(oursRe, oursRepl).replace(theirsRe, theirsRepl);
+      let text;
+      try {
+        text = decoder.decode(buf);
+      } catch {
+        // Non-UTF-8 encoding (e.g. GBK / Latin-1): leave bytes untouched to prevent corruption.
+        continue;
+      }
+      if (!text.includes(mainCommit) && !text.includes(roomCommit) && (!hasBaseOid || !text.includes(baseCommit))) continue;
+      let updated = text
+        .replace(oursRe, (_, m) => `${m} 主目录 (current)`)
+        .replace(theirsRe, (_, m) => `${m} 隔离房间 (${cleanLabel})`);
+      if (baseRe) updated = updated.replace(baseRe, (_, m) => `${m} 起点快照 (base)`);
       if (updated !== text) writeFileSync(leaf, updated, 'utf8');
     } catch {
     }
@@ -626,7 +637,12 @@ export async function absorbWorktreeToMain({
 
     await applyTreeDelta(repoRoot, mainSnap.commitHash, parsed.treeHash, { beforeWriteHook });
     if (mergeRes.code === 1 && parsed.conflicts.length > 0) {
-      labelConflictMarkers(repoRoot, parsed.conflicts, mainSnap.commitHash, diff.roomCommit, roomLabel || roomId);
+      labelConflictMarkers(repoRoot, parsed.conflicts, {
+        mainCommit: mainSnap.commitHash,
+        baseCommit,
+        roomCommit: diff.roomCommit,
+        roomLabel: roomLabel || roomId,
+      });
     }
 
     return {

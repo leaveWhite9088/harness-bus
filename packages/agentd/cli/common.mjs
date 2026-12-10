@@ -264,11 +264,12 @@ export function parseArgv(argv) {
   const flags = {};
   const unknownShortFlags = [];
   const assignFlag = (key, val) => {
-    if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '' && typeof val === 'string' && val !== '') {
-      flags[key] = `${flags[key]},${val}`;
-    } else {
-      flags[key] = val;
+    if (flags[key] === true && !BOOL_FLAGS.has(key)) return;
+    if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '') {
+      if (typeof val === 'string' && val !== '') flags[key] = `${flags[key]},${val}`;
+      return;
     }
+    flags[key] = val;
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];

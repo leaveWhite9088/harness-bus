@@ -30,6 +30,22 @@ function cleanDisplayEffort(raw) {
   return s && s !== 'default' ? s : null;
 }
 
+function firstCleanEffort(...candidates) {
+  for (const c of candidates) {
+    const cleaned = cleanDisplayEffort(c);
+    if (cleaned) return cleaned;
+  }
+  return null;
+}
+
+function firstDisplayModel(...candidates) {
+  for (const c of candidates) {
+    const label = displayModelLabel(c);
+    if (label) return label;
+  }
+  return null;
+}
+
 const authHintOpts = (cli, providerId) => (providerId ? { providerId } : { channels: channelsForCli(cli) });
 
 function auditDeny(actor, project, target, detail) {
@@ -48,8 +64,8 @@ function tailSnapshot(a, jobId, mode = 'summary') {
   }
   const found = threads.findThreadByKey(a.name);
   const provModel = providerModelOf(a, found?.th ?? null);
-  const resolvedModel = provModel || displayModelLabel(snap.model ?? snap.metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? null);
-  const resolvedEffort = cleanDisplayEffort(snap.effort ?? snap.metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? a.preferEffort ?? null);
+  const resolvedModel = provModel || firstDisplayModel(snap.model, snap.metrics?.model, a.currentModel?.(), found?.th?.model);
+  const resolvedEffort = firstCleanEffort(snap.effort, snap.metrics?.effort, a.currentEffort?.(), found?.th?.effort, a.preferEffort);
   const base = {
     ...snap,
     thread: a.name,
@@ -167,6 +183,7 @@ async function executeRun(params, sock) {
     caller,
     callerAgent,
     maxDepth,
+    _scopedWorkspaceId,
   } = params ?? {};
 
   const wantIsolate = isolate !== undefined ? isolate : worktree !== undefined ? worktree : null;
@@ -179,7 +196,7 @@ async function executeRun(params, sock) {
     throw new Error('threads are 1:1 with sessions; cannot target an arbitrary sessionId in run');
   }
 
-  const isManaged = Boolean(callerAgent) || caller === 'managed';
+  const isManaged = Boolean(callerAgent) || caller === 'managed' || Boolean(_scopedWorkspaceId);
   let targetKey = thread ?? null;
   if (targetKey && !String(targetKey).includes(threads.SEP) && !pool.has(targetKey)) {
     const shortName = String(targetKey).trim();
@@ -188,9 +205,14 @@ async function executeRun(params, sock) {
       targetKey = matched.key;
     } else if (cwd && !isManaged) {
       const elsewhere = threads.findThreadsByTopicAcrossWorkspaces(shortName);
-      if (elsewhere.length > 0) {
+      if (elsewhere.length === 1) {
         throw new Error(
           `unknown thread "${shortName}" in "${cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
+        );
+      }
+      if (elsewhere.length > 1) {
+        throw new Error(
+          `unknown thread "${shortName}" in "${cwd}"（其他工作区存在 ${elsewhere.length} 个同名会话，请补加 -C <工作区目录> 或使用完整 key，例如: ${elsewhere[0].key}）`,
         );
       }
       throw new Error(`unknown thread "${shortName}" in "${cwd}"（若要新建命名会话请改用 --topic ${shortName}）`);
@@ -382,13 +404,13 @@ async function executeRun(params, sock) {
 
   const modelMeta = (metrics = null) => {
     const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
-    const resolvedModel = provModel || displayModelLabel(metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null);
-    const resolvedEffort = cleanDisplayEffort(metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? resolvedMeta?.effort ?? a.preferEffort ?? null);
+    const resolvedModel = provModel || firstDisplayModel(metrics?.model, a.currentModel?.(), found?.th?.model, resolvedMeta?.model);
+    const resolvedEffort = firstCleanEffort(metrics?.effort, a.currentEffort?.(), found?.th?.effort, resolvedMeta?.effort, a.preferEffort);
     return { model: resolvedModel, effort: resolvedEffort };
   };
   const receiptModelOf = (metrics = null) => {
     const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
-    return provModel || displayModelLabel(metrics?.modelName ?? metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null);
+    return provModel || firstDisplayModel(metrics?.modelName, metrics?.model, a.currentModel?.(), found?.th?.model, resolvedMeta?.model);
   };
 
   const finish = async (result, error) => {
@@ -545,7 +567,12 @@ export function runOps(_ctx) {
         const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
         if (s.status === 'fulfilled') return s.value;
         const errMsg = s.reason?.message ?? String(s.reason);
-        const foundTh = target?.thread ? threads.findThreadByKey(target.thread)?.th ?? null : null;
+        const foundTh = target?.thread
+          ? (threads.findThreadByKey(target.thread)?.th ??
+            (!String(target.thread).includes(threads.SEP) && (target.cwd || cwd)
+              ? threads.findThread({ cwd: target.cwd || cwd, topic: String(target.thread) })?.th ?? null
+              : null))
+          : null;
         const cliName = target?.cli ?? foundTh?.type ?? null;
         const targetProv =
           target?.provider === null || target?.provider === ''

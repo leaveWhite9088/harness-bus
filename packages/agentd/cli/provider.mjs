@@ -33,7 +33,10 @@ export function parseContextSize(raw) {
 
 export function parseContextMap(raw) {
   const out = {};
-  const items = String(raw ?? '')
+  const normalized = String(raw ?? '')
+    .replace(/\s*=\s*/g, '=')
+    .replace(/(\d)\s+([km])(?=$|[,\s])/gi, '$1$2');
+  const items = normalized
     .split(/[,\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
