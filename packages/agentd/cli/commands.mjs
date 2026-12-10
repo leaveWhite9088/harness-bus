@@ -16,6 +16,7 @@ import { runDispatchCli } from './dispatch.mjs';
 import { helpText, subHelpText } from './help.mjs';
 import { runLifecycleCli } from './lifecycle.mjs';
 import { runManageCli } from './manage.mjs';
+import { runMcpCli } from './mcp.mjs';
 import { runProviderCli } from './provider.mjs';
 import { PACKAGE_NAME, maybeNotifyUpdate } from './update.mjs';
 
@@ -40,7 +41,7 @@ export async function runCli(
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
   const code = await dispatchCli(positionals, flags, unknownShortFlags, io);
-  if (code === 0 && !asJson && cmd) {
+  if (code === 0 && !asJson && cmd && cmd !== 'mcp') {
     const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson });
     if (notice) io.out(`\n${notice}`);
   }
@@ -150,7 +151,7 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   }
 
   const ctx = { cmd, rest, flags, io, print, readCurrentVersion };
-  for (const handler of [runProviderCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
+  for (const handler of [runMcpCli, runProviderCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
     const result = await handler(ctx);
     if (result !== null) return result;
   }

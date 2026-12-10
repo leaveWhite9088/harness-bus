@@ -123,6 +123,7 @@ export const COMMAND_SPECS = {
   upgrade: { flags: UPGRADE_FLAGS, positionals: 0 },
   update: { flags: UPGRADE_FLAGS, positionals: 0 },
   ui: { flags: ['port', 'no-open'], positionals: 0 },
+  mcp: { flags: ['cwd'], positionals: 0 },
   logs: { flags: ['lines', 'n', 'json'], positionals: 0 },
   restart: { flags: [], positionals: 0 },
   stop: { flags: ['json'], positionals: 0 },
@@ -177,7 +178,7 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
 }
 
 const MANAGED_BLOCKED_COMMANDS = new Set([
-  'ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'logs', 'doctor', 'auth', '__bg-update-check',
+  'ui', 'mcp', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'logs', 'doctor', 'auth', '__bg-update-check',
 ]);
 
 export function atomicWriteText(file, content) {
