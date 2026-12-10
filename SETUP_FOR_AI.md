@@ -45,7 +45,7 @@ hbus init --json
 ```
 该命令会自动完成：
 1. 只读离线体检本机已安装的 **11 款原生编码工具**（8 款 npm 分发：`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`；3 款独立二进制：`agy`、`grok`、`stepcode`；其中 9 款支持进程级第三方渠道，`agy` 与 `qoder` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` / `STEP_BIN` 覆盖；
-2. 自动识别本机已存在的 **12 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_HOME`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
+2. 自动识别本机已存在的 **12 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_CONFIG_DIR`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
 4. 按本机实际检测到的工具名生成破冰体验指令。
 

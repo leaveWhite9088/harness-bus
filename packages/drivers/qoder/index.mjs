@@ -10,7 +10,7 @@ export default {
   auth: {
     login: 'qodercli login',
     envKeys: ['QODER_PERSONAL_ACCESS_TOKEN', 'QODER_SDK_ACCESS_TOKEN'],
-    dir: { env: ['QODER_HOME'], home: '.qoder' },
+    dir: { env: ['QODER_CONFIG_DIR'], home: '.qoder' },
     credentials: ['.auth/user'],
     deviceLogin: {
       pkg: PKG,

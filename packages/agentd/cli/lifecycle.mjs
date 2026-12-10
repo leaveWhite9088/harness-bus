@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, runPreflight, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
-import { installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
+import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
 async function isHarnessBusDashboardListening(port) {
@@ -131,15 +131,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}（运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
       '',
       '技能分发结果:',
-      ...skillRows
-        .filter((r) => r.installed || r.action !== 'skipped')
-        .map((r) => {
-          const tags = [r.action];
-          if (r.playbooksAction && r.playbooksAction !== 'none') tags.push(`playbooks:${r.playbooksAction}`);
-          if (r.routingAction && r.routingAction !== 'none') tags.push(`routing:${r.routingAction}`);
-          if (r.customAction && r.customAction !== 'none') tags.push(`custom:${r.customAction}`);
-          return `  ✓ ${r.label.padEnd(24)} [${tags.join(', ')}] -> ${r.skillFile}`;
-        }),
+      ...formatSkillInstallLines(skillRows),
       '',
       '模型与选型提示: 运行 "hbus models <cli>" 查看实际可用模型；官方选型表随升级自动刷新，个人偏好与覆盖请写在技能目录的 references/custom.md（最高优先级，升级不覆盖）。',
       '',
@@ -198,7 +190,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       '登录状态 (运行 "hbus auth" 查看完整登录指引):',
       ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
       '技能安装状态:',
-      ...skills.filter((s) => s.present || s.installed).map((s) => `  ${s.installed ? '✓' : '·'} ${s.label.padEnd(24)} -> ${s.skillFile}`),
+      ...formatSkillStatusLines(skills),
       ...(process.platform === 'win32'
         ? ['', 'Windows 驻留提示: 若在会自动回收子进程树的代理沙盒内高频调用短命令，建议在独立常驻终端启动 "hbus ui" 保持守护进程长驻，避免反复冷重启。']
         : []),

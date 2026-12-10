@@ -24,6 +24,8 @@ const {
   formatProviderTest,
   formatPs,
   formatRunResult,
+  formatSkillInstallLines,
+  formatSkillStatusLines,
   formatTail,
   installSkills,
   maybeNotifyUpdate,
@@ -303,7 +305,7 @@ try {
   mkdirSync(customEnv.DSH_HOME, { recursive: true });
   mkdirSync(customEnv.MINIMAX_DATA_DIR, { recursive: true });
   mkdirSync(customEnv.CLAUDE_CONFIG_DIR, { recursive: true });
-  mkdirSync(join(fakeHome, 'env-stepcode'), { recursive: true });
+  mkdirSync(customEnv.STEP_CODING_AGENT_DIR, { recursive: true });
   const envTargets = skillTargets(fakeHome, customEnv);
   const envInstall = installSkills({ homeDir: fakeHome, env: customEnv });
   check(
@@ -314,10 +316,10 @@ try {
       envTargets.some((t) => t.id === 'claude' && t.skillDir === join(customEnv.CLAUDE_CONFIG_DIR, 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'opencode' && t.skillDir === join(customEnv.XDG_CONFIG_HOME, 'opencode', 'skills', 'harness-bus')) &&
       envTargets.some((t) => t.id === 'pi' && t.skillDir === join(customEnv.PI_CODING_AGENT_DIR, 'skills', 'harness-bus')) &&
-      envTargets.some((t) => t.id === 'stepcode' && t.skillDir === join(fakeHome, 'env-stepcode', 'skills', 'harness-bus')) &&
+      envTargets.some((t) => t.id === 'stepcode' && t.skillDir === join(customEnv.STEP_CODING_AGENT_DIR, 'skills', 'harness-bus')) &&
       existsSync(join(customEnv.DSH_HOME, 'skills', 'harness-bus', 'SKILL.md')) &&
       existsSync(join(customEnv.MINIMAX_DATA_DIR, 'skills', 'harness-bus', 'SKILL.md')) &&
-      existsSync(join(fakeHome, 'env-stepcode', 'skills', 'harness-bus', 'SKILL.md')) &&
+      existsSync(join(customEnv.STEP_CODING_AGENT_DIR, 'skills', 'harness-bus', 'SKILL.md')) &&
       envInstall.some((r) => r.id === 'dsh' && r.installed) &&
       envInstall.some((r) => r.id === 'mcode' && r.installed) &&
       envInstall.some((r) => r.id === 'stepcode' && r.installed),
@@ -325,6 +327,84 @@ try {
   );
 } finally {
   rmSync(fakeHome, { recursive: true, force: true });
+}
+
+// 2b. Drift fixes (issue #49): agy global root, qoder/stepcode env overrides, legacy agy migration, skipped-target visibility
+{
+  const driftHome = mkdtempSync(join(tmpdir(), 'hbus-drift-'));
+  try {
+    const agyTarget = skillTargets(driftHome, {}).find((t) => t.id === 'agy');
+    check(
+      'agy target follows the 1.5.x global discovery root ~/.gemini/config instead of the retired antigravity dir',
+      agyTarget?.detectDir === join(driftHome, '.gemini', 'config') &&
+        agyTarget?.skillDir === join(driftHome, '.gemini', 'config', 'skills', 'harness-bus') &&
+        agyTarget?.legacy?.skillDir === join(driftHome, '.gemini', 'antigravity', 'skills', 'harness-bus'),
+      JSON.stringify(agyTarget),
+    );
+
+    const qoderEnv = skillTargets(driftHome, { QODER_CONFIG_DIR: join(driftHome, 'qoder-cfg'), QODER_HOME: join(driftHome, 'qoder-home') }).find((t) => t.id === 'qoder');
+    check(
+      'qoder target honours QODER_CONFIG_DIR and ignores QODER_HOME',
+      qoderEnv?.skillDir === join(driftHome, 'qoder-cfg', 'skills', 'harness-bus'),
+      qoderEnv?.skillFile ?? '',
+    );
+
+    const stepOverride = skillTargets(driftHome, { STEP_CODING_AGENT_DIR: join(driftHome, 'sc', 'agent') }).find((t) => t.id === 'stepcode');
+    const stepDefault = skillTargets(driftHome, {}).find((t) => t.id === 'stepcode');
+    check(
+      'stepcode target writes into <agentDir>/skills when STEP_CODING_AGENT_DIR is set and keeps ~/.stepcode/skills otherwise',
+      stepOverride?.skillDir === join(driftHome, 'sc', 'agent', 'skills', 'harness-bus') &&
+        stepDefault?.skillDir === join(driftHome, '.stepcode', 'skills', 'harness-bus'),
+      JSON.stringify([stepOverride?.skillDir, stepDefault?.skillDir]),
+    );
+
+    // Legacy agy dir holding a customized custom.md: migrate it into the new root, then drop the hbus-owned leftovers.
+    const legacyDir = join(driftHome, '.gemini', 'antigravity', 'skills', 'harness-bus');
+    const newCustom = join(driftHome, '.gemini', 'config', 'skills', 'harness-bus', 'references', 'custom.md');
+    mkdirSync(join(legacyDir, 'references'), { recursive: true });
+    mkdirSync(join(driftHome, '.gemini', 'config'), { recursive: true });
+    writeFileSync(join(legacyDir, 'SKILL.md'), 'legacy skill\n', 'utf8');
+    writeFileSync(join(legacyDir, 'references', 'routing.md'), 'legacy routing\n', 'utf8');
+    writeFileSync(join(legacyDir, 'references', 'custom.md'), '# My agy overrides\n', 'utf8');
+    const migrated = installSkills({ homeDir: driftHome, env: {} }).find((r) => r.id === 'agy');
+    check(
+      'installSkills migrates a customized legacy agy custom.md into the new root and removes the legacy copy',
+      migrated?.legacyAction === 'migrated' && readFileSync(newCustom, 'utf8') === '# My agy overrides\n' && !existsSync(legacyDir),
+      JSON.stringify(migrated),
+    );
+
+    // When the new root already holds its own customization, the legacy custom.md is preserved instead of deleted.
+    mkdirSync(join(legacyDir, 'references'), { recursive: true });
+    writeFileSync(join(legacyDir, 'references', 'custom.md'), '# Newer legacy overrides\n', 'utf8');
+    writeFileSync(newCustom, '# Existing new overrides\n', 'utf8');
+    const kept = installSkills({ homeDir: driftHome, env: {} }).find((r) => r.id === 'agy');
+    check(
+      'installSkills keeps a legacy custom.md when the new root already holds a different customization',
+      kept?.legacyAction === 'kept-custom' &&
+        readFileSync(newCustom, 'utf8') === '# Existing new overrides\n' &&
+        existsSync(join(legacyDir, 'references', 'custom.md')),
+      JSON.stringify(kept),
+    );
+
+    const rows = installSkills({ homeDir: driftHome, env: {} });
+    const skippedIds = rows.filter((r) => r.action === 'skipped').map((r) => r.id);
+    const installLines = formatSkillInstallLines(rows);
+    check(
+      'init skill section ends with a summary line naming every skipped target',
+      skippedIds.length > 0 &&
+        installLines.at(-1)?.includes(`已跳过 ${skippedIds.length} 个未探测到的目标`) &&
+        skippedIds.every((id) => installLines.at(-1)?.includes(id)),
+      installLines.join(' | '),
+    );
+    const statusLines = formatSkillStatusLines(statusSkills({ homeDir: driftHome, env: {} }));
+    check(
+      'doctor skill section lists all 12 targets and marks the undetected ones',
+      statusLines.length === 12 && statusLines.filter((l) => l.includes('未探测到')).length === skippedIds.length,
+      statusLines.join(' | '),
+    );
+  } finally {
+    rmSync(driftHome, { recursive: true, force: true });
+  }
 }
 
 // 3. Formatters & auth error hint

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driverTypes } from '@harness-bus/drivers';
+import { skillTargets } from '../../cli/skill-install.mjs';
 import { check } from '../lib/scheduler.mjs';
 
 const AGENTD_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -455,6 +456,20 @@ for (const [label, files, aliasRoot] of [
     'zero dead exports across production modules (remove unused exports or make internal helpers unexported)',
     deadExports.length === 0,
     deadExports.join('; '),
+  );
+}
+
+// ============================================================================
+// 7. Skill distribution targets must cover every driver type
+// ============================================================================
+{
+  const ids = new Set(skillTargets(join(MONO_ROOT, '.hbus-guard-home'), {}).map((t) => t.id));
+  const missing = driverTypes.filter((t) => !ids.has(t));
+  const unknown = [...ids].filter((id) => id !== 'shared' && !driverTypes.includes(id));
+  check(
+    'skillTargets() covers every driverTypes entry (add a distribution target whenever a new CLI driver lands)',
+    missing.length === 0 && unknown.length === 0,
+    missing.length || unknown.length ? JSON.stringify({ missing, unknown }) : '',
   );
 }
 
