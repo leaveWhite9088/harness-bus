@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
-import { formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
+import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'dir', 'type', 'cli', 'model']);
@@ -150,6 +150,60 @@ async function runThreadCli({ rest, flags, io, print }) {
       c.call('thread.discard', { ...targetSpecOf(target, flags), ...(flags.force ? { force: true } : {}), ...callerMeta() }),
     );
     print(res, `已放弃并拆除隔离房间: ${res.topic || res.thread}（主目录未受影响；下次唤醒同会话将按最新主目录代码自动原地重建）`);
+    return 0;
+  }
+  if (sub === 'isolation') {
+    const action = rest[1] || 'show';
+    if (!['show', 'get', 'set', 'reset'].includes(action)) {
+      return fail(`未知 thread isolation 操作: ${action}（支持 show / set / reset）`);
+    }
+    const cwd = resolveCwd(flags);
+    if (action === 'reset' || flags.reset) {
+      const res = await withDaemon((c) => c.call('thread.isolation', { cwd, reset: true, ...callerMeta() }));
+      print(res, `已重置当前工作区私有隔离配置:\n${formatIsolationConfig(res)}`);
+      return 0;
+    }
+    const patch = { cwd, ...callerMeta() };
+    let hasPatch = false;
+    if (flags['clear-symlink-dirs']) {
+      patch.symlinkDirs = [];
+      hasPatch = true;
+    } else if (strVal(flags['symlink-dirs'])) {
+      patch.symlinkDirs = String(flags['symlink-dirs']).split(',').map((s) => s.trim()).filter(Boolean);
+      hasPatch = true;
+    }
+    if (flags['clear-setup']) {
+      patch.setup = null;
+      hasPatch = true;
+    } else if (strVal(flags.setup)) {
+      patch.setup = String(flags.setup);
+      hasPatch = true;
+    }
+    if (flags['clear-cleanup']) {
+      patch.cleanup = null;
+      hasPatch = true;
+    } else if (strVal(flags.cleanup)) {
+      patch.cleanup = String(flags.cleanup);
+      hasPatch = true;
+    }
+    if (strVal(flags['hook-timeout'])) {
+      patch.hookTimeoutSec = Number(flags['hook-timeout']);
+      hasPatch = true;
+    }
+    if (strVal(flags['cooldown-hours'])) {
+      patch.cooldownHours = Number(flags['cooldown-hours']);
+      hasPatch = true;
+    }
+    if (strVal(flags['ttl-days'])) {
+      patch.ttlDays = Number(flags['ttl-days']);
+      hasPatch = true;
+    }
+    if (action === 'set' && !hasPatch) {
+      return fail('未指定任何隔离配置项。可用 --symlink-dirs / --setup / --cleanup / --hook-timeout / --cooldown-hours / --ttl-days 或对应 --clear-* 选项。');
+    }
+    if (hasPatch) patch.set = true;
+    const res = await withDaemon((c) => c.call('thread.isolation', patch));
+    print(res, hasPatch ? `已保存当前工作区私有隔离配置:\n${formatIsolationConfig(res)}` : formatIsolationConfig(res));
     return 0;
   }
   if (sub === 'transcript') {

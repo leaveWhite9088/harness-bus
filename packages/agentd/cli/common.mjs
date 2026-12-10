@@ -14,11 +14,14 @@ export const BOOL_FLAGS = new Set([
   'async',
   'check',
   'clear-anthropic',
+  'clear-cleanup',
   'clear-effort',
   'clear-model',
   'clear-openai',
   'clear-provider',
   'clear-role',
+  'clear-setup',
+  'clear-symlink-dirs',
   'discover',
   'force',
   'full',
@@ -28,6 +31,7 @@ export const BOOL_FLAGS = new Set([
   'no-open',
   'no-worktree',
   'probe',
+  'prune-worktrees',
   'refresh',
   'remove',
   'reset',
@@ -55,14 +59,17 @@ export const VALUE_FLAGS = new Set([
   'api-key-env',
   'base',
   'base-url',
+  'cleanup',
   'cli',
   'context',
   'contexts',
+  'cooldown-hours',
   'cwd',
   'days',
   'dir',
   'effort',
   'file',
+  'hook-timeout',
   'id',
   'interval',
   'job',
@@ -84,8 +91,10 @@ export const VALUE_FLAGS = new Set([
   'remove-models',
   'remove-types',
   'role',
+  'setup',
   'spec-file',
   'stall-warn',
+  'symlink-dirs',
   'sync-wait',
   'tag',
   'targets',
@@ -93,6 +102,7 @@ export const VALUE_FLAGS = new Set([
   'timeout',
   'to',
   'topic',
+  'ttl-days',
   'types',
   'url',
   'wait',
@@ -123,7 +133,7 @@ export const COMMAND_SPECS = {
     flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
     positionals: (rest) => (['login', 'status', 'wait', 'cancel'].includes(rest[0]) ? 2 : undefined),
   },
-  doctor: { flags: ['probe', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
+  doctor: { flags: ['probe', 'prune-worktrees', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
   init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   upgrade: { flags: UPGRADE_FLAGS, positionals: 0 },
   update: { flags: UPGRADE_FLAGS, positionals: 0 },
@@ -144,8 +154,13 @@ export const COMMAND_SPECS = {
     subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
   },
   thread: {
-    flags: ['cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after', 'job', 'jobId', 'full', 'force', 'json'],
-    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, transcript: 2, queue: 2 },
+    flags: [
+      'cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider',
+      'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after',
+      'job', 'jobId', 'full', 'force', 'reset', 'symlink-dirs', 'clear-symlink-dirs', 'setup',
+      'clear-setup', 'cleanup', 'clear-cleanup', 'hook-timeout', 'cooldown-hours', 'ttl-days', 'json',
+    ],
+    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, isolation: 2, transcript: 2, queue: 2 },
   },
 };
 
@@ -208,7 +223,7 @@ export function isManagedCliEnv(env = process.env) {
 
 export function managedBlockedLabel(cmd, rest = []) {
   if (MANAGED_BLOCKED_COMMANDS.has(cmd)) return `hbus ${cmd}`;
-  if (cmd === 'thread' && (rest[0] === 'recover' || rest[0] === 'diff' || rest[0] === 'absorb' || rest[0] === 'discard')) {
+  if (cmd === 'thread' && ['recover', 'diff', 'absorb', 'discard', 'isolation'].includes(rest[0])) {
     return `hbus thread ${rest[0]}`;
   }
   return null;

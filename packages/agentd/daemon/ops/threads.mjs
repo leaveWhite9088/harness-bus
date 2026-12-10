@@ -143,6 +143,21 @@ export function threadOps(ctx) {
       return res;
     },
 
+    'thread.isolation': (args = {}) => {
+      const isWrite =
+        Boolean(args.set) ||
+        Boolean(args.reset) ||
+        args.symlinkDirs !== undefined ||
+        args.setup !== undefined ||
+        args.cleanup !== undefined ||
+        args.hookTimeoutSec !== undefined ||
+        args.cooldownHours !== undefined ||
+        args.ttlDays !== undefined;
+      return isWrite ? threads.setWorkspaceIsolationConfig(args) : threads.getWorkspaceIsolationConfig({ cwd: args.cwd });
+    },
+
+    'thread.orphans': (args = {}) => threads.inspectOrphanWorktrees({ prune: Boolean(args?.prune) }),
+
     'thread.transcript': (args) => {
       const a = getAgent(resolveKey(args));
       const sid = a.sessionId || a.preferSession;

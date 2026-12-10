@@ -134,12 +134,13 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
 
 function formatIsoStateLabel(iso) {
   if (!iso || iso.mode !== 'worktree') return '';
-  if (iso.state === 'conflicted') return `隔离·冲突(${iso.conflicts?.length ?? 0})`;
+  const portTag = iso.ports ? ` :${iso.ports.start}-${iso.ports.end}` : '';
+  if (iso.state === 'conflicted') return `隔离·冲突(${iso.conflicts?.length ?? 0})${portTag}`;
   if (iso.state === 'pending_review') {
     const n = iso.lastDiff?.changedFiles ?? 0;
-    return n > 0 ? `隔离·待验收(${n}文件)` : '隔离·待验收(无改动)';
+    return `${n > 0 ? `隔离·待验收(${n}文件)` : '隔离·待验收(无改动)'}${portTag}`;
   }
-  if (iso.state === 'active') return '隔离·施工中';
+  if (iso.state === 'active') return `隔离·施工中${portTag}`;
   return '隔离·待重铺';
 }
 
@@ -582,6 +583,12 @@ export function formatThreadDetail(t) {
     if (iso.baseCommit) {
       lines.push(`起点快照: ${iso.baseCommit.slice(0, 10)}${iso.baseRef ? ` (基线 ${iso.baseRef})` : ' (主目录当前工作区快照)'}`);
     }
+    if (iso.ports) {
+      lines.push(`独占端口段: ${iso.ports.start}-${iso.ports.end} (HARNESS_BUS_PORT=${iso.ports.start})`);
+    }
+    if (iso.linkedDirs?.length) {
+      lines.push(`共享依赖快捷链接: ${iso.linkedDirs.join(', ')} (只读约定)`);
+    }
     if (iso.lastDiff) {
       lines.push(`最近净改动: ${iso.lastDiff.changedFiles} 个文件 (+${iso.lastDiff.addedLines}/-${iso.lastDiff.deletedLines})`);
     }
@@ -650,6 +657,21 @@ export function formatThreadAbsorb(res) {
   ];
   if (res.dependencyNotice) lines.push(`依赖提醒: ${res.dependencyNotice}`);
   return lines.join('\n');
+}
+
+export function formatIsolationConfig(res) {
+  const c = res?.config ?? {};
+  const fmtHook = (h) => (Array.isArray(h) ? h.join(' ') : h || '(未配置)');
+  return [
+    `=== 工作区私有隔离配置 (${res?.workspaceId || ''}) ===`,
+    `工作区目录: ${res?.workspaceRoot || ''}`,
+    `依赖快捷链接白名单: ${c.symlinkDirs?.length ? c.symlinkDirs.join(', ') : '(未开启)'}`,
+    `私有 setup 钩子: ${fmtHook(c.setup)}`,
+    `私有 cleanup 钩子: ${fmtHook(c.cleanup)}`,
+    `钩子超时: ${c.hookTimeoutSec ?? 120} 秒`,
+    `无人认领冷却期（漂移冲突销毁）: ${c.cooldownHours ?? 24} 小时`,
+    `保底超期清盘天数: ${c.ttlDays ?? 7} 天`,
+  ].join('\n');
 }
 
 export function formatTranscript(res, label = '') {

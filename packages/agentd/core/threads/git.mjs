@@ -148,8 +148,25 @@ export async function resolveBaseRef(repoRoot, ref) {
   return r.stdout.trim();
 }
 
-export async function snapshotDirToCommit(dir, parentCommit, { maxUntrackedBytes = DEFAULT_MAX_UNTRACKED_BYTES, label = 'harness-bus snapshot' } = {}) {
+function isExcludedPath(relPath, excludeSet) {
+  if (!excludeSet || excludeSet.size === 0) return false;
+  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (excludeSet.has(norm)) return true;
+  for (const prefix of excludeSet) {
+    if (norm.startsWith(`${prefix}/`)) return true;
+  }
+  return false;
+}
+
+export async function snapshotDirToCommit(
+  dir,
+  parentCommit,
+  { maxUntrackedBytes = DEFAULT_MAX_UNTRACKED_BYTES, label = 'harness-bus snapshot', excludePaths = [] } = {},
+) {
   const absDir = canonicalDir(dir);
+  const excludeSet = new Set(
+    (excludePaths ?? []).map((p) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).filter(Boolean),
+  );
   const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-idx-'));
   const tempIndex = join(tmp, 'index');
   const idxEnv = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex, GIT_LITERAL_PATHSPECS: '1' };
@@ -175,6 +192,7 @@ export async function snapshotDirToCommit(dir, parentCommit, { maxUntrackedBytes
 
     const toAdd = [];
     for (const rel of candidates) {
+      if (isExcludedPath(rel, excludeSet)) continue;
       const full = join(absDir, rel);
       let st;
       try {
@@ -272,8 +290,12 @@ function parseNumstatZ(raw) {
   return map;
 }
 
-export async function computeNetDiff(worktreeRoot, baseCommit, { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true } = {}) {
-  const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, { label: 'harness-bus room-diff' });
+export async function computeNetDiff(
+  worktreeRoot,
+  baseCommit,
+  { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true, excludePaths = [] } = {},
+) {
+  const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, { label: 'harness-bus room-diff', excludePaths });
   const baseTreeRes = await gitExec(['--no-optional-locks', 'rev-parse', `${baseCommit}^{tree}`], { cwd: worktreeRoot });
   const baseTree = baseTreeRes.stdout.trim();
   if (snap.treeHash === baseTree) {
@@ -517,9 +539,10 @@ export async function absorbWorktreeToMain({
   worktreeRoot,
   baseCommit,
   roomId,
+  excludePaths = [],
   beforeWriteHook = null,
 }) {
-  const diff = await computeNetDiff(worktreeRoot, baseCommit, { includePatch: false });
+  const diff = await computeNetDiff(worktreeRoot, baseCommit, { includePatch: false, excludePaths });
   if (!diff.hasChanges) {
     return {
       absorbed: true,
@@ -533,7 +556,7 @@ export async function absorbWorktreeToMain({
 
   const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot });
   const headCommit = headRes.stdout.trim();
-  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, { label: 'harness-bus absorb-rollback' });
+  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, { label: 'harness-bus absorb-rollback', excludePaths });
   const rollbackRef = `refs/harness-bus/rollback/${sanitizeRefSegment(roomId)}`;
   await pinInternalRef(repoRoot, rollbackRef, mainSnap.commitHash);
   try {
@@ -562,4 +585,28 @@ export async function absorbWorktreeToMain({
   } finally {
     await deleteInternalRef(repoRoot, rollbackRef);
   }
+}
+
+export async function probeReadOnlyMergeConflict({ repoRoot, worktreeRoot, baseCommit, excludePaths = [] }) {
+  const diff = await computeNetDiff(worktreeRoot, baseCommit, { includePatch: false, excludePaths });
+  if (!diff.hasChanges) {
+    return { hasChanges: false, conflicted: false, conflicts: [], changedFiles: 0 };
+  }
+  const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot });
+  const headCommit = headRes.stdout.trim();
+  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, { label: 'harness-bus drift-probe', excludePaths });
+  const mergeRes = await gitExec(
+    ['--no-optional-locks', 'merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
+    { cwd: repoRoot, allowFail: true },
+  );
+  if (mergeRes.code !== 0 && mergeRes.code !== 1) {
+    throw new Error(`git merge-tree probe failed (${mergeRes.code}): ${String(mergeRes.stderr || mergeRes.stdout).trim()}`);
+  }
+  const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
+  return {
+    hasChanges: true,
+    conflicted: mergeRes.code === 1,
+    conflicts: parsed.conflicts,
+    changedFiles: diff.changedFiles,
+  };
 }

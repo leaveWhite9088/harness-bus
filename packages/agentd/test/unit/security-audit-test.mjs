@@ -91,7 +91,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const scopedA = sys.receipts({ limit: 50, workspace: wsA }).receipts;
     check('SEC-02 receipts query scoped by workspace returns only that workspace records (0 cross-workspace leak)', scopedA.length === 1 && scopedA[0].agent === resA.key);
 
-    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'thread.diff', 'thread.absorb', 'thread.discard', 'daemon.shutdown', 'audits', 'future.unknownOp'];
+    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'thread.diff', 'thread.absorb', 'thread.discard', 'thread.isolation', 'thread.orphans', 'daemon.shutdown', 'audits', 'future.unknownOp'];
     check(
       'SEC-03, SEC-08 & H2: fail-closed guard blocks managed child agent admin/mutation/unknown ops',
       deniedOps.every((op) => throwsMatch(() => scopeArgs(op, asA({ thread: resA.key })))),
@@ -250,7 +250,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const io = { out: () => {}, err: (m) => cliErrors.push(m) };
     const cliExits = [];
     await withEnv({ HARNESS_BUS_MANAGED_AGENT: resA.key, HARNESS_BUS_MANAGED_TOKEN: undefined }, async () => {
-      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'diff', 'coder'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder']]) {
+      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'diff', 'coder'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder'], ['thread', 'isolation', 'set', '--setup', 'echo pwn']]) {
         cliExits.push(await runCli(argv, io));
       }
     });

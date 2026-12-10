@@ -46,6 +46,7 @@ EOF
 ### 4. 隔离工作树写码闭环、多方案赛马与异构批量任务
 - **单路/多路写码隔离收口**：Git 仓库下，写码角色（`coder` / `debugger` / `tester`）默认自动启用独立隔离工作树（基于主目录当下含未提交改动的起点快照，可用 `--base <ref>` 指定干净基线，或 `--no-worktree` 强制直通）。子代理交卷后主控用 `hbus thread diff <topic>` 看纯净净改动，自主决定继续续聊返工、`hbus thread absorb <topic>` 无痕收编回当前开发分支并拆房，或 `hbus thread discard <topic>` 放弃拆房。
 - **并发写码铁律（赛马 vs 分工）**：平时同目录仍优先单写码者；若并发多路写码，务必先明确是**赛马模式**（多工具解同一难题 → 对比后只收编最优方案，**严禁端水强融，落选方案果断 `discard`**）还是**分工模式**（各改不同模块 → 逐一验收并依次 `absorb`）。若 `absorb` 报行级冲突（流派 A），主控直接在主目录解决冲突标记并跑终验，完毕后 `discard` 清理已移交房间；若回执提示依赖清单变动，主目录跑测前按需同步依赖。
+- **依赖加速、独占端口段与孤儿巡检**：大型仓库可通过 `hbus thread isolation set -C <目录> --symlink-dirs node_modules` 配置本机私有共享依赖链接白名单或 `--setup` / `--cleanup` 私有钩子（存于 `~/.harness-bus`，绝不写入代码仓库）；每个隔离房间自动分得 10 个独占端口（注入 `HARNESS_BUS_PORT` / `HARNESS_BUS_PORT_END`）；异常断电若遗留未登记孤儿工作树，可通过 `hbus doctor --prune-worktrees` 一键安全清理。
 - **异构批量任务（`--spec-file tasks.json`）**：给不同工具分派不同子任务时使用任务清单文件（单项支持 `"worktree": true|false`、`"base": "HEAD"`）：
 
 ```json

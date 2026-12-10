@@ -7,8 +7,10 @@ import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
-import { forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
+import { appendAudit, forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
+import { pruneOrphanWorktrees, scanOrphanWorktrees } from './orphans.mjs';
 import { canonicalDir, realAnchor, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
+import { resetPortBlocksForTest } from './ports.mjs';
 import {
   EPHEMERAL_KEEP_MS,
   SEP,
@@ -31,13 +33,20 @@ import {
   diffRoom,
   ensureRoomReady,
   hasActiveWorktree,
+  hydrateRoomPorts,
   isWorktreeThread,
   isolationEnvFor,
   isolationRulesFor,
+  probeRoomDrift,
   teardownRoom,
   viewIsolation,
   worktreeWorkCwd,
 } from './worktree.mjs';
+import {
+  readWorkspaceIsolationConfig,
+  removeWorkspaceIsolationConfig,
+  writeWorkspaceIsolationConfig,
+} from './workspace-config.mjs';
 
 function activeCwdOf(ws, th) {
   return isWorktreeThread(th) ? worktreeWorkCwd(th.isolation, th.dir) : resolve(ws.root, th.dir || '.');
@@ -77,6 +86,7 @@ function cleanupThreadState(key, type) {
 }
 
 function pruneEmptyWorkspace(ws) {
+  removeWorkspaceIsolationConfig(ws.id);
   deleteWorkspace(ws.id);
   forgetPoolWorkspace(ws.id);
   forgetRecordsWorkspace(ws.id);
@@ -177,6 +187,7 @@ function pickDefaultCli() {
 function registerThread(ws, th) {
   const key = keyOf(ws.id, th.id);
   if (pool.has(key)) return pool.get(key);
+  hydrateRoomPorts(ws, th);
   const cwd = activeCwdOf(ws, th);
   const roleCwd = resolve(ws.root, th.dir || '.');
   const agent = buildInstance({
@@ -223,6 +234,7 @@ export function initThreads() {
 export function resetThreadsForTest() {
   pool.clear();
   clearMemoryStore();
+  resetPortBlocksForTest();
 }
 
 export function findThreadByKey(key) {
@@ -806,8 +818,60 @@ export async function removeThread(key) {
   return { removed: key };
 }
 
-export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } = {}) {
-  const now = Date.now();
+export function getWorkspaceIsolationConfig({ cwd }) {
+  if (!cwd) throw new Error('cwd is required');
+  const root = canonicalDir(cwd);
+  const ws = findWorkspaceByRoot(root);
+  const wsId = ws?.id ?? workspaceIdOf(root);
+  return {
+    workspaceId: wsId,
+    workspaceRoot: root,
+    config: readWorkspaceIsolationConfig(wsId),
+  };
+}
+
+export function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, hookTimeoutSec, cooldownHours, ttlDays, reset = false }) {
+  if (!cwd) throw new Error('cwd is required');
+  const root = canonicalDir(cwd);
+  const ws = findWorkspaceByRoot(root);
+  const wsId = ws?.id ?? workspaceIdOf(root);
+  const config = writeWorkspaceIsolationConfig(
+    wsId,
+    {
+      ...(symlinkDirs !== undefined ? { symlinkDirs } : {}),
+      ...(setup !== undefined ? { setup } : {}),
+      ...(cleanup !== undefined ? { cleanup } : {}),
+      ...(hookTimeoutSec !== undefined ? { hookTimeoutSec } : {}),
+      ...(cooldownHours !== undefined ? { cooldownHours } : {}),
+      ...(ttlDays !== undefined ? { ttlDays } : {}),
+    },
+    { reset: Boolean(reset) },
+  );
+  return {
+    workspaceId: wsId,
+    workspaceRoot: root,
+    reset: Boolean(reset),
+    config,
+  };
+}
+
+export async function inspectOrphanWorktrees({ prune = false } = {}) {
+  const registeredSlotPaths = new Set();
+  for (const ws of allWorkspaces()) {
+    for (const th of ws.threads) {
+      const key = keyOf(ws.id, th.id);
+      if (isWorktreeThread(th) && th.isolation?.slotPath && (th.isolation.baseCommit || threadIsoLocks.has(key))) {
+        registeredSlotPaths.add(th.isolation.slotPath);
+      }
+    }
+  }
+  if (!prune) {
+    return scanOrphanWorktrees({ registeredSlotPaths });
+  }
+  return pruneOrphanWorktrees({ registeredSlotPaths, dryRun: false });
+}
+
+export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, now = Date.now() } = {}) {
   const stopped = [];
   const toStop = [];
 
@@ -822,13 +886,80 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
   }
 
   for (const { key, agent } of toStop) {
-    if (!agent.child || agent.busy || agent.inUse || Date.now() - agent.lastActive <= idleMs) continue;
+    if (!agent.child || agent.busy || agent.inUse || now - agent.lastActive <= idleMs) continue;
     await agent.shutdown().catch(() => {});
     stopped.push(key);
   }
 
+  // Phase C: Abandoned isolated room auto-lifecycle (cooldown + read-only drift conflict OR hard TTL fallback).
+  const isoCandidates = [];
+  for (const ws of allWorkspaces()) {
+    const wsCfg = readWorkspaceIsolationConfig(ws.id);
+    const cooldownMs = wsCfg.cooldownHours * 3600 * 1000;
+    const ttlMs = wsCfg.ttlDays * 24 * 3600 * 1000;
+    for (const th of [...ws.threads]) {
+      if (!hasActiveWorktree(th)) continue;
+      const key = keyOf(ws.id, th.id);
+      const a = pool.get(key);
+      if (a && (a.busy || a.inUse || a.child || a.waitingJobs().length > 0)) continue;
+      const last = Math.max(
+        Date.parse(th.lastActiveAt || 0) || 0,
+        Date.parse(th.isolation?.createdAt || 0) || 0,
+      );
+      const ageMs = now - last;
+      if (ageMs >= cooldownMs) {
+        isoCandidates.push({ ws, th, key, ageMs, ttlMs });
+      }
+    }
+  }
+
+  for (const { ws, th, key, ageMs, ttlMs } of isoCandidates) {
+    await withThreadIsoLock(key, async () => {
+      const a = pool.get(key);
+      if (!hasActiveWorktree(th)) return;
+      if (a && (a.busy || a.inUse || a.child || a.waitingJobs().length > 0)) return;
+      if (ageMs >= ttlMs) {
+        try {
+          await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
+          appendAudit({
+            actor: 'daemon:sweep',
+            project: ws.id,
+            op: 'worktree.expire',
+            target: key,
+            status: 'cleaned',
+            detail: `超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 自动清理隔离房间`,
+          });
+        } catch {
+        }
+        return;
+      }
+      let probe;
+      try {
+        probe = await probeRoomDrift(ws, th);
+      } catch {
+        return;
+      }
+      if (probe.active && (!probe.hasChanges || probe.conflicted)) {
+        const detail = probe.conflicted
+          ? `超过冷却期且与主目录产生冲突 (${probe.conflicts.slice(0, 5).join(', ')})，自动清理过期隔离房间`
+          : '超过冷却期且净改动为空，自动清理空置隔离房间';
+        try {
+          await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
+          appendAudit({
+            actor: 'daemon:sweep',
+            project: ws.id,
+            op: 'worktree.drift_cleanup',
+            target: key,
+            status: 'cleaned',
+            detail,
+          });
+        } catch {
+        }
+      }
+    });
+  }
+
   await withResolveLock(async () => {
-    const sweepNow = Date.now();
     for (const ws of allWorkspaces()) {
       const expiredIds = new Set();
       for (const th of ws.threads) {
@@ -836,7 +967,7 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
         const key = keyOf(ws.id, th.id);
         const a = pool.get(key);
         const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
-        if ((!a || (!a.busy && !a.inUse && !a.child)) && sweepNow - last > ephemeralKeepMs) {
+        if ((!a || (!a.busy && !a.inUse && !a.child)) && now - last > ephemeralKeepMs) {
           if (a) pool.delete(key);
           cleanupThreadState(key, th.type);
           expiredIds.add(th.id);

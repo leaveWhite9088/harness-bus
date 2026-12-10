@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
@@ -143,17 +144,48 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
 
   if (cmd === 'doctor') {
     const targetCli = flags.probe ? rest[0] || (flags.cli ? String(flags.cli) : null) : null;
+    const wantPruneWorktrees = Boolean(flags['prune-worktrees']);
     const [pre, authRes, hRes, running] = await Promise.all([
       runPreflightAsync(['check', '--json']),
       collectAuthReport({ allowDaemon: true }),
       flags.probe ? runPreflightAsync(['health', '--json', ...(targetCli ? ['--type', targetCli] : [])]) : Promise.resolve(null),
       isRunning(),
     ]);
+    let orphanReport = null;
+    let offlineWorktreeDirs = 0;
+    if (wantPruneWorktrees || running) {
+      try {
+        orphanReport = await withDaemon(
+          (c) => c.call('thread.orphans', { prune: wantPruneWorktrees, ...callerMeta() }),
+          { start: wantPruneWorktrees },
+        );
+      } catch (err) {
+        orphanReport = { orphans: [], pruned: [], errors: [{ slotPath: '', error: err?.message ?? String(err) }] };
+      }
+    } else {
+      const wsDir = join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'workspaces');
+      if (existsSync(wsDir)) {
+        try {
+          for (const id of readdirSync(wsDir)) {
+            const wtDir = join(wsDir, id, 'worktrees');
+            if (existsSync(wtDir)) offlineWorktreeDirs += readdirSync(wtDir).length;
+          }
+        } catch {
+        }
+      }
+    }
     const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout });
     const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
     const authReport = authRes.ok ? authRes.report : null;
     const skills = statusSkills();
-    const payload = { daemonRunning: running, preflight: preData, ...(healthData ? { health: healthData } : {}), ...(authReport ? { auth: authReport } : {}), skills };
+    const payload = {
+      daemonRunning: running,
+      preflight: preData,
+      ...(healthData ? { health: healthData } : {}),
+      ...(authReport ? { auth: authReport } : {}),
+      ...(orphanReport ? { orphanWorktrees: orphanReport } : {}),
+      skills,
+    };
     const cliLines = formatDoctorCliLines(preData?.rows);
     const healthLines = healthData
       ? [
@@ -166,12 +198,37 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
           ...(healthData.error ? [`  ✗ ${healthData.error}`] : []),
         ]
       : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
+    const orphanLines = [];
+    if (orphanReport) {
+      if (wantPruneWorktrees) {
+        orphanLines.push(
+          '隔离工作树孤儿清理 (--prune-worktrees):',
+          orphanReport.pruned?.length
+            ? `  ✓ 已安全修剪 ${orphanReport.pruned.length} 个孤儿隔离工作树`
+            : '  ✓ 未发现需要清理的孤儿隔离工作树',
+          ...(orphanReport.errors ?? []).map((e) => `  ✗ ${e.slotPath || 'prune'}: ${e.error}`),
+        );
+      } else if (orphanReport.orphans?.length) {
+        orphanLines.push(
+          `孤儿隔离工作树 (${orphanReport.orphans.length} 个残留):`,
+          ...orphanReport.orphans.map(
+            (o) => `  ! ${o.workspaceId}/${o.dirName} -> ${o.repoRoot ? `${o.repoRoot}${o.repoExists ? '' : ' (主仓已不存在)'}` : '未知主仓'}`,
+          ),
+          '  提示: 运行 "hbus doctor --prune-worktrees" 一键安全修剪自家数据区内的孤儿工作树。',
+        );
+      }
+    } else if (offlineWorktreeDirs > 0) {
+      orphanLines.push(
+        `隔离工作树提示: 自家数据区存在 ${offlineWorktreeDirs} 个隔离目录（守护进程未启动），可运行 "hbus doctor --prune-worktrees" 核查并清理孤儿。`,
+      );
+    }
     const lines = [
       '=== Harness Bus Doctor ===',
       `守护进程: ${running ? '运行中' : '未启动（按需自动拉起）'}`,
       '原生 CLI 探测:',
       ...cliLines,
       ...healthLines,
+      ...orphanLines,
       '登录状态 (运行 "hbus auth" 查看完整登录指引):',
       ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
       '技能安装状态:',
@@ -184,6 +241,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     if (healthData && ((healthData.results ?? []).some((r) => !r.skipped && !r.ok) || healthData.error)) {
       return 1;
     }
+    if (orphanReport?.errors?.length) return 1;
     return 0;
   }
 
