@@ -433,14 +433,27 @@ await withTmp('wt2-sweep-', async (repo) => {
     }),
   );
 
-  // 5c: Past hard TTL (+6d) -> even non-conflicting dirty room is auto-cleaned with worktree.expire audit
-  await sweepIdle(60_000, { now: baseNow + 6 * 24 * 3600 * 1000 });
+  // 5c: Backdate persisted timestamps on disk to 10 days ago, simulate daemon restart (fresh AcpClient construction
+  // sets in-memory lastActive = Date.now()), and run sweepIdle just 60s later — must STILL expire via persisted timestamps!
+  const wsMetaFile = join(WORKSPACES_DIR, thNoConflict.thread.workspaceId, 'threads.json');
+  const wsMeta = JSON.parse(readFileSync(wsMetaFile, 'utf8'));
+  const tenDaysAgo = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString();
+  for (const t of wsMeta.threads) {
+    if (t.id === thNoConflict.thread.id) {
+      t.lastActiveAt = tenDaysAgo;
+      if (t.isolation) t.isolation.createdAt = tenDaysAgo;
+    }
+  }
+  writeFileSync(wsMetaFile, JSON.stringify(wsMeta, null, 2), 'utf8');
+  resetThreadsForTest();
+  initThreads();
+  await sweepIdle(60_000, { now: Date.now() + 60_000 });
   const auditsAfterTtl = readAudits(100);
   const ttlAudited = auditsAfterTtl.some(
     (a) => a.op === 'worktree.expire' && a.target === thNoConflict.key && a.status === 'cleaned',
   );
   check(
-    'Phase2-5c: after hard TTL fallback, sweepIdle auto-cleans abandoned non-conflicting room and writes worktree.expire audit',
+    'Phase2-5c: after daemon restart and hard TTL fallback, sweepIdle auto-cleans abandoned non-conflicting room using persisted timestamps (not boot time) and writes worktree.expire audit',
     !existsSync(pNoConflict.cwd) && ttlAudited,
     JSON.stringify({ noConflictAlive: existsSync(pNoConflict.cwd), ttlAudited }),
   );

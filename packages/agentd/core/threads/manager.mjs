@@ -242,26 +242,26 @@ function registerThread(ws, th) {
 
 export function initThreads() {
   const loaded = loadWorkspacesFromDisk();
+  const mutated = new Set();
   // Two-pass port hydration: first claim persisted port blocks so older rooms without ports cannot displace them.
   for (const ws of loaded) {
     for (const th of ws.threads) {
       if (!AGENTS[th.type]) continue;
       if (hasActiveWorktree(th) && Number.isInteger(th.isolation?.ports?.start)) {
-        hydrateRoomPorts(ws, th);
+        if (hydrateRoomPorts(ws, th)) mutated.add(ws);
       }
     }
   }
   for (const ws of loaded) {
-    let portsMutated = false;
     for (const th of ws.threads) {
       if (!AGENTS[th.type]) continue;
       if (hasActiveWorktree(th) && !Number.isInteger(th.isolation?.ports?.start)) {
-        if (hydrateRoomPorts(ws, th)) portsMutated = true;
+        if (hydrateRoomPorts(ws, th)) mutated.add(ws);
       }
       registerThread(ws, th);
     }
-    if (portsMutated) persistWorkspace(ws);
   }
+  for (const ws of mutated) persistWorkspace(ws);
   return loaded;
 }
 
@@ -966,7 +966,6 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       const last = Math.max(
         Date.parse(th.lastActiveAt || 0) || 0,
         Date.parse(th.isolation?.createdAt || 0) || 0,
-        a?.lastActive || 0,
       );
       const ageMs = now - last;
       if (ageMs >= cooldownMs || ageMs >= ttlMs) {
@@ -989,7 +988,6 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       const last = Math.max(
         Date.parse(th.lastActiveAt || 0) || 0,
         Date.parse(th.isolation?.createdAt || 0) || 0,
-        a?.lastActive || 0,
       );
       const ageMs = now - last;
       if (ageMs >= ttlMs) {
