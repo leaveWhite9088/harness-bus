@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
-import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, StatsReport, ThreadItem, ThreadsResponse } from '@/lib/types';
+import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, StatsReport, ThreadDiffResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { useUi } from '@/store';
 
 export const useThreadsQuery = () =>
@@ -111,3 +111,12 @@ export function useStats(params: { days?: number | null; workspace?: string; lim
     enabled,
   });
 }
+
+export const useThreadDiff = (key: string | undefined, baseCommit: string | null | undefined, enabled = false) =>
+  useQuery({
+    queryKey: ['thread-diff', key ?? '', baseCommit ?? ''],
+    queryFn: () => api<ThreadDiffResponse>('GET', `/api/threads/${enc(key ?? '')}/diff?maxDiffChars=32000`),
+    enabled: enabled && Boolean(key),
+    gcTime: 0,
+    retry: false,
+  });

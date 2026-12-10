@@ -9,9 +9,10 @@
 ```
 ┌───────────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
 │ 唯一主入口：hbus 统一命令行 + 一主三辅分层技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
-│ · 高频协作：list / models / run / fanout           │    │   ── /api (30) + SSE ──► backend（单进程）  │
-│             tail / wait / cancel                   │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
-│ · 会话管理：thread（含 recover/transcript/queue）  │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
+│ · 高频协作：list / models / run / fanout           │    │   ── /api (33) + SSE ──► backend（单进程）  │
+│             tail / wait / cancel                   │    │ · 全局活跃透视 · 隔离收编 · 渠道/角色配置  │
+│ · 会话管理：thread（含 diff/absorb/discard/        │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
+│             isolation/recover/transcript/queue）   │    │                                           │
 │ · 运维升级：role / init / ps / ui / provider       │    │                                           │
 │             doctor / logs(离线) / restart / stop   │    │                                           │
 │             upgrade / uninstall                    │    │                                           │
@@ -23,12 +24,12 @@
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ agentd（单例常驻守护进程，按需后台自启，空闲回收，有在途任务拒绝停机）                                │
 │                                                                                                 │
-│  · core/threads    工作目录防逃逸、按需自建命名会话（15/20 双 LRU）、1:1 上下文、providerDetached │
+│  · core/threads    工作目录防逃逸、按需自建命名会话（15/20 双 LRU）、1:1 上下文、自动工作树隔离      │
 │  · core/pool       AcpClient 常驻进程池（串行排队、进程级渠道隔离、上游重连可见性与有界熔断自愈）    │
 │  · core/prompts    精简执行者基础守则 + 6 套官方内置角色 + 工作区/全局多级覆盖                      │
 │  · core/providers  9 款 CLI 进程级第三方渠道透明注入、模型族思考格式推导与明文脱敏                 │
 │  · core/records    转录 JSONL、预写日志、3000 字裁剪、5 MB 日志轮转/512 KB 尾读、审计与指标       │
-│  · daemon/         4 模块 39 项操作表（threads 14 / run 4 / providers 5 / system 16）、护栏与事件环│
+│  · daemon/         4 模块 50 项操作表（threads 19 / run 4 / providers 5 / system 22）、护栏与事件环│
 └────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────────┬────┘
      │ ACP    │ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC│ ACP    │ ACP    │ ACP    │ ACP    │ ACP→RPC
      ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼        ▼
@@ -50,9 +51,9 @@
 | `@harness-bus/catalog` | `packages/catalog/index.mjs` | Layer 0 纯数据零依赖上游清单：集中声明全部 **11 款**原生 CLI 的包名/独立二进制及已验证版本、目录与环境变量规则、凭据与提示线索、12 类技能分发目标、模型族正则、能力分组、渠道协议与仪表盘主题色，零文件/进程 I/O |
 | `@harness-bus/drivers` | `packages/drivers/index.mjs` | 可插拔原生驱动层（仅依赖 `@harness-bus/catalog`）：按厂商一工具一子目录（`<cli>/index.mjs`），当前收录 **11 款**原生 CLI（8 款 npm 分发 + `agy`/`grok`/`stepcode` 3 款独立二进制），公共探测与辅助函数收口在 `shared/`，协议与渠道探活收口在 `probes/`，封装启动命令、无头沙盒对齐、规则注入、进程级第三方渠道配置生成、登录状态解析、上游告警解析、模型探活与用量读取 |
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本（含 Step Code 与 Smallstep 重名区分），支持 `--probe` 零消耗握手校验 |
-| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
-| `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**30 条** `/api` 端点：29 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |
-| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，`#2c5896` / 深色 `#6da0e0`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃会话与上游重连状态、人工插话接管与强停、Markdown 本地路径一键复制、静态合并面板防旧块缓存失效、第三方渠道与角色管理 |
+| `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**50 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、自动 Git 工作树隔离引擎、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
+| `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**34 条** `/api` 端点：33 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |
+| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，`#2c5896` / 深色 `#6da0e0`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃会话与上游重连状态、隔离工作树角标与净改动收编/放弃、人工插话接管与强停、Markdown 本地路径一键复制、静态合并面板防旧块缓存失效、第三方渠道与角色管理 |
 
 ### `packages/agentd/core` 单向有向无环依赖（由 `layers-test.mjs` 静态守卫）
 
@@ -63,16 +64,16 @@ core/base + core/records + core/env + providers  ◄── pool（support -> acp
 core/base + prompts + records + env + providers + pool ◄── threads
 ```
 
-### 守护进程 39 项操作表与后端 30 条 `/api` 端点（由 `ops-test.mjs` 全自动双向校验）
+### 守护进程 50 项操作表与后端 34 条 `/api` 端点（由 `ops-test.mjs` 全自动双向校验）
 
-- **`daemon/ops/`（4 模块互不导入，共 39 项）**：
-  - `threads.mjs`（14）：`thread.list`、`thread.get`、`thread.resolve`、`thread.update`、`thread.remove`、`thread.start`、`thread.probe`、`thread.recover`、`thread.new`、`thread.transcript`、`thread.cancel`、`thread.queue`、`thread.queue.clear`、`thread.promote`
+- **`daemon/ops/`（4 模块互不导入，共 50 项）**：
+  - `threads.mjs`（19）：`thread.list`、`thread.get`、`thread.resolve`、`thread.update`、`thread.remove`、`thread.start`、`thread.probe`、`thread.recover`、`thread.new`、`thread.diff`、`thread.absorb`、`thread.discard`、`thread.isolation`、`thread.orphans`、`thread.transcript`、`thread.cancel`、`thread.queue`、`thread.queue.clear`、`thread.promote`
   - `run.mjs`（4）：`run`、`fanout`、`tail`、`wait`
   - `providers.mjs`（5）：`provider.list`、`provider.discover`、`provider.save`、`provider.remove`、`provider.test`
-  - `system.mjs`（16）：`hello`、`events.since`、`receipts`、`audits`、`metrics`、`health`、`logs`、`cli.models`、`cli.effort`、`role.list`、`role.get`、`role.save`、`role.remove`、`subscribe`、`unsubscribe`、`daemon.shutdown`
-- **`packages/backend/src/server.mjs`（共 30 条，前端调用与后端路由 100% 匹配）**：
-  - 系统与元数据（6）：`GET /api/health`、`GET /api/metrics`（支持 `?format=prom`）、`GET /api/receipts`、`GET /api/audits`、`GET /api/models`、`GET /api/effort`
-  - 会话与调度（15）：`GET/POST /api/threads`、`GET/PATCH/DELETE /api/threads/:key`、`POST /api/threads/:key/{run,start,probe,recover,cancel,promote,queue/clear,reset}`、`GET /api/threads/:key/{tail,transcript}`
+  - `system.mjs`（22）：`hello`、`events.since`、`receipts`、`stats`、`audits`、`metrics`、`health`、`logs`、`cli.models`、`cli.effort`、`cli.auth`、`auth.login.start`、`auth.login.status`、`auth.login.wait`、`auth.login.cancel`、`role.list`、`role.get`、`role.save`、`role.remove`、`subscribe`、`unsubscribe`、`daemon.shutdown`
+- **`packages/backend/src/server.mjs`（共 34 条，前端调用与后端路由 100% 匹配）**：
+  - 系统与元数据（7）：`GET /api/health`、`GET /api/metrics`（支持 `?format=prom`）、`GET /api/receipts`、`GET /api/stats`、`GET /api/audits`、`GET /api/models`、`GET /api/effort`
+  - 会话、调度与隔离工作树（18）：`GET/POST /api/threads`、`GET/PATCH/DELETE /api/threads/:key`、`POST /api/threads/:key/{run,start,probe,recover,cancel,promote,queue/clear,reset,absorb,discard}`、`GET /api/threads/:key/{tail,transcript,diff}`
   - 第三方渠道（5）：`GET/POST /api/providers`、`POST /api/providers/discover`、`DELETE /api/providers/:id`、`POST /api/providers/:id/test`
   - 角色模板（3）：`GET /api/roles`、`PUT/DELETE /api/roles/:id`
   - 实时事件流（1）：`GET /api/events`（SSE，20s 心跳、8 MB 背压断连与断线自动重连同步）
@@ -91,6 +92,7 @@ core/base + prompts + records + env + providers + pool ◄── threads
   - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息（支持 `hbus thread queue list|clear|promote` 管理），插队只调先后顺序；连通性预检在独立临时进程内完成，绝不污染真实会话。
 - **换工具简洁策略**：会话原地切换 CLI 时（仅限空闲态）停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净上下文，旧转录日志保留在磁盘供查；
 - **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 历史 `~/.harness-bus/global/templates/<id>.md`（只读兜底）→ 官方 6 套内置角色；通过接口、CLI（`hbus role add|save [id] --file <角色.md>`，自动解析 Markdown frontmatter 与标题）或网页保存角色时原子写入 `global/roles/` 并自动清理 `global/templates/` 同名历史副本；
+- **自动 Git 工作树隔离（`core/threads/worktree.mjs`、`git.mjs`、`copy-ignored.mjs`、`workspace-config.mjs`、`ports.mjs`、`hooks.mjs`、`orphans.mjs`）**：Git 仓库下 `coder`/`debugger`/`tester` 等写码角色（或显式 `--worktree`/`--base`）默认进入外置固定槽位（`<DATA_DIR>/workspaces/<wsId>/worktrees/<threadId>`），基于主目录当下含未提交改动的起点快照隔离开发；支持 `.worktreeinclude`/`.env*` 双条件小配置拷贝、本机私有 `isolation.json` 共享依赖快捷链接（拆房一律先解绑全部链接再删工作树）与 `setup`/`cleanup` 钩子、独占 10 端口段分配、零锁净改动查看、三方无痕收编回当前分支（含防误伤回退点与流派 A 冲突交回）、拆后同路径按需重铺保持长线 `sessionId`、后台零落盘只读漂移冲突与超期自动清理以及 `hbus doctor --prune-worktrees` 宕机孤儿安全修剪；受管子代理在隔离房间内被严格锚定到自身槽位且无权执行收编、放弃、隔离配置或孤儿清理。
 - **两棵顶层数据目录与有界日志**：本地数据目录（默认 `~/.harness-bus`，支持 `AGENTD_DATA_DIR` 覆盖）顶层仅保留 `global/`（全局渠道、角色、体检清单、更新缓存与 `agentd.log`）与 `workspaces/<wsId>/`（会话清单、转录、运行日志、预写日志、回执与长回复附件），旧版 `projects/` 目录在守护进程启动时自动无损迁移合入 `workspaces/`；`agentd.log` 在后台拉起守护进程前自动检测 **5 MB** 上限（`DAEMON_LOG_MAX_BYTES`）并轮转为单份 `agentd.log.1` 备份，线上 `logs` 操作与离线 `hbus logs` 共享 `readTailLines`（单次最多读取末尾 **512 KB**，`LOG_TAIL_MAX_BYTES`），守护进程未启动时也可离线查日志而不拉起守护进程。
 
 ---

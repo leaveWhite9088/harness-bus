@@ -1,4 +1,4 @@
-import type { ModelCatalog, ThreadItem } from './types';
+import type { ModelCatalog, ThreadIsolation, ThreadItem } from './types';
 
 export function shortAgo(iso?: string | null, busy = false): string {
   if (busy) return 'now';
@@ -93,4 +93,78 @@ export function formatPercent(rate: number | null | undefined): string {
   const v = Number(rate);
   if (!Number.isFinite(v)) return '0.0%';
   return `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%`;
+}
+
+export type IsolationTone = 'accent' | 'warn' | 'danger' | 'muted';
+
+export const ISOLATION_TONE_CLASSES: Record<IsolationTone, string> = {
+  accent: 'border-accent-line bg-accent-soft text-accent',
+  warn: 'border-warn-line bg-warn-bg text-warn',
+  danger: 'border-bad-line bg-bad-bg text-danger',
+  muted: 'border-line-2/90 bg-bg/80 text-muted',
+};
+
+export interface IsolationBadgeInfo {
+  tone: IsolationTone;
+  shortLabel: string;
+  label: string;
+  portText: string | null;
+  diffText: string | null;
+  title: string;
+  hasActiveRoom: boolean;
+}
+
+export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): IsolationBadgeInfo | null {
+  if (!iso || iso.mode !== 'worktree') return null;
+  const hasActiveRoom = Boolean(iso.baseCommit && iso.state !== 'removed');
+  const portText = iso.ports ? `:${iso.ports.start}-${iso.ports.end}` : null;
+  const lastDiff = iso.lastDiff ?? null;
+  const diffText = lastDiff
+    ? lastDiff.hasChanges
+      ? `${lastDiff.changedFiles} 文件 (+${lastDiff.addedLines}/-${lastDiff.deletedLines})`
+      : '无净改动'
+    : null;
+
+  let tone: IsolationTone = 'muted';
+  let shortLabel = '隔离';
+  let label = '隔离 · 已拆待重铺';
+  if (iso.state === 'conflicted') {
+    tone = 'danger';
+    shortLabel = '冲突';
+    label = iso.conflicts?.length ? `隔离 · 冲突 (${iso.conflicts.length})` : '隔离 · 冲突';
+  } else if (iso.state === 'pending_review') {
+    if (lastDiff?.hasChanges) {
+      tone = 'warn';
+      shortLabel = '待收编';
+      label = `隔离 · 待收编 (${lastDiff.changedFiles} 文件)`;
+    } else {
+      tone = 'muted';
+      shortLabel = '隔离';
+      label = '隔离 · 待验收';
+    }
+  } else if (iso.state === 'active') {
+    tone = 'accent';
+    shortLabel = '隔离';
+    label = '隔离 · 施工中';
+  } else if (hasActiveRoom) {
+    tone = 'accent';
+    shortLabel = '隔离';
+    label = '隔离 · 运行中';
+  }
+
+  const parts = [label];
+  if (diffText) parts.push(`净改动 ${diffText}`);
+  if (portText) parts.push(`端口 ${portText}`);
+  if (iso.linkedDirs?.length) parts.push(`共享链接 ${iso.linkedDirs.length} 项`);
+  if (iso.slotPath) parts.push(iso.slotPath);
+
+  return {
+    tone,
+    shortLabel,
+    label,
+    portText,
+    diffText,
+    title: parts.join(' · '),
+    hasActiveRoom,
+  };
 }

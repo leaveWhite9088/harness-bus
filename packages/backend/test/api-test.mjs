@@ -1,11 +1,12 @@
 import http from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SERVER_BIN = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
+const HBUS_BIN = fileURLToPath(new URL('../../agentd/cli/hbus.mjs', import.meta.url));
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
 let failed = false;
@@ -168,6 +169,75 @@ try {
     const emptyTx = await api('GET', `/api/threads/${ek}/transcript`);
     check('GET /api/threads/:key/transcript returns empty entries on fresh 1:1 thread', emptyTx.status === 200 && Array.isArray(emptyTx.body?.entries) && emptyTx.body.entries.length === 0);
 
+    // Phase 3 worktree isolation API routes (non-worktree errors, CSRF guard, and real Git repo worktree thread)
+    const nonWtDiff = await api('GET', `/api/threads/${ek}/diff`);
+    const nonWtAbsorb = await api('POST', `/api/threads/${ek}/absorb`);
+    const nonWtDiscard = await api('POST', `/api/threads/${ek}/discard`);
+    const csrfAbsorb = await fetch(BASE + `/api/threads/${ek}/absorb`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const csrfDiscard = await fetch(BASE + `/api/threads/${ek}/discard`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    check(
+      'worktree isolation API rejects non-worktree threads with 400 and enforces X-Harness-Bus CSRF guard (403)',
+      nonWtDiff.status === 400 &&
+        nonWtAbsorb.status === 400 &&
+        nonWtDiscard.status === 400 &&
+        csrfAbsorb.status === 403 &&
+        csrfDiscard.status === 403,
+      `${nonWtDiff.status}/${nonWtAbsorb.status}/${nonWtDiscard.status}/${csrfAbsorb.status}/${csrfDiscard.status}`,
+    );
+
+    const gitRepo = join(wsRoot, 'wt-api-repo');
+    mkdirSync(gitRepo, { recursive: true });
+    writeFileSync(join(gitRepo, 'index.js'), 'export const v = 1;\n', 'utf8');
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'API Test',
+      GIT_AUTHOR_EMAIL: 'api@local',
+      GIT_COMMITTER_NAME: 'API Test',
+      GIT_COMMITTER_EMAIL: 'api@local',
+    };
+    execFileSync('git', ['init', '-b', 'main'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+    execFileSync('git', ['add', '-A'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+
+    const wtCreated = await api('POST', '/api/threads', { cwd: gitRepo, topic: 'iso-api', cli: 'codex', role: 'coder' });
+    const wtKey = wtCreated.body?.key;
+    const wtEk = encodeURIComponent(wtKey ?? '');
+    const wtDiff = await api('GET', `/api/threads/${wtEk}/diff?maxDiffChars=8000`);
+    const wtDiffBadChars = await api('GET', `/api/threads/${wtEk}/diff?maxDiffChars=notanumber`);
+    const wtAbsorbInactive = await api('POST', `/api/threads/${wtEk}/absorb`);
+    const wtDiscard = await api('POST', `/api/threads/${wtEk}/discard`, {});
+    const wtDel = await api('DELETE', `/api/threads/${wtEk}`);
+    check(
+      'worktree isolation API exposes diff/absorb/discard cleanly on Git worktree threads',
+      wtCreated.status === 200 &&
+        wtCreated.body?.thread?.isolation?.mode === 'worktree' &&
+        wtDiff.status === 200 &&
+        wtDiff.body?.active === false &&
+        wtDiff.body?.hasChanges === false &&
+        wtDiffBadChars.status === 200 &&
+        wtAbsorbInactive.status === 400 &&
+        wtDiscard.status === 200 &&
+        wtDiscard.body?.discarded === true &&
+        wtDel.status === 200,
+      JSON.stringify({
+        created: wtCreated.status,
+        mode: wtCreated.body?.thread?.isolation?.mode,
+        diff: wtDiff.status,
+        badChars: wtDiffBadChars.status,
+        absorbInactive: wtAbsorbInactive.status,
+        discard: wtDiscard.status,
+        del: wtDel.status,
+      }),
+    );
+
     const [legacySessions, legacyUse, legacyRename, legacyDelSess] = await Promise.all([
       api('GET', `/api/threads/${ek}/sessions`),
       api('POST', `/api/threads/${ek}/use`, { sessionId: 'S1' }),
@@ -284,6 +354,181 @@ try {
         `${rMissing.status}`,
       );
     });
+
+    // Phase 3 active worktree end-to-end HTTP tests (diff, patch=0, maxDiffChars truncation & 0.5 guard, clean absorb, conflict absorb, active discard, CSRF/Content-Type)
+    const PORT4 = PORT + 3;
+    const isoDataDir = join(wsRoot, 'iso-active-data');
+    const activeRepoRaw = join(wsRoot, 'iso-active-repo');
+    mkdirSync(activeRepoRaw, { recursive: true });
+    const activeRepo = (realpathSync.native ?? realpathSync)(activeRepoRaw);
+    const activeGitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'API Active',
+      GIT_AUTHOR_EMAIL: 'active@local',
+      GIT_COMMITTER_NAME: 'API Active',
+      GIT_COMMITTER_EMAIL: 'active@local',
+    };
+    writeFileSync(join(activeRepo, 'src.js'), 'line1\nline2\nline3\n', 'utf8');
+    writeFileSync(join(activeRepo, 'conflict.js'), 'base-a\nbase-b\n', 'utf8');
+    execFileSync('git', ['init', '-b', 'main'], { cwd: activeRepo, env: activeGitEnv, windowsHide: true });
+    execFileSync('git', ['add', '-A'], { cwd: activeRepo, env: activeGitEnv, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: activeRepo, env: activeGitEnv, windowsHide: true });
+    const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: activeRepo, env: activeGitEnv, encoding: 'utf8', windowsHide: true }).trim();
+    const commonDir = join(activeRepo, '.git');
+    const wsId = 'ws-api-active-iso';
+    const wtBaseDir = join(isoDataDir, 'workspaces', wsId, 'worktrees');
+    mkdirSync(wtBaseDir, { recursive: true });
+
+    const mkActiveThread = (id, topic) => {
+      const slotPath = join(wtBaseDir, id);
+      execFileSync('git', ['worktree', 'add', '--detach', slotPath, headCommit], { cwd: activeRepo, env: activeGitEnv, windowsHide: true });
+      const nowIso = new Date().toISOString();
+      return {
+        id,
+        topic,
+        ephemeral: false,
+        type: 'codex',
+        dir: '.',
+        role: 'coder',
+        model: null,
+        effort: null,
+        provider: null,
+        sessionId: null,
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
+        isolation: {
+          mode: 'worktree',
+          repoRoot: activeRepo,
+          commonDir,
+          repoSubDir: '.',
+          slotPath,
+          state: 'pending_review',
+          baseCommit: headCommit,
+          baseRef: null,
+          baseRefName: null,
+          createdAt: nowIso,
+          ports: null,
+          linkedDirs: [],
+          lastDiff: null,
+          conflicts: [],
+          warnings: [],
+        },
+      };
+    };
+
+    const thClean = mkActiveThread('clean-absorb', 'clean-absorb');
+    const thConflict = mkActiveThread('conflict-absorb', 'conflict-absorb');
+    const thDiscard = mkActiveThread('active-discard', 'active-discard');
+    writeFileSync(join(thClean.isolation.slotPath, 'src.js'), 'line1-edited\nline2\nline3\n', 'utf8');
+    writeFileSync(join(thConflict.isolation.slotPath, 'conflict.js'), 'room-conflict\nbase-b\n', 'utf8');
+    writeFileSync(join(thDiscard.isolation.slotPath, 'src.js'), 'discard-me\nline2\nline3\n', 'utf8');
+    writeFileSync(join(activeRepo, 'conflict.js'), 'main-conflict\nbase-b\n', 'utf8');
+
+    writeFileSync(
+      join(isoDataDir, 'workspaces', wsId, 'threads.json'),
+      JSON.stringify({ id: wsId, root: activeRepo, label: 'iso-active-repo', updatedAt: new Date().toISOString(), threads: [thClean, thConflict, thDiscard] }, null, 2),
+      'utf8',
+    );
+
+    const activePipeCandidate = join(wsRoot, 'active-iso.sock');
+    const activePipe =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\agentd-active-iso-${Date.now().toString(36)}`
+        : Buffer.byteLength(activePipeCandidate) <= 100
+          ? activePipeCandidate
+          : `/tmp/agentd-active-iso-${process.pid}-${Date.now().toString(36)}.sock`;
+    const activeEnv = { AGENTD_DATA_DIR: isoDataDir, AGENTD_PIPE: activePipe, AGENTD_PORT: undefined };
+    const api4 = async (method, path, body) => {
+      const upper = method.toUpperCase();
+      const hasJsonBody = upper === 'POST' || upper === 'PUT' || upper === 'PATCH';
+      const r = await fetch(`http://127.0.0.1:${PORT4}${path}`, {
+        method: upper,
+        headers: { 'x-harness-bus': '1', ...(hasJsonBody || body !== undefined ? { 'content-type': 'application/json' } : {}) },
+        body: body !== undefined ? JSON.stringify(body) : hasJsonBody ? '{}' : undefined,
+      });
+      return { status: r.status, body: await r.json().catch(() => null) };
+    };
+    try {
+      await withServer(PORT4, activeEnv, '/api/health', async () => {
+        const ekClean = encodeURIComponent(`${wsId}~clean-absorb`);
+        const ekConflict = encodeURIComponent(`${wsId}~conflict-absorb`);
+        const ekDiscard = encodeURIComponent(`${wsId}~active-discard`);
+
+        const crossDiff = await fetch(`http://127.0.0.1:${PORT4}/api/threads/${ekClean}/diff`, {
+          headers: { 'sec-fetch-site': 'cross-site' },
+        });
+        const badCtAbsorb = await fetch(`http://127.0.0.1:${PORT4}/api/threads/${ekClean}/absorb`, {
+          method: 'POST',
+          headers: { 'x-harness-bus': '1', 'content-type': 'text/plain' },
+          body: '{}',
+        });
+        const badCtDiscard = await fetch(`http://127.0.0.1:${PORT4}/api/threads/${ekDiscard}/discard`, {
+          method: 'POST',
+          headers: { 'x-harness-bus': '1', 'content-type': 'text/plain' },
+          body: '{}',
+        });
+
+        const diffFull = await api4('GET', `/api/threads/${ekClean}/diff?maxDiffChars=8000`);
+        const diffNoPatch = await api4('GET', `/api/threads/${ekClean}/diff?patch=0`);
+        const diffTrunc = await api4('GET', `/api/threads/${ekClean}/diff?maxDiffChars=20`);
+        const diffFrac = await api4('GET', `/api/threads/${ekClean}/diff?maxDiffChars=0.5`);
+
+        const absClean = await api4('POST', `/api/threads/${ekClean}/absorb`);
+        const absConflict = await api4('POST', `/api/threads/${ekConflict}/absorb`);
+        const discActive = await api4('POST', `/api/threads/${ekDiscard}/discard`, { force: true });
+
+        const mainSrc = readFileSync(join(activeRepo, 'src.js'), 'utf8').replace(/\r\n/g, '\n');
+        const mainConflict = readFileSync(join(activeRepo, 'conflict.js'), 'utf8').replace(/\r\n/g, '\n');
+
+        check(
+          'active worktree HTTP API supports diff/patch=0/truncation/fractional guard, clean & conflict absorb, active discard, and strict security headers',
+          crossDiff.status === 403 &&
+            badCtAbsorb.status === 415 &&
+            badCtDiscard.status === 415 &&
+            diffFull.status === 200 &&
+            diffFull.body?.active === true &&
+            diffFull.body?.hasChanges === true &&
+            diffFull.body?.changedFiles === 1 &&
+            String(diffFull.body?.patch ?? '').includes('line1-edited') &&
+            diffNoPatch.status === 200 &&
+            diffNoPatch.body?.patch === '' &&
+            diffTrunc.status === 200 &&
+            diffTrunc.body?.patchTruncated === true &&
+            diffFrac.status === 200 &&
+            diffFrac.body?.patchTruncated === false &&
+            String(diffFrac.body?.patch ?? '').includes('line1-edited') &&
+            absClean.status === 200 &&
+            absClean.body?.absorbed === true &&
+            absClean.body?.changed === true &&
+            absClean.body?.tornDown === true &&
+            !existsSync(thClean.isolation.slotPath) &&
+            mainSrc === 'line1-edited\nline2\nline3\n' &&
+            absConflict.status === 200 &&
+            absConflict.body?.absorbed === false &&
+            absConflict.body?.conflicted === true &&
+            absConflict.body?.conflicts?.includes('conflict.js') &&
+            mainConflict.includes('<<<<<<<') &&
+            discActive.status === 200 &&
+            discActive.body?.discarded === true &&
+            discActive.body?.tornDown === true &&
+            !existsSync(thDiscard.isolation.slotPath),
+          JSON.stringify({
+            sec: [crossDiff.status, badCtAbsorb.status, badCtDiscard.status],
+            diff: [diffFull.status, diffNoPatch.body?.patch === '', diffTrunc.body?.patchTruncated, diffFrac.body?.patchTruncated],
+            absClean: [absClean.status, absClean.body?.absorbed, absClean.body?.tornDown],
+            absConflict: [absConflict.status, absConflict.body?.conflicted, absConflict.body?.conflicts],
+            discActive: [discActive.status, discActive.body?.discarded, discActive.body?.tornDown],
+          }),
+        );
+      });
+    } finally {
+      spawnSync(process.execPath, [HBUS_BIN, 'stop'], {
+        env: { ...process.env, AGENTD_DATA_DIR: isoDataDir, AGENTD_PIPE: activePipe, HBUS_NO_UPDATE_CHECK: '1' },
+        stdio: 'ignore',
+        timeout: 10_000,
+        windowsHide: true,
+      });
+    }
   }, 'inherit');
 } finally {
   rmSync(wsRoot, { recursive: true, force: true });

@@ -83,6 +83,84 @@ export interface ThreadActivity {
   thinking?: number;
 }
 
+export interface ThreadIsolationDiffFile {
+  status: string;
+  path: string;
+  oldPath?: string;
+  added?: number;
+  deleted?: number;
+  binary?: boolean;
+}
+
+export interface ThreadIsolationDiffSummary {
+  hasChanges: boolean;
+  changedFiles: number;
+  addedLines: number;
+  deletedLines: number;
+  hasUntracked: boolean;
+  dependencyManifests: string[];
+  files: ThreadIsolationDiffFile[];
+}
+
+export interface ThreadIsolation {
+  mode: 'worktree';
+  state: 'active' | 'pending_review' | 'conflicted' | 'removed' | string;
+  repoRoot: string;
+  repoSubDir?: string;
+  slotPath: string;
+  baseCommit: string | null;
+  baseRef: string | null;
+  createdAt?: string | null;
+  ports?: { start: number; end: number } | null;
+  linkedDirs?: string[];
+  lastDiff?: ThreadIsolationDiffSummary | null;
+  conflicts?: string[];
+  warnings?: string[];
+}
+
+export interface ThreadDiffResponse extends ThreadIsolationDiffSummary {
+  thread: string;
+  topic: string | null;
+  active: boolean;
+  state: string;
+  slotPath: string;
+  repoRoot: string;
+  baseCommit: string | null;
+  baseRef?: string | null;
+  ports?: { start: number; end: number } | null;
+  linkedDirs?: string[];
+  patch: string;
+  patchTruncated: boolean;
+  dependencyNotice?: string;
+}
+
+export interface ThreadAbsorbResponse {
+  ok: boolean;
+  thread: string;
+  topic: string | null;
+  absorbed: boolean;
+  changed: boolean;
+  conflicted: boolean;
+  conflicts: string[];
+  conflictMessages?: string[];
+  tornDown: boolean;
+  warnings?: string[];
+  diff?: ThreadIsolationDiffSummary | null;
+  dependencySyncRequired?: boolean;
+  dependencyManifests?: string[];
+  dependencyNotice?: string;
+  hint?: string;
+}
+
+export interface ThreadDiscardResponse {
+  ok: boolean;
+  thread: string;
+  topic: string | null;
+  discarded: boolean;
+  tornDown: boolean;
+  warnings?: string[];
+}
+
 export interface ThreadItem {
   key: string;
   id: string;
@@ -112,6 +190,7 @@ export interface ThreadItem {
   lastError?: string | null;
   interrupted?: { jobId: string; startedAt: string; prompt: string | null } | null;
   context?: Context | null;
+  isolation?: ThreadIsolation | null;
 }
 
 export interface WorkspaceGroup {

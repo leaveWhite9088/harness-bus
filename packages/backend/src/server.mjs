@@ -93,6 +93,12 @@ function guard(req, res) {
 }
 
 const num = (v) => (v == null || v === '' ? undefined : Number(v));
+const posInt = (v, max = 200_000) => {
+  const n = num(v);
+  if (n === undefined || !Number.isFinite(n)) return undefined;
+  const floored = Math.floor(n);
+  return floored >= 1 ? Math.min(max, floored) : undefined;
+};
 
 const routes = [
   ['GET', '/api/health', async () => ({ ...(await call('health')), ok: true, gitSha: GIT_SHA })],
@@ -117,6 +123,9 @@ const routes = [
   ['POST', '/api/threads/:key/promote', ({ params, body }) => call('thread.promote', { thread: params.key, jobId: body.jobId })],
   ['POST', '/api/threads/:key/queue/clear', ({ params }) => call('thread.queue.clear', { thread: params.key })],
   ['POST', '/api/threads/:key/reset', ({ params, body }) => call('thread.new', { thread: params.key, cwd: body?.cwd })],
+  ['GET', '/api/threads/:key/diff', ({ params, query }) => call('thread.diff', { thread: params.key, includePatch: query.patch !== '0', maxDiffChars: posInt(query.maxDiffChars) })],
+  ['POST', '/api/threads/:key/absorb', ({ params }) => call('thread.absorb', { thread: params.key })],
+  ['POST', '/api/threads/:key/discard', ({ params, body }) => call('thread.discard', { thread: params.key, force: Boolean(body?.force) })],
   ['GET', '/api/threads/:key/transcript', ({ params, query }) => call('thread.transcript', { thread: params.key, afterSeq: num(query.afterSeq), limit: num(query.limit), tail: query.tail === '1' })],
 
   ['GET', '/api/providers', () => call('provider.list')],
