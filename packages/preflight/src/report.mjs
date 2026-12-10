@@ -34,7 +34,7 @@ export function hintsFor(type, env = process.env) {
   }
   if (type === 'qoder') {
     if (env.QODER_PERSONAL_ACCESS_TOKEN || env.QODER_SDK_ACCESS_TOKEN) return [];
-    const authDir = join(env.QODER_HOME || join(home, '.qoder'), '.auth');
+    const authDir = join(env.QODER_CONFIG_DIR || join(home, '.qoder'), '.auth');
     let hasAuth = false;
     try {
       hasAuth = existsSync(authDir) && readdirSync(authDir).length > 0;

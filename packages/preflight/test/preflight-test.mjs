@@ -107,7 +107,7 @@ const rows = summarize(
     PI_CODING_AGENT_DIR: join(base, 'no-pi'),
     KIMI_CODE_HOME: join(base, 'no-kimi'),
     AGY_CONFIG_DIR: join(base, 'no-agy'),
-    QODER_HOME: join(base, 'no-qoder'),
+    QODER_CONFIG_DIR: join(base, 'no-qoder'),
     GROK_HOME: join(base, 'no-grok'),
     STEP_CODING_AGENT_DIR: join(base, 'no-stepcode', 'agent'),
   },
@@ -356,6 +356,14 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_API_KEY: 'sk-test-1' }).length === 0 &&
       hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_AUTH_TOKEN: 'sk-test-2' }).length === 0 &&
       hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0,
+  );
+  const qoderCfgDir = join(base, 'qoder-cfg-dir');
+  mkdirSync(join(qoderCfgDir, '.auth'), { recursive: true });
+  writeFileSync(join(qoderCfgDir, '.auth', 'user'), 'encrypted');
+  check(
+    'hintsFor(qoder) follows QODER_CONFIG_DIR and ignores QODER_HOME',
+    hintsFor('qoder', { QODER_CONFIG_DIR: qoderCfgDir, QODER_HOME: join(base, 'no-qoder') }).length === 0 &&
+      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_HOME: qoderCfgDir }).length === 1,
   );
   const partialRows = summarize({ codex: drivers.codex }, {}, {}, null, {});
   check('summarize tolerates partial detected map without crashing', partialRows[0]?.status === 'missing');
@@ -655,6 +663,8 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') &&
       authDirOf(drivers.opencode.auth, { XDG_DATA_HOME: join(base, 'xdg') }, base) === join(base, 'xdg', 'opencode') &&
       authDirOf(drivers.pi.auth, { PI_CODING_AGENT_DIR: join(base, 'pi2') }, base) === join(base, 'pi2') &&
+      authDirOf(drivers.qoder.auth, { QODER_CONFIG_DIR: join(base, 'qoder-cfg'), QODER_HOME: join(base, 'qoder-home') }, base) === join(base, 'qoder-cfg') &&
+      authDirOf(drivers.qoder.auth, { QODER_HOME: join(base, 'qoder-home') }, base) === join(base, '.qoder') &&
       authDirOf(drivers.claude.auth, {}, base) === join(base, '.claude'),
   );
 
