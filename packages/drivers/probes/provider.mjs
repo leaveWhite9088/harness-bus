@@ -14,12 +14,12 @@ const extractErrorMessage = (text) => {
   }
 };
 
-export function buildProbeEnv(driver, launch, workRoot, cwd, idPrefix) {
+export function buildProbeEnv(driver, launch, workRoot, cwd, idPrefix, { includeDriverEnv = false } = {}) {
   return {
     ...process.env,
     ...launch.env,
     ...(driver.instanceEnv?.({ id: `${idPrefix}-${driver.type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
-    ...(driver.envFn?.() ?? {}),
+    ...(includeDriverEnv ? (driver.envFn?.() ?? {}) : {}),
     ...(driver.spawnEnv?.({ cwd }) ?? {}),
   };
 }

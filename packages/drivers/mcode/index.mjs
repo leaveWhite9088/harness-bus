@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, inferModelCompat, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, detectModelFamily, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -58,6 +58,17 @@ function mcodeConfigFile(opts = {}) {
   return opts.file || join(process.env.MINIMAX_DATA_DIR || process.env.MINIMAX_CONFIG_DIR || join(homedir(), '.minimax'), 'config.yaml');
 }
 
+function mcodeCompatFor(model) {
+  const family = detectModelFamily(model);
+  if (family === 'deepseek') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
+  }
+  if (family === 'zai') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: true };
+  }
+  return { supportsDeveloperRole: false, maxTokensField: 'max_tokens' };
+}
+
 function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
   const baseUrl = apiFormat === 'anthropic-messages' ? normalizeAnthropicBase(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
   const lines = [
@@ -81,7 +92,7 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
     if (apiFormat === 'openai-completions') {
       lines.push(
         '        compat:',
-        ...Object.entries(inferModelCompat(m, { qwen: false, defaultMaxTokens: true })).map(([k, v]) => `          ${k}: ${v}`),
+        ...Object.entries(mcodeCompatFor(m)).map(([k, v]) => `          ${k}: ${v}`),
       );
     }
     lines.push('        reasoning: true', '        thinking_config:', '          mode: switchable', '          default_value: "true"');

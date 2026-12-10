@@ -40,15 +40,12 @@ function findWireFile(sessionId, env = {}) {
   return null;
 }
 
-function readWireRecords(file) {
-  const out = [];
+function readWireLines(file) {
   try {
-    for (const line of readFileSync(file, 'utf8').trim().split('\n')) {
-      if (!line) continue;
-      try { out.push(JSON.parse(line)); } catch {}
-    }
-  } catch {}
-  return out;
+    return readFileSync(file, 'utf8').trim().split('\n');
+  } catch {
+    return null;
+  }
 }
 
 function readMaxContextSize(home) {
@@ -167,9 +164,17 @@ export default {
   turnError({ sessionId, env = {}, sinceMs = 0 }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
-    const records = readWireRecords(found.wire);
-    for (let i = records.length - 1; i >= 0; i -= 1) {
-      const rec = records[i];
+    const lines = readWireLines(found.wire);
+    if (!lines) return null;
+    // Scan backwards so long sessions only JSON.parse the tail lines until the latest turn.ended.
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      if (!lines[i]) continue;
+      let rec;
+      try {
+        rec = JSON.parse(lines[i]);
+      } catch {
+        continue;
+      }
       if (rec?.type !== 'turn.ended') continue;
       if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
       if (rec.reason === 'failed' && rec.error?.message) {
@@ -185,9 +190,18 @@ export default {
   sessionUsage({ sessionId, env = {} }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
+    const lines = readWireLines(found.wire);
+    if (!lines) return null;
     let used = null;
     let compactions = 0;
-    for (const rec of readWireRecords(found.wire)) {
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i]) continue;
+      let rec;
+      try {
+        rec = JSON.parse(lines[i]);
+      } catch {
+        continue;
+      }
       if ((rec?.type === 'token_counting.measured' || rec?.type === 'token_counting.turn_recorded') && Number(rec.tokens) > 0) {
         used = Number(rec.tokens);
       } else if (rec?.type === 'compaction.completed' || rec?.type === 'compaction.succeeded' || rec?.type === 'compaction.done') {

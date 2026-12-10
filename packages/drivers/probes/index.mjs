@@ -43,7 +43,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
       cmd: launch.cmd,
       args: [...launch.args, ...inj.args],
       cwd,
-      env: { ...buildProbeEnv(driver, launch, workRoot, cwd, 'probe'), ...inj.env },
+      env: { ...buildProbeEnv(driver, launch, workRoot, cwd, 'probe', { includeDriverEnv: true }), ...inj.env },
     });
   const meta = inj.meta ? { _meta: inj.meta } : {};
   const ask = 'Do not call any tools. Reply briefly with OK.';

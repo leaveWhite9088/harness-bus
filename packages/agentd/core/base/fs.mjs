@@ -29,6 +29,7 @@ export function attachLineReader(stream, onLine, { maxLine = 0, onOverflow = nul
     if (active && !active()) return;
     buf += chunk;
     if (maxLine > 0 && buf.length > maxLine) {
+      // a client that never ends a line would grow this without limit
       buf = '';
       onOverflow?.();
       return;

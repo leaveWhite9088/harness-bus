@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import {
   binaryEnvKey,
@@ -52,7 +52,7 @@ function readManifest() {
   try {
     const mtime = statSync(CLIS_FILE).mtimeMs;
     if (mtime !== cached.mtime) {
-      const data = readJsonSafe(CLIS_FILE);
+      const data = JSON.parse(readFileSync(CLIS_FILE, 'utf8'));
       cached = { mtime, data: data && typeof data === 'object' ? data : null };
     }
     return cached.data;

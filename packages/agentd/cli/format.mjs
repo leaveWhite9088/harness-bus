@@ -149,12 +149,19 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
     lines.push(`会话 (${threads.length}):`);
     for (const t of threads) {
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
-      const provStr = t.provider?.id ? ` provider=${t.provider.id}` : t.providerDetached?.providerId ? ` provider=已失效(${t.providerDetached.providerId})` : '';
+      const label = t.topic || `(临时 ${t.id})`;
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
       const flagsStr = [t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
-      lines.push(
-        `  - [${state}] ${t.topic || `(临时 ${t.id})`} | ${t.type}${mTag ? ` model=${mTag}` : ''}${provStr}${t.role ? ` role=${t.role}` : ''}${t.dir && t.dir !== '.' ? ` dir=${t.dir}` : ''}${t.context?.percent != null ? ` ctx=${Math.round(t.context.percent)}%` : ''}${flagsStr ? ` [${flagsStr}]` : ''} | key=${t.key}`,
-      );
+      const meta = [
+        t.type,
+        mTag ? `model=${mTag}` : '',
+        t.provider?.id ? `provider=${t.provider.id}` : t.providerDetached?.providerId ? `provider=已失效(${t.providerDetached.providerId})` : '',
+        t.role ? `role=${t.role}` : '',
+        t.dir && t.dir !== '.' ? `dir=${t.dir}` : '',
+        t.context?.percent != null ? `ctx=${Math.round(t.context.percent)}%` : '',
+        flagsStr ? `[${flagsStr}]` : '',
+      ].filter(Boolean).join(' ');
+      lines.push(`  - [${state}] ${label} | ${meta} | key=${t.key}`);
     }
   }
   return lines.join('\n');

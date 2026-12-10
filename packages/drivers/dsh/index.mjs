@@ -1,12 +1,26 @@
-import { RULES_IN_PROMPT, contextWindowOf, inferModelCompat, packageDir, providerModels } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, contextWindowOf, detectModelFamily, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@deepseek-ai/dsh';
 
 const REASONING_EFFORTS = ['            reasoningEfforts:', '              off:', '              low: low', '              medium: medium', '              high: high', '              max: max'];
 
+function dshCompatFor(model) {
+  const family = detectModelFamily(model);
+  if (family === 'deepseek') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
+  }
+  if (family === 'zai') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: true };
+  }
+  if (family === 'qwen') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
+  }
+  return { supportsDeveloperRole: false };
+}
+
 const dshCompatLinesFor = (model) => [
   '            compat:',
-  ...Object.entries(inferModelCompat(model)).map(([k, v]) => `              ${k}: ${v}`),
+  ...Object.entries(dshCompatFor(model)).map(([k, v]) => `              ${k}: ${v}`),
 ];
 
 export default {

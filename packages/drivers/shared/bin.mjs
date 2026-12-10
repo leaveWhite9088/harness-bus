@@ -74,13 +74,18 @@ export function defaultBinDirs(env = process.env, platform = process.platform) {
   const baseHome = platform === 'win32' ? env.USERPROFILE || home : env.HOME || home;
   if (platform === 'win32') {
     add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(baseHome, 'AppData', 'Local', 'agy', 'bin'));
+    add('local', join(baseHome, '.grok', 'bin'));
+    add('local', join(baseHome, '.stepcode', 'bin'));
+    add('local', join(baseHome, '.local', 'bin'));
     add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(baseHome, 'AppData', 'Roaming', 'npm'));
+    add('local', join(baseHome, '.volta', 'bin'));
   } else {
+    add('local', join(baseHome, '.grok', 'bin'));
+    add('local', join(baseHome, '.stepcode', 'bin'));
+    add('local', join(baseHome, '.local', 'bin'));
     add('local', '/opt/homebrew/bin');
     add('local', '/usr/local/bin');
-  }
-  for (const sub of [['.grok', 'bin'], ['.stepcode', 'bin'], ['.local', 'bin'], ['.volta', 'bin']]) {
-    add('local', join(baseHome, ...sub));
+    add('local', join(baseHome, '.volta', 'bin'));
   }
   return dirs;
 }

@@ -65,13 +65,40 @@ export class AcpClient {
     this.rulesChannel = new RulesChannel({ type: this.type, name, spec });
   }
 
+  get rules() { return this.rulesChannel.text; }
+  get primed() { return this.rulesChannel.primed; }
+  get child() { return this.transport.child; }
+  get stderrTail() { return this.transport.stderrTail; }
+  get lastError() { return this.transport.lastError; }
+  set lastError(v) { this.transport.lastError = v; }
+  get unstable() { return this.health.unstable; }
+  get run() { return this.runs.run; }
+  get jobs() { return this.runs.jobs; }
+  get durationHistory() { return this.runs.durationHistory; }
+  get openTools() { return this.tracker.openTools; }
+  get lastUsage() { return this.tracker.lastUsage; }
+  get inflight() { return this.line.inflight; }
+  get queuedJobs() { return this.line.queuedJobs; }
+  get sessionId() { return this.sessions.sessionId; }
+  set sessionId(v) { this.sessions.sessionId = v; }
+  get cwd() { return this.sessions.cwd; }
+  set cwd(v) { this.sessions.cwd = v; }
+  get preferSession() { return this.sessions.preferSession; }
+  set preferSession(v) { this.sessions.preferSession = v; }
+  get preferModel() { return this.sessions.preferModel; }
+  set preferModel(v) { this.sessions.preferModel = v; }
+  get configOptions() { return this.sessions.configOptions; }
+  set configOptions(v) { this.sessions.configOptions = v; }
+  get models() { return this.sessions.models; }
+  get preferEffort() { return this.sessions.preferEffort; }
+  set preferEffort(v) { this.sessions.preferEffort = v; }
+
   _inj() { return this.rulesChannel.injection(); }
   _viaRules() { return this.rulesChannel.via(); }
   _meta() { return this.rulesChannel.meta(); }
   _withRules(text) { return this.rulesChannel.withRules(text, this.sessionId); }
   resetRulesChannel() { this.rulesChannel.reset(); }
   _spawn() { spawnProcess(this); }
-  _onClose(ev) { handleProcessClose(this, ev); }
   _write(obj) { this.transport.write(obj); }
   _forceStop(reason) { return forceStopProcess(this, reason); }
   _enqueue(task) { return this.line.enqueue(task); }
@@ -228,33 +255,4 @@ export class AcpClient {
 
   get busy() { return Boolean(this.run); }
   get inUse() { return this.busy || this.waitingJobs().length > 0 || Boolean(this.line?.running) || Boolean(this._initializing); }
-}
-
-for (const [prop, target, key = prop, writable = false] of [
-  ['rules', 'rulesChannel', 'text'],
-  ['primed', 'rulesChannel'],
-  ['child', 'transport'],
-  ['stderrTail', 'transport'],
-  ['lastError', 'transport', 'lastError', true],
-  ['unstable', 'health'],
-  ['run', 'runs'],
-  ['jobs', 'runs'],
-  ['durationHistory', 'runs'],
-  ['openTools', 'tracker'],
-  ['lastUsage', 'tracker'],
-  ['inflight', 'line'],
-  ['queuedJobs', 'line'],
-  ['sessionId', 'sessions', 'sessionId', true],
-  ['cwd', 'sessions', 'cwd', true],
-  ['preferSession', 'sessions', 'preferSession', true],
-  ['preferModel', 'sessions', 'preferModel', true],
-  ['configOptions', 'sessions', 'configOptions', true],
-  ['models', 'sessions'],
-  ['preferEffort', 'sessions', 'preferEffort', true],
-]) {
-  Object.defineProperty(AcpClient.prototype, prop, {
-    configurable: true,
-    get() { return this[target][key]; },
-    ...(writable ? { set(v) { this[target][key] = v; } } : {}),
-  });
 }

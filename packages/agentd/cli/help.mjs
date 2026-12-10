@@ -47,7 +47,7 @@ const UPGRADE_HELP = `hbus upgrade — 检查或一键升级到最新 npm 版本
   升级后自动重启守护进程并重新分发技能；--reset-custom 会重置个人 custom.md。
   不接受位置参数。`;
 
-const SUB_HELP = {
+const SUB_HELP = Object.assign(Object.create(null), {
   auth: `hbus auth — 探测原生 CLI 可用与登录状态，或交接设备码登录
 
 用法:
@@ -283,9 +283,9 @@ const SUB_HELP = {
 说明:
   doctor 不接受位置参数（--probe 除外，最多一个 CLI 名称）。
   生命周期命令是顶层命令：hbus logs / hbus restart / hbus stop / hbus uninstall。`,
-};
+});
 
 export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
-  return SUB_HELP[sub] ?? null;
+  return Object.hasOwn(SUB_HELP, sub) ? SUB_HELP[sub] : null;
 }

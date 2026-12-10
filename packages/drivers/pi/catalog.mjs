@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { inferModelCompat } from '../shared/index.mjs';
+import { detectModelFamily } from '../shared/index.mjs';
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
@@ -12,6 +12,7 @@ const PREFERRED_PROVIDERS = [
   [/qwen|qwq/i, ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba']],
   [/claude/i, ['anthropic']],
   [/gemini/i, ['google', 'google-gemini-cli']],
+  [(s) => /^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s), ['openai']],
   [/kimi/i, ['moonshotai', 'moonshotai-cn', 'kimi-coding', 'moonshot', 'kimi']],
   [/minimax/i, ['minimax']],
   [/grok/i, ['xai', 'grok']],
@@ -20,8 +21,7 @@ const PREFERRED_PROVIDERS = [
 
 function preferredProvidersFor(id) {
   const s = String(id ?? '');
-  if (/^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s)) return ['openai'];
-  return PREFERRED_PROVIDERS.find(([re]) => re.test(s))?.[1] ?? [];
+  return PREFERRED_PROVIDERS.find(([match]) => (typeof match === 'function' ? match(s) : match.test(s)))?.[1] ?? [];
 }
 
 function catalogOf(cli) {
@@ -116,11 +116,25 @@ function reasoningFor(id, cli, providerId) {
   return { reasoning: true, thinkingLevelMap: map };
 }
 
+function inferPiCompat(id) {
+  const family = detectModelFamily(id);
+  if (family === 'zai') {
+    return { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: 'max_tokens', thinkingFormat: 'zai', zaiToolStream: true };
+  }
+  if (family === 'deepseek') {
+    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', requiresReasoningContentOnAssistantMessages: true, thinkingFormat: 'deepseek' };
+  }
+  if (family === 'qwen') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
+  }
+  return { supportsDeveloperRole: false };
+}
+
 export function modelProfileFor(id, cli, providerId) {
   const reasoning = reasoningFor(id, cli, providerId);
   const list = catalogOf(cli);
   const hit = pickMatch(list, id, providerId);
-  const inferred = inferModelCompat(id, { store: 'vendor', zaiToolStream: true });
+  const inferred = inferPiCompat(id);
   const isCompletionsHit = !hit?.api || hit.api === 'openai-completions';
   const catalogCompat = isCompletionsHit && hit?.compat ? hit.compat : {};
   const isFirstPartyHit = Boolean(hit && preferredProvidersFor(id).includes(hit.provider));

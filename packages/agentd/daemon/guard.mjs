@@ -3,19 +3,61 @@ import { findJobOwner, resolveManagedToken } from '../core/pool/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
 
-export const THREAD_ARG_OPS = new Set(
-  'thread.get thread.update thread.remove thread.start thread.probe thread.new thread.transcript thread.queue thread.queue.clear thread.promote thread.cancel run tail'.split(' '),
-);
+export const THREAD_ARG_OPS = new Set([
+  'thread.get',
+  'thread.update',
+  'thread.remove',
+  'thread.start',
+  'thread.probe',
+  'thread.new',
+  'thread.transcript',
+  'thread.queue',
+  'thread.queue.clear',
+  'thread.promote',
+  'thread.cancel',
+  'run',
+  'tail',
+]);
 
 // Fail-closed allowlist for managed child agents (`callerAgent` present via HARNESS_BUS_MANAGED_AGENT).
 // Child executors cannot touch provider secrets, delete/mutate threads, edit roles, inspect audits, or shut down the daemon.
-export const MANAGED_AGENT_ALLOWED = new Set(
-  'hello subscribe unsubscribe thread.list thread.get thread.transcript thread.queue thread.cancel run fanout tail wait role.list role.get provider.list cli.models cli.effort health receipts'.split(' '),
-);
+export const MANAGED_AGENT_ALLOWED = new Set([
+  'hello',
+  'subscribe',
+  'unsubscribe',
+  'thread.list',
+  'thread.get',
+  'thread.transcript',
+  'thread.queue',
+  'thread.cancel',
+  'run',
+  'fanout',
+  'tail',
+  'wait',
+  'role.list',
+  'role.get',
+  'provider.list',
+  'cli.models',
+  'cli.effort',
+  'health',
+  'receipts',
+]);
 
-const WORKSPACE_SCOPED_OPS = new Set(
-  'thread.list thread.get thread.transcript thread.queue thread.cancel run fanout tail wait receipts subscribe health provider.list'.split(' '),
-);
+const WORKSPACE_SCOPED_OPS = new Set([
+  'thread.list',
+  'thread.get',
+  'thread.transcript',
+  'thread.queue',
+  'thread.cancel',
+  'run',
+  'fanout',
+  'tail',
+  'wait',
+  'receipts',
+  'subscribe',
+  'health',
+  'provider.list',
+]);
 
 function deny(actor, project, op, target, detail) {
   appendAudit({ actor, project: project ?? null, op, target: target ?? null, status: 'denied', detail });

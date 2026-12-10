@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { RULES_IN_PROMPT, binaryPath, contextWindowOf, inferModelCompat, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, binaryPath, contextWindowOf, detectModelFamily, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
 
 const BIN = 'step';
 const OFFICIAL_STEP_RE = /^https?:\/\/api\.stepfun\.(?:com|ai)(?:\/|$)/i;
@@ -45,6 +45,21 @@ function readStepEndpointInfo(opts = {}) {
     ...(baseUrl ? { baseUrl } : {}),
     ...(modelName ? { models: { default: modelName } } : {}),
   };
+}
+
+function stepCompatFor(modelId) {
+  const family = detectModelFamily(modelId);
+  if (family === 'deepseek') {
+    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
+  }
+  if (family === 'zai') {
+    const noEffort = /(?:^|[/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[/_:-])/i.test(String(modelId ?? ''));
+    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: !noEffort };
+  }
+  if (family === 'qwen') {
+    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
+  }
+  return { supportsStore: false, supportsDeveloperRole: false };
 }
 
 export default {
@@ -130,7 +145,7 @@ export default {
       const models = modelIds.map((id) => {
         const contextWindow = contextWindowOf(provider, id, 200000);
         const maxTokens = Math.min(65536, Math.floor(contextWindow / 2));
-        const compat = isAnthropic ? null : inferModelCompat(id, { store: 'all', glmLegacyNoEffort: true });
+        const compat = isAnthropic ? null : stepCompatFor(id);
         return {
           id,
           reasoning: true,

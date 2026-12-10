@@ -356,6 +356,11 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   let agent = found.agent ?? registerThread(ws, th);
   const typeChanged = type !== undefined && type !== th.type;
 
+  // Validate managed-agent mutation denial before CLI/role lookup so invalid mutation attempts still hit security audit.
+  if (!allowMutate && (typeChanged || (role !== undefined && (role || null) !== (th.role ?? null)))) {
+    throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
+  }
+
   // Validate all inputs before any state mutation or process shutdown.
   if (typeChanged && !AGENTS[type]) {
     throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
@@ -390,8 +395,10 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
       else if (explicitModel) nextProvider = inferred;
     }
   } else if (hasExplicitModel && !th.provider && explicitModel) {
-    const inferred = inferProviderForModel(nextType, explicitModel);
-    if (inferred) nextProvider = inferred;
+    if (typeChanged || th.providerDetached || explicitModel !== th.model) {
+      const inferred = inferProviderForModel(nextType, explicitModel);
+      if (inferred) nextProvider = inferred;
+    }
   }
 
   // Mutual exclusion on disk: third-party provider owns its model, so native model is cleared.

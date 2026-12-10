@@ -352,6 +352,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
     const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
     const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
+    // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
     const upgradeEnv = { ...process.env, HBUS_NO_UPDATE_CHECK: '1' };
     let restartExitCode = 0;
     if (daemonWasRunning) {

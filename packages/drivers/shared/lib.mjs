@@ -53,18 +53,12 @@ export function contextWindowOf(provider, model, fallback = 200000) {
   return Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : fallback;
 }
 
-export function inferModelCompat(model, { store = false, qwen = true, zaiToolStream = false, glmLegacyNoEffort = false, defaultMaxTokens = false } = {}) {
+export function detectModelFamily(model) {
   const s = String(model ?? '');
-  const base = { ...(store === 'all' ? { supportsStore: false } : {}), supportsDeveloperRole: false };
-  if (/deepseek/i.test(s)) {
-    return { ...(store ? { supportsStore: false } : {}), ...base, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
-  }
-  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
-    const effort = glmLegacyNoEffort ? !/(?:^|[/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[/_:-])/i.test(s) : true;
-    return { ...(store ? { supportsStore: false } : {}), ...base, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: effort, ...(zaiToolStream ? { zaiToolStream: true } : {}) };
-  }
-  if (qwen && /qwen|qwq/i.test(s)) return { ...base, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
-  return defaultMaxTokens ? { ...base, maxTokensField: 'max_tokens' } : base;
+  if (/deepseek/i.test(s)) return 'deepseek';
+  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return 'zai';
+  if (/qwen|qwq/i.test(s)) return 'qwen';
+  return null;
 }
 
 function stripTomlComment(line) {
