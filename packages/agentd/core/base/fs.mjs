@@ -14,18 +14,32 @@ export function atomicWriteFile(file, content, { mode = null } = {}) {
     renameSync(tmp, file);
     if (mode != null) {
       // Best-effort permission tightening (no-op on Windows).
-      try {
-        chmodSync(file, mode);
-      } catch {
-      }
+      try { chmodSync(file, mode); } catch {}
     }
   } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
+    try { rmSync(tmp, { force: true }); } catch {}
     throw err;
   }
+}
+
+export function attachLineReader(stream, onLine, { maxLine = 0, onOverflow = null, active = null } = {}) {
+  let buf = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    if (active && !active()) return;
+    buf += chunk;
+    if (maxLine > 0 && buf.length > maxLine) {
+      buf = '';
+      onOverflow?.();
+      return;
+    }
+    let i;
+    while ((i = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) onLine(line);
+    }
+  });
 }
 
 export function atomicWriteJson(file, value, opts) {
@@ -37,10 +51,7 @@ export function rotateFileIfLarge(file, maxBytes = DAEMON_LOG_MAX_BYTES, backupF
     if (!existsSync(file)) return false;
     const size = statSync(file).size;
     if (!Number.isFinite(size) || size < maxBytes) return false;
-    try {
-      rmSync(backupFile, { force: true });
-    } catch {
-    }
+    try { rmSync(backupFile, { force: true }); } catch {}
     renameSync(file, backupFile);
     return true;
   } catch {
@@ -75,10 +86,7 @@ export function readTailLines(file, lines = 80, { maxLines = 1000, maxBytes = LO
     return text.split(/\r?\n/).slice(-count);
   } finally {
     if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-      }
+      try { closeSync(fd); } catch {}
     }
   }
 }

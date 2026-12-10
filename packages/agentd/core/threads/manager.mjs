@@ -34,10 +34,9 @@ export function setThreadHooks(hooks) {
 function applyHooks(agent) {
   if (!threadHooks || !agent) return;
   if (typeof threadHooks.onProgress === 'function') agent.setProgressSink?.((jobId, payload) => threadHooks.onProgress(agent, jobId, payload));
-  if (typeof threadHooks.onRunStart === 'function') agent.onRunStart = (info) => threadHooks.onRunStart(agent, info);
-  if (typeof threadHooks.onExit === 'function') agent.onExit = (info) => threadHooks.onExit(agent, info);
-  if (typeof threadHooks.onForcedStop === 'function') agent.onForcedStop = (info) => threadHooks.onForcedStop(agent, info);
-  if (typeof threadHooks.onCompact === 'function') agent.onCompact = (info) => threadHooks.onCompact(agent, info);
+  for (const name of ['onRunStart', 'onExit', 'onForcedStop', 'onCompact']) {
+    if (typeof threadHooks[name] === 'function') agent[name] = (info) => threadHooks[name](agent, info);
+  }
 }
 
 function touchThread(ws, th, now = new Date().toISOString()) {
@@ -50,14 +49,19 @@ function touchThread(ws, th, now = new Date().toISOString()) {
   }
 }
 
-function cleanupThreadRuntimeDirs(key, type) {
+function cleanupThreadState(key, type) {
+  unmarkEphemeral(key);
+  forgetTranscriptsForInstance(key);
   cleanupInstanceProvider(key);
   if (type) {
-    try {
-      rmSync(workspacePath(key, `${type}-sessions`, instanceIdOf(key)), { recursive: true, force: true });
-    } catch {
-    }
+    try { rmSync(workspacePath(key, `${type}-sessions`, instanceIdOf(key)), { recursive: true, force: true }); } catch {}
   }
+}
+
+function pruneEmptyWorkspace(ws) {
+  deleteWorkspace(ws.id);
+  forgetPoolWorkspace(ws.id);
+  forgetRecordsWorkspace(ws.id);
 }
 
 function persistWorkspace(ws) {
@@ -74,9 +78,7 @@ function persistWorkspace(ws) {
       pool.delete(k);
       a.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
     }
-    unmarkEphemeral(k);
-    forgetTranscriptsForInstance(k);
-    cleanupThreadRuntimeDirs(k, t.type);
+    cleanupThreadState(k, t.type);
   }
 }
 
@@ -111,15 +113,11 @@ function inferProviderForModel(cli, model, preferProviderId = null) {
 
 function normalizeProvider(provider, cli, model, existingProvider = null) {
   if (provider === null || provider === '') return null;
-  if (typeof provider === 'string') {
-    const keepModel = !model && existingProvider?.id === provider ? existingProvider.model : null;
-    const chosenModel = model || keepModel || null;
-    return cleanInstanceProvider({ id: provider, ...(chosenModel ? { model: chosenModel } : {}) }, cli);
-  }
-  if (provider && typeof provider === 'object') {
-    const keepModel = !provider.model && !model && existingProvider?.id === provider.id ? existingProvider.model : null;
-    const chosenModel = provider.model || model || keepModel || null;
-    return cleanInstanceProvider({ ...provider, ...(chosenModel ? { model: chosenModel } : {}) }, cli);
+  if (typeof provider === 'string' || (provider && typeof provider === 'object')) {
+    const spec = typeof provider === 'string' ? { id: provider } : provider;
+    const keepModel = !spec.model && !model && existingProvider?.id === spec.id ? existingProvider.model : null;
+    const chosenModel = spec.model || model || keepModel || null;
+    return cleanInstanceProvider({ ...spec, ...(chosenModel ? { model: chosenModel } : {}) }, cli);
   }
   return inferProviderForModel(cli, model, existingProvider?.id ?? null);
 }
@@ -301,75 +299,17 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
       const existing = ws.threads.find((t) => t.topic === cleanTopic || t.id === cleanTopic);
       if (existing) {
         const key = keyOf(ws.id, existing.id);
-        const requestedCli = cli || null;
-        const targetCli = requestedCli || existing.type;
-        const nextEffort = effort !== null && effort !== undefined ? cleanEffort(effort) : undefined;
-        const explicitModel = model !== null && model !== undefined ? (model ? String(model).slice(0, 200) : null) : undefined;
-        let providerChanged = false;
-        if (provider !== undefined) {
-          const previewProv = normalizeProvider(provider, targetCli, explicitModel ?? null, existing.provider ?? null);
-          providerChanged = JSON.stringify(existing.provider ?? null) !== JSON.stringify(previewProv ?? null);
-        }
-        const modelChanged =
-          explicitModel !== undefined &&
-          (existing.provider ? provider === undefined && explicitModel !== existing.provider.model : explicitModel !== existing.model);
-        const wantsMutation =
-          Boolean(requestedCli && requestedCli !== existing.type) ||
-          (role !== null && role !== undefined && (role || null) !== existing.role) ||
-          modelChanged ||
-          (nextEffort !== undefined && nextEffort !== existing.effort) ||
-          providerChanged ||
-          Boolean(existing.providerDetached && (provider !== undefined || Boolean(explicitModel)));
-        if (wantsMutation && !allowMutateExisting) {
-          throw new Error(`managed child agent is not allowed to mutate existing thread "${cleanTopic}"`);
-        }
-        if (wantsMutation) {
-          await updateThreadUnlocked(key, {
-            ...(requestedCli && requestedCli !== existing.type ? { type: requestedCli } : {}),
-            ...(role !== null && role !== undefined ? { role } : {}),
-            ...(model !== null && model !== undefined ? { model } : {}),
-            ...(effort !== null && effort !== undefined ? { effort } : {}),
-            ...(provider !== undefined ? { provider } : {}),
-          });
-        }
-        touchThread(ws, existing, now);
-        persistWorkspace(ws);
+        await updateThreadUnlocked(key, {
+          ...(cli && cli !== existing.type ? { type: cli } : {}),
+          ...(role !== null && role !== undefined ? { role } : {}),
+          ...(model !== null && model !== undefined ? { model } : {}),
+          ...(effort !== null && effort !== undefined ? { effort } : {}),
+          ...(provider !== undefined ? { provider } : {}),
+          allowMutate: allowMutateExisting,
+          mutateLabel: cleanTopic,
+        });
         return { key, created: false, thread: getThreadView(key) };
       }
-
-      const chosenCli = cli || (roleDef?.type && AGENTS[roleDef.type] ? roleDef.type : null) || pickDefaultCli();
-      if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
-      const chosenModel = model || roleDef?.model || null;
-      const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
-      const effectiveModel = chosenProvider ? null : chosenModel;
-      const baseId = threadIdForTopic(cleanTopic);
-      let id = baseId;
-      let n = 2;
-      while (ws.threads.some((t) => t.id === id)) {
-        id = `${baseId}-${n}`;
-        n += 1;
-      }
-      checkId('thread', id);
-      const th = {
-        id,
-        topic: cleanTopic,
-        ephemeral: false,
-        type: chosenCli,
-        dir: relDir,
-        role: roleDef?.id ?? null,
-        model: effectiveModel,
-        effort: cleanEffort(effort),
-        provider: chosenProvider,
-        sessionId: null,
-        createdAt: now,
-        lastActiveAt: now,
-      };
-      ws.threads.unshift(th);
-      ws.updatedAt = now;
-      registerThread(ws, th);
-      persistWorkspace(ws);
-      const key = keyOf(ws.id, th.id);
-      return { key, created: true, thread: getThreadView(key) };
     }
 
     const chosenCli = cli || (roleDef?.type && AGENTS[roleDef.type] ? roleDef.type : null) || pickDefaultCli();
@@ -377,11 +317,19 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
     const chosenModel = model || roleDef?.model || null;
     const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
     const effectiveModel = chosenProvider ? null : chosenModel;
-    const id = `run-${chosenCli}-${randomBytes(3).toString('hex')}`;
+    let id;
+    if (cleanTopic) {
+      const baseId = threadIdForTopic(cleanTopic);
+      id = baseId;
+      for (let n = 2; ws.threads.some((t) => t.id === id); n += 1) id = `${baseId}-${n}`;
+      checkId('thread', id);
+    } else {
+      id = `run-${chosenCli}-${randomBytes(3).toString('hex')}`;
+    }
     const th = {
       id,
-      topic: null,
-      ephemeral: true,
+      topic: cleanTopic || null,
+      ephemeral: !cleanTopic,
       type: chosenCli,
       dir: relDir,
       role: roleDef?.id ?? null,
@@ -401,7 +349,7 @@ export function resolveThread({ cwd, topic = null, cli = null, role = null, mode
   });
 }
 
-async function updateThreadUnlocked(key, { type, role, model, effort, provider, native = false, allowMutate = true } = {}) {
+async function updateThreadUnlocked(key, { type, role, model, effort, provider, native = false, allowMutate = true, mutateLabel = key } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
@@ -434,11 +382,12 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
       nextProvider = null;
     }
   } else if (hasExplicitModel && th.provider) {
-    const inferred = explicitModel ? inferProviderForModel(nextType, explicitModel, th.provider.id) : null;
-    if (inferred && inferred.id === th.provider.id) {
-      nextProvider = inferred;
-    } else if (explicitModel) {
-      nextProvider = inferred;
+    if (explicitModel === th.provider.model) {
+      nextProvider = th.provider;
+    } else {
+      const inferred = explicitModel ? inferProviderForModel(nextType, explicitModel, th.provider.id) : null;
+      if (inferred && inferred.id === th.provider.id) nextProvider = inferred;
+      else if (explicitModel) nextProvider = inferred;
     }
   } else if (hasExplicitModel && !th.provider && explicitModel) {
     const inferred = inferProviderForModel(nextType, explicitModel);
@@ -457,40 +406,43 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged || detachedCleared;
 
   if (anyChanged && !allowMutate) {
-    throw new Error(`managed child agent is not allowed to mutate existing thread "${key}"`);
+    throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
   if (anyChanged && agent && (agent.inUse || (agent.waitingJobs?.().length ?? 0) > 0)) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
   }
 
-  if (typeChanged) {
+  if (typeChanged || anyChanged) {
     const prevType = th.type;
-    pool.delete(key);
-    await agent.shutdown({ clearQueue: true, dispose: true });
-    forgetTranscriptsForInstance(key);
-    cleanupThreadRuntimeDirs(key, prevType);
-    th.type = nextType;
-    th.sessionId = null;
-    th.role = nextRole;
-    th.model = nextModel;
-    th.effort = nextEffort;
-    th.provider = nextProvider;
-    delete th.providerDetached;
-    agent = registerThread(ws, th);
-  } else if (anyChanged) {
     const prevHadProvider = Boolean(th.provider);
+    if (typeChanged) {
+      pool.delete(key);
+      await agent.shutdown({ clearQueue: true, dispose: true });
+      forgetTranscriptsForInstance(key);
+      cleanupInstanceProvider(key);
+      if (prevType) {
+        try { rmSync(workspacePath(key, `${prevType}-sessions`, instanceIdOf(key)), { recursive: true, force: true }); } catch {}
+      }
+      th.type = nextType;
+      th.sessionId = null;
+      delete th.providerDetached;
+    }
     th.role = nextRole;
     th.model = nextModel;
     th.effort = nextEffort;
     th.provider = nextProvider;
-    if (detachedCleared) delete th.providerDetached;
-    if (prevHadProvider && !nextProvider) cleanupInstanceProvider(key);
-    agent.role = th.role;
-    agent.preferModel = th.provider ? null : (th.model ?? defaultModelFor(th.type));
-    agent.preferEffort = th.effort;
-    if (roleChanged) agent.resetRulesChannel?.();
-    if (agent.child) await agent.shutdown({ clearQueue: false });
+    if (typeChanged) {
+      agent = registerThread(ws, th);
+    } else {
+      if (detachedCleared) delete th.providerDetached;
+      if (prevHadProvider && !nextProvider) cleanupInstanceProvider(key);
+      agent.role = th.role;
+      agent.preferModel = th.provider ? null : (th.model ?? defaultModelFor(th.type));
+      agent.preferEffort = th.effort;
+      if (roleChanged) agent.resetRulesChannel?.();
+      if (agent.child) await agent.shutdown({ clearQueue: false });
+    }
   }
 
   touchThread(ws, th);
@@ -581,15 +533,9 @@ export async function removeThread(key) {
     await new Promise((r) => setImmediate(r));
   }
   await withResolveLock(async () => {
-    unmarkEphemeral(key);
-    forgetTranscriptsForInstance(key);
-    cleanupThreadRuntimeDirs(key, removed.type);
+    cleanupThreadState(key, removed.type);
     const ws = getWorkspace(removed.wsId);
-    if (ws && ws.threads.length === 0) {
-      deleteWorkspace(ws.id);
-      forgetPoolWorkspace(ws.id);
-      forgetRecordsWorkspace(ws.id);
-    }
+    if (ws && ws.threads.length === 0) pruneEmptyWorkspace(ws);
   });
   return { removed: key };
 }
@@ -626,21 +572,14 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS } 
         const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
         if ((!a || (!a.busy && !a.inUse && !a.child)) && sweepNow - last > ephemeralKeepMs) {
           if (a) pool.delete(key);
-          unmarkEphemeral(key);
-          forgetTranscriptsForInstance(key);
-          cleanupThreadRuntimeDirs(key, th.type);
+          cleanupThreadState(key, th.type);
           expiredIds.add(th.id);
         }
       }
       if (expiredIds.size > 0) {
         ws.threads = ws.threads.filter((t) => !expiredIds.has(t.id));
-        if (ws.threads.length === 0) {
-          deleteWorkspace(ws.id);
-          forgetPoolWorkspace(ws.id);
-          forgetRecordsWorkspace(ws.id);
-        } else {
-          persistWorkspace(ws);
-        }
+        if (ws.threads.length === 0) pruneEmptyWorkspace(ws);
+        else persistWorkspace(ws);
       }
     }
   });

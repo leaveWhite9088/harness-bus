@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { spawnCommandSpec } from '@harness-bus/drivers';
 import { CANCEL_GRACE_MS, controlTimeoutMs, log, stuckToolMs } from '../../env/index.mjs';
-import { killTree } from '../../base/index.mjs';
+import { attachLineReader, killTree } from '../../base/index.mjs';
 
 export class AcpTransport {
   constructor({ name, onNotification, onClose, onPermission = null }) {
@@ -10,7 +10,6 @@ export class AcpTransport {
     this.onClose = onClose;
     this.onPermission = onPermission;
     this.child = null;
-    this.buf = '';
     this.pending = new Map();
     this.nextId = 1;
     this.killed = new WeakSet();
@@ -29,23 +28,12 @@ export class AcpTransport {
       env,
     });
     this.child = child;
-    this.buf = '';
 
     child.stdin.on('error', (err) => {
       log(`[${this.name}] stdin error:`, err.message);
     });
 
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      if (this.child !== child) return;
-      this.buf += chunk;
-      let i;
-      while ((i = this.buf.indexOf('\n')) !== -1) {
-        const line = this.buf.slice(0, i).trim();
-        this.buf = this.buf.slice(i + 1);
-        if (line) this._onLine(line);
-      }
-    });
+    attachLineReader(child.stdout, (line) => this._onLine(line), { active: () => this.child === child });
 
     child.stderr.setEncoding('utf8');
     this.stderrTail = [];
@@ -124,8 +112,7 @@ export class AcpTransport {
               optionId: picked?.optionId ?? null,
               outcome: picked ? 'selected' : 'cancelled',
             });
-          } catch {
-          }
+          } catch {}
         } else {
           this.write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `unsupported: ${msg.method}` } });
         }
@@ -243,35 +230,36 @@ export class AcpTransport {
     });
   }
 
-  abandon(makeError) {
+  _detach(makeError) {
     const child = this.child;
-    if (!child) return false;
+    if (!child) return null;
     this.killed.add(child);
     this.child = null;
     for (const { reject } of this.pending.values()) reject(makeError());
     this.pending.clear();
+    return child;
+  }
+
+  abandon(makeError) {
+    const child = this._detach(makeError);
+    if (!child) return false;
     killTree(child);
     return true;
   }
 
   async stop() {
-    const child = this.child;
-    if (!child) return;
-    this.killed.add(child);
-    this.child = null;
-    for (const { reject } of this.pending.values()) {
+    const child = this._detach(() => {
       const err = new Error(`${this.name} process stopped`);
       err.stopped = true;
       err.kind = 'cancelled';
-      reject(err);
-    }
-    this.pending.clear();
+      return err;
+    });
+    if (!child) return;
     const closed = new Promise((resolve) => child.once('close', resolve));
     try {
       child.stdin.end();
       killTree(child);
-    } catch {
-    }
+    } catch {}
     let giveUp;
     await Promise.race([
       closed,

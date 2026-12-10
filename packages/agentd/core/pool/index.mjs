@@ -14,5 +14,5 @@ export {
   supportedDeviceLoginClis,
   waitDeviceLogin,
 } from './login.mjs';
-export { aliveCount, assertProcessLimit, ensureProcessSlot, getAgent, maxProcesses, pool, withStartLock } from './registry.mjs';
+export { aliveCount, assertProcessLimit, ensureProcessSlot, findJobOwner, getAgent, maxProcesses, pool, providerChoiceOf, withStartLock } from './registry.mjs';
 export { canCompact, contextOf, forgetProject, injectionFor, isCompactCommand, issueManagedToken, resolveManagedToken, revokeManagedTokens, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';

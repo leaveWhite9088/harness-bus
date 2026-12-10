@@ -35,13 +35,9 @@ export function entry(agent, sessionId) {
   return store[agent][sessionId];
 }
 
-const same = (a, b) => a === b || (a && b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
-
 export function noteSession(agent, sessionId, patch) {
   if (!sessionId || ephemeralAgents.has(agent)) return;
-  const e = entry(agent, sessionId);
-  if (Object.entries(patch).every(([k, v]) => same(e[k], v))) return;
-  Object.assign(e, patch);
+  Object.assign(entry(agent, sessionId), patch);
 }
 
 export function seedContexts(receipts) {

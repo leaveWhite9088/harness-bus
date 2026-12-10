@@ -1,76 +1,25 @@
 import { isAbsolute, resolve } from 'node:path';
-import { pool, resolveManagedToken } from '../core/pool/index.mjs';
+import { findJobOwner, resolveManagedToken } from '../core/pool/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
 
-export const THREAD_ARG_OPS = new Set([
-  'thread.get',
-  'thread.update',
-  'thread.remove',
-  'thread.start',
-  'thread.probe',
-  'thread.new',
-  'thread.transcript',
-  'thread.queue',
-  'thread.queue.clear',
-  'thread.promote',
-  'thread.cancel',
-  'run',
-  'tail',
-]);
+export const THREAD_ARG_OPS = new Set(
+  'thread.get thread.update thread.remove thread.start thread.probe thread.new thread.transcript thread.queue thread.queue.clear thread.promote thread.cancel run tail'.split(' '),
+);
 
 // Fail-closed allowlist for managed child agents (`callerAgent` present via HARNESS_BUS_MANAGED_AGENT).
 // Child executors cannot touch provider secrets, delete/mutate threads, edit roles, inspect audits, or shut down the daemon.
-export const MANAGED_AGENT_ALLOWED = new Set([
-  'hello',
-  'subscribe',
-  'unsubscribe',
-  'thread.list',
-  'thread.get',
-  'thread.transcript',
-  'thread.queue',
-  'thread.cancel',
-  'run',
-  'fanout',
-  'tail',
-  'wait',
-  'role.list',
-  'role.get',
-  'provider.list',
-  'cli.models',
-  'cli.effort',
-  'health',
-  'receipts',
-]);
+export const MANAGED_AGENT_ALLOWED = new Set(
+  'hello subscribe unsubscribe thread.list thread.get thread.transcript thread.queue thread.cancel run fanout tail wait role.list role.get provider.list cli.models cli.effort health receipts'.split(' '),
+);
 
-const WORKSPACE_SCOPED_OPS = new Set([
-  'thread.list',
-  'thread.get',
-  'thread.transcript',
-  'thread.queue',
-  'thread.cancel',
-  'run',
-  'fanout',
-  'tail',
-  'wait',
-  'receipts',
-  'subscribe',
-  'health',
-  'provider.list',
-]);
+const WORKSPACE_SCOPED_OPS = new Set(
+  'thread.list thread.get thread.transcript thread.queue thread.cancel run fanout tail wait receipts subscribe health provider.list'.split(' '),
+);
 
 function deny(actor, project, op, target, detail) {
   appendAudit({ actor, project: project ?? null, op, target: target ?? null, status: 'denied', detail });
   throw new Error(detail);
-}
-
-function resolveCallerWorkspace(callerAgent) {
-  if (!callerAgent) return null;
-  const found = threads.findThreadByKey(callerAgent);
-  if (found) return found.ws;
-  const sepAt = callerAgent.indexOf(threads.SEP);
-  if (sepAt > 0) return threads.getWorkspace(callerAgent.slice(0, sepAt));
-  return null;
 }
 
 function workspaceIdFromKey(key) {
@@ -82,13 +31,9 @@ function workspaceIdFromKey(key) {
   return sepAt > 0 ? str.slice(0, sepAt) : null;
 }
 
-function findJobOwnerInPool(jobId) {
-  const jid = String(jobId);
-  return (
-    [...pool.values()].find(
-      (a) => a.run?.jobId === jid || a.jobs.has(jid) || a.waitingJobs().some((w) => w.jobId === jid),
-    ) ?? null
-  );
+function resolveCallerWorkspace(callerAgent) {
+  const wsId = workspaceIdFromKey(callerAgent);
+  return wsId ? threads.getWorkspace(wsId) : null;
 }
 
 function checkManagedCaller(op, args, rawCallerToken) {
@@ -191,7 +136,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     if (!jid || jid === '*') {
       deny(actor, ws.id, op, jid || '*', `managed child agent "${actor}" cannot access wildcard or empty job scope`);
     }
-    const owner = findJobOwnerInPool(jid);
+    const owner = findJobOwner(jid);
     if (owner) {
       const ownerWsId = workspaceIdFromKey(owner.name);
       if (!ownerWsId || ownerWsId !== ws.id) {
@@ -212,19 +157,17 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
   };
 
+  const allow = (ws = callerWs) => ({ isManaged: true, actor, callerWs: ws, overrides });
+
   if (op === 'hello') {
     overrides._scopedWorkspaceId = callerWs?.id ?? '__none__';
-    return { isManaged: true, actor, callerWs, overrides };
+    return allow();
   }
-
   if (op === 'role.list' || op === 'role.get') {
     if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
-    return { isManaged: true, actor, callerWs, overrides };
+    return allow();
   }
-
-  if (!WORKSPACE_SCOPED_OPS.has(op)) {
-    return { isManaged: true, actor, callerWs, overrides };
-  }
+  if (!WORKSPACE_SCOPED_OPS.has(op)) return allow();
 
   const ws = requireCallerWs(args?.thread ?? args?.jobId ?? args?.workspace ?? args?.cwd ?? null);
   overrides._scopedWorkspaceId = ws.id;
@@ -232,31 +175,23 @@ function checkManagedCaller(op, args, rawCallerToken) {
   if (op === 'thread.list') {
     if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
     overrides.cwd = ws.root;
-    return { isManaged: true, actor, callerWs: ws, overrides };
+    return allow(ws);
   }
-
   if (op === 'receipts') {
     if (args?.workspace && String(args.workspace) !== ws.id) {
       deny(actor, ws.id, op, String(args.workspace), `managed child agent "${actor}" cannot inspect receipts outside its workspace`);
     }
     overrides.workspace = ws.id;
-    return { isManaged: true, actor, callerWs: ws, overrides };
+    return allow(ws);
   }
-
-  if (op === 'health' || op === 'provider.list') {
-    return { isManaged: true, actor, callerWs: ws, overrides };
-  }
-
+  if (op === 'health' || op === 'provider.list') return allow(ws);
   if (op === 'subscribe') {
     checkJobBelongsToCaller(args?.jobId, { strict: true });
-    return { isManaged: true, actor, callerWs: ws, overrides };
+    return allow(ws);
   }
-
   if (op === 'wait') {
-    if (Array.isArray(args?.jobIds)) {
-      for (const jid of args.jobIds) checkJobBelongsToCaller(jid);
-    }
-    return { isManaged: true, actor, callerWs: ws, overrides };
+    if (Array.isArray(args?.jobIds)) for (const jid of args.jobIds) checkJobBelongsToCaller(jid);
+    return allow(ws);
   }
 
   if (op === 'run' && args?.reset) {
@@ -313,7 +248,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     if (targetsChanged) overrides.targets = normalizedTargets;
   }
 
-  return { isManaged: true, actor, callerWs: ws, overrides };
+  return allow(ws);
 }
 
 export function scopeArgs(op, args) {

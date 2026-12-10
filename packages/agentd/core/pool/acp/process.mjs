@@ -50,8 +50,8 @@ export function spawnProcess(client) {
   }
 }
 
-function stoppedError(name) {
-  const err = new Error(`${name} process stopped`);
+export function stoppedError(name, suffix = 'process stopped') {
+  const err = new Error(`${name} ${suffix}`);
   err.stopped = true;
   err.kind = 'cancelled';
   return err;
@@ -132,8 +132,7 @@ export function handleProcessClose(client, { code, replaced }) {
   }
   try {
     client.onExit?.({ agent: client.name, code, wasRunning, spawns: client.spawnCount });
-  } catch {
-  }
+  } catch {}
 }
 
 export function forceStopProcess(client, reason) {
@@ -151,8 +150,7 @@ export function forceStopProcess(client, reason) {
   client.health.note(Date.now());
   try {
     client.onForcedStop?.({ agent: client.name, reason, forcedStops: client.health.count, unstable: client.unstable });
-  } catch {
-  }
+  } catch {}
   return true;
 }
 

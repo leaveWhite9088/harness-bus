@@ -1,17 +1,8 @@
 import { AGENTS, cliAvailability } from '../../core/env/index.mjs';
-import { aliveCount, getAgent, maxProcesses, pool, probeThread } from '../../core/pool/index.mjs';
+import { aliveCount, findJobOwner, getAgent, maxProcesses, probeThread } from '../../core/pool/index.mjs';
 import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
-
-function findJobOwner(jobId) {
-  const jid = String(jobId);
-  return (
-    [...pool.values()].find(
-      (a) => a.run?.jobId === jid || a.waitingJobs().some((w) => w.jobId === jid) || a.jobs.has(jid),
-    ) ?? null
-  );
-}
 
 function resolveKey(args) {
   const direct = args?.thread;

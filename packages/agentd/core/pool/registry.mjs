@@ -78,3 +78,10 @@ export function getAgent(name) {
   if (!agent) throw new Error(`unknown thread "${name}"`);
   return agent;
 }
+
+export const providerChoiceOf = (spec) => (typeof spec?.provider === 'function' ? spec.provider() : (spec?.provider ?? null));
+
+export function findJobOwner(jobId) {
+  const jid = String(jobId);
+  return [...pool.values()].find((a) => a.run?.jobId === jid || a.jobs.has(jid) || a.waitingJobs().some((w) => w.jobId === jid)) ?? null;
+}

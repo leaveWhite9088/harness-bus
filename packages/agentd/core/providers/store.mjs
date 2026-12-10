@@ -59,6 +59,17 @@ const withTypes = (p) => ({ ...p, types: Array.isArray(p.types) ? p.types : defa
 
 export const listProviders = () => Object.values(load().providers).map((p) => view(withTypes(p)));
 
+export function channelsForCli(cli) {
+  if (!cli) return [];
+  try {
+    return listProviders()
+      .filter((p) => Array.isArray(p.types) && p.types.includes(cli))
+      .map((p) => p.id);
+  } catch {
+    return [];
+  }
+}
+
 export function getProvider(id) {
   const p = load().providers[id];
   if (!p) throw new Error(`unknown provider "${id}"`);
@@ -100,6 +111,18 @@ function assertReusedKeyOrigins(old, eps, opLabel) {
   }
 }
 
+function parseValidatedEndpoints(endpoints, old, explicitKey, opLabel, emptyErr) {
+  const eps = {};
+  for (const proto of PROTOCOLS) {
+    const raw = opLabel === 'discover' ? (endpoints?.[proto] ?? old?.endpoints?.[proto]) : endpoints?.[proto];
+    const url = cleanUrl(raw, `${proto} endpoint`);
+    if (url) eps[proto] = url;
+  }
+  if (!Object.keys(eps).length) throw new Error(emptyErr);
+  if (!explicitKey && old?.apiKey) assertReusedKeyOrigins(old, eps, opLabel);
+  return eps;
+}
+
 export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], contexts, types }) {
   if (!ID_RE.test(String(id ?? ''))) throw new Error('provider id: lowercase letters, digits and "-", at most 32, starting with a letter or digit');
   const data = load({ strict: true });
@@ -108,13 +131,7 @@ export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], co
   const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is required');
   if (key.startsWith('!')) throw new Error('an API key must not start with "!"');
-  const eps = {};
-  for (const proto of PROTOCOLS) {
-    const url = cleanUrl(endpoints[proto], `${proto} endpoint`);
-    if (url) eps[proto] = url;
-  }
-  if (!Object.keys(eps).length) throw new Error('give at least one endpoint (anthropic or openai)');
-  if (!explicitKey && old?.apiKey) assertReusedKeyOrigins(old, eps, 'save');
+  const eps = parseValidatedEndpoints(endpoints, old, explicitKey, 'save', 'give at least one endpoint (anthropic or openai)');
   const list = [...new Set((Array.isArray(models) ? models : String(models).split(/[,\s]+/)).map((m) => String(m).trim()).filter(Boolean))];
   if (!list.length) throw new Error('give at least one model id');
   const known = providerClis().map((c) => c.type);
@@ -143,13 +160,7 @@ export async function discoverProviderModels({ id, endpoints, apiKey }) {
   const explicitKey = String(apiKey ?? '').trim();
   const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is needed to list the models');
-  const eps = {};
-  for (const proto of PROTOCOLS) {
-    const url = cleanUrl(endpoints?.[proto] ?? old?.endpoints?.[proto], `${proto} endpoint`);
-    if (url) eps[proto] = url;
-  }
-  if (!Object.keys(eps).length) throw new Error('give an endpoint first');
-  if (!explicitKey && old?.apiKey) assertReusedKeyOrigins(old, eps, 'discover');
+  const eps = parseValidatedEndpoints(endpoints, old, explicitKey, 'discover', 'give an endpoint first');
   return discoverModels({ endpoints: eps, apiKey: key });
 }
 
@@ -187,10 +198,12 @@ export function cleanInstanceProvider(value, type) {
   return { id: p.id, model: model.slice(0, 200) };
 }
 
+const safeInstOf = (name) => String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
+
 export function providerForSpawn({ driver, name, choice, env, probe = false, ephemeral = false }) {
   const p = getProvider(choice.id);
   if (!env?.PI_CLI && driver.type === 'pi') env = { ...env, PI_CLI: piPaths().cli };
-  const safeInst = String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
+  const safeInst = safeInstOf(name);
   const dir = probe || ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
@@ -199,11 +212,7 @@ export function providerForSpawn({ driver, name, choice, env, probe = false, eph
 
 export function cleanupInstanceProvider(name) {
   if (!name) return;
-  const safeInst = String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
-  try {
-    rmSync(workspacePath(name, 'provider-config', safeInst), { recursive: true, force: true });
-  } catch {
-  }
+  try { rmSync(workspacePath(name, 'provider-config', safeInstOf(name)), { recursive: true, force: true }); } catch {}
 }
 
 export async function testProviderAll(id, { model, types } = {}) {

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { killTree } from '../base/index.mjs';
+import { attachLineReader, killTree } from '../base/index.mjs';
 
 const defaultLog = (...a) => process.stderr.write(`[pi-rpc] ${a.join(' ')}\n`);
 
@@ -40,7 +40,6 @@ export class PiRpc {
     this.label = label;
     this.log = log;
     this.child = null;
-    this.buf = '';
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Set();
@@ -67,29 +66,12 @@ export class PiRpc {
       detached: process.platform !== 'win32',
     });
     this.child = child;
-    this.buf = '';
 
-    child.stdin.on('error', (err) => {
-      this.log('stdin error:', err.message);
-    });
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      if (this.child !== child) return;
-      this.buf += chunk;
-      let i;
-      while ((i = this.buf.indexOf('\n')) !== -1) {
-        const line = this.buf.slice(0, i).trim();
-        this.buf = this.buf.slice(i + 1);
-        if (line) this._onLine(line);
-      }
-    });
+    child.stdin.on('error', (err) => this.log('stdin error:', err.message));
+    attachLineReader(child.stdout, (line) => this._onLine(line), { active: () => this.child === child });
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (d) => {
-      this.stderrTail = (this.stderrTail + d).slice(-2000);
-    });
-    child.on('error', (err) => {
-      this.lastError = err.message;
-    });
+    child.stderr.on('data', (d) => { this.stderrTail = (this.stderrTail + d).slice(-2000); });
+    child.on('error', (err) => { this.lastError = err.message; });
     child.on('close', (code) => {
       this.log(`pi exited (code=${code})`);
       if (this.child && this.child !== child) return;
@@ -212,56 +194,20 @@ export class PiRpc {
     return promise;
   }
 
-  state() {
-    return this.command('get_state', {}, 60_000);
-  }
-
-  stats(timeoutMs = 30_000) {
-    return this.command('get_session_stats', {}, timeoutMs);
-  }
-
-  async context() {
-    return PiRpc.contextOf(await this.stats());
-  }
-
+  state() { return this.command('get_state', {}, 60_000); }
+  stats(timeoutMs = 30_000) { return this.command('get_session_stats', {}, timeoutMs); }
+  async context() { return PiRpc.contextOf(await this.stats()); }
   static contextOf(stats) {
     const c = stats?.contextUsage;
     return c && c.percent != null ? { used: c.tokens ?? null, size: c.contextWindow ?? null, percent: +c.percent.toFixed(1) } : null;
   }
-
-  compact(timeoutMs = 600_000) {
-    return this.command('compact', {}, timeoutMs);
-  }
-
-  abort(timeoutMs = 30_000) {
-    return this.command('abort', {}, timeoutMs);
-  }
-
-  newSession() {
-    return this.command('new_session', {}, 60_000);
-  }
-
-  switchSession(sessionPath) {
-    return this.command('switch_session', { sessionPath }, 60_000);
-  }
-
-  setModel(provider, modelId) {
-    return this.command('set_model', { provider, modelId }, 60_000);
-  }
-
-  setThinking(level) {
-    return this.command('set_thinking_level', { level }, 60_000);
-  }
-
-  models() {
-    return this.command('get_available_models', {}, 60_000);
-  }
-
-  thinkingLevels() {
-    return this.command('get_available_thinking_levels', {}, 30_000);
-  }
-
-  messages() {
-    return this.command('get_messages', {}, 60_000);
-  }
+  compact(timeoutMs = 600_000) { return this.command('compact', {}, timeoutMs); }
+  abort(timeoutMs = 30_000) { return this.command('abort', {}, timeoutMs); }
+  newSession() { return this.command('new_session', {}, 60_000); }
+  switchSession(sessionPath) { return this.command('switch_session', { sessionPath }, 60_000); }
+  setModel(provider, modelId) { return this.command('set_model', { provider, modelId }, 60_000); }
+  setThinking(level) { return this.command('set_thinking_level', { level }, 60_000); }
+  models() { return this.command('get_available_models', {}, 60_000); }
+  thinkingLevels() { return this.command('get_available_thinking_levels', {}, 30_000); }
+  messages() { return this.command('get_messages', {}, 60_000); }
 }

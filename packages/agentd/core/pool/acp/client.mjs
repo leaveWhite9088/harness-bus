@@ -2,7 +2,7 @@ import { CANCEL_GRACE_MS, controlTimeoutMs, idleRunMs, maxRunMs, stuckToolMs } f
 import { getProvider } from '../../providers/index.mjs';
 import { entry, modelName, noteSession, runMetrics } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
-import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess } from './process.mjs';
+import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess, stoppedError } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
 import { RulesChannel } from './rules-channel.mjs';
 import { RunTracker } from './run-tracker.mjs';
@@ -33,23 +33,17 @@ export class AcpClient {
     this._shutdownGen = 0;
     this._initializing = false;
     this._lastDriverUsageAt = 0;
-
     this.transport = new AcpTransport({
       name,
       onNotification: (m) => this._onNotification(m),
-      onClose: (e) => this._onClose(e),
+      onClose: (e) => handleProcessClose(this, e),
       onPermission: (p) => this.tracker.onPermission(p),
     });
-
     this.initPromise = null;
     this.spawnCount = 0;
-
-    this.line = new PromptQueue({
-      touch: () => (this.lastActive = Date.now()),
-    });
+    this.line = new PromptQueue({ touch: () => (this.lastActive = Date.now()) });
     this.agentInfo = null;
     this.capabilities = null;
-
     this.sessions = new Sessions({
       agent: this,
       request: (method, params, reqOpts) => this._request(method, params, reqOpts),
@@ -57,7 +51,6 @@ export class AcpClient {
       enqueue: (fn) => this._enqueue(fn),
       rulesMeta: () => this.rulesChannel.meta(),
     });
-
     this.runs = new RunLog({ name, probe: Boolean(spec.probe), ephemeral: Boolean(spec.ephemeral) });
     this.tracker = new RunTracker({
       name,
@@ -65,7 +58,6 @@ export class AcpClient {
       getContextSize: () => this.configuredContextSize(),
       onAutoCompact: (info) => this.onCompact?.(info),
     });
-
     this.onExit = null;
     this.health = new StopHealth();
     this.onForcedStop = null;
@@ -73,54 +65,33 @@ export class AcpClient {
     this.rulesChannel = new RulesChannel({ type: this.type, name, spec });
   }
 
-  get rules() {
-    return this.rulesChannel.text;
-  }
-
-  get primed() {
-    return this.rulesChannel.primed;
-  }
-
-  _inj() {
-    return this.rulesChannel.injection();
-  }
-
-  _viaRules() {
-    return this.rulesChannel.via();
-  }
-
-  _meta() {
-    return this.rulesChannel.meta();
-  }
-
-  _withRules(text) {
-    return this.rulesChannel.withRules(text, this.sessionId);
-  }
-
-  resetRulesChannel() {
-    this.rulesChannel.reset();
-  }
-
-  _spawn() {
-    spawnProcess(this);
-  }
-
-  get child() {
-    return this.transport.child;
-  }
-  get stderrTail() {
-    return this.transport.stderrTail;
-  }
-  get lastError() {
-    return this.transport.lastError;
-  }
-  set lastError(v) {
-    this.transport.lastError = v;
-  }
-
-  _onClose(ev) {
-    handleProcessClose(this, ev);
-  }
+  _inj() { return this.rulesChannel.injection(); }
+  _viaRules() { return this.rulesChannel.via(); }
+  _meta() { return this.rulesChannel.meta(); }
+  _withRules(text) { return this.rulesChannel.withRules(text, this.sessionId); }
+  resetRulesChannel() { this.rulesChannel.reset(); }
+  _spawn() { spawnProcess(this); }
+  _onClose(ev) { handleProcessClose(this, ev); }
+  _write(obj) { this.transport.write(obj); }
+  _forceStop(reason) { return forceStopProcess(this, reason); }
+  _enqueue(task) { return this.line.enqueue(task); }
+  serialized(fn) { return this._enqueue(fn); }
+  _init() { return initProcess(this); }
+  prompt(text, opts = {}) { return this.startPrompt(text, opts).done; }
+  setProgressSink(fn) { this.tracker.sink = fn; }
+  _untilQuiet(run, idleMs) { return waitUntilQuiet(this, run, idleMs); }
+  _finishRun(run) { return this.runs.finish(run, (r) => this._metrics(r)); }
+  _metrics(run) { return runMetrics(this, run); }
+  _modelName(value) { return modelName(this, value); }
+  tail(jobId) { return this.runs.tail(jobId, (r) => this._metrics(r)); }
+  currentModel() { return this.sessions.currentModel(); }
+  currentEffort() { return this.sessions.currentEffort(); }
+  ensureReady(cwd) { return this.sessions.ensureReady(cwd); }
+  describeModels(opts) { return this.sessions.describeModels(opts); }
+  newSession(cwd) { return this.sessions.newSession(cwd); }
+  waitingJobs() { return this.line.waiting(); }
+  clearQueue() { return { agent: this.name, cleared: this.line.clearWaiting() }; }
+  shutdown(opts) { return shutdownProcess(this, opts); }
 
   _onNotification(msg) {
     if (msg.method !== 'session/update') return;
@@ -147,20 +118,8 @@ export class AcpClient {
     }
   }
 
-  _write(obj) {
-    this.transport.write(obj);
-  }
-
   _request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, toolLimitMs = null } = {}) {
     return this.transport.request(method, params, { timeoutMs, idleMs, toolLimitMs, quiet: this.tracker, forceStop: (reason) => this._forceStop(reason) });
-  }
-
-  _forceStop(reason) {
-    return forceStopProcess(this, reason);
-  }
-
-  get unstable() {
-    return this.health.unstable;
   }
 
   recover() {
@@ -168,29 +127,9 @@ export class AcpClient {
     return { agent: this.name, unstable: false };
   }
 
-  _enqueue(task) {
-    return this.line.enqueue(task);
-  }
-
-  get run() {
-    return this.runs.run;
-  }
-  get jobs() {
-    return this.runs.jobs;
-  }
-  get durationHistory() {
-    return this.runs.durationHistory;
-  }
-
   get quietMs() {
     const q = this.tracker.quiet();
     return q.waitingOnTool ? q.forMs : 0;
-  }
-  get openTools() {
-    return this.tracker.openTools;
-  }
-  get lastUsage() {
-    return this.tracker.lastUsage;
   }
 
   configuredContextSize() {
@@ -204,84 +143,6 @@ export class AcpClient {
     } catch {
       return null;
     }
-  }
-
-  get inflight() {
-    return this.line.inflight;
-  }
-  get queuedJobs() {
-    return this.line.queuedJobs;
-  }
-
-  get sessionId() {
-    return this.sessions.sessionId;
-  }
-  set sessionId(v) {
-    this.sessions.sessionId = v;
-  }
-  get cwd() {
-    return this.sessions.cwd;
-  }
-  set cwd(v) {
-    this.sessions.cwd = v;
-  }
-  get preferSession() {
-    return this.sessions.preferSession;
-  }
-  set preferSession(v) {
-    this.sessions.preferSession = v;
-  }
-  get preferModel() {
-    return this.sessions.preferModel;
-  }
-  set preferModel(v) {
-    this.sessions.preferModel = v;
-  }
-  get configOptions() {
-    return this.sessions.configOptions;
-  }
-  set configOptions(v) {
-    this.sessions.configOptions = v;
-  }
-  get models() {
-    return this.sessions.models;
-  }
-  currentModel() {
-    return this.sessions.currentModel();
-  }
-  currentEffort() {
-    return this.sessions.currentEffort();
-  }
-  get preferEffort() {
-    return this.sessions.preferEffort;
-  }
-  set preferEffort(v) {
-    this.sessions.preferEffort = v;
-  }
-  ensureReady(cwd) {
-    return this.sessions.ensureReady(cwd);
-  }
-  describeModels(opts) {
-    return this.sessions.describeModels(opts);
-  }
-  newSession(cwd) {
-    return this.sessions.newSession(cwd);
-  }
-
-  serialized(fn) {
-    return this._enqueue(fn);
-  }
-
-  _init() {
-    return initProcess(this);
-  }
-
-  prompt(text, opts = {}) {
-    return this.startPrompt(text, opts).done;
-  }
-
-  setProgressSink(fn) {
-    this.tracker.sink = fn;
   }
 
   startPrompt(text, { timeoutMs, cwd, reset, callDepth = 1, callChain = null, meta = null, display = null } = {}) {
@@ -299,10 +160,6 @@ export class AcpClient {
     return { jobId, done, ahead };
   }
 
-  _untilQuiet(run, idleMs) {
-    return waitUntilQuiet(this, run, idleMs);
-  }
-
   _beginRun(jobId, opts = {}) {
     const run = this.runs.begin(jobId, {
       sessionId: this.sessionId,
@@ -313,22 +170,6 @@ export class AcpClient {
     });
     this.tracker.lastProgressAt = 0;
     return run;
-  }
-
-  _finishRun(run) {
-    return this.runs.finish(run, (r) => this._metrics(r));
-  }
-
-  _metrics(run) {
-    return runMetrics(this, run);
-  }
-
-  _modelName(value) {
-    return modelName(this, value);
-  }
-
-  tail(jobId) {
-    return this.runs.tail(jobId, (r) => this._metrics(r));
   }
 
   status() {
@@ -354,11 +195,7 @@ export class AcpClient {
       rules: this.rules ? { via: this._viaRules(), file: this._inj().file } : null,
       lastJobId: lastRun?.jobId ?? null,
       attention: lastAttention,
-      health: lastAttention.some((a) => a.severity === 'error')
-        ? 'error'
-        : lastAttention.some((a) => a.severity === 'warn')
-          ? 'warn'
-          : 'ok',
+      health: lastAttention.some((a) => a.severity === 'error') ? 'error' : lastAttention.some((a) => a.severity === 'warn') ? 'warn' : 'ok',
     };
   }
 
@@ -371,14 +208,7 @@ export class AcpClient {
     if (run) run.cancelRequested = true;
     if (!this.sessionId) {
       if (!run) return { cancelled: false, reason: 'no active session' };
-      if (this.child) {
-        this.transport.abandon(() => {
-          const err = new Error(`${this.name} cancelled during startup`);
-          err.stopped = true;
-          err.kind = 'cancelled';
-          return err;
-        });
-      }
+      if (this.child) this.transport.abandon(() => stoppedError(this.name, 'cancelled during startup'));
       return { cancelled: true, jobId: run.jobId, startup: true };
     }
     this._write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
@@ -396,23 +226,35 @@ export class AcpClient {
     return r.promoted ? { promoted: true, jobId, position: r.position } : { promoted: false, jobId, reason: r.reason };
   }
 
-  waitingJobs() {
-    return this.line.waiting();
-  }
+  get busy() { return Boolean(this.run); }
+  get inUse() { return this.busy || this.waitingJobs().length > 0 || Boolean(this.line?.running) || Boolean(this._initializing); }
+}
 
-  clearQueue() {
-    return { agent: this.name, cleared: this.line.clearWaiting() };
-  }
-
-  get busy() {
-    return Boolean(this.run);
-  }
-
-  get inUse() {
-    return this.busy || this.waitingJobs().length > 0 || Boolean(this.line?.running) || Boolean(this._initializing);
-  }
-
-  shutdown(opts) {
-    return shutdownProcess(this, opts);
-  }
+for (const [prop, target, key = prop, writable = false] of [
+  ['rules', 'rulesChannel', 'text'],
+  ['primed', 'rulesChannel'],
+  ['child', 'transport'],
+  ['stderrTail', 'transport'],
+  ['lastError', 'transport', 'lastError', true],
+  ['unstable', 'health'],
+  ['run', 'runs'],
+  ['jobs', 'runs'],
+  ['durationHistory', 'runs'],
+  ['openTools', 'tracker'],
+  ['lastUsage', 'tracker'],
+  ['inflight', 'line'],
+  ['queuedJobs', 'line'],
+  ['sessionId', 'sessions', 'sessionId', true],
+  ['cwd', 'sessions', 'cwd', true],
+  ['preferSession', 'sessions', 'preferSession', true],
+  ['preferModel', 'sessions', 'preferModel', true],
+  ['configOptions', 'sessions', 'configOptions', true],
+  ['models', 'sessions'],
+  ['preferEffort', 'sessions', 'preferEffort', true],
+]) {
+  Object.defineProperty(AcpClient.prototype, prop, {
+    configurable: true,
+    get() { return this[target][key]; },
+    ...(writable ? { set(v) { this[target][key] = v; } } : {}),
+  });
 }
