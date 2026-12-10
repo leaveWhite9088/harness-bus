@@ -250,7 +250,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const io = { out: () => {}, err: (m) => cliErrors.push(m) };
     const cliExits = [];
     await withEnv({ HARNESS_BUS_MANAGED_AGENT: resA.key, HARNESS_BUS_MANAGED_TOKEN: undefined }, async () => {
-      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder']]) {
+      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'diff', 'coder'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder']]) {
         cliExits.push(await runCli(argv, io));
       }
     });
@@ -436,14 +436,43 @@ await withTmp('sec-wsA-', async (rootA) =>
 
       const mainEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: wtRepo })), /escapes workspace root/);
       const siblingEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: prep2.cwd })), /escapes workspace root/);
+      const siblingThreadBlocked = throwsMatch(() => scopeArgs('thread.get', asIso1({ thread: iso2.key })), /cannot access sibling room/);
+      const siblingCancelBlocked = throwsMatch(() => scopeArgs('thread.cancel', asIso1({ thread: iso2.key })), /cannot access sibling room/);
+      const bypassDirectBlocked = throwsMatch(() => scopeArgs('run', asIso1({ cwd: prep1.cwd, isolate: false, prompt: 'hi' })), /cannot bypass worktree isolation/);
+      const baseOverrideBlocked = throwsMatch(() => scopeArgs('run', asIso1({ cwd: prep1.cwd, baseRef: 'HEAD', prompt: 'hi' })), /cannot override isolation/);
       const parentEscapeBlocked = throwsMatch(() => scopeArgs('run', asIso1({ cwd: prep1.cwd, dir: '../outside', topic: 'esc', prompt: 'hi' })), /escapes workspace root/);
       const absorbBlocked = throwsMatch(() => scopeArgs('thread.absorb', asIso1({ thread: iso1.key })), /not allowed to call "thread\.absorb"/);
       const discardBlocked = throwsMatch(() => scopeArgs('thread.discard', asIso1({ thread: iso1.key })), /not allowed to call "thread\.discard"/);
-      const ownSlotAllowed = catchErr(() => scopeArgs('thread.list', asIso1({ cwd: prep1.cwd }))) === null;
+      const scopedListArgs = scopeArgs('thread.list', asIso1({ cwd: prep1.cwd }));
+      const scopedListRes = tOps['thread.list'](scopedListArgs);
+      const ownSlotScopedOk = scopedListRes.threads.length === 1 && scopedListRes.threads[0].key === iso1.key;
+      const runForcedIso = scopeArgs('run', asIso1({ cwd: prep1.cwd, prompt: 'hi' })).isolate === true;
       check(
-        'Worktree-SEC: isolated managed child agent is anchored to its own room slot (main repo, sibling room, ../ escape, absorb & discard all denied)',
-        mainEscapeBlocked && siblingEscapeBlocked && parentEscapeBlocked && absorbBlocked && discardBlocked && ownSlotAllowed,
-        JSON.stringify({ mainEscapeBlocked, siblingEscapeBlocked, parentEscapeBlocked, absorbBlocked, discardBlocked, ownSlotAllowed }),
+        'Worktree-SEC: isolated managed child agent is locked to its own room (main repo, sibling room/thread/cancel, direct bypass, baseRef override, absorb & discard all denied; list scoped to self)',
+        mainEscapeBlocked &&
+          siblingEscapeBlocked &&
+          siblingThreadBlocked &&
+          siblingCancelBlocked &&
+          bypassDirectBlocked &&
+          baseOverrideBlocked &&
+          parentEscapeBlocked &&
+          absorbBlocked &&
+          discardBlocked &&
+          ownSlotScopedOk &&
+          runForcedIso,
+        JSON.stringify({
+          mainEscapeBlocked,
+          siblingEscapeBlocked,
+          siblingThreadBlocked,
+          siblingCancelBlocked,
+          bypassDirectBlocked,
+          baseOverrideBlocked,
+          parentEscapeBlocked,
+          absorbBlocked,
+          discardBlocked,
+          ownSlotScopedOk,
+          runForcedIso,
+        }),
       );
       revokeManagedTokens(iso1.key);
       await discardThreadWorktree(iso1.key);

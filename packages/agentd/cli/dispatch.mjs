@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, withDaemon } from './common.mjs';
-import { authFixHint, formatCliStatusLines, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { authFixHint, formatCliStatusLines, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
   const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
@@ -284,11 +284,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
+    const waitIsoLine = formatIsoTurnLine(res.isolation, res.topic || res.thread);
     const summary =
       res.reason === 'done'
-        ? `任务完成: ${res.jobId}\n${formatTail(res.snapshot, 'summary')}`
+        ? `任务完成: ${res.jobId}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
-          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}\n${formatTail(res.snapshot, 'tools')}`
+          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
             : res.reason === 'empty'

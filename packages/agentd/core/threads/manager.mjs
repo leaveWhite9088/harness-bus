@@ -107,6 +107,27 @@ function withResolveLock(fn) {
   return next;
 }
 
+const threadIsoLocks = new Map();
+function withThreadIsoLock(key, fn) {
+  const k = String(key);
+  const prev = threadIsoLocks.get(k) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (threadIsoLocks.get(k) === tail) threadIsoLocks.delete(k);
+    },
+    () => {
+      if (threadIsoLocks.get(k) === tail) threadIsoLocks.delete(k);
+    },
+  );
+  threadIsoLocks.set(k, tail);
+  return next;
+}
+
+export function worktreeWorkspaceRoot(th) {
+  return isWorktreeThread(th) ? worktreeWorkCwd(th.isolation, '.') : null;
+}
+
 function cleanEffort(v) {
   const s = String(v ?? '').trim();
   return s && s !== 'default' ? s.slice(0, 40) : null;
@@ -594,14 +615,22 @@ export function touchThreadByKey(key) {
   return found.th;
 }
 
-export async function prepareThreadExecution(key, { baseRef = null, reset = false } = {}) {
+async function prepareThreadExecutionUnlocked(key, { baseRef = null, reset = false } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th, agent } = found;
   if (!isWorktreeThread(th)) {
     return { isolated: false, rebuilt: false, created: false, cwd: resolve(ws.root, th.dir || '.'), isolation: null };
   }
+  const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
+  const busy = Boolean(agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0));
+  if (busy && cleanBase && cleanBase !== (th.isolation.baseRef ?? null)) {
+    throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，不能中途切换隔离基线`);
+  }
   if (reset && hasActiveWorktree(th)) {
+    if (busy) {
+      throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，不能重置隔离会话`);
+    }
     const diff = await diffRoom(ws, th, { includePatch: false });
     if (diff.hasChanges) {
       throw new Error(
@@ -614,64 +643,84 @@ export async function prepareThreadExecution(key, { baseRef = null, reset = fals
     });
   }
   const res = await ensureRoomReady(ws, th, {
-    baseRef,
+    baseRef: cleanBase,
     persist: () => persistWorkspace(ws),
   });
   return { isolated: true, ...res };
 }
 
-export async function finishThreadIsolationTurn(key, { ok = true, cancelled = false, error = null } = {}) {
-  const found = findThreadByKey(key);
-  if (!found) return null;
-  const { ws, th, agent } = found;
-  if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return null;
-  const diff = await diffRoom(ws, th, { includePatch: false, persist: () => persistWorkspace(ws) });
-  const summary = compactDiffSummary(diff);
-  if ((!ok || cancelled || Boolean(error)) && !diff.hasChanges) {
+export function prepareThreadExecution(key, opts = {}) {
+  return withThreadIsoLock(key, () => prepareThreadExecutionUnlocked(key, opts));
+}
+
+export function runWithPreparedThread(key, opts, startFn) {
+  return withThreadIsoLock(key, async () => {
+    const prep = await prepareThreadExecutionUnlocked(key, opts);
+    const out = await startFn(prep);
+    return { prep, out };
+  });
+}
+
+export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, error = null, neverStarted = false } = {}) {
+  if (neverStarted || error?.neverStarted) return Promise.resolve(null);
+  return withThreadIsoLock(key, async () => {
+    const found = findThreadByKey(key);
+    if (!found) return null;
+    const { ws, th, agent } = found;
+    if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return null;
+    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+      return null;
+    }
+    const diff = await diffRoom(ws, th, { includePatch: false, persist: () => persistWorkspace(ws) });
+    const summary = compactDiffSummary(diff);
+    if ((!ok || cancelled || Boolean(error)) && !diff.hasChanges) {
+      await teardownRoom(ws, th, {
+        stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
+        persist: () => persistWorkspace(ws),
+      });
+      return {
+        mode: 'worktree',
+        state: 'removed',
+        autoCleaned: true,
+        reason: 'empty_failure',
+        diff: summary,
+      };
+    }
+    th.isolation.state = 'pending_review';
+    th.isolation.lastDiff = summary;
+    persistWorkspace(ws);
+    const depNotice =
+      summary.dependencyManifests.length > 0
+        ? `检测到依赖清单变动（${summary.dependencyManifests.join(', ')}），收编后请在主目录按需同步依赖。`
+        : null;
+    return {
+      mode: 'worktree',
+      state: 'pending_review',
+      autoCleaned: false,
+      slotPath: th.isolation.slotPath,
+      baseCommit: th.isolation.baseCommit,
+      diff: summary,
+      ...(depNotice ? { dependencyNotice: depNotice } : {}),
+    };
+  });
+}
+
+export function assertThreadCanReset(key) {
+  return withThreadIsoLock(key, async () => {
+    const found = findThreadByKey(key);
+    if (!found) return;
+    const { ws, th, agent } = found;
+    if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return;
+    const diff = await diffRoom(ws, th, { includePatch: false });
+    if (diff.hasChanges) {
+      throw new Error(
+        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
+      );
+    }
     await teardownRoom(ws, th, {
       stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
       persist: () => persistWorkspace(ws),
     });
-    return {
-      mode: 'worktree',
-      state: 'removed',
-      autoCleaned: true,
-      reason: 'empty_failure',
-      diff: summary,
-    };
-  }
-  th.isolation.state = 'pending_review';
-  th.isolation.lastDiff = summary;
-  persistWorkspace(ws);
-  const depNotice =
-    summary.dependencyManifests.length > 0
-      ? `检测到依赖清单变动（${summary.dependencyManifests.join(', ')}），收编后请在主目录按需同步依赖。`
-      : null;
-  return {
-    mode: 'worktree',
-    state: 'pending_review',
-    autoCleaned: false,
-    slotPath: th.isolation.slotPath,
-    baseCommit: th.isolation.baseCommit,
-    diff: summary,
-    ...(depNotice ? { dependencyNotice: depNotice } : {}),
-  };
-}
-
-export async function assertThreadCanReset(key) {
-  const found = findThreadByKey(key);
-  if (!found) return;
-  const { ws, th, agent } = found;
-  if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return;
-  const diff = await diffRoom(ws, th, { includePatch: false });
-  if (diff.hasChanges) {
-    throw new Error(
-      `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-    );
-  }
-  await teardownRoom(ws, th, {
-    stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-    persist: () => persistWorkspace(ws),
   });
 }
 
@@ -692,36 +741,40 @@ export async function diffThreadWorktree(key, { maxDiffChars = 8_000, includePat
   };
 }
 
-export async function absorbThreadWorktree(key, { beforeWriteHook = null } = {}) {
-  const found = findThreadByKey(key);
-  if (!found) throw new Error(`unknown thread "${key}"`);
-  const { ws, th, agent } = found;
-  if (agent && (agent.inUse || agent.waitingJobs().length > 0)) {
-    throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法收编隔离房间`);
-  }
-  const res = await absorbRoom(ws, th, {
-    stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-    persist: () => persistWorkspace(ws),
-    beforeWriteHook,
+export function absorbThreadWorktree(key, { beforeWriteHook = null } = {}) {
+  return withThreadIsoLock(key, async () => {
+    const found = findThreadByKey(key);
+    if (!found) throw new Error(`unknown thread "${key}"`);
+    const { ws, th, agent } = found;
+    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+      throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法收编隔离房间`);
+    }
+    const res = await absorbRoom(ws, th, {
+      stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
+      persist: () => persistWorkspace(ws),
+      beforeWriteHook,
+    });
+    return { thread: key, topic: th.topic ?? null, ...res };
   });
-  return { thread: key, topic: th.topic ?? null, ...res };
 }
 
-export async function discardThreadWorktree(key, { force = false } = {}) {
-  const found = findThreadByKey(key);
-  if (!found) throw new Error(`unknown thread "${key}"`);
-  const { ws, th, agent } = found;
-  if (!isWorktreeThread(th)) {
-    throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式`);
-  }
-  if (!force && agent && (agent.inUse || agent.waitingJobs().length > 0)) {
-    throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法放弃隔离房间（如需强停请传 --force）`);
-  }
-  const res = await teardownRoom(ws, th, {
-    stopAgent: () => (agent ? agent.shutdown({ clearQueue: Boolean(force) }).catch(() => {}) : Promise.resolve()),
-    persist: () => persistWorkspace(ws),
+export function discardThreadWorktree(key, { force = false } = {}) {
+  return withThreadIsoLock(key, async () => {
+    const found = findThreadByKey(key);
+    if (!found) throw new Error(`unknown thread "${key}"`);
+    const { ws, th, agent } = found;
+    if (!isWorktreeThread(th)) {
+      throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式`);
+    }
+    if (!force && agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+      throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法放弃隔离房间（如需强停请传 --force）`);
+    }
+    const res = await teardownRoom(ws, th, {
+      stopAgent: () => (agent ? agent.shutdown({ clearQueue: Boolean(force) }).catch(() => {}) : Promise.resolve()),
+      persist: () => persistWorkspace(ws),
+    });
+    return { ok: true, thread: key, topic: th.topic ?? null, discarded: true, ...res };
   });
-  return { ok: true, thread: key, topic: th.topic ?? null, discarded: true, ...res };
 }
 
 export async function removeThread(key) {

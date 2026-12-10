@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { canonicalDir, relativeInside, resolveInside } from './paths.mjs';
@@ -85,11 +85,15 @@ export function gitExec(args, { cwd, env = null, input = null, timeoutMs = DEFAU
 }
 
 export function sanitizeRefSegment(raw) {
-  const cleaned = String(raw ?? '')
+  let cleaned = String(raw ?? '')
     .replace(/[^A-Za-z0-9._-]+/g, '-')
     .replace(/\.{2,}/g, '-')
-    .replace(/^[-./]+|[-./]+$/g, '')
-    .slice(0, 96);
+    .slice(0, 96)
+    .replace(/^[-./]+|[-./]+$/g, '');
+  while (/\.lock$/i.test(cleaned)) {
+    cleaned = cleaned.replace(/\.lock$/i, '-lock');
+  }
+  cleaned = cleaned.replace(/^[-./]+|[-./]+$/g, '');
   return cleaned || 'room';
 }
 
@@ -148,7 +152,7 @@ export async function snapshotDirToCommit(dir, parentCommit, { maxUntrackedBytes
   const absDir = canonicalDir(dir);
   const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-idx-'));
   const tempIndex = join(tmp, 'index');
-  const idxEnv = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex };
+  const idxEnv = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex, GIT_LITERAL_PATHSPECS: '1' };
   const skippedLargeFiles = [];
   try {
     await gitExec(['--no-optional-locks', 'read-tree', parentCommit], { cwd: absDir, env: idxEnv });
@@ -323,7 +327,7 @@ export async function computeNetDiff(worktreeRoot, baseCommit, { maxDiffChars = 
   let patch = '';
   let patchTruncated = false;
   if (includePatch) {
-    const pRes = await gitExec(['--no-optional-locks', 'diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
+    const pRes = await gitExec(['--no-optional-locks', 'diff', '--no-ext-diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
       cwd: worktreeRoot,
       maxBuffer: 16 * 1024 * 1024,
     });
@@ -385,10 +389,32 @@ function parseMergeTreeOutput(raw, exitCode) {
   return { treeHash, conflicts: [...new Set(conflicts)], messages };
 }
 
+function resolveLeafNoFollow(repoRoot, relPath) {
+  const clean = String(relPath ?? '').replace(/\\/g, '/');
+  if (!clean || clean.startsWith('/') || clean.split('/').some((seg) => seg === '..' || seg === '')) {
+    throw new Error(`非法相对路径: "${relPath}"`);
+  }
+  const parentRel = dirname(clean);
+  const safeParent = parentRel === '.' ? canonicalDir(repoRoot) : resolveInside(repoRoot, parentRel);
+  return join(safeParent, basename(clean));
+}
+
+function lstatOrNull(p) {
+  try {
+    return lstatSync(p);
+  } catch {
+    return null;
+  }
+}
+
 function removeEmptyParentDirs(repoRoot, filePath) {
   const canonRoot = canonicalDir(repoRoot);
+  const rootCmp = normLockKey(canonRoot);
+  const sep = process.platform === 'win32' ? '\\' : '/';
   let cur = dirname(filePath);
-  while (cur && cur !== canonRoot && cur.startsWith(canonRoot)) {
+  while (cur) {
+    const curCmp = normLockKey(cur);
+    if (curCmp === rootCmp || !curCmp.startsWith(`${rootCmp}${sep}`)) break;
     try {
       const items = readdirSync(cur);
       if (items.length > 0) break;
@@ -426,16 +452,23 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
   const toDelete = [];
   const toCheckout = [];
   const rollbackCheckout = [];
-  const rollbackDelete = [];
+  const createdByAbsorb = [];
+  const deleteSet = new Set(changes.filter((c) => c.status === 'D').map((c) => c.path));
 
   for (const ch of changes) {
-    resolveInside(repoRoot, ch.path);
+    const leaf = resolveLeafNoFollow(repoRoot, ch.path);
     if (ch.status === 'D') {
       toDelete.push(ch.path);
       rollbackCheckout.push(ch.path);
     } else if (ch.status === 'A') {
+      const existing = lstatOrNull(leaf);
+      if (existing && !deleteSet.has(ch.path)) {
+        throw new Error(
+          `收编中止：主目录中已存在未被起点快照追踪的本地文件或目录 "${ch.path}"，为避免静默覆盖已取消收编`,
+        );
+      }
       toCheckout.push(ch.path);
-      rollbackDelete.push(ch.path);
+      createdByAbsorb.push(ch.path);
     } else {
       toCheckout.push(ch.path);
       rollbackCheckout.push(ch.path);
@@ -445,10 +478,11 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
   try {
     if (typeof beforeWriteHook === 'function') await beforeWriteHook({ toDelete, toCheckout });
     for (const rel of toDelete) {
-      const abs = resolveInside(repoRoot, rel);
-      if (existsSync(abs)) {
-        unlinkSync(abs);
-        removeEmptyParentDirs(repoRoot, abs);
+      const leaf = resolveLeafNoFollow(repoRoot, rel);
+      const st = lstatOrNull(leaf);
+      if (st && !st.isDirectory()) {
+        unlinkSync(leaf);
+        removeEmptyParentDirs(repoRoot, leaf);
       }
     }
     if (toCheckout.length > 0) {
@@ -456,19 +490,23 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
     }
     return changes;
   } catch (err) {
-    // Best-effort atomic rollback to pre-absorb working tree snapshot (fromCommit)
-    try {
-      for (const rel of rollbackDelete) {
-        const abs = resolveInside(repoRoot, rel);
-        if (existsSync(abs)) {
-          unlinkSync(abs);
-          removeEmptyParentDirs(repoRoot, abs);
+    // Best-effort atomic rollback: isolate per-file unlink from tree restoration so every step executes.
+    for (const rel of createdByAbsorb) {
+      try {
+        const leaf = resolveLeafNoFollow(repoRoot, rel);
+        const st = lstatOrNull(leaf);
+        if (st && !st.isDirectory()) {
+          unlinkSync(leaf);
+          removeEmptyParentDirs(repoRoot, leaf);
         }
+      } catch {
       }
-      if (rollbackCheckout.length > 0) {
+    }
+    if (rollbackCheckout.length > 0) {
+      try {
         await checkoutPathsFromTree(repoRoot, fromCommit, rollbackCheckout);
+      } catch {
       }
-    } catch {
     }
     throw err;
   }

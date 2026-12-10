@@ -143,18 +143,19 @@ function formatIsoStateLabel(iso) {
   return '隔离·待重铺';
 }
 
-function formatIsoTurnLine(iso) {
+export function formatIsoTurnLine(iso, target = null) {
   if (!iso || iso.mode !== 'worktree') return '';
   if (iso.autoCleaned) {
     return '隔离房间: 本轮失败且净改动为空，已自动静默拆除';
   }
-  const d = iso.diff;
+  const d = iso.diff ?? iso.lastDiff ?? null;
   if (!d) return `隔离房间: ${formatIsoStateLabel(iso)}`;
   const summary = d.hasChanges
     ? `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})`
     : '净改动为空（未改动文件）';
+  const ref = target ? ` ${target}` : '';
   const dep = iso.dependencyNotice ? ` | ${iso.dependencyNotice}` : '';
-  return `隔离房间: ${summary}（查看: hbus thread diff / 收编: hbus thread absorb / 放弃: hbus thread discard）${dep}`;
+  return `隔离房间: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}`;
 }
 
 export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
@@ -201,7 +202,8 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
     })),
   );
   const running = rows.filter((x) => x.thread.busy || x.thread.waiting > 0);
-  const isFinishedEphemeral = (t) => Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0);
+  const hasUnclosedWorktree = (t) => t.isolation?.mode === 'worktree' && t.isolation.state !== 'removed';
+  const isFinishedEphemeral = (t) => Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0) && !hasUnclosedWorktree(t);
   const visible = all ? rows : rows.filter((x) => !isFinishedEphemeral(x.thread));
   const folded = rows.length - visible.length;
   const lines = [];
@@ -275,7 +277,7 @@ export function formatRunResult(res) {
   const tools = res.metrics?.toolCalls ?? 0;
   const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
   lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
-  const isoLine = formatIsoTurnLine(res.isolation);
+  const isoLine = formatIsoTurnLine(res.isolation, res.topic || res.thread);
   if (isoLine) lines.push(isoLine);
   const body = res.reply?.text ?? res.text ?? '';
   if (body) {
@@ -310,8 +312,8 @@ export function formatFanoutResult(res) {
       continue;
     }
     const dur = formatDuration(r.metrics?.durationMs);
-    lines.push(`--- [${tag}] 完成 (${dur}, ${r.metrics?.toolCalls ?? 0} 次工具, job=${r.jobId}) ---`);
-    const isoLine = formatIsoTurnLine(r.isolation);
+    lines.push(`--- [${tag}] 完成 (${dur}, ${r.metrics?.toolCalls ?? 0} 次工具, job=${r.jobId}, thread=${r.thread}) ---`);
+    const isoLine = formatIsoTurnLine(r.isolation, r.topic || r.thread);
     if (isoLine) lines.push(isoLine);
     lines.push(r.reply?.text ?? r.text ?? '(无输出)');
   }

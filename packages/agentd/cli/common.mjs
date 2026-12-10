@@ -208,7 +208,7 @@ export function isManagedCliEnv(env = process.env) {
 
 export function managedBlockedLabel(cmd, rest = []) {
   if (MANAGED_BLOCKED_COMMANDS.has(cmd)) return `hbus ${cmd}`;
-  if (cmd === 'thread' && (rest[0] === 'recover' || rest[0] === 'absorb' || rest[0] === 'discard')) {
+  if (cmd === 'thread' && (rest[0] === 'recover' || rest[0] === 'diff' || rest[0] === 'absorb' || rest[0] === 'discard')) {
     return `hbus thread ${rest[0]}`;
   }
   return null;

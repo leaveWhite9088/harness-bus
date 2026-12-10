@@ -263,35 +263,11 @@ async function executeRun(params, sock) {
   if (reset && (a.inUse || a.waitingJobs().length > 0)) {
     throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
   }
+  if (wantBaseRef && found?.th?.isolation?.mode === 'worktree' && (a.inUse || a.waitingJobs().length > 0) && String(wantBaseRef).trim() !== (found.th.isolation.baseRef ?? null)) {
+    throw new Error(`cannot switch isolation baseRef while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
+  }
 
   if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
-  const prep = found ? await threads.prepareThreadExecution(a.name, { baseRef: wantBaseRef, reset: Boolean(reset) }) : null;
-  if (prep?.created && found) {
-    publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
-  }
-
-  let effectiveCwd;
-  if (prep?.isolated) {
-    const isoSlot = found.th.isolation.slotPath;
-    if (dir !== undefined && dir !== null && String(dir).trim() !== '' && !resolvedMeta) {
-      effectiveCwd = threads.resolveInside(isoSlot, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(prep.cwd, String(dir)));
-    } else {
-      effectiveCwd = prep.cwd;
-    }
-  } else if (resolvedMeta) {
-    effectiveCwd = resolvedMeta.cwd;
-  } else if (found) {
-    // A thread stays anchored to the directory where it was created unless `dir` is explicitly given.
-    const boundCwd = threads.resolveInside(found.ws.root, found.th.dir || '.');
-    if (dir !== undefined && dir !== null && String(dir).trim() !== '') {
-      const baseCwd = cwd ? threads.resolveInside(found.ws.root, cwd) : found.ws.root;
-      effectiveCwd = threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir)));
-    } else {
-      effectiveCwd = boundCwd;
-    }
-  } else if (cwd) {
-    effectiveCwd = cwd;
-  }
   const latestFound = threads.findThreadByKey(a.name);
   const runProviderId = providerIdOf(a, latestFound?.th ?? resolvedMeta);
   const taskId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -305,19 +281,55 @@ async function executeRun(params, sock) {
     ...(runProviderId ? { providerId: runProviderId } : {}),
   };
 
-  const promptForAgent = prep?.rebuilt
-    ? `[Harness Bus 隔离房间提示：本会话的隔离工作树已按主目录最新代码原地重建，请基于当前工作目录中的最新源码继续处理。]\n\n${prompt}`
-    : prompt;
+  const launchPrompt = (prep) => {
+    let effectiveCwd;
+    if (prep?.isolated) {
+      const wsSlotRoot = threads.worktreeWorkspaceRoot(found.th) || found.th.isolation.slotPath;
+      if (dir !== undefined && dir !== null && String(dir).trim() !== '' && !resolvedMeta) {
+        effectiveCwd = threads.resolveInside(wsSlotRoot, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(wsSlotRoot, String(dir)));
+      } else {
+        effectiveCwd = prep.cwd;
+      }
+    } else if (resolvedMeta) {
+      effectiveCwd = resolvedMeta.cwd;
+    } else if (found) {
+      // A thread stays anchored to the directory where it was created unless `dir` is explicitly given.
+      const boundCwd = threads.resolveInside(found.ws.root, found.th.dir || '.');
+      if (dir !== undefined && dir !== null && String(dir).trim() !== '') {
+        const baseCwd = cwd ? threads.resolveInside(found.ws.root, cwd) : found.ws.root;
+        effectiveCwd = threads.resolveInside(found.ws.root, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(baseCwd, String(dir)));
+      } else {
+        effectiveCwd = boundCwd;
+      }
+    } else if (cwd) {
+      effectiveCwd = cwd;
+    }
+    const promptForAgent = prep?.rebuilt
+      ? `[Harness Bus 隔离房间提示：本会话的隔离工作树已按主目录最新代码原地重建，请基于当前工作目录中的最新源码继续处理。]\n\n${prompt}`
+      : prompt;
+    return a.startPrompt(promptForAgent, {
+      timeoutMs,
+      cwd: effectiveCwd,
+      reset,
+      callDepth,
+      callChain,
+      meta: { taskId: task.taskId },
+      ...(prep?.rebuilt ? { display: prompt } : {}),
+    });
+  };
 
-  const started = a.startPrompt(promptForAgent, {
-    timeoutMs,
-    cwd: effectiveCwd,
-    reset,
-    callDepth,
-    callChain,
-    meta: { taskId: task.taskId },
-    ...(prep?.rebuilt ? { display: prompt } : {}),
-  });
+  let prep = null;
+  let started;
+  if (found) {
+    const locked = await threads.runWithPreparedThread(a.name, { baseRef: wantBaseRef, reset: Boolean(reset) }, launchPrompt);
+    prep = locked.prep;
+    started = locked.out;
+    if (prep?.created) {
+      publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+    }
+  } else {
+    started = launchPrompt(null);
+  }
 
   inflightJobs.set(started.jobId, a.name);
   if (wantSub && sock) subscribe(sock, started.jobId);
@@ -356,6 +368,7 @@ async function executeRun(params, sock) {
           .finishThreadIsolationTurn(a.name, {
             ok: !error,
             cancelled: error?.kind === 'cancelled',
+            neverStarted: Boolean(error?.neverStarted),
             error,
           })
           .catch(() => null)
@@ -548,12 +561,21 @@ export function runOps(_ctx) {
               const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
               const waitProv = providerIdOf(owner, threads.findThreadByKey(owner.name)?.th ?? null);
               const authHint = failed && !hasAuthHint(errMsg) ? formatAuthHint(owner.type, errMsg, authHintOpts(owner.type, waitProv)) : null;
+              const ownerView = threads.getThreadView(owner.name);
+              const waitIso = ownerView?.isolation
+                ? {
+                    ...ownerView.isolation,
+                    ...(ownerView.isolation.lastDiff ? { diff: ownerView.isolation.lastDiff } : {}),
+                  }
+                : null;
               return {
                 reason: failed ? 'error' : 'done',
                 jobId: jid,
                 thread: owner.name,
+                topic: ownerView?.topic ?? null,
                 cli: owner.type ?? null,
                 ...(waitProv ? { providerId: waitProv } : {}),
+                ...(waitIso ? { isolation: waitIso } : {}),
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
                 ...(authHint ? { authHint } : {}),
                 snapshot: snap,
@@ -619,8 +641,10 @@ export function runOps(_ctx) {
             reason: ev.error ? 'error' : 'done',
             jobId: ev.jobId,
             thread: ev.agent ?? null,
+            topic: ev.topic ?? null,
             cli: cliName,
             ...(waitProv ? { providerId: waitProv } : {}),
+            ...(ev.isolation ? { isolation: ev.isolation } : {}),
             error: ev.error ?? null,
             ...(authHint ? { authHint } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,

@@ -29,8 +29,13 @@ function resolveRemoveKey(args) {
 
 export function threadOps(ctx) {
   return {
-    'thread.list': ({ cwd, onlyBusy } = {}) => {
-      const workspaces = threads.listWorkspaces({ cwd });
+    'thread.list': ({ cwd, onlyBusy, _scopedThreadKey = null } = {}) => {
+      let workspaces = threads.listWorkspaces({ cwd });
+      if (_scopedThreadKey) {
+        workspaces = workspaces
+          .map((w) => ({ ...w, threads: w.threads.filter((t) => t.key === _scopedThreadKey) }))
+          .filter((w) => w.threads.length > 0);
+      }
       const flat = workspaces.flatMap((w) => w.threads);
       const filtered = onlyBusy ? flat.filter((t) => t.busy || t.waiting > 0) : flat;
       return {

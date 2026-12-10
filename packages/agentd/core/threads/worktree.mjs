@@ -125,6 +125,7 @@ export function createInitialIsolation({ wsId, wsRoot, threadId, repo, baseRef =
   return {
     mode: 'worktree',
     repoRoot: repo.repoRoot,
+    commonDir: repo.commonDir ?? repo.repoRoot,
     repoSubDir: relativeInside(repo.repoRoot, wsRoot),
     slotPath: worktreeSlotPath(wsId, threadId),
     state: 'removed',
@@ -136,6 +137,10 @@ export function createInitialIsolation({ wsId, wsRoot, threadId, repo, baseRef =
     conflicts: [],
     warnings: [],
   };
+}
+
+function repoLockTarget(iso) {
+  return iso.commonDir || iso.repoRoot;
 }
 
 function pruneEmptyWorktreesDir(slotPath) {
@@ -184,7 +189,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, persist = () => 
   const iso = th.isolation;
   const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
 
-  return withRepoLock(iso.repoRoot, async () => {
+  return withRepoLock(repoLockTarget(iso), async () => {
     const activeOnDisk = Boolean(iso.baseCommit && existsSync(iso.slotPath));
     if (activeOnDisk) {
       if (cleanBase && cleanBase !== iso.baseRef) {
@@ -196,9 +201,14 @@ export async function ensureRoomReady(ws, th, { baseRef = null, persist = () => 
         }
         await teardownUnlocked(iso);
       } else {
-        iso.state = 'active';
-        persist();
         const cwd = worktreeWorkCwd(iso, th.dir);
+        resolveInside(iso.slotPath, cwd);
+        if (!existsSync(cwd)) {
+          throw new Error(`工作树基线中不存在目标子目录 "${th.dir}"`);
+        }
+        iso.state = 'active';
+        iso.conflicts = [];
+        persist();
         return { rebuilt: false, created: false, cwd, isolation: viewIsolation(iso) };
       }
     }
@@ -224,20 +234,27 @@ export async function ensureRoomReady(ws, th, { baseRef = null, persist = () => 
     const baseRefName = `refs/harness-bus/base/${sanitizeRefSegment(`${ws.id}-${th.id}`)}`;
     await pinInternalRef(iso.repoRoot, baseRefName, baseCommit);
 
-    mkdirSync(dirname(iso.slotPath), { recursive: true });
-    if (existsSync(iso.slotPath)) {
-      safeRmDir(iso.slotPath);
-    }
-    await gitExec(['worktree', 'prune'], { cwd: iso.repoRoot, allowFail: true });
+    let copiedRes;
+    let cwd;
     try {
+      mkdirSync(dirname(iso.slotPath), { recursive: true });
+      if (existsSync(iso.slotPath)) {
+        safeRmDir(iso.slotPath);
+      }
+      await gitExec(['worktree', 'prune'], { cwd: iso.repoRoot, allowFail: true });
       await gitExec(['worktree', 'add', '--detach', iso.slotPath, baseCommit], { cwd: iso.repoRoot });
+      copiedRes = await copyIgnoredConfigs(iso.repoRoot, iso.slotPath);
+      warnings.push(...copiedRes.warnings);
+
+      cwd = worktreeWorkCwd(iso, th.dir);
+      resolveInside(iso.slotPath, cwd);
+      if (!existsSync(cwd)) {
+        throw new Error(`工作树基线中不存在目标子目录 "${th.dir}"`);
+      }
     } catch (err) {
-      await deleteInternalRef(iso.repoRoot, baseRefName);
+      await teardownUnlocked({ ...iso, baseRefName }, { removeMetadata: true }).catch(() => {});
       throw err;
     }
-
-    const copiedRes = await copyIgnoredConfigs(iso.repoRoot, iso.slotPath);
-    warnings.push(...copiedRes.warnings);
 
     iso.state = 'active';
     iso.baseCommit = baseCommit;
@@ -249,11 +266,6 @@ export async function ensureRoomReady(ws, th, { baseRef = null, persist = () => 
     iso.warnings = warnings;
     persist();
 
-    const cwd = worktreeWorkCwd(iso, th.dir);
-    resolveInside(iso.slotPath, cwd);
-    if (!existsSync(cwd)) {
-      throw new Error(`工作树基线中不存在目标子目录 "${th.dir}"`);
-    }
     return {
       rebuilt: rebuiltAfterTeardown,
       created: true,
@@ -288,15 +300,18 @@ export async function diffRoom(ws, th, { maxDiffChars = 8_000, includePatch = tr
       patchTruncated: false,
     };
   }
-  const diff = await computeNetDiff(iso.slotPath, iso.baseCommit, { maxDiffChars, includePatch });
-  iso.lastDiff = compactDiffSummary(diff);
-  persist?.();
+  const snapBase = iso.baseCommit;
+  const diff = await computeNetDiff(iso.slotPath, snapBase, { maxDiffChars, includePatch });
+  if (iso.baseCommit === snapBase && iso.state !== 'removed') {
+    iso.lastDiff = compactDiffSummary(diff);
+    persist?.();
+  }
   return {
     active: true,
     state: iso.state,
     slotPath: iso.slotPath,
     repoRoot: iso.repoRoot,
-    baseCommit: iso.baseCommit,
+    baseCommit: snapBase,
     baseRef: iso.baseRef,
     ...diff,
   };
@@ -306,7 +321,7 @@ export async function teardownRoom(ws, th, { stopAgent = async () => {}, persist
   if (!isWorktreeThread(th)) return { tornDown: false };
   const iso = th.isolation;
   await stopAgent();
-  await withRepoLock(iso.repoRoot, async () => {
+  await withRepoLock(repoLockTarget(iso), async () => {
     await teardownUnlocked(iso, { removeMetadata });
   });
   persist();
@@ -318,11 +333,11 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
     throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式，无需收编`);
   }
   const iso = th.isolation;
-  if (!iso.baseCommit || !existsSync(iso.slotPath)) {
-    throw new Error(`会话 "${th.topic || th.id}" 当前没有活跃的隔离房间可收编`);
-  }
 
-  return withRepoLock(iso.repoRoot, async () => {
+  return withRepoLock(repoLockTarget(iso), async () => {
+    if (!iso.baseCommit || !existsSync(iso.slotPath)) {
+      throw new Error(`会话 "${th.topic || th.id}" 当前没有活跃的隔离房间可收编`);
+    }
     const res = await absorbWorktreeToMain({
       repoRoot: iso.repoRoot,
       worktreeRoot: iso.slotPath,
@@ -372,7 +387,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       dependencySyncRequired: depManifests.length > 0,
       dependencyManifests: depManifests,
       ...(depNotice ? { dependencyNotice: depNotice } : {}),
-      hint: '已将冲突标记写入主目录对应文件，请在主目录结合整体意图解决冲突并重跑验收；解决完毕后请放弃清理该隔离房间。',
+      hint: '已将冲突现场交回主目录（文本冲突已写入冲突标记，删除或二进制冲突请按冲突详情核对），请在主目录结合整体意图解决并重跑验收；解决完毕后请放弃清理该隔离房间。',
     };
   });
 }

@@ -15,6 +15,7 @@ const {
   assertThreadCanReset,
   diffThreadWorktree,
   discardThreadWorktree,
+  finishThreadIsolationTurn,
   getThreadView,
   prepareThreadExecution,
   removeThread,
@@ -504,23 +505,62 @@ await withTmp('wt-edges-', async (tmp) => {
   );
 
   // Special chars (Chinese, spaces, %PATH%, shell metacharacters) + 4 concurrent rooms
-  const topics = ['中文 主题 & %PATH%', 'feat $(echo pwn);ls', 'parallel-c', 'parallel-d'];
+  const topics = ['中文 主题 & %PATH%', 'feat $(echo pwn);ls', 'fix-package.lock', 'parallel-d'];
+  mkdirSync(join(mono, 'app', 'users', '[id]'), { recursive: true });
+  writeFileSync(join(mono, 'app', 'users', '[id]', 'page.tsx'), 'export default function Page(){}\n', 'utf8');
   const created = await Promise.all(topics.map((topic) => resolveThread({ cwd: mono, topic, role: 'coder' })));
   const preps = await Promise.all(created.map((c) => prepareThreadExecution(c.key)));
   for (let i = 0; i < preps.length; i++) {
     writeFileSync(join(preps[i].cwd, `file-${i}.txt`), `from-${i}\n`, 'utf8');
   }
+  const bracketSnapOk = preps.every((p) => existsSync(join(p.cwd, 'app', 'users', '[id]', 'page.tsx')));
   const diffs = await Promise.all(created.map((c) => diffThreadWorktree(c.key)));
   const absorbs = await Promise.all(created.map((c) => absorbThreadWorktree(c.key)));
   const leftoverRefs = git(mono, ['for-each-ref', 'refs/harness-bus']);
   check(
-    '4 concurrent worktrees (including CJK, spaces, %PATH%, shell metacharacters) serialize cleanly with zero lock contention, zero injection, and zero leftover refs',
-    diffs.every((d) => d.changedFiles === 1) &&
+    '4 concurrent worktrees (CJK, spaces, %PATH%, shell metacharacters, .lock topic, Next.js [id] routes) serialize cleanly with zero lock contention, zero injection, and zero leftover refs',
+    bracketSnapOk &&
+      diffs.every((d) => d.changedFiles === 1) &&
       absorbs.every((a) => a.absorbed === true && a.tornDown === true) &&
       [0, 1, 2, 3].every((i) => readNorm(join(mono, `file-${i}.txt`)) === `from-${i}\n`) &&
       leftoverRefs === '',
-    JSON.stringify({ diffs: diffs.map((d) => d.changedFiles), absorbs: absorbs.map((a) => a.absorbed), leftoverRefs }),
+    JSON.stringify({ bracketSnapOk, diffs: diffs.map((d) => d.changedFiles), absorbs: absorbs.map((a) => a.absorbed), leftoverRefs }),
   );
+
+  // P0-1 & P1-1 & P1-3 regression checks:
+  // (a) neverStarted queued cancellation does NOT tear down live room
+  const rLive = await resolveThread({ cwd: mono, topic: 'queued-safe', role: 'coder' });
+  const pLive = await prepareThreadExecution(rLive.key);
+  const cancelledQueued = await finishThreadIsolationTurn(rLive.key, { ok: false, cancelled: true, neverStarted: true });
+  check(
+    'P0-1: finishThreadIsolationTurn ignores neverStarted queued cancellations and preserves active room',
+    cancelledQueued === null && existsSync(pLive.cwd) && getThreadView(rLive.key).isolation?.state === 'active',
+  );
+  // (b) pre-existing ignored file collision refuses to silently overwrite
+  writeFileSync(join(mono, '.gitignore'), 'local-secret.txt\n', 'utf8');
+  writeFileSync(join(mono, 'local-secret.txt'), 'KEEP-MY-SECRET\n', 'utf8');
+  writeFileSync(join(pLive.cwd, '.gitignore'), '# unignored in room\n', 'utf8');
+  writeFileSync(join(pLive.cwd, 'local-secret.txt'), 'OVERWRITE-ATTEMPT\n', 'utf8');
+  const collisionBlocked = await rejectsMatch(() => absorbThreadWorktree(rLive.key), /收编中止.*local-secret\.txt/);
+  check(
+    'P1-1: absorb aborts cleanly instead of silently overwriting a pre-existing ignored file in main repo',
+    collisionBlocked && readNorm(join(mono, 'local-secret.txt')) === 'KEEP-MY-SECRET\n',
+  );
+  await discardThreadWorktree(rLive.key);
+  await removeThread(rLive.key);
+
+  // (c) missing subdir in clean baseRef cleans up worktree & internal ref cleanly on failure
+  mkdirSync(join(mono, 'new-uncommitted-sub'), { recursive: true });
+  const rMissSub = await resolveThread({ cwd: mono, dir: 'new-uncommitted-sub', topic: 'miss-sub', role: 'coder', baseRef: 'HEAD' });
+  const missSubErr = await rejectsMatch(() => prepareThreadExecution(rMissSub.key, { baseRef: 'HEAD' }), /不存在目标子目录/);
+  const missView = getThreadView(rMissSub.key);
+  const missRefs = git(mono, ['for-each-ref', 'refs/harness-bus']);
+  check(
+    'P1-3: ensureRoomReady cleans up slot dir, worktree metadata, and base ref when subdir does not exist in baseRef',
+    missSubErr && !existsSync(missView.isolation.slotPath) && missView.isolation.state === 'removed' && missRefs === '',
+    JSON.stringify({ missSubErr, iso: missView.isolation, missRefs }),
+  );
+  await removeThread(rMissSub.key);
 
   await removeThread(directTh.key);
   await removeThread(isoSub.key);

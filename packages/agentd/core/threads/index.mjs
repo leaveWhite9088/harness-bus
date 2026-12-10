@@ -16,10 +16,12 @@ export {
   removeThread,
   resetThreadsForTest,
   resolveThread,
+  runWithPreparedThread,
   setThreadHooks,
   sweepIdle,
   touchThreadByKey,
   updateThread,
+  worktreeWorkspaceRoot,
 } from './manager.mjs';
 export { canonicalDir, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 export { SEP, checkId, getWorkspace, keyOf } from './store.mjs';

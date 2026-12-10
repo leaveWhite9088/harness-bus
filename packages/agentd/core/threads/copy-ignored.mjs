@@ -1,5 +1,5 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { gitExec } from './git.mjs';
 import { resolveInside } from './paths.mjs';
 
@@ -93,7 +93,7 @@ function compileIncludeRules(lines) {
     } else if (anchored || hasSlash) {
       re = new RegExp(`^${body}(?:/.*)?$`);
     } else {
-      re = new RegExp(`^(?:.*/)?${body}$`);
+      re = new RegExp(`^(?:.*/)?${body}(?:/.*)?$`);
     }
     rules.push({ negated, re });
   }
@@ -109,8 +109,8 @@ function matchesIncludeRules(relPath, rules) {
   return matched;
 }
 
-function collectFilesInDir(repoRoot, relDir, out, deadline) {
-  if (Date.now() > deadline) return;
+function collectFilesInDir(repoRoot, relDir, out, deadline, budget) {
+  if (Date.now() > deadline || budget.left <= 0) return;
   if (hasBlacklistedSegment(relDir)) return;
   let absDir;
   try {
@@ -125,14 +125,24 @@ function collectFilesInDir(repoRoot, relDir, out, deadline) {
     return;
   }
   for (const ent of entries) {
-    if (Date.now() > deadline) return;
+    if (Date.now() > deadline || budget.left <= 0) return;
+    budget.left -= 1;
     const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
     if (hasBlacklistedSegment(childRel)) continue;
     if (ent.isDirectory()) {
-      collectFilesInDir(repoRoot, childRel, out, deadline);
+      collectFilesInDir(repoRoot, childRel, out, deadline, budget);
     } else if (ent.isFile() || ent.isSymbolicLink()) {
       out.push(childRel);
     }
+  }
+}
+
+function lstatExists(p) {
+  try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -165,21 +175,27 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
     return { copied, warnings };
   }
 
-  const candidateFiles = [];
+  const directFiles = [];
+  const ignoredDirs = [];
   for (const raw of ignoredRes.stdout.split('\0').filter(Boolean)) {
-    if (Date.now() > deadline) {
-      warnings.push('扫描忽略配置文件超时，已跳过剩余项');
-      break;
-    }
     const clean = raw.replace(/\\/g, '/');
     if (clean.endsWith('/')) {
       const dirRel = clean.replace(/\/+$/, '');
-      if (hasBlacklistedSegment(dirRel)) continue;
-      collectFilesInDir(repoRoot, dirRel, candidateFiles, deadline);
-    } else {
-      if (hasBlacklistedSegment(clean)) continue;
-      candidateFiles.push(clean);
+      if (!hasBlacklistedSegment(dirRel)) ignoredDirs.push(dirRel);
+    } else if (!hasBlacklistedSegment(clean)) {
+      directFiles.push(clean);
     }
+  }
+
+  // Process direct ignored files first (e.g. root .env*) so large ignored directories can never starve them.
+  const candidateFiles = [...directFiles];
+  for (const dirRel of ignoredDirs) {
+    if (Date.now() > deadline) {
+      warnings.push('扫描忽略配置文件超时，已跳过剩余目录');
+      break;
+    }
+    const perDirDeadline = Math.min(deadline, Date.now() + 400);
+    collectFilesInDir(repoRoot, dirRel, candidateFiles, perDirDeadline, { left: 1000 });
   }
 
   for (const rel of candidateFiles) {
@@ -199,10 +215,12 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
         warnings.push(`跳过过大配置文件 ${rel} (${Math.round(st.size / 1024)} KB)`);
         continue;
       }
-      const safeDest = resolveInside(worktreeRoot, rel);
-      if (existsSync(safeDest)) continue;
-      mkdirSync(dirname(safeDest), { recursive: true });
-      copyFileSync(safeSrc, safeDest);
+      const parentRel = dirname(rel);
+      const safeDestDir = parentRel === '.' ? worktreeRoot : resolveInside(worktreeRoot, parentRel);
+      const destLeaf = join(safeDestDir, basename(rel));
+      if (lstatExists(destLeaf)) continue;
+      mkdirSync(safeDestDir, { recursive: true });
+      copyFileSync(safeSrc, destLeaf);
       copied.push(rel);
     } catch (err) {
       warnings.push(`跳过配置文件 ${rel}: ${err.message}`);
