@@ -26,6 +26,7 @@ export const BOOL_FLAGS = new Set([
   'json',
   'native',
   'no-open',
+  'no-worktree',
   'probe',
   'refresh',
   'remove',
@@ -38,6 +39,7 @@ export const BOOL_FLAGS = new Set([
   'test',
   'version',
   'watch',
+  'worktree',
 ]);
 
 // Flags that take a value. Together with BOOL_FLAGS this is the full set the CLI
@@ -51,6 +53,7 @@ export const VALUE_FLAGS = new Set([
   'anthropic',
   'api-key',
   'api-key-env',
+  'base',
   'base-url',
   'cli',
   'context',
@@ -104,11 +107,11 @@ export const COMMAND_SPECS = {
   list: { flags: ['cwd', 'json'], positionals: 0 },
   models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (_rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
   run: {
-    flags: ['cwd', 'dir', 'thread', 'topic', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    flags: ['cwd', 'dir', 'thread', 'topic', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
   fanout: {
-    flags: ['cwd', 'dir', 'targets', 'spec-file', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    flags: ['cwd', 'dir', 'targets', 'spec-file', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
   tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (_rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
@@ -141,8 +144,8 @@ export const COMMAND_SPECS = {
     subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
   },
   thread: {
-    flags: ['cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after', 'job', 'jobId', 'json'],
-    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, transcript: 2, queue: 2 },
+    flags: ['cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after', 'job', 'jobId', 'full', 'force', 'json'],
+    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, transcript: 2, queue: 2 },
   },
 };
 
@@ -205,7 +208,9 @@ export function isManagedCliEnv(env = process.env) {
 
 export function managedBlockedLabel(cmd, rest = []) {
   if (MANAGED_BLOCKED_COMMANDS.has(cmd)) return `hbus ${cmd}`;
-  if (cmd === 'thread' && rest[0] === 'recover') return 'hbus thread recover';
+  if (cmd === 'thread' && (rest[0] === 'recover' || rest[0] === 'diff' || rest[0] === 'absorb' || rest[0] === 'discard')) {
+    return `hbus thread ${rest[0]}`;
+  }
   return null;
 }
 

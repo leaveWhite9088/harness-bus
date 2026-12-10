@@ -42,9 +42,12 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
    hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属会话
    ```
-5. **会话管理（统一收口至 `hbus thread`）**
+5. **会话与隔离工作树管理（统一收口至 `hbus thread`）**
    ```bash
    hbus thread <show|update|reset|probe|recover> <topic|key> [-C <目录>]     # 详情、空闲改配（--cli/--provider/--native/--model/--effort/--role）、重置上下文、探活或解除熔断
+   hbus thread diff <topic|key> [-C <目录>] [--full]                         # 查看隔离房间相对起点快照的净改动清单与差异
+   hbus thread absorb <topic|key> [-C <目录>]                                # 无痕三方收编净改动回当前分支并拆房（冲突时交回主目录就地解决）
+   hbus thread discard <topic|key> [-C <目录>] [--force]                     # 放弃改动并拆除隔离房间（主目录零污染）
    hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看会话持久化完整对话历史
    hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该会话的排队任务
    ```
@@ -63,7 +66,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 <!-- END:SKILL_ORIGIN_RULE -->
 2. **任务书说清楚，别硬贴整份源码**：派活交代清目标、关键路径、只读/改码边界与验收标准；子代理自己能读文件。
 3. **同模块续聊复同名，独立审查开新会话**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发会话，避免写作偏见。
-4. **同一大目录只留一位写码者**：并发多路时仅一位负责写码，其余仅做只读审查、调研或分属不同子目录。
+4. **写码默认自动隔离，主控三态闭环收口**：在 Git 仓库下，`coder` / `debugger` / `tester` 等写码角色（以及 `--worktree`）默认自动进入独立隔离工作树（只读角色继续直通主目录；极重依赖小改可传 `--no-worktree` 直通）。子代理交卷后，主控先用 `hbus thread diff` 复核净改动，再自主决定：① **返工**（同 `--topic` 续聊复用原房）、② **收编**（`hbus thread absorb` 无痕回流并自动拆房，若涉及依赖清单变动则顺手在主目录同步依赖；遇冲突时主控结合全局意图在主目录就地解决并重跑验收，再 `discard` 清理房间）、③ **放弃**（`hbus thread discard` 拆房，主目录一字节不动）。同目录确需并发写码时，先明确区分**赛马模式**（改同一目标 → 择优收编，**严禁端水强行融合，差方案果断 `discard`**）还是**分工模式**（改不同模块 → 逐一验收、依次 `absorb`）。拆房后下次唤醒同 `--topic` 会话会在原路径自动重铺主目录最新代码并续接长线记忆。
 5. **禁止死循环轮询与盲等登录**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇未登录或凭证失效报错时，按报错区分渠道鉴权还是原生登录，**直接把具体指引转告用户**（或改用其他已就绪工具/渠道），绝不擅自自动触发登录或原地重试；若用户明确要求发起设备码登录，先用 `hbus auth login <cli>` 拿到链接与设备码**立即转告用户**（Windows 短命令沙盒下先确保守护进程常驻并用 `hbus auth status <cli>` 复核后台存活），等用户确认后再查状态，绝不紧接着阻塞死等。`hbus auth` 的「无法判断」只代表没扫到已知凭证线索、**不等于未登录**：若用户刚完成设备码登录或已确认登录，不要反复催其重登，也**严禁翻读用户本地明文凭证文件**，可直接发起一次极简原生试跑（如 `hbus run --cli <cli> --native "只回复 OK"`）验证实际可用性。
 6. **交卷必复核**：子代理回复“已完成”后，主控必须复核关键改动或亲自跑一遍验收再向用户汇报。
 

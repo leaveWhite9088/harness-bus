@@ -5,7 +5,7 @@ import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, providerChoiceOf, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
 
-export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, ephemeral = false, probe = false }) {
+export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, extraEnv = null, ephemeral = false, probe = false }) {
   const base = AGENTS[type];
   if (!base) throw new Error(`unknown type "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   if (!cwd || typeof cwd !== 'string') throw new Error('an instance needs a directory (cwd)');
@@ -35,6 +35,7 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     label: `${base.label} (${shortId})`,
     defaultCwd: cwd,
     env,
+    extraEnv,
   };
   return new AcpClient(id, spec, { assertProcessLimit, ensureProcessSlot, withStartLock });
 }

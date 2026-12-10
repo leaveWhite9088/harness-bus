@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, withDaemon } from './common.mjs';
-import { authFixHint, formatCliStatusLines, formatFanoutResult, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { authFixHint, formatCliStatusLines, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
   const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
@@ -137,6 +137,10 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'run') {
+    if (flags.worktree && flags['no-worktree']) {
+      io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
+      return 2;
+    }
     const prompt = await resolvePromptText(rest, flags);
     if (!prompt) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
@@ -145,6 +149,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const cwd = flags.thread && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
     const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
     const provPatch = providerPatchOf(flags);
+    const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
+    const baseRef = strVal(flags.base) || undefined;
     try {
       const res = await withDaemon((c) =>
         c.call(
@@ -159,6 +165,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
             ...(flags.effort ? { effort: String(flags.effort) } : {}),
             ...provPatch,
             ...(flags.dir ? { dir: String(flags.dir) } : {}),
+            ...(isolate !== undefined ? { isolate } : {}),
+            ...(baseRef ? { baseRef } : {}),
             ...(flags.reset ? { reset: true } : {}),
             ...(effectiveAsync ? { async: true } : {}),
             ...(waitMs ? { waitMs } : {}),
@@ -180,8 +188,14 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'fanout') {
+    if (flags.worktree && flags['no-worktree']) {
+      io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
+      return 2;
+    }
     const cwd = resolveCwd(flags);
     const providerPatch = providerPatchOf(flags);
+    const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
+    const baseRef = strVal(flags.base) || undefined;
     let targets = [];
     if (strVal(flags['spec-file'])) {
       const parsed = JSON.parse(readFileSync(resolve(String(flags['spec-file'])), 'utf8'));
@@ -216,6 +230,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         {
           cwd,
           ...(strVal(flags.dir) ? { dir: String(flags.dir) } : {}),
+          ...(isolate !== undefined ? { isolate } : {}),
+          ...(baseRef ? { baseRef } : {}),
           prompt: prompt || undefined,
           targets,
           ...(effectiveAsync ? { async: true } : {}),
@@ -268,11 +284,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
+    const waitIsoLine = formatIsoTurnLine(res.isolation, res.topic || res.thread);
     const summary =
       res.reason === 'done'
-        ? `任务完成: ${res.jobId}\n${formatTail(res.snapshot, 'summary')}`
+        ? `任务完成: ${res.jobId}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
-          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}\n${formatTail(res.snapshot, 'tools')}`
+          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
             : res.reason === 'empty'

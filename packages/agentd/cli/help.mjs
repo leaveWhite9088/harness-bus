@@ -12,15 +12,15 @@ export function helpText() {
     '高频协作:',
     '  hbus list [-C|--cwd <dir>] [--json]             查看已就绪/未安装原生工具、推荐角色与当前目录会话',
     '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
-    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
-    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --worktree|--no-worktree --base <ref> --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
+    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
     '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属会话',
     '',
     '会话管理（统一入口，运行 hbus thread --help 查看详情）:',
-    '  hbus thread <show|update|reset|probe|recover|transcript|queue> <topic|key> [选项]',
-    '      查看详情、空闲改配（含 --native 切回自带登录）、重置上下文、探活、解除熔断、查持久化历史或管理排队',
+    '  hbus thread <show|update|reset|diff|absorb|discard|probe|recover|transcript|queue> <topic|key> [选项]',
+    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃、探活、解除熔断、查历史或管理排队',
     '',
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
@@ -83,6 +83,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --effort <lvl> | --clear-effort  设置或清空推理强度
       --role <id> | --clear-role       设置或清空绑定角色
   hbus thread reset <topic|key> [-C <dir>] [--json]       不发任务直接清空会话上下文
+  hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
+  hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
+  hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
   hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  原地探活并刷新模型列表
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
   hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
@@ -138,6 +141,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --model <id>        指定模型
   --effort <level>    推理强度
   --provider <id>     使用第三方渠道；--native / --clear-provider 切回自带登录
+  --worktree          强制开启 Git 工作树隔离（写码角色 coder/debugger/tester 默认开启）
+  --no-worktree       强制直通主目录（跳过自动隔离）
+  --base <ref>        以指定 Git 提交/分支为干净起点开启隔离房间（默认拍主目录当前状态）
   --reset             派活前重置会话上下文
   --async             立即返回 jobId；--sync-wait|--wait <秒> 指定同步等待时长（0 等价 --async）
   --timeout <秒>      单次任务超时
@@ -161,6 +167,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --model <id>        统一指定模型
   --effort <level>    统一推理强度
   --provider <id>     统一使用第三方渠道；--native / --clear-provider 切回自带登录
+  --worktree          强制为每路开启独立 Git 隔离工作树（写码角色默认每路独立隔离）
+  --no-worktree       强制直通主目录
+  --base <ref>        以指定 Git 提交/分支作为干净基线开启隔离
   --stdin | --file <路径>  从标准输入或文件读取任务
   --async             立即返回；--sync-wait|--wait <秒> 指定同步等待时长
   --timeout <秒>      单路任务超时

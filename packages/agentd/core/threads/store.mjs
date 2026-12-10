@@ -138,13 +138,27 @@ export function loadWorkspacesFromDisk() {
       if (!existsSync(file)) continue;
       const raw = JSON.parse(readFileSync(file, 'utf8'));
       if (!raw || typeof raw !== 'object' || !raw.root) continue;
-      const loaded = Array.isArray(raw.threads) ? raw.threads.map((t) => ({ ...t, ephemeral: Boolean(t.ephemeral) })) : [];
+      const loaded = Array.isArray(raw.threads)
+        ? raw.threads.map((t) => {
+            const copy = { ...t, ephemeral: Boolean(t.ephemeral) };
+            if (copy.isolation?.mode === 'worktree' && copy.isolation.state === 'active') {
+              const aliveOnDisk = Boolean(copy.isolation.baseCommit && existsSync(copy.isolation.slotPath));
+              copy.isolation = { ...copy.isolation, state: aliveOnDisk ? 'pending_review' : 'removed' };
+            }
+            return copy;
+          })
+        : [];
+      const protectedIds = new Set(
+        loaded
+          .filter((t) => t.isolation?.mode === 'worktree' && t.isolation.baseCommit && existsSync(t.isolation.slotPath))
+          .map((t) => t.id),
+      );
       const ws = {
         id: String(raw.id || name),
         root: String(raw.root),
         label: String(raw.label || basename(String(raw.root)) || name),
         updatedAt: raw.updatedAt || new Date().toISOString(),
-        threads: pruneThreadList(loaded),
+        threads: pruneThreadList(loaded, { busyIds: protectedIds }),
       };
       workspaces.set(ws.id, ws);
     } catch (err) {

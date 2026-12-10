@@ -29,8 +29,13 @@ function resolveRemoveKey(args) {
 
 export function threadOps(ctx) {
   return {
-    'thread.list': ({ cwd, onlyBusy } = {}) => {
-      const workspaces = threads.listWorkspaces({ cwd });
+    'thread.list': ({ cwd, onlyBusy, _scopedThreadKey = null } = {}) => {
+      let workspaces = threads.listWorkspaces({ cwd });
+      if (_scopedThreadKey) {
+        workspaces = workspaces
+          .map((w) => ({ ...w, threads: w.threads.filter((t) => t.key === _scopedThreadKey) }))
+          .filter((w) => w.threads.length > 0);
+      }
       const flat = workspaces.flatMap((w) => w.threads);
       const filtered = onlyBusy ? flat.filter((t) => t.busy || t.waiting > 0) : flat;
       return {
@@ -82,7 +87,8 @@ export function threadOps(ctx) {
     'thread.start': async (args) => {
       const a = getAgent(resolveKey(args));
       threads.assertThreadConfigured(a.name);
-      await a.serialized(() => a.ensureReady());
+      const prep = await threads.prepareThreadExecution(a.name);
+      await a.serialized(() => a.ensureReady(prep.isolated ? prep.cwd : undefined));
       return a.status();
     },
 
@@ -105,10 +111,36 @@ export function threadOps(ctx) {
       if (a.inUse || a.waitingJobs().length > 0) {
         throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }
-      const sessionId = await a.newSession(args.cwd);
+      await threads.assertThreadCanReset(a.name);
+      const prep = await threads.prepareThreadExecution(a.name);
+      const sessionId = await a.newSession(prep.isolated ? prep.cwd : args.cwd);
       const found = threads.findThreadByKey(a.name);
       publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
       return { thread: a.name, sessionId, cwd: a.cwd };
+    },
+
+    'thread.diff': async (args) => {
+      const key = resolveKey(args);
+      return threads.diffThreadWorktree(key, {
+        ...(args?.maxDiffChars !== undefined ? { maxDiffChars: args.maxDiffChars } : {}),
+        ...(args?.includePatch !== undefined ? { includePatch: Boolean(args.includePatch) } : {}),
+      });
+    },
+
+    'thread.absorb': async (args) => {
+      const key = resolveKey(args);
+      const res = await threads.absorbThreadWorktree(key);
+      const found = threads.findThreadByKey(key);
+      publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? null, thread: key }));
+      return res;
+    },
+
+    'thread.discard': async (args) => {
+      const key = resolveKey(args);
+      const res = await threads.discardThreadWorktree(key, { force: Boolean(args?.force) });
+      const found = threads.findThreadByKey(key);
+      publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? null, thread: key }));
+      return res;
     },
 
     'thread.transcript': (args) => {

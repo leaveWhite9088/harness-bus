@@ -10,6 +10,9 @@ export const THREAD_ARG_OPS = new Set([
   'thread.start',
   'thread.probe',
   'thread.new',
+  'thread.diff',
+  'thread.absorb',
+  'thread.discard',
   'thread.transcript',
   'thread.queue',
   'thread.queue.clear',
@@ -120,7 +123,9 @@ function checkManagedCaller(op, args, rawCallerToken) {
     deny(actor, null, op, args?.thread ?? args?.id ?? null, `managed child agent "${actor}" is not allowed to call "${op}"`);
   }
 
-  const callerWs = resolveCallerWorkspace(callerAgent);
+  const callerFound = callerAgent ? threads.findThreadByKey(callerAgent) : null;
+  const callerWs = callerFound?.ws ?? resolveCallerWorkspace(callerAgent);
+  const callerSandboxRoot = threads.worktreeWorkspaceRoot(callerFound?.th);
 
   const requireCallerWs = (target) => {
     if (!callerWs) {
@@ -129,11 +134,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return callerWs;
   };
 
+  const effectivePathRoot = (ws) => callerSandboxRoot || ws.root;
+
   const checkDirInsideCaller = (rawPath, _label) => {
     if (!rawPath) return null;
     const ws = requireCallerWs(String(rawPath));
     try {
-      return threads.resolveInside(ws.root, rawPath);
+      return threads.resolveInside(effectivePathRoot(ws), rawPath);
     } catch (err) {
       deny(actor, ws.id, op, String(rawPath), err?.message ?? String(err));
     }
@@ -143,12 +150,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
     const safeCwd = cwdVal ? checkDirInsideCaller(cwdVal, `${labelPrefix}cwd`) : null;
     if (dirVal !== undefined && dirVal !== null && String(dirVal).trim() !== '') {
       const ws = requireCallerWs(String(dirVal));
-      const base = safeCwd || ws.root;
+      const rootBound = effectivePathRoot(ws);
+      const base = safeCwd || rootBound;
       const rawDir = String(dirVal).trim();
       try {
         const candidate = isAbsolute(rawDir) ? resolve(rawDir) : resolve(base, rawDir);
-        const safeTarget = threads.resolveInside(ws.root, candidate);
-        const relDir = threads.relativeInside(ws.root, safeTarget);
+        const safeTarget = threads.resolveInside(rootBound, candidate);
+        const relDir = threads.relativeInside(rootBound, safeTarget);
         return { cwd: safeCwd ? ws.root : undefined, dir: relDir };
       } catch (err) {
         deny(actor, ws.id, op, String(dirVal), err?.message ?? String(err));
@@ -156,7 +164,8 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
     if (safeCwd) {
       const ws = requireCallerWs(String(cwdVal));
-      const relCwd = threads.relativeInside(ws.root, safeCwd);
+      const rootBound = effectivePathRoot(ws);
+      const relCwd = threads.relativeInside(rootBound, safeCwd);
       if (relCwd !== '.') {
         return { cwd: ws.root, dir: relCwd };
       }
@@ -172,6 +181,9 @@ function checkManagedCaller(op, args, rawCallerToken) {
     if (!targetWsId || targetWsId !== ws.id) {
       deny(actor, ws.id, op, String(targetKey), `managed child agent "${actor}" cannot access thread outside its workspace`);
     }
+    if (callerSandboxRoot && String(targetKey) !== callerAgent) {
+      deny(actor, ws.id, op, String(targetKey), `isolated managed child agent "${actor}" cannot access sibling room or other thread "${targetKey}"`);
+    }
   };
 
   const checkJobBelongsToCaller = (jobId, { strict = false } = {}) => {
@@ -186,7 +198,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
       if (!ownerWsId || ownerWsId !== ws.id) {
         deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot access job outside its workspace`);
       }
+      if (callerSandboxRoot && owner.name !== callerAgent) {
+        deny(actor, ws.id, op, jid, `isolated managed child agent "${actor}" cannot access sibling room job "${jid}"`);
+      }
       return;
+    }
+    if (callerSandboxRoot && !jid.startsWith(`${callerAgent}-`)) {
+      deny(actor, ws.id, op, jid, `isolated managed child agent "${actor}" cannot access sibling room job "${jid}"`);
     }
     const sepAt = jid.indexOf(threads.SEP);
     if (sepAt > 0) {
@@ -199,6 +217,21 @@ function checkManagedCaller(op, args, rawCallerToken) {
     if (strict) {
       deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot subscribe to unowned job "${jid}"`);
     }
+  };
+
+  const enforceIsolatedDispatch = (spec, targetLabel) => {
+    if (!callerSandboxRoot) return {};
+    const ws = requireCallerWs(targetLabel);
+    if (spec?.isolate === false || spec?.worktree === false) {
+      deny(actor, ws.id, op, targetLabel, `isolated managed child agent "${actor}" cannot bypass worktree isolation into main repo`);
+    }
+    if (spec?.baseRef !== undefined && spec?.baseRef !== null && String(spec.baseRef).trim() !== '') {
+      deny(actor, ws.id, op, targetLabel, `isolated managed child agent "${actor}" cannot override isolation baseRef`);
+    }
+    if (spec?.base !== undefined && spec?.base !== null && String(spec.base).trim() !== '') {
+      deny(actor, ws.id, op, targetLabel, `isolated managed child agent "${actor}" cannot override isolation base`);
+    }
+    return { isolate: true };
   };
 
   const allow = (ws = callerWs) => ({ isManaged: true, actor, callerWs: ws, overrides });
@@ -219,6 +252,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
   if (op === 'thread.list') {
     if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
     overrides.cwd = ws.root;
+    if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
     return allow(ws);
   }
   if (op === 'receipts' || op === 'stats') {
@@ -253,6 +287,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
         deny(actor, ws.id, op, String(targetKey), `managed child agent "${actor}" is not allowed to mutate model on existing thread "${targetKey}"`);
       }
     }
+  } else if (callerSandboxRoot && args?.topic && !['run', 'fanout'].includes(op)) {
+    const selfTopic = callerFound?.th?.topic;
+    const selfId = callerFound?.th?.id;
+    const wanted = String(args.topic).trim();
+    if (wanted !== selfTopic && wanted !== selfId) {
+      deny(actor, ws.id, op, wanted, `isolated managed child agent "${actor}" cannot access sibling room topic "${wanted}"`);
+    }
   }
   if (args?.jobId) {
     checkJobBelongsToCaller(args.jobId);
@@ -261,8 +302,11 @@ function checkManagedCaller(op, args, rawCallerToken) {
   const isPathNormOp = op === 'run' || op === 'fanout';
   const topNorm = normalizeCwdAndDir(args?.cwd, args?.dir);
   if (isPathNormOp) {
+    Object.assign(overrides, enforceIsolatedDispatch(args, String(args?.thread ?? args?.topic ?? 'run')));
     if (topNorm.cwd !== undefined) overrides.cwd = topNorm.cwd;
     if (topNorm.dir !== undefined) overrides.dir = topNorm.dir;
+  } else if (callerSandboxRoot && topNorm.cwd !== undefined) {
+    overrides.cwd = topNorm.cwd;
   }
 
   if (op === 'fanout' && Array.isArray(args?.targets)) {
@@ -271,17 +315,23 @@ function checkManagedCaller(op, args, rawCallerToken) {
     let targetsChanged = false;
     for (const item of args.targets) {
       if (!item || typeof item !== 'object') {
-        normalizedTargets.push(item);
+        if (callerSandboxRoot) {
+          normalizedTargets.push({ cli: String(item), isolate: true });
+          targetsChanged = true;
+        } else {
+          normalizedTargets.push(item);
+        }
         continue;
       }
       if (item.thread) checkThreadBelongsToCaller(item.thread);
       if (item.reset) {
         deny(actor, ws.id, op, String(item.thread ?? item.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
       }
+      const isoPatch = enforceIsolatedDispatch(item, String(item.thread ?? item.topic ?? 'fanout'));
       const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
       const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
-      if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined) {
-        const nextItem = { ...item };
+      if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined || Object.keys(isoPatch).length > 0) {
+        const nextItem = { ...item, ...isoPatch };
         if (itemNorm.cwd !== undefined) nextItem.cwd = itemNorm.cwd;
         if (itemNorm.dir !== undefined) nextItem.dir = itemNorm.dir;
         normalizedTargets.push(nextItem);
@@ -299,10 +349,11 @@ function checkManagedCaller(op, args, rawCallerToken) {
 export function scopeArgs(op, args) {
   const cleanArgs = args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {};
   delete cleanArgs._scopedWorkspaceId;
+  delete cleanArgs._scopedThreadKey;
   const rawCallerToken = cleanArgs.callerToken;
   delete cleanArgs.callerToken;
 
-  const { actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
+  const { isManaged, actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
   const nextArgs = Object.keys(overrides).length ? { ...cleanArgs, ...overrides } : cleanArgs;
 
   const threadKey = nextArgs?.thread ?? null;
@@ -310,10 +361,18 @@ export function scopeArgs(op, args) {
 
   const found = threads.findThreadByKey(threadKey);
   if (found && nextArgs?.cwd) {
+    const slotPath = found.th?.isolation?.mode === 'worktree' ? found.th.isolation.slotPath : null;
     try {
       const safeCwd = threads.resolveInside(found.ws.root, nextArgs.cwd);
       return { ...nextArgs, cwd: safeCwd };
     } catch (err) {
+      if (!isManaged && slotPath) {
+        try {
+          const safeSlotCwd = threads.resolveInside(slotPath, nextArgs.cwd);
+          return { ...nextArgs, cwd: safeSlotCwd };
+        } catch {
+        }
+      }
       deny(actor, found.ws.id, op, String(nextArgs.cwd), err?.message ?? String(err));
     }
   }

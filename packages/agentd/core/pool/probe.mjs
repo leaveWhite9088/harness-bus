@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { GLOBAL_DIR } from '../base/index.mjs';
 import { AGENTS, defaultModelFor, effortOf } from '../env/index.mjs';
@@ -105,7 +106,7 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
     {
       id: `probe-${agent.type}-t-${++probeSeq}`,
       type: agent.type,
-      cwd: agent.spec.defaultCwd || agent.cwd || PROBE_DIR,
+      cwd: existsSync(agent.spec.defaultCwd || '') ? agent.spec.defaultCwd : existsSync(agent.cwd || '') ? agent.cwd : PROBE_DIR,
       model: agent.preferModel,
       effort: agent.preferEffort,
       provider: providerChoiceOf(agent.spec),
