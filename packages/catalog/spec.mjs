@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import rawCatalog from './clis.json' with { type: 'json' };
 
 function deepFreeze(val) {
@@ -77,6 +77,7 @@ export function resolveDirSpec(dir, env = {}, home = '', { resolveEnv = false } 
   for (const key of dir.env ?? []) {
     const raw = String(e[key] ?? '').trim();
     if (!raw) continue;
+    if (key.startsWith('XDG_') && !isAbsolute(raw)) continue;
     const base = resolveEnv || dir.fromEnv === 'parent' || dir.fromEnv === 'resolve' ? resolve(raw) : raw;
     if (dir.fromEnv === 'parent') {
       const parent = dirname(base);

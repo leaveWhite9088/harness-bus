@@ -99,7 +99,12 @@ export function auditEntryPaths(driver, install, { piAdapterPath = DEFAULT_PI_AD
   const statusSpec = driver.auth?.status;
   if (statusSpec?.pkg && statusSpec?.bin) {
     const dir = install.dir(statusSpec.pkg);
-    const bin = dir ? packageBin(dir, statusSpec.bin, statusSpec.fallback) : null;
+    const pkgBin = dir ? packageBin(dir, statusSpec.bin, statusSpec.fallback) : null;
+    const optBin =
+      !pkgBin && statusSpec.optionalBin
+        ? (install.bin?.(statusSpec.optionalBin) ?? findBinaryInDirs(statusSpec.optionalBin, defaultBinDirs()))
+        : null;
+    const bin = pkgBin || optBin;
     if (!bin || !isFileSafe(bin)) issues.push(`auth status bin missing: ${bin ?? statusSpec.bin}`);
   }
   if (typeof driver.paths === 'function') {
@@ -127,10 +132,17 @@ function resolveFlagTarget(driver, install, targetKind) {
     const st = driver.auth?.status;
     if (!st?.pkg) return null;
     const dir = install.dir(st.pkg);
-    if (!dir) return null;
-    const bin = packageBin(dir, st.bin, st.fallback);
-    if (!isFileSafe(bin)) return null;
-    return /\.(?:m?js|cjs)$/i.test(bin) ? { cmd: install.node, prefixArgs: [bin] } : { cmd: bin, prefixArgs: [] };
+    if (dir) {
+      const bin = packageBin(dir, st.bin, st.fallback);
+      if (isFileSafe(bin)) {
+        return /\.(?:m?js|cjs)$/i.test(bin) ? { cmd: install.node, prefixArgs: [bin] } : { cmd: bin, prefixArgs: [] };
+      }
+    }
+    if (st.optionalBin) {
+      const bin = install.bin?.(st.optionalBin) ?? findBinaryInDirs(st.optionalBin, defaultBinDirs());
+      return bin && isFileSafe(bin) ? { cmd: bin, prefixArgs: [] } : null;
+    }
+    return null;
   }
   if (targetKind === 'optionalBin') {
     const name = driver.auth?.status?.optionalBin;

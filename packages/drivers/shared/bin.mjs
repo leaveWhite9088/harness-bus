@@ -145,7 +145,7 @@ export function fallbackNodeModuleRoots(node = process.execPath, { env = process
     }
     if (pnpmHome) out.push(join(pnpmHome, 'global', '5', 'node_modules'));
     out.push(join(bunInstall, 'install', 'global', 'node_modules'));
-    out.push('/usr/local/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
+    out.push('/usr/local/lib/node_modules', '/usr/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
     for (const dir of cliNodeModuleDirs(env, unixHome, platform)) out.push(dir);
   }
   return out;
@@ -166,7 +166,7 @@ export function probeNpmGlobalRoot({ env = process.env, platform = process.platf
     if (platform !== 'win32' && r?.error?.code === 'ENOENT') {
       const candidates = [
         ...(platform === process.platform && process.execPath ? [join(dirname(process.execPath), 'npm')] : []),
-        ...(platform === 'darwin' ? ['/opt/homebrew/bin/npm', '/usr/local/bin/npm'] : []),
+        ...(platform === 'darwin' ? ['/opt/homebrew/bin/npm', '/usr/local/bin/npm'] : ['/usr/local/bin/npm', '/usr/bin/npm']),
       ];
       for (const bin of new Set(candidates)) {
         if (!existsSync(bin)) continue;
