@@ -1,7 +1,8 @@
 import '../lib/isolate.mjs';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { walkFiles } from '../lib/source-scan.mjs';
 
 const { helpText, runCli } = await import('../../cli/index.mjs');
 const { BOOL_FLAGS, COMMAND_SPECS, KNOWN_FLAGS, QUEUE_SUBCOMMAND_LIMITS, VALUE_FLAGS, maxPositionals, parseArgv } =
@@ -22,182 +23,45 @@ async function capture(argv) {
 }
 
 // 1. Rejections must be loud, exit non-zero, and point at the right top-level command.
+// Tuple format: [name, argv, code, errHas, errNot?, outHas?]
 const cases = [
-  {
-    name: 'doctor rejects a stray positional and points at the top-level command',
-    argv: ['doctor', 'stop'],
-    code: 2,
-    errHas: ['未知参数', '"stop"', 'hbus stop'],
-  },
-  {
-    name: 'doctor rejects an unknown flag instead of reporting a missing value',
-    argv: ['doctor', '--stop'],
-    code: 2,
-    errHas: ['未知参数', '--stop'],
-    errNot: ['缺少取值'],
-  },
-  {
-    name: 'doctor rejects an unknown flag that carries a value (used to be silently ignored)',
-    argv: ['doctor', '--stop=1'],
-    code: 2,
-    errHas: ['未知参数', '--stop'],
-  },
-  {
-    name: 'doctor rejects valid flags that belong to other commands (e.g. --reset, --wait)',
-    argv: ['doctor', '--reset'],
-    code: 2,
-    errHas: ['不支持参数', '--reset'],
-  },
-  {
-    name: 'doctor rejects value flags belonging to other commands instead of claiming missing value',
-    argv: ['doctor', '--wait'],
-    code: 2,
-    errHas: ['不支持参数', '--wait'],
-    errNot: ['缺少取值'],
-  },
-  {
-    name: 'restart rejects --force / --json per its own help spec',
-    argv: ['restart', '--force'],
-    code: 2,
-    errHas: ['不支持参数', '--force'],
-  },
-  {
-    name: 'stop rejects --all belonging to ps/init',
-    argv: ['stop', '--all'],
-    code: 2,
-    errHas: ['不支持参数', '--all'],
-  },
-  {
-    name: 'list rejects --model belonging to run/models',
-    argv: ['list', '--model', 'gpt-5'],
-    code: 2,
-    errHas: ['不支持参数', '--model'],
-  },
-  {
-    name: 'update alias rejects stray positionals just like upgrade',
-    argv: ['update', 'bogus'],
-    code: 2,
-    errHas: ['未知参数', '"bogus"'],
-  },
-  {
-    name: 'unknown short flags (-m, -a, -t) are rejected instead of swallowed into prompt/positionals',
-    argv: ['run', '-m', 'gpt-5', 'hello'],
-    code: 2,
-    errHas: ['未知短参数', '-m'],
-  },
-  {
-    name: 'list rejects unknown short flag -a cleanly as short flag',
-    argv: ['list', '-a'],
-    code: 2,
-    errHas: ['未知短参数', '-a'],
-  },
-  {
-    name: 'doctor --probe still takes exactly one CLI name',
-    argv: ['doctor', '--probe', 'codex', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'doctor --probe --cli codex rejects an extra positional',
-    argv: ['doctor', '--probe', '--cli', 'codex', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'list rejects stray positionals',
-    argv: ['list', 'bogus'],
-    code: 2,
-    errHas: ['未知参数', '"bogus"'],
-  },
-  {
-    name: 'ps rejects unknown flags',
-    argv: ['ps', '--bogusflag'],
-    code: 2,
-    errHas: ['未知参数', '--bogusflag'],
-  },
-  {
-    name: 'version rejects stray positionals',
-    argv: ['version', 'bogus'],
-    code: 2,
-    errHas: ['未知参数'],
-  },
-  {
-    name: 'help reports an unknown topic with exit 2 and prints global help',
-    argv: ['help', 'bogus'],
-    code: 2,
-    errHas: ['未知帮助主题'],
-    outHas: ['hbus list'],
-  },
-  {
-    name: 'doctor --help prints doctor-specific help even when extra args are present',
-    argv: ['doctor', 'extra', '--help'],
-    code: 0,
-    outHas: ['hbus doctor', '--probe', 'hbus stop'],
-  },
-  {
-    name: 'known subcommand help still works',
-    argv: ['help', 'provider'],
-    code: 0,
-    outHas: ['hbus provider'],
-  },
-  {
-    name: 'models rejects a second positional or extra positional when --cli is given',
-    argv: ['models', '--cli', 'codex', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'tail rejects an extra positional when --job is already provided',
-    argv: ['tail', '--job', 'job-1', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'cancel rejects a second positional',
-    argv: ['cancel', 'job-1', 'extra'],
-    code: 2,
-    errHas: ['未知参数'],
-  },
-  {
-    name: 'provider list rejects a second positional',
-    argv: ['provider', 'list', 'extra'],
-    code: 2,
-    errHas: ['未知参数'],
-  },
-  {
-    name: 'provider show rejects a third positional',
-    argv: ['provider', 'show', 'someid', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'role show rejects a third positional',
-    argv: ['role', 'show', 'someid', 'extra'],
-    code: 2,
-    errHas: ['未知参数'],
-  },
-  {
-    name: 'thread show rejects a third positional or extra positional with --topic',
-    argv: ['thread', 'show', '--topic', 'api-fix', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
-  {
-    name: 'thread queue promote allows topic + jobId but rejects extra positional even with --topic',
-    argv: ['thread', 'queue', 'promote', '--topic', 'api-fix', 'job-1', 'extra'],
-    code: 2,
-    errHas: ['未知参数', '"extra"'],
-  },
+  ['doctor rejects a stray positional and points at the top-level command', ['doctor', 'stop'], 2, ['未知参数', '"stop"', 'hbus stop']],
+  ['doctor rejects an unknown flag instead of reporting a missing value', ['doctor', '--stop'], 2, ['未知参数', '--stop'], ['缺少取值']],
+  ['doctor rejects an unknown flag that carries a value (used to be silently ignored)', ['doctor', '--stop=1'], 2, ['未知参数', '--stop']],
+  ['doctor rejects valid flags that belong to other commands (e.g. --reset, --wait)', ['doctor', '--reset'], 2, ['不支持参数', '--reset']],
+  ['doctor rejects value flags belonging to other commands instead of claiming missing value', ['doctor', '--wait'], 2, ['不支持参数', '--wait'], ['缺少取值']],
+  ['restart rejects --force / --json per its own help spec', ['restart', '--force'], 2, ['不支持参数', '--force']],
+  ['stop rejects --all belonging to ps/init', ['stop', '--all'], 2, ['不支持参数', '--all']],
+  ['list rejects --model belonging to run/models', ['list', '--model', 'gpt-5'], 2, ['不支持参数', '--model']],
+  ['update alias rejects stray positionals just like upgrade', ['update', 'bogus'], 2, ['未知参数', '"bogus"']],
+  ['unknown short flags (-m, -a, -t) are rejected instead of swallowed into prompt/positionals', ['run', '-m', 'gpt-5', 'hello'], 2, ['未知短参数', '-m']],
+  ['list rejects unknown short flag -a cleanly as short flag', ['list', '-a'], 2, ['未知短参数', '-a']],
+  ['doctor --probe still takes exactly one CLI name', ['doctor', '--probe', 'codex', 'extra'], 2, ['未知参数', '"extra"']],
+  ['doctor --probe --cli codex rejects an extra positional', ['doctor', '--probe', '--cli', 'codex', 'extra'], 2, ['未知参数', '"extra"']],
+  ['list rejects stray positionals', ['list', 'bogus'], 2, ['未知参数', '"bogus"']],
+  ['ps rejects unknown flags', ['ps', '--bogusflag'], 2, ['未知参数', '--bogusflag']],
+  ['version rejects stray positionals', ['version', 'bogus'], 2, ['未知参数']],
+  ['help reports an unknown topic with exit 2 and prints global help', ['help', 'bogus'], 2, ['未知帮助主题'], [], ['hbus list']],
+  ['doctor --help prints doctor-specific help even when extra args are present', ['doctor', 'extra', '--help'], 0, [], [], ['hbus doctor', '--probe', 'hbus stop']],
+  ['known subcommand help still works', ['help', 'provider'], 0, [], [], ['hbus provider']],
+  ['models rejects a second positional or extra positional when --cli is given', ['models', '--cli', 'codex', 'extra'], 2, ['未知参数', '"extra"']],
+  ['tail rejects an extra positional when --job is already provided', ['tail', '--job', 'job-1', 'extra'], 2, ['未知参数', '"extra"']],
+  ['cancel rejects a second positional', ['cancel', 'job-1', 'extra'], 2, ['未知参数']],
+  ['provider list rejects a second positional', ['provider', 'list', 'extra'], 2, ['未知参数']],
+  ['provider show rejects a third positional', ['provider', 'show', 'someid', 'extra'], 2, ['未知参数', '"extra"']],
+  ['role show rejects a third positional', ['role', 'show', 'someid', 'extra'], 2, ['未知参数']],
+  ['thread show rejects a third positional or extra positional with --topic', ['thread', 'show', '--topic', 'api-fix', 'extra'], 2, ['未知参数', '"extra"']],
+  ['thread queue promote allows topic + jobId but rejects extra positional even with --topic', ['thread', 'queue', 'promote', '--topic', 'api-fix', 'job-1', 'extra'], 2, ['未知参数', '"extra"']],
 ];
 
-for (const c of cases) {
-  const r = await capture(c.argv);
+for (const [name, argv, code, errHas = [], errNot = [], outHas = []] of cases) {
+  const r = await capture(argv);
   const ok =
-    r.code === c.code &&
-    (c.errHas ?? []).every((s) => r.err.includes(s)) &&
-    (c.errNot ?? []).every((s) => !r.err.includes(s)) &&
-    (c.outHas ?? []).every((s) => r.out.includes(s));
-  check(c.name, ok, JSON.stringify({ argv: c.argv, code: r.code, err: r.err.slice(0, 240), out: r.out.slice(0, 160) }));
+    r.code === code &&
+    errHas.every((s) => r.err.includes(s)) &&
+    errNot.every((s) => !r.err.includes(s)) &&
+    outHas.every((s) => r.out.includes(s));
+  check(name, ok, JSON.stringify({ argv, code: r.code, err: r.err.slice(0, 240), out: r.out.slice(0, 160) }));
 }
 
 // 1b. `--` lets callers pass literal `-x` tokens as positionals without triggering short-flag rejection
@@ -321,18 +185,8 @@ for (const c of cases) {
 
 // 6. Drift guard: every flag the CLI reads must be declared in KNOWN_FLAGS and at least one command spec.
 {
-  const files = [];
-  const walk = (dir) => {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (p.endsWith('.mjs')) files.push(p);
-    }
-  };
-  walk(CLI_DIR);
-
   const read = new Set();
-  for (const file of files) {
+  for (const file of walkFiles(CLI_DIR, /\.mjs$/)) {
     const src = readFileSync(file, 'utf8');
     for (const m of src.matchAll(/flags\.([A-Za-z_][A-Za-z0-9_]*)/g)) read.add(m[1]);
     for (const m of src.matchAll(/flags\['([a-zA-Z0-9_-]+)'\]/g)) read.add(m[1]);

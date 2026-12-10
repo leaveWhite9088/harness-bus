@@ -1,20 +1,8 @@
 import '../lib/isolate.mjs';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
-function walkSources(dir, extRe) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (name === 'node_modules' || name === 'dist' || name === 'data') continue;
-    if (statSync(p).isDirectory()) out.push(...walkSources(p, extRe));
-    else if (extRe.test(name)) out.push(p);
-  }
-  return out;
-}
-
-const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+import { stripJsComments as stripComments, walkFiles as walkSources } from '../lib/source-scan.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const MONO_ROOT = dirname(dirname(ROOT));
