@@ -271,18 +271,13 @@ export function formatSkillStatusLines(rows) {
 }
 
 function hasCustomizedCustomFile(customFile, starterNorm) {
-  if (!existsSync(customFile)) return false;
-  try {
-    const cur = readFileSync(customFile, 'utf8').replace(/\r\n/g, '\n').trim();
-    return Boolean(cur) && cur !== starterNorm;
-  } catch {
-    return false;
-  }
+  const cur = readTextSafe(customFile);
+  return cur !== null && isCustomized(cur, starterNorm);
 }
 
 export function uninstallSkills({ homeDir = homedir(), env, onlyTargets = null, purgeCustom = false } = {}) {
   const allow = onlyTargets?.length ? new Set(onlyTargets) : null;
-  const starterNorm = existsSync(CUSTOM_SOURCE) ? readFileSync(CUSTOM_SOURCE, 'utf8').replace(/\r\n/g, '\n').trim() : '';
+  const starterNorm = existsSync(CUSTOM_SOURCE) ? normalizeText(readFileSync(CUSTOM_SOURCE, 'utf8')) : '';
   const rows = [];
 
   for (const t of skillTargets(homeDir, resolveEnvForHome(homeDir, env))) {
