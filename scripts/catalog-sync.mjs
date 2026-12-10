@@ -27,7 +27,20 @@ const MARKERS = {
 const normEol = (s) => String(s ?? '').replace(/\r\n/g, '\n');
 const detectEol = (s) => (s.includes('\r\n') ? '\r\n' : '\n');
 const escapeMdCell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
-const binaryEnvName = (binName) => `${String(binName).toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_BIN`;
+const xmlEscape = (v) =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+const binaryEnvName = (binName) => `${String(binName).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
+
+export function isMainScript(metaUrl) {
+  if (!process.argv[1]) return false;
+  const a = resolve(process.argv[1]);
+  const b = resolve(fileURLToPath(metaUrl));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 
 export function readRawCatalog(root = DEFAULT_ROOT) {
   const file = join(root, CATALOG_REL_PATH);
@@ -41,13 +54,13 @@ export function loadCliCatalog(root = DEFAULT_ROOT) {
   return (raw.clis ?? []).map((cli) => describeCliInstall(cli));
 }
 
-function orderedClis(raw, orderKey) {
-  const list = raw.clis ?? [];
+function orderedClis(raw, orderKey, filterFn = () => true) {
+  const list = (raw.clis ?? []).filter(filterFn);
   const byType = new Map(list.map((c) => [c.type, c]));
   const order = Array.isArray(raw[orderKey]) && raw[orderKey].length ? raw[orderKey] : list.map((c) => c.type);
   const picked = order.map((t) => byType.get(t)).filter(Boolean);
   for (const c of list) {
-    if (orderKey === 'showcaseOrder' && !picked.includes(c)) picked.push(c);
+    if (!picked.includes(c)) picked.push(c);
   }
   return picked;
 }
@@ -68,6 +81,16 @@ function replaceBlock(rawText, [begin, end], rendered) {
   return { found: true, content: `${before}${eol}${body}${eol}${after}` };
 }
 
+function replaceRequired(text, re, replacer, desc) {
+  let matched = false;
+  const next = text.replace(re, (...args) => {
+    matched = true;
+    return replacer(...args);
+  });
+  if (!matched) throw new Error(`Badge SVG missing expected ${desc}`);
+  return next;
+}
+
 function deriveGroups(raw) {
   const clis = raw.clis ?? [];
   const npmClis = clis.filter((c) => (c.packages?.length ?? 0) > 0);
@@ -86,7 +109,7 @@ function deriveGroups(raw) {
   const deviceSupported = clis.filter((c) => Boolean(c.auth?.deviceLogin)).map((c) => c.type).sort();
   const deviceUnsupported = clis.filter((c) => !c.auth?.deviceLogin).map((c) => c.type).sort();
   const noCompact = clis.filter((c) => !c.capabilities?.compact);
-  const fallbackClis = clis.filter((c) => c.routing?.genericFallback);
+  const fallbackClis = orderedClis(raw, 'showcaseOrder', (c) => Boolean(c.routing?.genericFallback));
   const bypassEnvKeys = [...new Set(clis.flatMap((c) => (c.platformDepsBypass ?? []).flatMap((b) => b.envKeys ?? [])))];
   const binaryEnvKeys = binaryClis.flatMap((c) => (c.binaries ?? []).map((b) => binaryEnvName(b.name)));
   const skillOrder = Array.isArray(raw.skillTargetOrder) ? raw.skillTargetOrder : ['shared', ...clis.map((c) => c.type)];
@@ -139,8 +162,7 @@ export function renderCliMatrixMarkdown(catalog = []) {
   return [...header, ...rows].join('\n');
 }
 
-export function renderSetupSummaryBullets(raw) {
-  const g = deriveGroups(raw);
+function renderSetupSummaryBullets(raw, g) {
   const byType = new Map((raw.clis ?? []).map((c) => [c.type, c]));
   const skillCliTypes = g.skillOrder.filter((id) => id !== 'shared' && byType.has(id));
   const skillEnvGroups = [];
@@ -161,13 +183,12 @@ export function renderSetupSummaryBullets(raw) {
   ].join('\n');
 }
 
-export function renderReadmeBadges(raw, lang = 'zh') {
+function renderReadmeBadges(raw, g, lang = 'zh') {
   const clis = orderedClis(raw, 'showcaseOrder');
-  const g = deriveGroups(raw);
   const items = clis.map((c) => {
     const label = c.badgeLabel || c.label;
     const { version } = cliHeadlineVersion(c);
-    const alt = `${label} v${version}`;
+    const alt = xmlEscape(`${label} v${version}`);
     return `<a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/${c.type}-dark.svg" /><img src="assets/badges/${c.type}-light.svg" height="31" alt="${alt}" /></picture></a>`;
   });
   const moreBadge =
@@ -189,7 +210,7 @@ export function renderReadmeBadges(raw, lang = 'zh') {
   return ['<p align="center">', ...badgeLines, '</p>', '', sub].join('\n');
 }
 
-export function renderReadmeMatrix(raw, lang = 'zh') {
+function renderReadmeMatrix(raw, lang = 'zh') {
   const clis = orderedClis(raw, 'showcaseOrder');
   const header =
     lang === 'en'
@@ -226,52 +247,75 @@ export function renderBadgeSvg(existingSvg, cliSpec) {
   const divMatch = /<line x1="(\d+)" y1="0"/.exec(existingSvg);
   if (!divMatch) throw new Error(`Badge SVG for "${cliSpec.type}" is missing divider <line x1="..." y1="0">`);
   const div = Number(divMatch[1]);
-  const label = cliSpec.badgeLabel || cliSpec.label;
+  const label = xmlEscape(cliSpec.badgeLabel || cliSpec.label || cliSpec.type);
   const { version } = cliHeadlineVersion(cliSpec);
-  const verText = `v${version}`;
-  const rw = Math.round(verText.length * 6.4 + 17);
+  if (!version) throw new Error(`CLI "${cliSpec.type}" has no headline version in catalog`);
+  const verText = xmlEscape(`v${version}`);
+  const rw = Math.round(`v${version}`.length * 6.4 + 17);
   const w = div + rw;
   const innerW = w - 1;
   const cx = Number.isInteger(div + rw / 2) ? String(div + rw / 2) : (div + rw / 2).toFixed(1);
 
   let next = normEol(existingSvg);
-  next = next.replace(
+  next = replaceRequired(
+    next,
     /<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="\d+" height="31" viewBox="0 0 \d+ 31" role="img" aria-label="[^"]*">/,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="31" viewBox="0 0 ${w} 31" role="img" aria-label="${label} ${verText}">`,
+    () => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="31" viewBox="0 0 ${w} 31" role="img" aria-label="${label} ${verText}">`,
+    'root <svg> header',
   );
-  next = next.replace(/<title>[^<]*<\/title>/, `<title>${label} · verified ${verText}</title>`);
-  next = next.replace(/(<rect x="0\.5" y="(?:0|1)\.5" width=")\d+(" height="29" rx="7\.5")/g, `$1${innerW}$2`);
-  next = next.replace(/(<rect x="0" y="0" width=")\d+(" height="30" fill="[^"]+"\/>)/, `$1${w}$2`);
-  next = next.replace(new RegExp(`(<rect x="${div}" y="0" width=")\\d+(" height="30" fill="[^"]+"/>)`), `$1${rw}$2`);
-  next = next.replace(/(<line x1="1" y1="1\.2" x2=")\d+(" y2="1\.2")/, `$1${innerW}$2`);
-  next = next.replace(
+  next = replaceRequired(next, /<title>[^<]*<\/title>/, () => `<title>${label} · verified ${verText}</title>`, '<title>');
+  next = replaceRequired(
+    next,
+    /(<rect x="0\.5" y="(?:0|1)\.5" width=")\d+(" height="29" rx="7\.5")/g,
+    (_, a, b) => `${a}${innerW}${b}`,
+    'outer frame rects',
+  );
+  next = replaceRequired(
+    next,
+    /(<rect x="0" y="0" width=")\d+(" height="30" fill="[^"]+"\s*\/>)/,
+    (_, a, b) => `${a}${w}${b}`,
+    'background rect',
+  );
+  next = replaceRequired(
+    next,
+    new RegExp(`(<rect x="${div}" y="0" width=")\\d+(" height="30" fill="[^"]+"\\s*/>)`),
+    (_, a, b) => `${a}${rw}${b}`,
+    'right version pill rect',
+  );
+  next = replaceRequired(
+    next,
+    /(<line x1="1" y1="1\.2" x2=")\d+(" y2="1\.2")/,
+    (_, a, b) => `${a}${innerW}${b}`,
+    'top highlight line',
+  );
+  next = replaceRequired(
+    next,
     /(<text x=")[^"]+(" y="15\.5" text-anchor="middle"[^>]*>)[^<]+(<\/text>)/,
-    `$1${cx}$2${verText}$3`,
+    (_, a, b, c) => `${a}${cx}${b}${verText}${c}`,
+    'version <text>',
   );
   return next.replace(/\n/g, eol);
 }
 
-export function renderRoutingOriginsTable(raw) {
-  const originClis = orderedClis(raw, 'routingOrder').filter((c) => !c.routing?.genericFallback);
-  const fallbacks = (raw.clis ?? []).filter((c) => c.routing?.genericFallback).sort((a, b) => (a.type === 'pi' ? -1 : b.type === 'pi' ? 1 : a.type.localeCompare(b.type)));
+function renderRoutingOriginsTable(raw, g) {
+  const originClis = orderedClis(raw, 'routingOrder', (c) => !c.routing?.genericFallback);
   const header = ['| 模型家族 | 首选原厂 Harness | 说明 |', '| --- | --- | --- |'];
   const rows = originClis.map(
     (c) => `| ${escapeMdCell(c.routing?.family || c.label)} | \`${c.type}\` | ${escapeMdCell(c.routing?.note || '-')} |`,
   );
-  const fbList = fallbacks.map((c) => `\`${c.type}\``).join(' / ');
+  const fbList = g.fallbackClis.map((c) => `\`${c.type}\``).join(' / ');
   rows.push(`| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | ${fbList} | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |`);
   return [...header, ...rows].join('\n');
 }
 
-export function renderSkillOriginRule(raw) {
-  const originClis = orderedClis(raw, 'routingOrder').filter((c) => !c.routing?.genericFallback);
-  const fallbacks = (raw.clis ?? []).filter((c) => c.routing?.genericFallback).map((c) => `\`${c.type}\``).join(' / ');
+function renderSkillOriginRule(raw, g) {
+  const originClis = orderedClis(raw, 'routingOrder', (c) => !c.routing?.genericFallback);
+  const fallbacks = g.fallbackClis.map((c) => `\`${c.type}\``).join(' / ');
   const pairs = originClis.map((c) => `${c.routing?.shortFamily || c.label} → \`${c.type}\``).join('、');
   return `1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（${pairs}），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 GLM 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 ${fallbacks} 等通用底座，并在汇报时顺口说明回退原因。`;
 }
 
-export function renderSkillOpsSummary(raw) {
-  const g = deriveGroups(raw);
+function renderSkillOpsSummary(g) {
   const devList = g.deviceSupported.map((t) => `\`${t}\``).join('/');
   return `- \`hbus init\`（自动体检 ${g.total} 款原生 CLI 并向本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**分发技能）/ \`hbus thread recover <topic|key>\` / \`hbus doctor [--probe [cli]] [--json]\`（查看 ${g.total} 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ \`hbus auth [cli...]\`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 \`hbus auth login|status|wait|cancel <cli>\`（仅在用户明确要求时，对 ${devList} 发起设备码交接并两步收口，详见 \`references/playbooks.md\`）/ \`hbus logs [-n <N>]\`（守护进程未启动时也可离线直读本地 \`agentd.log\` 末尾而不拉起进程）/ \`hbus restart\` / \`hbus stop\` / \`hbus uninstall [--force]\`（默认保留已修改的 \`custom.md\`）；`;
 }
@@ -280,11 +324,10 @@ function updateSkillFrontmatter(text, raw) {
   const labels = orderedClis(raw, 'showcaseOrder').map((c) => c.badgeLabel || c.label).join('、');
   const re = /(Harness（)[^）]+(）协同作业)/;
   if (!re.test(text)) return { found: false, content: text };
-  return { found: true, content: text.replace(re, `$1${labels}$2`) };
+  return { found: true, content: text.replace(re, (_, a, b) => `${a}${labels}${b}`) };
 }
 
-export function renderPlaybooksProtocols(raw) {
-  const g = deriveGroups(raw);
+function renderPlaybooksProtocols(g) {
   const anth = g.anthropicOnly.map((t) => `\`${t}\``).join('/');
   const oai = g.openaiOnly.map((t) => `\`${t}\``).join('/');
   const dual = g.dualProto.map((t) => `\`${t}\``).join('/');
@@ -292,19 +335,17 @@ export function renderPlaybooksProtocols(raw) {
   return `1. **先摸清协议对应关系**：运行 \`hbus provider list\` 可见支持第三方渠道的原生 CLI 及其协议要求（${anth} 需 \`--anthropic\`；${oai} 需 \`--openai\`；${dual} 双协议均支持；${nat} 仅走自带登录）。`;
 }
 
-export function renderPlaybooksDeviceSupported(raw) {
-  const g = deriveGroups(raw);
+function renderPlaybooksDeviceSupported(g) {
   const list = g.deviceSupported.map((t) => `\`${t}\``).join(' / ');
   return `\`hbus\` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 ${g.deviceSupported.length} 款工具（${list}）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：`;
 }
 
-export function renderPlaybooksDeviceUnsupported(raw) {
-  const g = deriveGroups(raw);
+function renderPlaybooksDeviceUnsupported(g) {
   const list = g.deviceUnsupported.map((t) => `\`${t}\``).join(' / ');
   return `3. **边界与不支持的工具**：授权链接与设备码仅暂存守护进程内存、终态立即擦除、绝不写盘或日志；${list} 不支持无头设备码交接，直接指引用户在原终端完成官方登录或改用第三方渠道；受管子代理无权执行任何 \`hbus auth\` 命令。`;
 }
 
-export function renderThemeChipRules(raw, mode = 'light') {
+function renderThemeChipRules(raw, mode = 'light') {
   const clis = raw.clis ?? [];
   const prefix = mode === 'dark' ? "  :root[data-theme='dark'] .cli-chip" : '  .cli-chip';
   return clis
@@ -328,10 +369,53 @@ function applyBlockEdits(rawText, edits) {
   return { content, missingMarkers };
 }
 
+function validateCatalogOrderArrays(raw, mismatches) {
+  const allTypes = (raw.clis ?? []).map((c) => c.type);
+  if (Array.isArray(raw.showcaseOrder)) {
+    const missing = allTypes.filter((t) => !raw.showcaseOrder.includes(t));
+    const unknown = raw.showcaseOrder.filter((t) => !allTypes.includes(t));
+    if (missing.length || unknown.length) {
+      mismatches.push({
+        location: `${CATALOG_REL_PATH} (showcaseOrder)`,
+        expected: 'exact match with clis',
+        actual: JSON.stringify({ missing, unknown }),
+      });
+    }
+  }
+  if (Array.isArray(raw.routingOrder)) {
+    const originTypes = (raw.clis ?? []).filter((c) => !c.routing?.genericFallback).map((c) => c.type);
+    const missing = originTypes.filter((t) => !raw.routingOrder.includes(t));
+    const unknown = raw.routingOrder.filter((t) => !originTypes.includes(t));
+    if (missing.length || unknown.length) {
+      mismatches.push({
+        location: `${CATALOG_REL_PATH} (routingOrder)`,
+        expected: 'exact match with non-fallback clis',
+        actual: JSON.stringify({ missing, unknown }),
+      });
+    }
+  }
+}
+
+function checkCompactLines(content, rel, noCompact, mismatches) {
+  const compactLines = content.split(/\r?\n/).filter((l) => l.includes('/compact')).join('\n');
+  for (const c of noCompact) {
+    const ok = compactLines.includes(`\`${c.type}\``) || compactLines.includes(c.label);
+    if (!ok) {
+      mismatches.push({
+        location: `${rel} (/compact exception)`,
+        expected: `/compact note mentions ${c.label} or \`${c.type}\``,
+        actual: 'missing non-compact CLI on /compact line',
+      });
+    }
+  }
+}
+
 function planCatalogDerived(root, raw) {
   const filePlans = [];
   const mismatches = [];
   let checkedTargets = 0;
+
+  validateCatalogOrderArrays(raw, mismatches);
 
   const catalog = (raw.clis ?? []).map((cli) => describeCliInstall(cli));
   const groups = deriveGroups(raw);
@@ -341,13 +425,15 @@ function planCatalogDerived(root, raw) {
   if (existsSync(setupPath)) {
     checkedTargets += 1;
     const prev = readFileSync(setupPath, 'utf8');
-    const edits = [{ label: 'CLI_VERSIONS_TABLE', markers: MARKERS.setupTable, body: renderCliMatrixMarkdown(catalog) }];
-    if (prev.includes(MARKERS.setupSummary[0])) {
-      edits.unshift({ label: 'CLI_SUMMARY_BULLETS', markers: MARKERS.setupSummary, body: renderSetupSummaryBullets(raw) });
-    }
-    const { content, missingMarkers } = applyBlockEdits(prev, edits);
+    const { content, missingMarkers } = applyBlockEdits(prev, [
+      { label: 'CLI_SUMMARY_BULLETS', markers: MARKERS.setupSummary, body: renderSetupSummaryBullets(raw, groups) },
+      { label: 'CLI_VERSIONS_TABLE', markers: MARKERS.setupTable, body: renderCliMatrixMarkdown(catalog) },
+    ]);
     for (const m of missingMarkers) {
       mismatches.push({ location: `SETUP_FOR_AI.md (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
+    }
+    if (!content.includes(`${groups.total} 款原生 CLI`)) {
+      mismatches.push({ location: 'SETUP_FOR_AI.md (CLI heading count)', expected: `${groups.total} 款原生 CLI`, actual: 'CLI count out of sync' });
     }
     filePlans.push({ rel: 'SETUP_FOR_AI.md', abs: setupPath, prev, next: content });
   }
@@ -362,7 +448,7 @@ function planCatalogDerived(root, raw) {
     checkedTargets += 1;
     const prev = readFileSync(abs, 'utf8');
     const { content, missingMarkers } = applyBlockEdits(prev, [
-      { label: 'CLI_BADGES', markers: MARKERS.readmeBadges, body: renderReadmeBadges(raw, lang) },
+      { label: 'CLI_BADGES', markers: MARKERS.readmeBadges, body: renderReadmeBadges(raw, groups, lang) },
       { label: 'CLI_MATRIX', markers: MARKERS.readmeMatrix, body: renderReadmeMatrix(raw, lang) },
     ]);
     for (const m of missingMarkers) {
@@ -384,8 +470,12 @@ function planCatalogDerived(root, raw) {
           continue;
         }
         const prev = readFileSync(abs, 'utf8');
-        const next = renderBadgeSvg(prev, cli);
-        filePlans.push({ rel, abs, prev, next });
+        try {
+          const next = renderBadgeSvg(prev, cli);
+          filePlans.push({ rel, abs, prev, next });
+        } catch (err) {
+          mismatches.push({ location: rel, expected: 'valid badge SVG template', actual: err?.message ?? String(err) });
+        }
       }
     }
   }
@@ -401,17 +491,13 @@ function planCatalogDerived(root, raw) {
       mismatches.push({ location: `${rel} (frontmatter CLI list)`, expected: 'Harness（...）协同作业', actual: 'missing frontmatter CLI list' });
     }
     const { content, missingMarkers } = applyBlockEdits(fm.content, [
-      { label: 'SKILL_ORIGIN_RULE', markers: MARKERS.skillOrigin, body: renderSkillOriginRule(raw) },
-      { label: 'SKILL_OPS_SUMMARY', markers: MARKERS.skillOps, body: renderSkillOpsSummary(raw) },
+      { label: 'SKILL_ORIGIN_RULE', markers: MARKERS.skillOrigin, body: renderSkillOriginRule(raw, groups) },
+      { label: 'SKILL_OPS_SUMMARY', markers: MARKERS.skillOps, body: renderSkillOpsSummary(groups) },
     ]);
     for (const m of missingMarkers) {
       mismatches.push({ location: `${rel} (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
     }
-    for (const c of groups.noCompact) {
-      if (!content.includes(c.label) && !content.includes(c.type)) {
-        mismatches.push({ location: `${rel} (compact exception)`, expected: `mentions ${c.label}`, actual: 'missing non-compact CLI note' });
-      }
-    }
+    checkCompactLines(content, rel, groups.noCompact, mismatches);
     filePlans.push({ rel, abs: skillPath, prev, next: content });
   }
 
@@ -421,7 +507,7 @@ function planCatalogDerived(root, raw) {
     const rel = 'packages/agentd/cli/skill/references/routing.md';
     const prev = readFileSync(routingPath, 'utf8');
     const { content, missingMarkers } = applyBlockEdits(prev, [
-      { label: 'ROUTING_ORIGINS_TABLE', markers: MARKERS.routingTable, body: renderRoutingOriginsTable(raw) },
+      { label: 'ROUTING_ORIGINS_TABLE', markers: MARKERS.routingTable, body: renderRoutingOriginsTable(raw, groups) },
     ]);
     for (const m of missingMarkers) {
       mismatches.push({ location: `${rel} (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
@@ -435,9 +521,9 @@ function planCatalogDerived(root, raw) {
     const rel = 'packages/agentd/cli/skill/references/playbooks.md';
     const prev = readFileSync(playbooksPath, 'utf8');
     const { content, missingMarkers } = applyBlockEdits(prev, [
-      { label: 'PLAYBOOKS_PROVIDER_PROTOCOLS', markers: MARKERS.playbooksProtocols, body: renderPlaybooksProtocols(raw) },
-      { label: 'PLAYBOOKS_DEVICE_LOGIN_SUPPORTED', markers: MARKERS.playbooksDeviceSupported, body: renderPlaybooksDeviceSupported(raw) },
-      { label: 'PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED', markers: MARKERS.playbooksDeviceUnsupported, body: renderPlaybooksDeviceUnsupported(raw) },
+      { label: 'PLAYBOOKS_PROVIDER_PROTOCOLS', markers: MARKERS.playbooksProtocols, body: renderPlaybooksProtocols(groups) },
+      { label: 'PLAYBOOKS_DEVICE_LOGIN_SUPPORTED', markers: MARKERS.playbooksDeviceSupported, body: renderPlaybooksDeviceSupported(groups) },
+      { label: 'PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED', markers: MARKERS.playbooksDeviceUnsupported, body: renderPlaybooksDeviceUnsupported(groups) },
     ]);
     for (const m of missingMarkers) {
       mismatches.push({ location: `${rel} (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
@@ -445,11 +531,7 @@ function planCatalogDerived(root, raw) {
     if (!content.includes(`全部 ${groups.total} 款工具`)) {
       mismatches.push({ location: `${rel} (doctor CLI count)`, expected: `全部 ${groups.total} 款工具`, actual: 'CLI count out of sync' });
     }
-    for (const c of groups.noCompact) {
-      if (!content.includes(`\`${c.type}\``)) {
-        mismatches.push({ location: `${rel} (compact exception)`, expected: `mentions \`${c.type}\``, actual: 'missing non-compact CLI note' });
-      }
-    }
+    checkCompactLines(content, rel, groups.noCompact, mismatches);
     filePlans.push({ rel, abs: playbooksPath, prev, next: content });
   }
 
@@ -509,18 +591,24 @@ function planCatalogDerived(root, raw) {
   return { checked: checkedTargets > 0, checkedTargets, filePlans, mismatches };
 }
 
-export function checkCatalogDerived(root = DEFAULT_ROOT) {
-  const raw = readRawCatalog(root);
+export function checkCatalogDerived(root = DEFAULT_ROOT, { rawCatalog = null } = {}) {
+  const raw = rawCatalog ?? readRawCatalog(root);
   if (!raw) return { ok: true, checked: false, checkedTargets: 0, mismatches: [] };
   const plan = planCatalogDerived(root, raw);
   return { ok: plan.mismatches.length === 0, checked: plan.checked, checkedTargets: plan.checkedTargets, mismatches: plan.mismatches };
 }
 
-export function syncCatalogDerived(root = DEFAULT_ROOT, { dryRun = false } = {}) {
-  const raw = readRawCatalog(root);
+export function syncCatalogDerived(root = DEFAULT_ROOT, { dryRun = false, rawCatalog = null } = {}) {
+  const raw = rawCatalog ?? readRawCatalog(root);
   if (!raw) return { changedFiles: [], dryRun, skipped: true };
   const plan = planCatalogDerived(root, raw);
-  const structuralErrors = plan.mismatches.filter((m) => m.actual === 'missing auto-sync markers' || m.actual === 'missing file' || m.actual === 'missing frontmatter CLI list');
+  const structuralErrors = plan.mismatches.filter(
+    (m) =>
+      m.actual === 'missing auto-sync markers' ||
+      m.actual === 'missing file' ||
+      m.actual === 'missing frontmatter CLI list' ||
+      m.expected === 'valid badge SVG template',
+  );
   if (structuralErrors.length) {
     throw new Error(`Cannot sync derived artifacts:\n${structuralErrors.map((e) => `  - ${e.location}: ${e.actual}`).join('\n')}`);
   }
@@ -532,13 +620,6 @@ export function syncCatalogDerived(root = DEFAULT_ROOT, { dryRun = false } = {})
     }
   }
   return { changedFiles, dryRun, skipped: false };
-}
-
-function isMainScript(metaUrl) {
-  if (!process.argv[1]) return false;
-  const a = resolve(process.argv[1]);
-  const b = resolve(fileURLToPath(metaUrl));
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 if (isMainScript(import.meta.url)) {

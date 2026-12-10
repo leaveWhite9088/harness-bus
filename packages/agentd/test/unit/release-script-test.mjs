@@ -199,13 +199,36 @@ try {
 
   // Catalog-derived full artifact sync & drift gate (READMEs, badges, skill manuals, theme.css, companions, staleness)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 22 badges, skill manuals, theme.css, ARCHITECTURE) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets >= 9, JSON.stringify(liveDocs.mismatches));
+  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 22 badges, skill manuals, theme.css, ARCHITECTURE) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 9, JSON.stringify(liveDocs.mismatches));
 
   const liveCompanions = collectCompanionPackages(REPO_ROOT);
   check('collectCompanionPackages surfaces codex companion @openai/codex', liveCompanions.some((c) => c.driver === 'codex' && c.name === '@openai/codex'), JSON.stringify(liveCompanions));
-  const staleSample = findStaleVerifications(REPO_ROOT, { now: new Date('2027-02-01T00:00:00Z'), maxAgeDays: 30 });
-  const freshSample = findStaleVerifications(REPO_ROOT, { now: new Date('2026-12-10T00:00:00Z'), maxAgeDays: 365 });
-  check('findStaleVerifications flags verifications older than maxAgeDays and stays clean within window', staleSample.length === 11 && freshSample.length === 0);
+
+  // Synthetic staleness boundary test (fixed dates -> zero time-bomb)
+  const staleTmp = mkdtempSync(join(tmpdir(), 'hbus-stale-'));
+  try {
+    mkdirSync(join(staleTmp, 'packages', 'catalog'), { recursive: true });
+    writeFileSync(
+      join(staleTmp, 'packages', 'catalog', 'clis.json'),
+      JSON.stringify({
+        clis: [
+          { type: 'exact30', verified: { on: '2026-11-10', note: 'exact boundary' } },
+          { type: 'stale31', verified: { on: '2026-11-09', note: '1 day over' } },
+          { type: 'missing-date', verified: {} },
+          { type: 'bad-date', verified: { on: 'not-a-date' } },
+        ],
+      }),
+      'utf8',
+    );
+    const staleRes = findStaleVerifications(staleTmp, { now: new Date('2026-12-10T00:00:00Z'), maxAgeDays: 30 });
+    check(
+      'findStaleVerifications flags entries >30d old while treating exact 30d and missing/invalid dates cleanly',
+      staleRes.length === 1 && staleRes[0].driver === 'stale31' && staleRes[0].ageDays === 31,
+      JSON.stringify(staleRes),
+    );
+  } finally {
+    rmSync(staleTmp, { recursive: true, force: true });
+  }
 
   const badgeSample = readFileSync(join(REPO_ROOT, 'assets', 'badges', 'mcode-light.svg'), 'utf8');
   const wideBadge = renderBadgeSvg(badgeSample, { type: 'mcode', label: 'MiniMax Code', packages: [{ name: '@minimax-ai/code', version: '10.12.345' }], binaries: [] });
@@ -237,6 +260,10 @@ try {
               type: 'demo',
               label: 'Demo CLI',
               packages: [{ name: '@demo/cli', version: '1.2.3' }],
+              companionPackages: [
+                { name: '@demo/companion-ok', purpose: 'official login' },
+                { name: '@demo/companion-fail', purpose: 'optional tool' },
+              ],
               binaries: [],
               auth: { login: 'demo login', deviceLogin: { args: ['login'] } },
               skill: { dir: { env: ['DEMO_HOME'], home: '.demo' } },
@@ -265,7 +292,11 @@ try {
       'utf8',
     );
     writeFileSync(join(docTmp, 'package.json'), '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n', 'utf8');
-    writeFileSync(join(docTmp, 'SETUP_FOR_AI.md'), `# Setup\r\n\r\n${CLI_MATRIX_BEGIN}\r\nstale table\r\n${CLI_MATRIX_END}\r\n`, 'utf8');
+    writeFileSync(
+      join(docTmp, 'SETUP_FOR_AI.md'),
+      `# Setup\r\n\r\n<!-- BEGIN:CLI_SUMMARY_BULLETS -->\r\nstale summary\r\n<!-- END:CLI_SUMMARY_BULLETS -->\r\n\r\n## 2 款原生 CLI\r\n${CLI_MATRIX_BEGIN}\r\nstale table\r\n${CLI_MATRIX_END}\r\n`,
+      'utf8',
+    );
     writeFileSync(join(docTmp, 'README.md'), '<!-- BEGIN:CLI_BADGES -->\nstale\n<!-- END:CLI_BADGES -->\n<!-- BEGIN:CLI_MATRIX -->\nstale\n<!-- END:CLI_MATRIX -->\n', 'utf8');
     writeFileSync(join(docTmp, 'README.en.md'), '<!-- BEGIN:CLI_BADGES -->\nstale\n<!-- END:CLI_BADGES -->\n<!-- BEGIN:CLI_MATRIX -->\nstale\n<!-- END:CLI_MATRIX -->\n', 'utf8');
     const stubBadge = (id, label, ver) =>
@@ -276,7 +307,7 @@ try {
     }
     writeFileSync(
       join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'SKILL.md'),
-      '---\ndescription: 调度 Harness（OLD）协同作业。\n---\nBinX 自动压缩。\n<!-- BEGIN:SKILL_ORIGIN_RULE -->\nstale\n<!-- END:SKILL_ORIGIN_RULE -->\n<!-- BEGIN:SKILL_OPS_SUMMARY -->\nstale\n<!-- END:SKILL_OPS_SUMMARY -->\n',
+      '---\ndescription: 调度 Harness（OLD）协同作业。\n---\n发送 `/compact` 压缩（BinX 自动压缩，不发 `/compact`）。\n<!-- BEGIN:SKILL_ORIGIN_RULE -->\nstale\n<!-- END:SKILL_ORIGIN_RULE -->\n<!-- BEGIN:SKILL_OPS_SUMMARY -->\nstale\n<!-- END:SKILL_OPS_SUMMARY -->\n',
       'utf8',
     );
     writeFileSync(
@@ -286,12 +317,17 @@ try {
     );
     writeFileSync(
       join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'),
-      '全部 2 款工具，排除 `binx`。\n<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->\nstale\n<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n',
+      '全部 2 款工具；发 `/compact`（`binx` 依赖自动压缩）。\n<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->\nstale\n<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n',
       'utf8',
     );
     writeFileSync(
       join(docTmp, 'packages', 'web', 'src', 'theme.css'),
       '@layer components {\n  /* BEGIN:CLI_CHIP_THEMES */\n  stale\n  /* END:CLI_CHIP_THEMES */\n  /* BEGIN:CLI_CHIP_THEMES_DARK */\n  stale\n  /* END:CLI_CHIP_THEMES_DARK */\n}\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(docTmp, 'ARCHITECTURE.md'),
+      '直连 **2 款**原生（1 款 npm 分发 + 1 款独立二进制 `binx`，`demo`），分发至 3 类目录；当前 **1 款 CLI** 支持渠道。\n',
       'utf8',
     );
 
@@ -315,6 +351,8 @@ try {
         fixed.ok &&
         fixedDerived.ok &&
         updatedDocText.includes('\r\n') &&
+        updatedDocText.includes('**2 款原生编码工具**') &&
+        updatedDocText.includes('`DEMO_HOME`') &&
         updatedDocText.includes('npm install -g @demo/cli@1.2.3') &&
         updatedEnText.includes('Install standalone binx binary') &&
         updatedBadge.includes('v1.2.3') &&
@@ -325,6 +363,55 @@ try {
         updatedTheme.includes('  /* END:CLI_CHIP_THEMES */') &&
         renderedSample.includes('| `demo` | Demo CLI | `1.2.3` |'),
       JSON.stringify({ drifted: drifted.mismatches.length, fixed: fixed.mismatches }),
+    );
+
+    // Companion check (both ok and non-blocking error) + --update --dry-run derived preview via nextCatalog
+    const compReport = await checkDriverVersions(docTmp, {
+      fetchLatest: async (name) => {
+        if (name === '@demo/cli') return '1.4.0';
+        if (name === '@demo/companion-ok') return '9.9.9';
+        throw new Error('registry timeout');
+      },
+    });
+    const dryBump = syncDriverVersions(docTmp, compReport.outdated, { dryRun: true });
+    const dryDerivedPreview = syncDriverDocs(docTmp, { dryRun: true, rawCatalog: dryBump.nextCatalog });
+    check(
+      'checkDriverVersions handles companions (ok + non-blocking error) and --dry-run previews derived doc/badge edits via nextCatalog',
+      compReport.companions.length === 2 &&
+        compReport.companions[0].latest === '9.9.9' &&
+        compReport.companions[1].error === 'registry timeout' &&
+        dryBump.changedFiles.join() === 'packages/catalog/clis.json' &&
+        dryDerivedPreview.changedFiles.includes('README.md') &&
+        dryDerivedPreview.changedFiles.includes('assets/badges/demo-light.svg') &&
+        readFileSync(join(docTmp, 'assets', 'badges', 'demo-light.svg'), 'utf8').includes('v1.2.3'),
+      JSON.stringify({ companions: compReport.companions, dryDerivedPreview }),
+    );
+
+    // Failure modes: /compact line check, ARCHITECTURE drift (read-only), missing badge, missing marker throw
+    writeFileSync(join(docTmp, 'ARCHITECTURE.md'), '# stale arch doc\n', 'utf8');
+    const archDrift = checkCatalogDerived(docTmp);
+    syncCatalogDerived(docTmp); // must NOT rewrite ARCHITECTURE.md
+    const archStillRaw = readFileSync(join(docTmp, 'ARCHITECTURE.md'), 'utf8') === '# stale arch doc\n';
+    writeFileSync(join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'), updatedSkill.replace('BinX 自动压缩，不发 `/compact`', '全部发送 `/compact`') + '\n<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n全部 2 款工具', 'utf8');
+    const compactMiss = checkCatalogDerived(docTmp);
+    rmSync(join(docTmp, 'assets', 'badges', 'demo-dark.svg'));
+    const missingBadgeRes = checkCatalogDerived(docTmp);
+    writeFileSync(join(docTmp, 'README.md'), '# no markers\n', 'utf8');
+    let syncThrew = false;
+    try {
+      syncCatalogDerived(docTmp);
+    } catch {
+      syncThrew = true;
+    }
+    check(
+      'drift gates catch ARCHITECTURE drift (without rewriting), /compact omission, missing badge SVG, and throw on missing markers',
+      !archDrift.ok &&
+        archDrift.mismatches.some((m) => m.location.startsWith('ARCHITECTURE.md')) &&
+        archStillRaw &&
+        compactMiss.mismatches.some((m) => m.location.includes('/compact exception')) &&
+        missingBadgeRes.mismatches.some((m) => m.location === 'assets/badges/demo-dark.svg' && m.actual === 'missing file') &&
+        syncThrew,
+      JSON.stringify({ archDrift: archDrift.mismatches.length, compact: compactMiss.mismatches.map((m) => m.location), missingBadge: missingBadgeRes.mismatches.map((m) => m.location), syncThrew }),
     );
   } finally {
     rmSync(docTmp, { recursive: true, force: true });

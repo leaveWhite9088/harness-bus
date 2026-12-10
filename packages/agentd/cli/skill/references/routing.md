@@ -21,7 +21,7 @@
 | Grok 系列 | `grok` | 支持官方登录与 OpenAI/Anthropic 兼容渠道 |
 | Step 系列（阶跃星辰） | `stepcode` | 支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道 |
 | Qoder 系列 | `qoder` | 走 Qoder 官方登录 |
-| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `pi` / `opencode` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
+| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `opencode` / `pi` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
 <!-- END:ROUTING_ORIGINS_TABLE -->
 
 ---

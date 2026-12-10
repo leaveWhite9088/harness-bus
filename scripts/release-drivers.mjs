@@ -1,19 +1,19 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import {
   CATALOG_REL_PATH,
   CLI_MATRIX_BEGIN,
   CLI_MATRIX_END,
   DEFAULT_ROOT,
   checkCatalogDerived,
+  isMainScript,
   loadCliCatalog,
   readRawCatalog,
   renderCliMatrixMarkdown,
   syncCatalogDerived,
 } from './catalog-sync.mjs';
 
-export { CLI_MATRIX_BEGIN, CLI_MATRIX_END, DEFAULT_ROOT, loadCliCatalog, renderCliMatrixMarkdown };
+export { CLI_MATRIX_BEGIN, CLI_MATRIX_END, DEFAULT_ROOT, isMainScript, loadCliCatalog, renderCliMatrixMarkdown };
 
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
@@ -45,13 +45,6 @@ export function compareSemver(a, b) {
     }
   }
   return 0;
-}
-
-export function isMainScript(metaUrl) {
-  if (!process.argv[1]) return false;
-  const a = resolve(process.argv[1]);
-  const b = resolve(fileURLToPath(metaUrl));
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 export function collectDriverPackages(root = DEFAULT_ROOT) {
@@ -108,13 +101,28 @@ export async function fetchNpmLatestVersion(pkgName, { fetchImpl = fetch, timeou
   return String(data.version).trim();
 }
 
-async function detectLocalBinaryVersions() {
+async function detectLocalBinaryVersions(root = DEFAULT_ROOT) {
   try {
-    const [{ wantedBinaries, defaultBinDirs }, { detectBinaries }] = await Promise.all([
+    const raw = readRawCatalog(root);
+    const wantedBins = [];
+    for (const cli of raw?.clis ?? []) {
+      const match = cli.binaryMatch
+        ? {
+            preferDirs: [...(cli.binaryMatch.preferDirs ?? [])],
+            ...(cli.binaryMatch.rejectVersionPattern
+              ? { rejectVersionRe: new RegExp(cli.binaryMatch.rejectVersionPattern, cli.binaryMatch.rejectVersionFlags ?? '') }
+              : {}),
+          }
+        : undefined;
+      for (const b of cli.binaries ?? []) {
+        wantedBins.push({ name: b.name, version: b.version, types: [cli.type], ...(match ? { match } : {}) });
+      }
+    }
+    const [{ defaultBinDirs }, { detectBinaries }] = await Promise.all([
       import('../packages/drivers/index.mjs'),
-      import('../packages/preflight/src/detect.mjs'),
+      import('../packages/preflight/src/index.mjs'),
     ]);
-    const detected = detectBinaries(wantedBinaries(), defaultBinDirs());
+    const detected = detectBinaries(wantedBins, defaultBinDirs());
     return Object.fromEntries(Object.entries(detected).map(([k, v]) => [k, v?.version ?? null]));
   } catch {
     return {};
@@ -126,7 +134,7 @@ export async function checkDriverVersions(
   { fetchLatest = fetchNpmLatestVersion, inspectLocalBinaries = false, now = new Date(), maxAgeDays = 30 } = {},
 ) {
   const all = collectDriverPackages(root);
-  const localBins = inspectLocalBinaries ? await detectLocalBinaryVersions() : {};
+  const localBins = inspectLocalBinaries ? await detectLocalBinaryVersions(root) : {};
   const entries = await Promise.all(
     all.map(async (item) => {
       if (item.kind !== 'npm') {
@@ -194,7 +202,7 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
     changedFiles.push(CATALOG_REL_PATH);
     if (!dryRun) writeFileSync(abs, next, 'utf8');
   }
-  return { changedFiles, dryRun };
+  return { changedFiles, dryRun, nextCatalog: data };
 }
 
 export function renderCliNotesSummary(catalog = []) {
@@ -208,12 +216,12 @@ export function renderCliNotesSummary(catalog = []) {
   return `已验证 CLI 版本基线：${items.join(' · ')}`;
 }
 
-export function checkDriverDocs(root = DEFAULT_ROOT) {
-  return checkCatalogDerived(root);
+export function checkDriverDocs(root = DEFAULT_ROOT, { rawCatalog = null } = {}) {
+  return checkCatalogDerived(root, { rawCatalog });
 }
 
-export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false } = {}) {
-  return syncCatalogDerived(root, { dryRun });
+export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false, rawCatalog = null } = {}) {
+  return syncCatalogDerived(root, { dryRun, rawCatalog });
 }
 
 function printUsage() {
@@ -255,7 +263,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
   const report = await checkDriverVersions(root, { inspectLocalBinaries: true });
   const syncRes = wantUpdate && report.outdated.length > 0 ? syncDriverVersions(root, report.outdated, { dryRun }) : null;
-  const docRes = wantUpdate ? syncDriverDocs(root, { dryRun }) : null;
+  const docRes = wantUpdate ? syncDriverDocs(root, { dryRun, rawCatalog: syncRes?.nextCatalog ?? null }) : null;
 
   if (asJson) {
     console.log(JSON.stringify({ ...report, updated: syncRes, docs: docRes }, null, 2));
