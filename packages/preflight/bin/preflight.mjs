@@ -80,12 +80,12 @@ if (command === 'install') {
   }
 }
 
+const chosenDrivers = Object.values(drivers).filter((d) => !types || types.includes(d.type));
+
 if (command === 'health') {
-  const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
-  const results = await runHealthChecks({ drivers: chosen, detected, binaries, node });
-  if (flag('json')) {
-    console.log(JSON.stringify({ node, results }, null, 2));
-  } else {
+  const results = await runHealthChecks({ drivers: chosenDrivers, detected, binaries, node });
+  if (flag('json')) console.log(JSON.stringify({ node, results }, null, 2));
+  else {
     for (const r of results) {
       if (r.skipped) console.log(`· ${r.type.padEnd(9)} skipped (${r.skipped})`);
       else if (r.ok) console.log(`✓ ${r.type.padEnd(9)} ready (${r.agent}, ${r.ms}ms)`);
@@ -96,29 +96,22 @@ if (command === 'health') {
 }
 
 if (command === 'auth') {
-  const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
   const install = installFrom(detected, node, binaries);
   const statusOf = Object.fromEntries(summarize(drivers, detected, process.env, null, binaries).map((r) => [r.type, r.status]));
   const results = await Promise.all(
-    chosen.map(async (d) => {
+    chosenDrivers.map(async (d) => {
       const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
       const probe = await probeAuthAsync(d, { env: process.env, install, installed });
       return { ...probe, guidance: authGuidance(d, probe) };
     }),
   );
-  if (flag('json')) {
-    console.log(JSON.stringify({ node, results }, null, 2));
-  } else {
-    console.log(formatAuthReport({ results }));
-  }
+  console.log(flag('json') ? JSON.stringify({ node, results }, null, 2) : formatAuthReport({ results }));
   process.exit(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
 }
 
 if (command === 'probe') {
-  const chosen = Object.values(drivers).filter((d) => !types || types.includes(d.type));
-  console.log(`probing ${chosen.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)
-`);
-  const results = await runProbes({ drivers: chosen, detected, binaries, node, log: (l) => console.log(l) });
+  console.log(`probing ${chosenDrivers.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)\n`);
+  const results = await runProbes({ drivers: chosenDrivers, detected, binaries, node, log: (l) => console.log(l) });
   console.log('');
   for (const r of results) {
     console.log(r.skipped ? `- ${r.type.padEnd(9)} skipped, ${r.skipped}` : `${r.ok ? '✓' : '✗'} ${r.type.padEnd(9)} ${r.checks.map((c) => `${c.ok ? '✓' : '✗'}${c.id}`).join('  ')}`);

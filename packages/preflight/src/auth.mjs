@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { defaultBinDirs, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
+import { defaultBinDirs, describeDriverInstall, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
 // hbus only looks; it never logs a CLI in for you, because every one of these logins needs a terminal.
@@ -14,36 +14,9 @@ const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 const CREDENTIAL_LEAF_WORDS = new Set(['key', 'token', 'secret', 'password', 'bearer', 'cookie', 'access', 'refresh']);
 const CREDENTIAL_CONTAINER_WORDS = new Set(['credential', 'credentials', 'oauth', 'auth']);
 // Metadata suffixes that never carry a secret (e.g. authMode, apiKeyEnv, accessExpiresAt, auth_method).
-const METADATA_SUFFIX_WORDS = new Set([
-  'mode',
-  'method',
-  'type',
-  'env',
-  'name',
-  'path',
-  'file',
-  'dir',
-  'url',
-  'uri',
-  'host',
-  'id',
-  'version',
-  'expiry',
-  'expires',
-  'expiresat',
-  'source',
-  'provider',
-  'region',
-  'scope',
-  'hint',
-  'count',
-  'enabled',
-  'status',
-  'state',
-  'fingerprint',
-  'binding',
-  'keybinding',
-]);
+const METADATA_SUFFIX_WORDS = new Set(
+  'mode method type env name path file dir url uri host id version expiry expires expiresat source provider region scope hint count enabled status state fingerprint binding keybinding'.split(' '),
+);
 const PLACEHOLDER_VALUES = new Set(['', 'none', 'null', 'undefined', 'false', 'n/a', 'unset', 'empty', '""', "''", '{}', '[]']);
 
 function stripAnsi(s) {
@@ -347,14 +320,15 @@ function parseGrokStatus(stdout, stderr) {
   return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
 }
 
-function parseStatusOutput(mode, stdout, stderr) {
-  if (mode === 'models') return parseModels(stdout, stderr);
-  if (mode === 'codex') return parseCodexStatus(stdout, stderr);
-  if (mode === 'opencode') return parseOpencodeStatus(stdout, stderr);
-  if (mode === 'kimi') return parseKimiStatus(stdout, stderr);
-  if (mode === 'grok') return parseGrokStatus(stdout, stderr);
-  return parseJsonStatus(stdout, stderr);
-}
+const STATUS_PARSERS = {
+  models: parseModels,
+  codex: parseCodexStatus,
+  opencode: parseOpencodeStatus,
+  kimi: parseKimiStatus,
+  grok: parseGrokStatus,
+};
+
+const parseStatusOutput = (mode, stdout, stderr) => (STATUS_PARSERS[mode] ?? parseJsonStatus)(stdout, stderr);
 
 function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
@@ -520,7 +494,7 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
     detail,
     checks,
     supportsProvider: Boolean(driver?.provider),
-    providerProtocols: driverProviderProtocols(driver),
+    providerProtocols: describeDriverInstall(driver)?.providerProtocols ?? [],
     deviceLogin: Boolean(spec.deviceLogin),
     login: spec.login ?? null,
     envKeys: spec.envKeys ?? [],
@@ -529,9 +503,23 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
   };
 }
 
-function driverProviderProtocols(driver) {
-  if (!driver?.provider) return [];
-  return [...new Set((driver.provider.protocols ?? [driver.provider.protocol]).filter(Boolean))];
+function initProbe(driver, installed) {
+  const spec = driver?.auth ?? null;
+  const base = {
+    type: driver?.type ?? null,
+    label: driver?.label ?? null,
+    installed,
+    supportsProvider: Boolean(driver?.provider),
+    providerProtocols: describeDriverInstall(driver)?.providerProtocols ?? [],
+    deviceLogin: Boolean(spec?.deviceLogin),
+    state: 'unknown',
+    source: null,
+    detail: '',
+    checks: [],
+  };
+  if (!installed) return { done: { ...base, state: 'not-installed', detail: '未安装' } };
+  if (!spec) return { done: { ...base, detail: '该 CLI 没有声明登录探测方式' } };
+  return { spec };
 }
 
 /**
@@ -539,41 +527,15 @@ function driverProviderProtocols(driver) {
  * state: 'authenticated' | 'unauthenticated' | 'unknown' | 'not-installed'
  */
 export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync } = {}) {
-  const spec = driver?.auth ?? null;
-  const base = {
-    type: driver?.type ?? null,
-    label: driver?.label ?? null,
-    installed,
-    supportsProvider: Boolean(driver?.provider),
-    providerProtocols: driverProviderProtocols(driver),
-    deviceLogin: Boolean(spec?.deviceLogin),
-    state: 'unknown',
-    source: null,
-    detail: '',
-    checks: [],
-  };
-  if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
-  if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
+  const { spec, done } = initProbe(driver, installed);
+  if (done) return done;
   const status = spec.status ? runStatusCommand(driver, spec, { install, env, run }) : null;
   return finalizeProbe(driver, spec, { env, home, installed, fs, status });
 }
 
 export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs } = {}) {
-  const spec = driver?.auth ?? null;
-  const base = {
-    type: driver?.type ?? null,
-    label: driver?.label ?? null,
-    installed,
-    supportsProvider: Boolean(driver?.provider),
-    providerProtocols: driverProviderProtocols(driver),
-    deviceLogin: Boolean(spec?.deviceLogin),
-    state: 'unknown',
-    source: null,
-    detail: '',
-    checks: [],
-  };
-  if (!installed) return { ...base, state: 'not-installed', detail: '未安装' };
-  if (!spec) return { ...base, detail: '该 CLI 没有声明登录探测方式' };
+  const { spec, done } = initProbe(driver, installed);
+  if (done) return done;
   const status = spec.status ? await runStatusCommandAsync(driver, spec, { install, env }) : null;
   return finalizeProbe(driver, spec, { env, home, installed, fs, status });
 }

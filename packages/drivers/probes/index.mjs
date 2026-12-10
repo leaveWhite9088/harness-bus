@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AcpProcess } from './acp.mjs';
+import { buildProbeEnv } from './provider.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -42,14 +43,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
       cmd: launch.cmd,
       args: [...launch.args, ...inj.args],
       cwd,
-      env: {
-        ...process.env,
-        ...launch.env,
-        ...(driver.instanceEnv?.({ id: `probe-${type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
-        ...(driver.envFn?.() ?? {}),
-        ...(driver.spawnEnv?.({ cwd }) ?? {}),
-        ...inj.env,
-      },
+      env: { ...buildProbeEnv(driver, launch, workRoot, cwd, 'probe'), ...inj.env },
     });
   const meta = inj.meta ? { _meta: inj.meta } : {};
   const ask = 'Do not call any tools. Reply briefly with OK.';
@@ -104,4 +98,4 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
 const tail = (t) => JSON.stringify(String(t).replace(/\s+/g, ' ').trim().slice(-90));
 
 export { AcpProcess } from './acp.mjs';
-export { applyProvider, checkEndpoint, discoverModels, providerProtocolOf, scrub, testProvider } from './provider.mjs';
+export { applyProvider, buildProbeEnv, checkEndpoint, discoverModels, providerProtocolOf, scrub, testProvider } from './provider.mjs';

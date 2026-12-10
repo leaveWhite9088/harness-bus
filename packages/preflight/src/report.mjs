@@ -1,63 +1,54 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { describeDriverInstall } from '@harness-bus/drivers';
+import { join } from 'node:path';
+import { describeDriverInstall, drivers as allDrivers } from '@harness-bus/drivers';
+import { authDirOf } from './auth.mjs';
 import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
 
 export const worst = (statuses) => statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
+const HINT_RULES = {
+  claude: {
+    files: ['settings.json', '.claude.json'],
+    extraCheck: (env, home) => !env.CLAUDE_CONFIG_DIR && existsSync(join(home, '.claude.json')),
+    message: (dir) => `no ${join(dir, 'settings.json')}: the endpoint and login of Claude Code are not configured here`,
+  },
+  pi: { files: ['auth.json', 'models.json'], message: (dir) => `pi has no credentials or custom models in ${dir}` },
+  kimi: { files: ['config.toml', 'credentials'], message: (dir) => `kimi has no login or config in ${dir}` },
+  agy: { files: ['settings.json', 'jetski_state.pbtxt'], message: (dir) => `agy has no login or settings in ${dir}` },
+  qoder: {
+    nonEmptyDir: '.auth',
+    message: (dir) => `qoder has no login in ${join(dir, '.auth')}: run "qodercli login" or set QODER_PERSONAL_ACCESS_TOKEN`,
+  },
+  grok: {
+    files: ['auth.json', 'credentials.json', 'config.toml'],
+    message: (dir) => `grok has no login or config in ${dir}: run "grok login", set XAI_API_KEY, or bind a custom provider`,
+  },
+  stepcode: {
+    files: ['auth.json', 'models.json', 'config.toml'],
+    message: (dir) => `stepcode has no login or config in ${dir}: run "step login", set STEP_API_KEY, or bind a custom provider`,
+  },
+};
+
 export function hintsFor(type, env = process.env) {
+  const rule = HINT_RULES[type];
+  const spec = allDrivers[type]?.auth;
+  if (!rule || !spec) return [];
+  if (spec.envKeys?.some((k) => Boolean(env[k]))) return [];
   const home = homedir();
-  if (type === 'claude') {
-    if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return [];
-    const cfgDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude');
-    const file = join(cfgDir, 'settings.json');
-    const hasAuth =
-      existsSync(file) ||
-      existsSync(join(cfgDir, '.claude.json')) ||
-      (!env.CLAUDE_CONFIG_DIR && existsSync(join(home, '.claude.json')));
-    return hasAuth ? [] : [`no ${file}: the endpoint and login of Claude Code are not configured here`];
-  }
-  if (type === 'pi') {
-    const dir = env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
-    return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'models.json')) ? [] : [`pi has no credentials or custom models in ${dir}`];
-  }
-  if (type === 'kimi') {
-    const dir = env.KIMI_CODE_HOME || join(home, '.kimi-code');
-    return existsSync(join(dir, 'config.toml')) || existsSync(join(dir, 'credentials')) ? [] : [`kimi has no login or config in ${dir}`];
-  }
-  if (type === 'agy') {
-    const dir = env.AGY_CONFIG_DIR || join(home, '.gemini', 'antigravity-cli');
-    return existsSync(join(dir, 'settings.json')) || existsSync(join(dir, 'jetski_state.pbtxt')) ? [] : [`agy has no login or settings in ${dir}`];
-  }
-  if (type === 'qoder') {
-    if (env.QODER_PERSONAL_ACCESS_TOKEN || env.QODER_SDK_ACCESS_TOKEN) return [];
-    const authDir = join(env.QODER_CONFIG_DIR || join(home, '.qoder'), '.auth');
-    let hasAuth = false;
+  const dir = authDirOf(spec, env, home);
+  if (!dir) return [];
+  if (rule.nonEmptyDir) {
     try {
-      hasAuth = existsSync(authDir) && readdirSync(authDir).length > 0;
-    } catch {
-    }
-    return hasAuth ? [] : [`qoder has no login in ${authDir}: run "qodercli login" or set QODER_PERSONAL_ACCESS_TOKEN`];
+      const target = join(dir, rule.nonEmptyDir);
+      if (existsSync(target) && readdirSync(target).length > 0) return [];
+    } catch {}
+    return [rule.message(dir)];
   }
-  if (type === 'grok') {
-    if (env.XAI_API_KEY || env.GROK_CODE_XAI_API_KEY) return [];
-    const dir = env.GROK_HOME || join(home, '.grok');
-    return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'credentials.json')) || existsSync(join(dir, 'config.toml'))
-      ? []
-      : [`grok has no login or config in ${dir}: run "grok login", set XAI_API_KEY, or bind a custom provider`];
-  }
-  if (type === 'stepcode') {
-    if (env.STEP_API_KEY) return [];
-    const override = String(env.STEP_CODING_AGENT_DIR ?? '').trim();
-    const dir = override ? (dirname(resolve(override)) === resolve(override) ? resolve(override) : dirname(resolve(override))) : join(home, '.stepcode');
-    return existsSync(join(dir, 'auth.json')) || existsSync(join(dir, 'models.json')) || existsSync(join(dir, 'config.toml'))
-      ? []
-      : [`stepcode has no login or config in ${dir}: run "step login", set STEP_API_KEY, or bind a custom provider`];
-  }
-  return [];
+  const hasAny = rule.files.some((f) => existsSync(join(dir, f))) || Boolean(rule.extraCheck?.(env, home));
+  return hasAny ? [] : [rule.message(dir)];
 }
 
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {

@@ -5,6 +5,25 @@ import { AcpProcess } from './acp.mjs';
 
 const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 
+const extractErrorMessage = (text) => {
+  try {
+    const j = JSON.parse(text);
+    return j?.error?.message ?? j?.message ?? text;
+  } catch {
+    return text;
+  }
+};
+
+export function buildProbeEnv(driver, launch, workRoot, cwd, idPrefix) {
+  return {
+    ...process.env,
+    ...launch.env,
+    ...(driver.instanceEnv?.({ id: `${idPrefix}-${driver.type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
+    ...(driver.envFn?.() ?? {}),
+    ...(driver.spawnEnv?.({ cwd }) ?? {}),
+  };
+}
+
 export const scrub = (text, secrets) =>
   [...secrets].filter((s) => s && String(s).length > 6).reduce((t, s) => t.split(String(s)).join('***'), String(text ?? ''));
 
@@ -25,23 +44,11 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
       signal: AbortSignal.timeout(timeoutMs),
     });
     let res = await request({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
-    const text = await res.text();
-    let message = text;
-    try {
-      const j = JSON.parse(text);
-      message = j?.error?.message ?? j?.message ?? text;
-    } catch {
-    }
+    let message = extractErrorMessage(await res.text());
     if (!anthropic && res.status === 400 && /max_completion_tokens/i.test(message)) {
       res = await request({ model, max_completion_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
-      const retryText = await res.text();
-      let retryMessage = retryText;
-      try {
-        const retryJson = JSON.parse(retryText);
-        retryMessage = retryJson?.error?.message ?? retryJson?.message ?? retryText;
-      } catch {
-      }
-      return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(retryMessage), [apiKey]), ms: Date.now() - t0 };
+      message = extractErrorMessage(await res.text());
+      return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
     }
     if (!anthropic && res.status === 404) {
       try {
@@ -51,11 +58,8 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
           body: JSON.stringify({ model, input: 'Reply with the word OK.', max_output_tokens: 16 }),
           signal: AbortSignal.timeout(timeoutMs),
         });
-        if (respRes.ok) {
-          return { ok: true, status: respRes.status, detail: 'answered (responses)', ms: Date.now() - t0 };
-        }
-      } catch {
-      }
+        if (respRes.ok) return { ok: true, status: respRes.status, detail: 'answered (responses)', ms: Date.now() - t0 };
+      } catch {}
     }
     return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
   } catch (e) {
@@ -160,12 +164,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
 
   const cwd = join(workRoot, 'work');
   mkdirSync(cwd, { recursive: true });
-  const base = {
-    ...process.env,
-    ...launch.env,
-    ...(driver.instanceEnv?.({ id: `provider-test-${type}`, sessionsDir: join(workRoot, 'conv') }) ?? {}),
-    ...(driver.spawnEnv?.({ cwd }) ?? {}),
-  };
+  const base = buildProbeEnv(driver, launch, workRoot, cwd, 'provider-test');
   let ap;
   try {
     ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });

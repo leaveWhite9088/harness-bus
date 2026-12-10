@@ -1,26 +1,13 @@
-import { RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, contextWindowOf, inferModelCompat, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@deepseek-ai/dsh';
 
 const REASONING_EFFORTS = ['            reasoningEfforts:', '              off:', '              low: low', '              medium: medium', '              high: high', '              max: max'];
 
-function dshCompatLinesFor(model) {
-  const s = String(model ?? '');
-  const lines = ['            compat:', '              supportsDeveloperRole: false'];
-  if (/deepseek/i.test(s)) {
-    lines.push('              maxTokensField: max_tokens');
-    lines.push('              thinkingFormat: deepseek');
-    lines.push('              requiresReasoningContentOnAssistantMessages: true');
-  } else if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
-    lines.push('              maxTokensField: max_tokens');
-    lines.push('              thinkingFormat: zai');
-    lines.push('              supportsReasoningEffort: true');
-  } else if (/qwen|qwq/i.test(s)) {
-    lines.push('              maxTokensField: max_tokens');
-    lines.push('              thinkingFormat: qwen');
-  }
-  return lines;
-}
+const dshCompatLinesFor = (model) => [
+  '            compat:',
+  ...Object.entries(inferModelCompat(model)).map(([k, v]) => `              ${k}: ${v}`),
+];
 
 export default {
   type: 'dsh',
@@ -55,7 +42,7 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, dir }) {
-      const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const models = providerModels(provider, model);
       const yaml = [
         '- id: llm-pi-ai',
         '  config:',
@@ -68,10 +55,13 @@ export default {
         '        compat:',
         '          supportsDeveloperRole: false',
         '        models:',
-        ...models.flatMap((m) => {
-          const ctx = Number(provider.contexts?.[m]) >= 1000 ? Math.round(Number(provider.contexts[m])) : 200000;
-          return [`          - id: ${JSON.stringify(m)}`, `            name: ${JSON.stringify(m)}`, `            contextWindow: ${ctx}`, ...dshCompatLinesFor(m), ...REASONING_EFFORTS];
-        }),
+        ...models.flatMap((m) => [
+          `          - id: ${JSON.stringify(m)}`,
+          `            name: ${JSON.stringify(m)}`,
+          `            contextWindow: ${contextWindowOf(provider, m, 200000)}`,
+          ...dshCompatLinesFor(m),
+          ...REASONING_EFFORTS,
+        ]),
         '',
       ].join('\n');
       return {

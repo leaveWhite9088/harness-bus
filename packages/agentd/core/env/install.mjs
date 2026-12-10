@@ -1,8 +1,19 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
-import { binaryEnvKey, defaultBinDirs, findBinaryInDirs, findMissingPlatformDeps, getDriver, spawnCommandSpec, wantedBinaries } from '@harness-bus/drivers';
+import { statSync } from 'node:fs';
+import { delimiter, join, resolve } from 'node:path';
+import {
+  binaryEnvKey,
+  defaultBinDirs,
+  fallbackNodeModuleRoots,
+  findBinaryInDirs,
+  findMissingPlatformDeps,
+  getDriver,
+  isFileSafe,
+  probeNpmGlobalRoot,
+  readJsonSafe,
+  spawnCommandSpec,
+  wantedBinaries,
+} from '@harness-bus/drivers';
 import { GLOBAL_DIR } from '../base/index.mjs';
 
 export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.json');
@@ -13,15 +24,6 @@ const binCompatCache = new Map();
 const healthyPkgCache = new Map();
 const NPM_ROOT_TTL_MS = 60_000;
 const HEALTHY_PKG_TTL_MS = 5_000;
-
-function isFileSafe(p) {
-  if (!p) return false;
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
 
 function isBinaryCompatible(file, match) {
   if (!isFileSafe(file)) return false;
@@ -38,12 +40,9 @@ function isBinaryCompatible(file, match) {
       windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
-    if (match.rejectVersionRe.test(text) || r.error || (r.status !== 0 && r.status !== undefined)) {
-      binCompatCache.set(key, false);
-      return false;
-    }
-    binCompatCache.set(key, true);
-    return true;
+    const ok = !(match.rejectVersionRe.test(text) || r.error || (r.status !== 0 && r.status !== undefined));
+    binCompatCache.set(key, ok);
+    return ok;
   } catch {
     return false;
   }
@@ -53,7 +52,7 @@ function readManifest() {
   try {
     const mtime = statSync(CLIS_FILE).mtimeMs;
     if (mtime !== cached.mtime) {
-      const data = JSON.parse(readFileSync(CLIS_FILE, 'utf8'));
+      const data = readJsonSafe(CLIS_FILE);
       cached = { mtime, data: data && typeof data === 'object' ? data : null };
     }
     return cached.data;
@@ -62,17 +61,8 @@ function readManifest() {
   }
 }
 
-function nodeBin() {
-  return process.env.MCODE_NODE_BIN || readManifest()?.node || process.execPath;
-}
-
-const readVersion = (dir) => {
-  try {
-    return JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version ?? null;
-  } catch {
-    return null;
-  }
-};
+const nodeBin = () => process.env.MCODE_NODE_BIN || readManifest()?.node || process.execPath;
+const readVersion = (dir) => readJsonSafe(join(dir, 'package.json'))?.version ?? null;
 
 export function candidateNodeModuleRoots({
   node = nodeBin(),
@@ -91,34 +81,12 @@ export function candidateNodeModuleRoots({
     seen.add(k);
     roots.push(raw);
   };
-
   if (ownToolsDir) add(join(ownToolsDir, 'node_modules'));
-
   if (env.AGENTD_NODE_MODULES !== undefined) {
     for (const part of String(env.AGENTD_NODE_MODULES).split(delimiter)) add(part);
     return roots;
   }
-
-  const npmPrefix = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
-  if (npmPrefix) {
-    add(platform === 'win32' ? join(npmPrefix, 'node_modules') : join(npmPrefix, 'lib', 'node_modules'));
-  }
-
-  const home = homedir();
-  if (platform === 'win32') {
-    const profile = env.USERPROFILE || home;
-    add(env.APPDATA ? join(env.APPDATA, 'npm', 'node_modules') : join(profile, 'AppData', 'Roaming', 'npm', 'node_modules'));
-    if (node) add(join(dirname(node), 'node_modules'));
-  } else {
-    const unixHome = env.HOME || home;
-    if (node) {
-      add(join(dirname(dirname(node)), 'lib', 'node_modules'));
-      add(join(dirname(node), 'node_modules'));
-    }
-    add('/opt/homebrew/lib/node_modules');
-    add('/usr/local/lib/node_modules');
-    add(join(unixHome, '.npm-global', 'lib', 'node_modules'));
-  }
+  for (const r of fallbackNodeModuleRoots(node, { env, platform })) add(r);
   return roots;
 }
 
@@ -126,16 +94,7 @@ function cachedNpmGlobalRoot(env = process.env, platform = process.platform) {
   if (env.AGENTD_NODE_MODULES !== undefined) return null;
   const now = Date.now();
   if (npmRootCache.at && now - npmRootCache.at < NPM_ROOT_TTL_MS) return npmRootCache.path;
-  let found = null;
-  try {
-    const r =
-      platform === 'win32'
-        ? spawnSync('npm.cmd root -g', [], { encoding: 'utf8', timeout: 5_000, shell: true, windowsHide: true })
-        : spawnSync('npm', ['root', '-g'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
-    const out = String(r.stdout ?? '').trim().split(/\r?\n/).pop();
-    if (r.status === 0 && out && existsSync(out)) found = out;
-  } catch {
-  }
+  const found = probeNpmGlobalRoot({ env, platform, timeout: 5_000 });
   npmRootCache = { at: now, path: found };
   return found;
 }
