@@ -164,12 +164,14 @@ export class RunTracker {
     }
 
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
+      if (run && this.openTools.size > 0) this._retireOpenTools(run);
       const sep = prevKind !== 'text' ? paragraphSeparator(this.streamedText, u.content.text) : '';
       this.streamedText += sep + u.content.text;
       this._text(u.content.text, sep);
       return;
     }
     if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.text) {
+      if (run && this.openTools.size > 0) this._retireOpenTools(run);
       this._thought(u.content.text);
       return;
     }
@@ -248,6 +250,7 @@ export class RunTracker {
         if (clippedIn && !rec.input) rec.input = clippedIn;
         if (u.status) rec.status = u.status;
         if (done && !rec.endedAt) rec.endedAt = Date.now();
+        else if (!done && (u.status === 'in_progress' || u.status === 'pending')) rec.endedAt = null;
       }
       if (rec.input) run.lastToolInput = rec.input;
       if (run.sessionId && fullIn) rec.input = fullIn;
@@ -347,6 +350,27 @@ export class RunTracker {
     }
     run.flushed = run.text.length;
     run.segAt = null;
+  }
+
+  // Some ACP CLIs (e.g. Kimi Code) omit explicit `completed` updates for some read-only tool calls
+  // before starting the next LLM generation turn. Retire orphaned open tools once fresh thought/text arrives.
+  _retireOpenTools(run) {
+    const now = Date.now();
+    for (const id of this.openTools) {
+      const rec = run?.tools?.get(id);
+      if (rec) {
+        if (!rec.endedAt) rec.endedAt = now;
+        if (!finished(rec.status)) rec.status = 'completed';
+      }
+    }
+    for (const rec of run?.toolTrace ?? []) {
+      if (!rec.endedAt && this.openTools.has(rec.id)) {
+        rec.endedAt = now;
+        if (!finished(rec.status)) rec.status = 'completed';
+      }
+    }
+    this.openTools.clear();
+    if (run) run.openToolCount = 0;
   }
 
   clearOpenTools(run) {

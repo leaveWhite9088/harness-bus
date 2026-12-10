@@ -58,7 +58,8 @@ export function listInstances() {
     activity: a.run
       ? (() => {
           const now = Date.now();
-          const oldestOpen = a.openTools.size ? (a.run.toolTrace ?? []).find((t) => !t.endedAt) : null;
+          const openRecs = a.openTools.size ? (a.run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
+          const activeOpen = openRecs.at(-1) ?? null;
           return {
             jobId: a.run.jobId,
             startedAt: a.run.startedAt,
@@ -70,9 +71,9 @@ export function listInstances() {
             lastToolInput: a.run.lastToolInput ?? null,
             toolCalls: a.run.toolCalls ?? 0,
             openTools: a.openTools.size,
-            openToolMs: oldestOpen?.startedAt ? Math.max(0, now - oldestOpen.startedAt) : a.quietMs,
-            openToolSummary: oldestOpen
-              ? `${oldestOpen.title || oldestOpen.kind || oldestOpen.id}${oldestOpen.input ? `: ${String(oldestOpen.input).slice(0, 80)}` : ''}`
+            openToolMs: activeOpen?.startedAt ? Math.max(0, now - activeOpen.startedAt) : a.quietMs,
+            openToolSummary: activeOpen
+              ? `${activeOpen.title || activeOpen.kind || activeOpen.id}${activeOpen.input ? `: ${String(activeOpen.input).slice(0, 80)}` : ''}`
               : null,
             quietSince: a.openTools.size ? now - a.quietMs : null,
             thinking: a.run.thoughtChars,

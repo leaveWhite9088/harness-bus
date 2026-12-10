@@ -40,11 +40,19 @@ function formatLocalHms(iso) {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
-function formatLocalMdHm(iso) {
+function formatLocalDateTime(iso) {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(5, 16).replace('T', ' ');
+  if (Number.isNaN(d.getTime())) return String(iso ?? '');
   const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatProviderUnsupportedReason(reason) {
+  const raw = String(reason ?? '').trim();
+  if (!raw) return '协议不匹配';
+  if (/no way to take another provider/i.test(raw)) return '该工具不支持第三方渠道';
+  if (/protocol/i.test(raw)) return '协议端点不匹配';
+  return raw;
 }
 
 function isWideCodePoint(cp) {
@@ -157,15 +165,29 @@ function formatIsoRunningPrefix(iso) {
   return iso.ports ? `[隔离 :${iso.ports.start}-${iso.ports.end}]` : '[隔离]';
 }
 
+function formatLocalMdHm(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(5, 16).replace('T', ' ');
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function formatDuration(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
   if (n < 1000) return `${Math.round(n)}ms`;
   const s = n / 1000;
-  if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  const rem = Math.round(s % 60);
-  return `${m}m${rem}s`;
+  if (s < 59.95) return `${s.toFixed(1)}s`;
+  const totalSec = Math.round(s);
+  if (totalSec < 3600) {
+    const m = Math.floor(totalSec / 60);
+    const rem = totalSec % 60;
+    return `${m}m${rem}s`;
+  }
+  const totalMin = Math.round(totalSec / 60);
+  const h = Math.floor(totalMin / 60);
+  const remMin = totalMin % 60;
+  return remMin > 0 ? `${h}h${remMin}m` : `${h}h`;
 }
 
 export function authFixHint(cli, errMessage, hintMap = null, { providerId = null } = {}) {
@@ -218,11 +240,12 @@ export function formatIsoTurnLine(iso, target = null) {
   }
   const d = iso.diff ?? iso.lastDiff ?? null;
   if (!d) return `隔离房间: ${formatIsoStateLabel(iso)}`;
-  const summary = d.hasChanges
-    ? `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})`
-    : '净改动为空（未改动文件）';
   const ref = target ? ` ${target}` : '';
   const dep = iso.dependencyNotice ? ` | ${iso.dependencyNotice}` : '';
+  if (!d.hasChanges) {
+    return `隔离房间: 净改动为空（未改动文件）（拆除空闲房间: hbus thread discard${ref}）${dep}`;
+  }
+  const summary = `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})`;
   return `隔离房间: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}`;
 }
 
@@ -242,7 +265,13 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   } else {
     lines.push(`会话 (${threads.length}):`);
     for (const t of threads) {
-      const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
+      const state = t.busy
+        ? `running(${t.activity?.phase ?? 'busy'})${t.waiting > 0 ? ` +${t.waiting}排队` : ''}`
+        : t.waiting
+          ? `queued(${t.waiting})`
+          : t.alive
+            ? 'idle'
+            : 'saved';
       const label = t.topic || `(临时 ${t.id})`;
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
       const isoTag = formatIsoStateLabel(t.isolation);
@@ -292,7 +321,7 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
   lines.push('');
   lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                        PHASE        ELAPSED  IDLE     INFO / LAST TOOL');
   for (const { ws, thread: t } of visible) {
-    const state = t.busy ? 'RUNNING' : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
+    const state = t.busy ? (t.waiting > 0 ? `RUN(+${t.waiting})` : 'RUNNING') : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
     const baseName = t.topic || t.id;
     const name = t.dir && t.dir !== '.' ? `${baseName} (${t.dir})` : baseName;
     const rawModel = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
@@ -339,7 +368,12 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
   const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
-    const why = res.timedOut ? '已超出同步等待时限，任务仍在后台继续运行' : '任务已在后台异步启动';
+    const isQueued = Boolean(res.async && res.queued && (res.ahead ?? 0) > 0);
+    const why = res.timedOut
+      ? '已超出同步等待时限，任务仍在后台继续运行'
+      : isQueued
+        ? `任务已加入排队队列（前方还有 ${res.ahead} 个任务等待完成）`
+        : '任务已在后台异步启动';
     lines.push(`${head} — ${why}`);
     if (res.isolation?.mode === 'worktree') {
       const slot = res.isolation.slotPath ? ` (${res.isolation.slotPath})` : '';
@@ -349,7 +383,12 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
       lines.push(`当前阶段: ${res.tail.phase ?? 'starting'} | 已用时 ${formatDuration(res.tail.elapsedMs)} | 工具调用 ${res.tail.toolCalls ?? 0} 次`);
       if (res.tail.openToolSummary) lines.push(`进行中工具: ${oneLineClip(res.tail.openToolSummary, 120)}`);
     }
-    lines.push(`后续收结果: hbus wait ${res.jobId}  或查看轨迹: hbus tail ${res.jobId} --mode tools`);
+    if (isQueued) {
+      const ref = threadCommandRef(res, invokeCwd);
+      lines.push(`查看队列: hbus thread queue list ${ref}  |  取消排队: hbus cancel ${res.jobId}`);
+    } else {
+      lines.push(`后续收结果: hbus wait ${res.jobId}  或查看轨迹: hbus tail ${res.jobId} --mode tools`);
+    }
     return lines.join('\n');
   }
   const dur = formatDuration(res.metrics?.durationMs ?? res.metrics?.totalMs);
@@ -563,7 +602,7 @@ export function formatProviderShow(p) {
     for (const s of p.support) {
       const mark = s.supported && s.enabled ? '✓' : '·';
       const state = !s.supported
-        ? `不支持 (${s.reason || '协议不匹配'})`
+        ? `不支持 (${formatProviderUnsupportedReason(s.reason)})`
         : !s.enabled
           ? '未启用'
           : `可用 (${s.protocol})`;
@@ -576,7 +615,7 @@ export function formatProviderShow(p) {
     lines.push(`占用中的会话 (${p.usedBy.length}): ${p.usedBy.join(', ')}`);
   }
   if (p.updatedAt) {
-    lines.push(`更新时间: ${p.updatedAt}`);
+    lines.push(`更新时间: ${formatLocalDateTime(p.updatedAt)}`);
   }
   return lines.join('\n');
 }
@@ -653,7 +692,7 @@ export function formatThreadDetail(t) {
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
     `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
     `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
-    `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
+    `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})${t.waiting > 0 ? ` · 排队 ${t.waiting} 条` : ''}` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
     `底层上下文编号: ${t.sessionId || '(尚未建立)'}`,
   ];
   if (t.isolation?.mode === 'worktree') {
@@ -753,16 +792,22 @@ export function formatThreadAbsorb(res, { invokeCwd = process.cwd() } = {}) {
 export function formatIsolationConfig(res) {
   const c = res?.config ?? {};
   const fmtHook = (h) => (Array.isArray(h) ? h.join(' ') : h || '(未配置)');
-  return [
+  const lines = [
     `=== 工作区私有隔离配置 (${res?.workspaceId || ''}) ===`,
     `工作区目录: ${res?.workspaceRoot || ''}`,
+  ];
+  if (res?.inheritedFrom?.workspaceRoot) {
+    lines.push(`配置来源: 继承自仓库根目录 ${res.inheritedFrom.workspaceRoot}（可单独为当前子目录覆盖）`);
+  }
+  lines.push(
     `依赖快捷链接白名单: ${c.symlinkDirs?.length ? c.symlinkDirs.join(', ') : '(未开启)'}`,
     `私有 setup 钩子: ${fmtHook(c.setup)}`,
     `私有 cleanup 钩子: ${fmtHook(c.cleanup)}`,
     `钩子超时: ${c.hookTimeoutSec ?? 120} 秒`,
     `无人认领冷却期（漂移冲突销毁）: ${c.cooldownHours ?? 24} 小时`,
     `保底超期清盘天数: ${c.ttlDays ?? 7} 天`,
-  ].join('\n');
+  );
+  return lines.join('\n');
 }
 
 export function formatTranscript(res, label = '') {

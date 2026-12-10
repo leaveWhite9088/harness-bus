@@ -113,10 +113,10 @@ export class RunLog {
     if (!run) return null;
     const now = Date.now();
     const openRecs = !run.endedAt && (run.openToolCount ?? 0) > 0 ? (run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
-    const oldestOpen = openRecs[0] ?? null;
-    const openToolMs = oldestOpen?.startedAt ? Math.max(0, now - oldestOpen.startedAt) : 0;
-    const openToolSummary = oldestOpen
-      ? `${oldestOpen.title || oldestOpen.kind || oldestOpen.id}${oldestOpen.input ? `: ${String(oldestOpen.input).slice(0, 80)}` : ''}`
+    const activeOpen = openRecs.at(-1) ?? null;
+    const openToolMs = activeOpen?.startedAt ? Math.max(0, now - activeOpen.startedAt) : 0;
+    const openToolSummary = activeOpen
+      ? `${activeOpen.title || activeOpen.kind || activeOpen.id}${activeOpen.input ? `: ${String(activeOpen.input).slice(0, 80)}` : ''}`
       : null;
     const cutoff = now - 60_000;
     const thinkingRecent60s = (run.thoughtEvents ?? []).reduce((sum, e) => (e.at >= cutoff ? sum + e.chars : sum), 0);

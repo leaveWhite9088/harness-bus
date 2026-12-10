@@ -737,7 +737,7 @@ export function runOps(_ctx) {
               : [...pool.values()].filter((a) => a.run && inScope(a.name)).map((owner) => ({ jid: owner.run.jobId, owner }));
             for (const { jid, owner } of candidates) {
               const snap = tailSnapshot(owner, jid, 'tools');
-              if (snap && snap.running && Math.max(snap.idleMs ?? 0, snap.openToolMs ?? 0) >= warnLimit) {
+              if (snap && snap.running && (snap.idleMs ?? 0) >= warnLimit) {
                 finish({ reason: 'stall', jobId: jid, thread: owner.name, snapshot: snap });
                 return;
               }

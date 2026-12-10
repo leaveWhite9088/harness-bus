@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, rmSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { displayModelLabel, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
@@ -44,7 +44,7 @@ import {
   viewIsolation,
   worktreeWorkCwd,
 } from './worktree.mjs';
-import { readWorkspaceIsolationConfig, writeWorkspaceIsolationConfig } from './workspace-config.mjs';
+import { hasWorkspaceIsolationConfig, readWorkspaceIsolationConfig, writeWorkspaceIsolationConfig } from './workspace-config.mjs';
 
 function activeCwdOf(ws, th) {
   return isWorktreeThread(th) ? worktreeWorkCwd(th.isolation, th.dir) : resolve(ws.root, th.dir || '.');
@@ -905,14 +905,49 @@ export async function removeThread(key) {
   return { removed: key };
 }
 
+function findAncestorGitRootSync(startDir) {
+  let cur = startDir;
+  for (let i = 0; i < 64; i += 1) {
+    if (existsSync(join(cur, '.git'))) {
+      try {
+        return canonicalDir(cur);
+      } catch {
+        return cur;
+      }
+    }
+    const parent = dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  return null;
+}
+
 export function getWorkspaceIsolationConfig({ cwd }) {
   if (!cwd) throw new Error('cwd is required');
   const root = canonicalDir(cwd);
   const ws = findWorkspaceByRoot(root);
   const wsId = ws?.id ?? workspaceIdOf(root);
+  if (!hasWorkspaceIsolationConfig(wsId)) {
+    const repoRoot = findAncestorGitRootSync(root);
+    const sameRoot =
+      repoRoot && (process.platform === 'win32' ? repoRoot.toLowerCase() === root.toLowerCase() : repoRoot === root);
+    if (repoRoot && !sameRoot) {
+      const repoWs = findWorkspaceByRoot(repoRoot);
+      const repoWsId = repoWs?.id ?? workspaceIdOf(repoRoot);
+      if (hasWorkspaceIsolationConfig(repoWsId)) {
+        return {
+          workspaceId: wsId,
+          workspaceRoot: root,
+          inheritedFrom: { workspaceId: repoWsId, workspaceRoot: repoRoot },
+          config: readWorkspaceIsolationConfig(repoWsId),
+        };
+      }
+    }
+  }
   return {
     workspaceId: wsId,
     workspaceRoot: root,
+    inheritedFrom: null,
     config: readWorkspaceIsolationConfig(wsId),
   };
 }
