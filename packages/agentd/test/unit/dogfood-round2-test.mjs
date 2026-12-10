@@ -374,10 +374,12 @@ try {
     JSON.stringify({ warmIdleCancel, wroteCancelOnIdle }),
   );
 
-  // R2-5b: Real CLI `hbus cancel` handles idle threads, finished jobIds (text & --json), and missing hyphenated thread keys honestly
+  // R2-5b: Real CLI `hbus cancel` handles idle threads, finished jobIds (text & --json), colliding topic names, and missing hyphenated thread keys honestly
+  const thCollide = await resolveThread({ cwd: monoRepo, topic: 'kimi-wait-refactor-v2', cli: 'kimi' });
   try {
     const cancelIdle = runHbus(['cancel', 'kimi-wait', '-C', monoRepo]);
     const cancelIdleJson = parseJson(runHbus(['cancel', 'kimi-wait', '-C', monoRepo, '--json']).stdout);
+    const cancelCollide = runHbus(['cancel', thCollide.key]);
     const ts36 = Date.now().toString(36);
     const goneExistingJobId = `${thWait.key}-${ts36}-abcd`;
     const cancelGoneExisting = runHbus(['cancel', goneExistingJobId]);
@@ -387,11 +389,14 @@ try {
     const cancelGoneDeletedJson = parseJson(runHbus(['cancel', goneDeletedJobId, '--json']).stdout);
     const cancelTypoThread = runHbus(['cancel', 'ws-demo-12345678~fix-auth-flow']);
     check(
-      'R2-5b: hbus cancel exits 1 with honest text & JSON on idle thread and finished jobIds, without misclassifying hyphenated missing thread keys',
+      'R2-5b: hbus cancel exits 1 with honest text & JSON on idle thread and finished jobIds, without misclassifying colliding or missing hyphenated thread keys',
       cancelIdle.status === 1 &&
         cancelIdle.stdout.includes('未取消任务: kimi-wait') &&
         cancelIdle.stdout.includes('当前会话空闲') &&
         cancelIdleJson?.cancelled === false &&
+        cancelCollide.status === 1 &&
+        cancelCollide.stdout.includes('当前会话空闲') &&
+        !cancelCollide.stdout.includes('该任务已结束') &&
         cancelGoneExisting.status === 1 &&
         cancelGoneExisting.stdout.includes('该任务已结束或不在运行/排队中') &&
         cancelGoneExistingJson?.cancelled === false &&
@@ -407,6 +412,7 @@ try {
         idleStatus: cancelIdle.status,
         idleOut: cancelIdle.stdout,
         idleJson: cancelIdleJson,
+        collideOut: cancelCollide.stdout,
         goneExistingOut: cancelGoneExisting.stdout,
         goneExistingJson: cancelGoneExistingJson,
         goneDeletedOut: cancelGoneDeleted.stdout,

@@ -197,7 +197,7 @@ export function threadOps(ctx) {
         const owner = findJobOwner(jid);
         if (!owner) {
           const stripped = jid.replace(/-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/, '');
-          const ownerThread = stripped !== jid ? threads.findThreadByKey(stripped) : null;
+          const ownerThread = stripped !== jid && !threads.findThreadByKey(jid) ? threads.findThreadByKey(stripped) : null;
           if (ownerThread) {
             if (args?.callerAgent || args?.caller === 'managed') {
               const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
