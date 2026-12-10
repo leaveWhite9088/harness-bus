@@ -92,22 +92,24 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 通过零内部依赖的可插拔驱动层原生直连，按厂商独立演进、持续接入新工具——以下均已实测验证：
 
+<!-- BEGIN:CLI_BADGES -->
 <p align="center">
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.337" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.13.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.2.2-rc.5" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.5.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/kimi-dark.svg" /><img src="assets/badges/kimi-light.svg" height="31" alt="Kimi Code v2.9.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.5" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.7" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.107" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.109" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-dark.svg" /><img src="assets/badges/more-light.svg" height="31" alt="持续扩展更多原生 CLI" /></picture></a>
 </p>
 
 <p align="center"><sub>兼容 npm 分发与独立二进制 CLI · 绝大多数支持进程级无痕第三方中转渠道（<code>agy</code> / <code>qoder</code> 走官方自带登录）</sub></p>
+<!-- END:CLI_BADGES -->
 
 <a id="cli-matrix"></a>
 
@@ -118,19 +120,21 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 > 安装 `hbus` 后亦可随时运行 `hbus doctor` 实时对比本机版本与官方已验证基线。
 
+<!-- BEGIN:CLI_MATRIX -->
 | 命令 | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |
 | --- | --- | --- | --- | --- |
-| `claude` | Claude Code | `2.1.337`（适配器 `0.115.1`） | `npm install -g @agentclientprotocol/claude-agent-acp@0.115.1 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
+| `claude` | Claude Code | `2.1.337`（适配器 `0.116.0`） | `npm install -g @agentclientprotocol/claude-agent-acp@0.116.0 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
 | `codex` | Codex | `2.13.0` | `npm install -g @agentclientprotocol/codex-acp@2.13.0`（官方登录建议同装 `@openai/codex`） | `codex login` |
 | `dsh` | DeepSeek Harness | `0.2.2-rc.5` | `npm install -g @deepseek-ai/dsh@0.2.2-rc.5` | `dsh` |
 | `agy` | Antigravity | `1.5.9` | 通过 Google Antigravity 官方客户端安装（可用 `AGY_BIN` 指定路径） | `agy` |
 | `kimi` | Kimi Code | `2.9.1` | `npm install -g @moonshot-ai/kimi-code@2.9.1` | `kimi login` |
-| `mcode` | MiniMax Code | `0.8.5` | `npm install -g @minimax-ai/code@0.8.5` | `mcode login` |
+| `mcode` | MiniMax Code | `0.8.7` | `npm install -g @minimax-ai/code@0.8.7` | `mcode login` |
 | `grok` | Grok Build | `1.0.50` | 按 xAI Grok Build 官方指引获取独立二进制（可用 `GROK_BIN` 指定路径） | `grok login` |
 | `stepcode` | Step Code | `0.1.9` | 按阶跃星辰 Step Code 官方指引获取 `step` 二进制（可用 `STEP_BIN` 指定路径） | `step login` |
-| `qoder` | Qoder | `1.1.107` | `npm install -g @qoder-ai/qodercli@1.1.107` | `qodercli login` |
+| `qoder` | Qoder | `1.1.109` | `npm install -g @qoder-ai/qodercli@1.1.109` | `qodercli login` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
+<!-- END:CLI_MATRIX -->
 
 </details>
 

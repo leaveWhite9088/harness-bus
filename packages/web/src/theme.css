@@ -182,30 +182,34 @@
 
   /* 原生 CLI 马卡龙标签（浅色 / 深色） */
   .cli-chip { background: #eae5d9; color: #575c68; }
+  /* BEGIN:CLI_CHIP_THEMES */
   .cli-chip[data-cli='mcode'] { background: #e5ddf3; color: #5d4b8c; }
   .cli-chip[data-cli='dsh'] { background: #dae7f4; color: #3c618c; }
-  .cli-chip[data-cli='pi'] { background: #dbe9d5; color: #4b7549; }
   .cli-chip[data-cli='opencode'] { background: #d4e9e4; color: #3d706a; }
   .cli-chip[data-cli='claude'] { background: #f6e0cf; color: #9a5b34; }
   .cli-chip[data-cli='codex'] { background: #e6e3da; color: #4a4f5c; }
+  .cli-chip[data-cli='pi'] { background: #dbe9d5; color: #4b7549; }
   .cli-chip[data-cli='kimi'] { background: #f4dde6; color: #8a4162; }
   .cli-chip[data-cli='agy'] { background: #dde3f6; color: #3f5194; }
   .cli-chip[data-cli='qoder'] { background: #d6eef5; color: #2c677a; }
   .cli-chip[data-cli='grok'] { background: #efe3d2; color: #7a5228; }
   .cli-chip[data-cli='stepcode'] { background: #dcebf4; color: #2b5c7a; }
+  /* END:CLI_CHIP_THEMES */
 
   :root[data-theme='dark'] .cli-chip { background: #2c303a; color: #b8bcc7; }
+  /* BEGIN:CLI_CHIP_THEMES_DARK */
   :root[data-theme='dark'] .cli-chip[data-cli='mcode'] { background: #352f4a; color: #cdc1ee; }
   :root[data-theme='dark'] .cli-chip[data-cli='dsh'] { background: #263649; color: #aac7e8; }
-  :root[data-theme='dark'] .cli-chip[data-cli='pi'] { background: #293b2a; color: #bad9b2; }
   :root[data-theme='dark'] .cli-chip[data-cli='opencode'] { background: #243d3b; color: #a9d4cd; }
   :root[data-theme='dark'] .cli-chip[data-cli='claude'] { background: #443328; color: #f0c5a7; }
   :root[data-theme='dark'] .cli-chip[data-cli='codex'] { background: #2d3442; color: #c6d0df; }
+  :root[data-theme='dark'] .cli-chip[data-cli='pi'] { background: #293b2a; color: #bad9b2; }
   :root[data-theme='dark'] .cli-chip[data-cli='kimi'] { background: #432a36; color: #ebbad0; }
   :root[data-theme='dark'] .cli-chip[data-cli='agy'] { background: #29304d; color: #b8c6f2; }
   :root[data-theme='dark'] .cli-chip[data-cli='qoder'] { background: #223b44; color: #9ed7e8; }
   :root[data-theme='dark'] .cli-chip[data-cli='grok'] { background: #3f3326; color: #e8c79e; }
   :root[data-theme='dark'] .cli-chip[data-cli='stepcode'] { background: #233847; color: #a6d0eb; }
+  /* END:CLI_CHIP_THEMES_DARK */
 
   /* 工具输出块：默认暖纸底，成功薄荷绿、失败柔和朱红 */
   .tint-block { @apply m-0 max-h-64 overflow-auto rounded-md border border-line-2/80 bg-code px-3 py-2 font-mono text-xs leading-[1.55] wrap-anywhere whitespace-pre-wrap text-ink-2; }

@@ -9,6 +9,7 @@
 
 当目标模型已经指定（无论是官方订阅还是走第三方兼容渠道），**只要该模型家族拥有自家原生 Harness，一律优先匹配其原厂底座**，以保留最契合的系统提示、思考格式、上下文压缩与工具调用习惯：
 
+<!-- BEGIN:ROUTING_ORIGINS_TABLE -->
 | 模型家族 | 首选原厂 Harness | 说明 |
 | --- | --- | --- |
 | Claude 系列 | `claude` | 支持官方登录与 Anthropic 兼容渠道 |
@@ -20,7 +21,8 @@
 | Grok 系列 | `grok` | 支持官方登录与 OpenAI/Anthropic 兼容渠道 |
 | Step 系列（阶跃星辰） | `stepcode` | 支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道 |
 | Qoder 系列 | `qoder` | 走 Qoder 官方登录 |
-| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `pi` / `opencode` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
+| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `opencode` / `pi` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
+<!-- END:ROUTING_ORIGINS_TABLE -->
 
 ---
 

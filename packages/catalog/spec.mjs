@@ -32,6 +32,7 @@ export const CLI_SPECS = deepFreeze(rawCatalog.clis.map(hydrateCliSpec));
 const CLI_SPEC_BY_TYPE = Object.freeze(Object.fromEntries(CLI_SPECS.map((c) => [c.type, c])));
 export const CLI_TYPES = Object.freeze(CLI_SPECS.map((c) => c.type));
 export const DEFAULT_CLI_ORDER = Object.freeze([...rawCatalog.defaultCliOrder]);
+export const SHOWCASE_ORDER = Object.freeze([...rawCatalog.showcaseOrder]);
 const SKILL_TARGET_ORDER = Object.freeze([...rawCatalog.skillTargetOrder]);
 const SHARED_SKILL_TARGET = deepFreeze({ ...rawCatalog.sharedSkillTarget });
 
@@ -139,6 +140,21 @@ export function buildSkillTargetSpecs(home, env = {}, skillName = 'harness-bus')
   }
 
   return SKILL_TARGET_ORDER.map((id) => byId.get(id)).filter(Boolean);
+}
+
+export function cliHeadlineVersion(spec) {
+  if (!spec) return { version: null, adapterVersion: null };
+  const pkgs = Array.isArray(spec.packages) ? spec.packages : [];
+  const bins = Array.isArray(spec.binaries) ? spec.binaries : [];
+  if (pkgs.length > 0) {
+    const adapter = pkgs.find((p) => p.role === 'adapter') ?? null;
+    const primary = pkgs.find((p) => p.role !== 'adapter') ?? pkgs[0];
+    return {
+      version: primary?.version ?? null,
+      adapterVersion: adapter && adapter !== primary ? adapter.version : null,
+    };
+  }
+  return { version: bins[0]?.version ?? null, adapterVersion: null };
 }
 
 export function describeCliInstall(spec) {

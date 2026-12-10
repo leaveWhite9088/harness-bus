@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLI_TYPES, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { driverTypes } from '@harness-bus/drivers';
+import { checkCatalogDerived } from '../../../../scripts/catalog-sync.mjs';
 import { skillTargets } from '../../cli/skill-install.mjs';
 import { check } from '../lib/scheduler.mjs';
 import { findGraphCycles, stripCssComments, stripJsComments, walkFiles } from '../lib/source-scan.mjs';
@@ -436,6 +437,18 @@ for (const [label, files, aliasRoot] of [
     'skillTargets() covers every driverTypes entry (add a distribution target whenever a new CLI driver lands)',
     missing.length === 0 && unknown.length === 0,
     missing.length || unknown.length ? JSON.stringify({ missing, unknown }) : '',
+  );
+}
+
+// ============================================================================
+// 8. Catalog-derived docs, badges, skill manuals, theme.css & ARCHITECTURE.md stay in sync
+// ============================================================================
+{
+  const derived = checkCatalogDerived(MONO_ROOT);
+  check(
+    'all 9 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 22 badge SVGs, skill manuals, theme.css, ARCHITECTURE.md) stay in sync with packages/catalog/clis.json',
+    derived.ok && derived.checkedTargets === 9,
+    derived.mismatches.length ? derived.mismatches.map((m) => `${m.location}: ${m.actual}`).join('; ') : `checkedTargets=${derived.checkedTargets}`,
   );
 }
 

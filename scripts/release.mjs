@@ -305,7 +305,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
   if (cmd === 'check') {
     const res = checkVersions(root);
-    const docsNote = res.driverDocsChecked ? ' + SETUP_FOR_AI.md CLI table' : '';
+    const docsNote = res.driverDocsChecked ? ' + catalog-derived docs/badges/skills/theme' : '';
     console.log(`Root version: ${res.expected} (${res.entries.length} locations checked${docsNote})`);
     if (res.ok) {
       console.log('✓ All repository versions are synchronized.');
@@ -410,6 +410,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     let driverChangedFiles = [];
+    let nextCatalog = null;
     if (flags['sync-drivers'] || (!dryRun && !flags['skip-driver-check'])) {
       try {
         const drvReport = await checkDriverVersions(root);
@@ -417,6 +418,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
           if (flags['sync-drivers']) {
             const drvSync = syncDriverVersions(root, drvReport.outdated, { dryRun });
             driverChangedFiles = drvSync.changedFiles;
+            nextCatalog = drvSync.nextCatalog ?? null;
             console.log(`${dryRun ? '[dry-run] ' : ''}Driver CLI versions synced (${drvReport.outdated.length} package(s)):`);
             for (const u of drvReport.outdated) console.log(`  - ${u.driver}: ${u.name} ${u.version} -> ${u.latest}`);
           } else {
@@ -430,7 +432,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
     }
 
-    const docSync = syncDriverDocs(root, { dryRun });
+    const docSync = syncDriverDocs(root, { dryRun, rawCatalog: nextCatalog });
     const syncRes = syncVersions(root, targetVersion, { dryRun });
     const allChangedFiles = [...new Set([...driverChangedFiles, ...docSync.changedFiles, ...syncRes.changedFiles])];
     console.log(

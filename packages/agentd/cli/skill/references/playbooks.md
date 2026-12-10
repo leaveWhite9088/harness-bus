@@ -90,7 +90,9 @@ hbus fanout --spec-file tasks.json
 
 当用户给出第三方中转站的 `baseUrl` 和 `apiKey` 希望由你代配时，直接使用 `hbus provider` 命令完成全流程（全部写入 `~/.harness-bus` 并以进程级隔离注入子进程，**严禁改写宿主全局配置，也严禁在回复中复述明文 API Key**）：
 
-1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`mcode`/`grok`/`stepcode` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
+<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->
+1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`grok`/`mcode`/`stepcode` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
+<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->
 2. **只给了地址和密钥、不知精确模型 ID 时，先探测或直接加 `--discover`**：
    ```bash
    # 先探测远端模型与上下文长度（支持 --openai / --anthropic / --base-url；密钥可用 --api-key、--api-key-env 或 --api-key-stdin）
@@ -116,12 +118,16 @@ hbus fanout --spec-file tasks.json
 
 ## 六、设备码官方登录两步交接（仅用户明确要求时使用）
 
-`hbus` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 6 款工具（`codex` / `grok` / `kimi` / `mcode` / `qoder` / `opencode`）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：
+<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->
+`hbus` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 6 款工具（`codex` / `grok` / `kimi` / `mcode` / `opencode` / `qoder`）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：
+<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->
 
 1. **第一步（立刻交接链接与设备码）**：运行 `hbus auth login <cli>`（可选参数：`kimi` 支持 `--region mainland-cn|global`，`mcode` 支持 `--region cn|global`，`opencode` 默认 `openai` 无头预设或显式传 `--provider <p> --method <m>`）。命令几秒内即返回官方授权链接与一次性设备码（`qoder` 为一键远程确认链接，无单独设备码）。**拿到输出后立刻把链接与设备码发给用户，停下来等待用户在自己的浏览器完成确认——切勿在用户还没看到链接时紧接着调用 `hbus auth wait`。**
    - **Windows 沙盒防呆**：在 Windows 宿主代理的短命令沙盒里，若本机尚未运行常驻守护进程，短命令退出时会连带回收刚顺带拉起的守护进程与登录轮询子进程；发起前先以常驻后台方式拉起守护进程（或请用户在独立终端运行 `hbus ui` 保持常驻），并在发完链接后顺手执行一次 `hbus auth status <cli>` 确认后台确实处于 `waiting` 状态再把链接交给用户。
 2. **第二步（用户确认后验收或取消）**：用户告知已在浏览器点完确认后，运行 `hbus auth status <cli>`（或 `hbus auth wait <cli> --timeout 60`）确认状态为已完成即可继续派活；若用户中途放弃或需切换区域，运行 `hbus auth cancel <cli>` 立即结束并回收后台进程。
-3. **边界与不支持的工具**：授权链接与设备码仅暂存守护进程内存、终态立即擦除、绝不写盘或日志；`claude` / `pi` / `stepcode` / `agy` / `dsh` 不支持无头设备码交接，直接指引用户在原终端完成官方登录或改用第三方渠道；受管子代理无权执行任何 `hbus auth` 命令。
+<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->
+3. **边界与不支持的工具**：授权链接与设备码仅暂存守护进程内存、终态立即擦除、绝不写盘或日志；`agy` / `claude` / `dsh` / `pi` / `stepcode` 不支持无头设备码交接，直接指引用户在原终端完成官方登录或改用第三方渠道；受管子代理无权执行任何 `hbus auth` 命令。
+<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->
 
 ---
 

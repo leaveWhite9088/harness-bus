@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CLI_SPECS, SHOWCASE_ORDER } from '../packages/catalog/index.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OUT = join(ROOT, 'dist-pkg');
@@ -98,10 +99,14 @@ writeFileSync(
   'utf8',
 );
 
+const specByType = new Map(CLI_SPECS.map((c) => [c.type, c]));
+const cliNamesList = SHOWCASE_ORDER.map((t) => specByType.get(t)).filter(Boolean).map((c) => c.badgeLabel || c.label).join(', ');
+const cliKeywords = [...new Set(SHOWCASE_ORDER.map((t) => specByType.get(t)).filter(Boolean).map((c) => (c.badgeLabel || c.label).toLowerCase().replace(/\s+/g, '-')))];
+
 const releasePkg = {
   name: '@leavewhite9088/harness-bus',
   version,
-  description: 'Stay in your favorite AI coding CLI and summon other local native CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, Qoder, Grok Build, Step Code, OpenCode, Pi) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.',
+  description: `Stay in your favorite AI coding CLI and summon other local native CLIs (${cliNamesList}) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.`,
   type: 'module',
   author: 'leaveWhite9088',
   license: 'MIT',
@@ -125,12 +130,7 @@ const releasePkg = {
   keywords: [
     'harness-bus',
     'hbus',
-    'claude-code',
-    'codex',
-    'deepseek',
-    'kimi',
-    'qoder',
-    'grok',
+    ...cliKeywords,
     'multi-agent',
     'coding-agent',
     'ai-coding',

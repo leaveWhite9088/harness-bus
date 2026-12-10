@@ -92,22 +92,24 @@ Watch every active thread at a glance, expand full reasoning traces and tool cal
 
 Connected natively via a zero-internal-dependency, pluggable driver layer — independently maintained per vendor and continuously expanding:
 
+<!-- BEGIN:CLI_BADGES -->
 <p align="center">
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.337" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.13.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.2.2-rc.5" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.5.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/kimi-dark.svg" /><img src="assets/badges/kimi-light.svg" height="31" alt="Kimi Code v2.9.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.5" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.7" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.107" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.109" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
 </p>
 
 <p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> use built-in login)</sub></p>
+<!-- END:CLI_BADGES -->
 
 <a id="cli-matrix"></a>
 
@@ -118,19 +120,21 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 
 > Once installed, run `hbus doctor` anytime to compare your local CLI versions against the verified baseline.
 
+<!-- BEGIN:CLI_MATRIX -->
 | CLI | Tool | Verified Version | Recommended Install | Login |
 | --- | --- | --- | --- | --- |
-| `claude` | Claude Code | `2.1.337` (adapter `0.115.1`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.115.1 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
+| `claude` | Claude Code | `2.1.337` (adapter `0.116.0`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.116.0 @anthropic-ai/claude-code@2.1.337` | `claude auth login` |
 | `codex` | Codex | `2.13.0` | `npm install -g @agentclientprotocol/codex-acp@2.13.0` (add `@openai/codex` for official login) | `codex login` |
 | `dsh` | DeepSeek Harness | `0.2.2-rc.5` | `npm install -g @deepseek-ai/dsh@0.2.2-rc.5` | `dsh` |
 | `agy` | Antigravity | `1.5.9` | Install via official Google Antigravity client (override path via `AGY_BIN`) | `agy` |
 | `kimi` | Kimi Code | `2.9.1` | `npm install -g @moonshot-ai/kimi-code@2.9.1` | `kimi login` |
-| `mcode` | MiniMax Code | `0.8.5` | `npm install -g @minimax-ai/code@0.8.5` | `mcode login` |
+| `mcode` | MiniMax Code | `0.8.7` | `npm install -g @minimax-ai/code@0.8.7` | `mcode login` |
 | `grok` | Grok Build | `1.0.50` | Install standalone binary from xAI Grok Build (override path via `GROK_BIN`) | `grok login` |
 | `stepcode` | Step Code | `0.1.9` | Install standalone `step` binary from StepFun (override path via `STEP_BIN`) | `step login` |
-| `qoder` | Qoder | `1.1.107` | `npm install -g @qoder-ai/qodercli@1.1.107` | `qodercli login` |
+| `qoder` | Qoder | `1.1.109` | `npm install -g @qoder-ai/qodercli@1.1.109` | `qodercli login` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
+<!-- END:CLI_MATRIX -->
 
 </details>
 
