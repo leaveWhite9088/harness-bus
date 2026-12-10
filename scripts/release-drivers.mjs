@@ -205,6 +205,116 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   return { changedFiles, dryRun, nextCatalog: data };
 }
 
+function isValidIsoDate(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day;
+}
+
+export function syncVerifiedFromProbes(
+  root = DEFAULT_ROOT,
+  probeResults = {},
+  { types = null, dryRun = false, allowDowngrade = false, date = new Date().toISOString().slice(0, 10) } = {},
+) {
+  if (!probeResults || typeof probeResults !== 'object' || Array.isArray(probeResults)) {
+    throw new Error('probeResults must be an object keyed by CLI type');
+  }
+  const abs = join(root, CATALOG_REL_PATH);
+  if (!existsSync(abs)) return { recorded: [], skipped: [], changedFiles: [], dryRun };
+  const prev = readFileSync(abs, 'utf8');
+  const eol = prev.includes('\r\n') ? '\r\n' : '\n';
+  const trailing = /\r?\n$/.test(prev) ? eol : '';
+  const data = JSON.parse(prev);
+  const knownTypes = new Set((data.clis ?? []).map((c) => c.type));
+  const allow = types?.length ? new Set(types) : null;
+  if (allow) {
+    const unknown = [...allow].filter((t) => !knownTypes.has(t));
+    if (unknown.length) throw new Error(`unknown CLI type(s): ${unknown.join(', ')}`);
+  }
+  const recorded = [];
+  const skipped = [];
+
+  for (const key of Object.keys(probeResults)) {
+    if (!knownTypes.has(key) && (!allow || allow.has(key))) {
+      skipped.push({ driver: key, reason: 'unknown CLI type in catalog' });
+    }
+  }
+
+  for (const cli of data.clis ?? []) {
+    if (allow && !allow.has(cli.type)) continue;
+    if (!Object.hasOwn(probeResults, cli.type)) continue;
+    const probe = probeResults[cli.type];
+    if (!probe || typeof probe !== 'object' || Array.isArray(probe)) {
+      skipped.push({ driver: cli.type, reason: 'malformed probe entry' });
+      continue;
+    }
+    if (probe.skipped || probe.ok !== true) {
+      skipped.push({ driver: cli.type, reason: probe.skipped || 'probe did not pass' });
+      continue;
+    }
+    const validChecks =
+      Array.isArray(probe.checks) &&
+      probe.checks.length > 0 &&
+      probe.checks.every((c) => c && typeof c === 'object' && typeof c.id === 'string' && c.id.trim() && c.ok === true);
+    if (!validChecks) {
+      skipped.push({ driver: cli.type, reason: 'incomplete or non-passing checks in probe record' });
+      continue;
+    }
+    const versions = probe.versions && typeof probe.versions === 'object' ? probe.versions : {};
+    const items = [...(cli.packages ?? []), ...(cli.binaries ?? [])];
+    if (!items.length || !items.every((it) => isValidSemver(versions[it.name]))) {
+      skipped.push({ driver: cli.type, reason: 'incomplete or non-semver versions in probe record' });
+      continue;
+    }
+    if (
+      !allowDowngrade &&
+      items.some((it) => isValidSemver(it.version) && compareSemver(String(versions[it.name]).trim(), it.version) < 0)
+    ) {
+      skipped.push({ driver: cli.type, reason: 'probe version older than pinned catalog version (pass --allow-downgrade to override)' });
+      continue;
+    }
+    let probeDay = date;
+    if (probe.at !== undefined && probe.at !== null) {
+      const candidate = typeof probe.at === 'string' ? probe.at.slice(0, 10) : '';
+      if (!isValidIsoDate(candidate)) {
+        skipped.push({ driver: cli.type, reason: `invalid probe timestamp: ${String(probe.at)}` });
+        continue;
+      }
+      probeDay = candidate;
+    }
+    if (!isValidIsoDate(probeDay)) {
+      throw new Error(`invalid fallback date: ${String(probeDay)}`);
+    }
+    for (const it of items) it.version = String(versions[it.name]).trim();
+    const checkIds = probe.checks.map((c) => c.id.trim());
+    const verSummary = items.length === 1 ? items[0].version : items.map((it) => `${it.name}@${it.version}`).join(' + ');
+    cli.verified = {
+      on: probeDay,
+      note: `${checkIds.join(', ')} verified on ${verSummary}`,
+    };
+    recorded.push({ driver: cli.type, on: probeDay, versions: Object.fromEntries(items.map((it) => [it.name, it.version])) });
+  }
+
+  const next = `${JSON.stringify(data, null, 2).replace(/\n/g, eol)}${trailing}`;
+  const changedFiles = [];
+  if (recorded.length && !dryRun) {
+    // Validate derived markers/badges before mutating clis.json so partial writes cannot happen.
+    syncDriverDocs(root, { dryRun: true, rawCatalog: data });
+  }
+  if (next !== prev) {
+    changedFiles.push(CATALOG_REL_PATH);
+    if (!dryRun) writeFileSync(abs, next, 'utf8');
+  }
+  const docRes = recorded.length ? syncDriverDocs(root, { dryRun, rawCatalog: data }) : { changedFiles: [] };
+  return {
+    recorded,
+    skipped,
+    changedFiles: [...new Set([...changedFiles, ...docRes.changedFiles])],
+    dryRun,
+    nextCatalog: data,
+  };
+}
+
 export function renderCliNotesSummary(catalog = []) {
   if (!Array.isArray(catalog) || catalog.length === 0) return '';
   const items = catalog.map((entry) => {
@@ -228,24 +338,93 @@ function printUsage() {
   console.log(`Harness Bus Recommended CLI Version Checker
 
 Usage:
-  node scripts/release-drivers.mjs [--update] [--sync-docs] [--dry-run] [--json]
+  node scripts/release-drivers.mjs [--update] [--sync-docs] [--from-probes <file>] [--type <a,b>] [--allow-downgrade] [--dry-run] [--json]
       Check pinned CLI npm package versions in packages/catalog/clis.json against npm registry,
       inspect companion packages & local standalone binary versions, and surface stale verification dates;
       with --update, bump outdated entries in packages/catalog/clis.json (without faking verified.on/note)
       and refresh all derived docs, badges, skill manuals, and theme rules;
+      with --from-probes <file>, write back passing probe versions & verified.on/note from clis-probes.json
+      and refresh all derived artifacts;
       with --sync-docs, refresh all derived artifacts from packages/catalog/clis.json offline.
 `);
 }
 
+function parseCliArgs(argv) {
+  let help = false;
+  let wantUpdate = false;
+  let wantSyncDocs = false;
+  let dryRun = false;
+  let asJson = false;
+  let allowDowngrade = false;
+  let fromProbesFile = null;
+  let typeArg = null;
+  for (let i = 0; i < argv.length; i++) {
+    const tok = argv[i];
+    if (tok === '-h' || tok === '--help') {
+      help = true;
+    } else if (tok === '--update') {
+      wantUpdate = true;
+    } else if (tok === '--sync-docs') {
+      wantSyncDocs = true;
+    } else if (tok === '--dry-run') {
+      dryRun = true;
+    } else if (tok === '--json') {
+      asJson = true;
+    } else if (tok === '--allow-downgrade') {
+      allowDowngrade = true;
+    } else if (tok === '--from-probes' || tok.startsWith('--from-probes=')) {
+      const val = tok.includes('=') ? tok.slice('--from-probes='.length) : argv[++i];
+      if (!val || val.startsWith('--')) throw new Error('--from-probes requires a path to clis-probes.json');
+      fromProbesFile = val;
+    } else if (tok === '--type' || tok.startsWith('--type=')) {
+      const val = tok.includes('=') ? tok.slice('--type='.length) : argv[++i];
+      if (!val || val.startsWith('--')) throw new Error('--type requires a comma-separated list of CLI types');
+      typeArg = val;
+    } else {
+      throw new Error(`unknown option: ${tok}`);
+    }
+  }
+  if (fromProbesFile && (wantUpdate || wantSyncDocs)) {
+    throw new Error('--from-probes cannot be combined with --update or --sync-docs');
+  }
+  const onlyTypes = typeArg ? typeArg.split(',').map((s) => s.trim()).filter(Boolean) : null;
+  if (typeArg && (!onlyTypes || onlyTypes.length === 0)) {
+    throw new Error('--type requires at least one CLI type');
+  }
+  return { help, wantUpdate, wantSyncDocs, dryRun, asJson, allowDowngrade, fromProbesFile, onlyTypes };
+}
+
 async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
-  if (argv.includes('-h') || argv.includes('--help')) {
+  const opts = parseCliArgs(argv);
+  if (opts.help) {
     printUsage();
     return;
   }
-  const wantUpdate = argv.includes('--update');
-  const wantSyncDocs = argv.includes('--sync-docs');
-  const dryRun = argv.includes('--dry-run');
-  const asJson = argv.includes('--json');
+  const { wantUpdate, wantSyncDocs, dryRun, asJson, allowDowngrade, fromProbesFile, onlyTypes } = opts;
+
+  if (fromProbesFile) {
+    const probeJson = JSON.parse(readFileSync(fromProbesFile, 'utf8'));
+    if (!probeJson || typeof probeJson !== 'object' || !probeJson.results || typeof probeJson.results !== 'object' || Array.isArray(probeJson.results)) {
+      throw new Error(`invalid probe record in ${fromProbesFile}: expected a JSON object with a "results" map`);
+    }
+    const res = syncVerifiedFromProbes(root, probeJson.results, { types: onlyTypes, dryRun, allowDowngrade });
+    if (asJson) {
+      console.log(JSON.stringify(res, null, 2));
+      return;
+    }
+    for (const r of res.recorded) {
+      console.log(`✓ ${r.driver.padEnd(9)} verified on ${r.on}: ${Object.entries(r.versions).map(([k, v]) => `${k}@${v}`).join(' + ')}`);
+    }
+    for (const s of res.skipped) {
+      console.log(`· ${s.driver.padEnd(9)} skipped (${s.reason})`);
+    }
+    if (res.changedFiles.length) {
+      console.log(`\n${dryRun ? '[dry-run] ' : ''}Updated ${res.changedFiles.length} file(s): ${res.changedFiles.join(', ')}`);
+    } else {
+      console.log('\n✓ No catalog changes needed from probe record.');
+    }
+    return;
+  }
 
   if (wantSyncDocs && !wantUpdate) {
     const docRes = syncDriverDocs(root, { dryRun });

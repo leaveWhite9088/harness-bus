@@ -71,7 +71,16 @@ export class PiRpc {
     attachLineReader(child.stdout, (line) => this._onLine(line), { active: () => this.child === child });
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (d) => { this.stderrTail = (this.stderrTail + d).slice(-2000); });
-    child.on('error', (err) => { this.lastError = err.message; });
+    child.on('error', (err) => {
+      this.lastError = err.message;
+      if (this.child !== child) return;
+      this.child = null;
+      this.streaming = false;
+      for (const { reject } of this.pending.values()) reject(new Error(`${this.label} spawn error: ${err.message}`));
+      this.pending.clear();
+      for (const w of this.settledWaiters.splice(0)) w(false);
+      this.onClose?.(null);
+    });
     child.on('close', (code) => {
       this.log(`pi exited (code=${code})`);
       if (this.child && this.child !== child) return;
@@ -93,6 +102,29 @@ export class PiRpc {
       killTree(child);
     } catch {
     }
+  }
+
+  async stopAndWait(timeoutMs = 2_000) {
+    const child = this.child;
+    if (!child) return;
+    const exited =
+      child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            const done = () => {
+              clearTimeout(timer);
+              child.off('close', done);
+              child.off('error', done);
+              resolve();
+            };
+            const timer = setTimeout(done, timeoutMs);
+            timer.unref?.();
+            child.once('close', done);
+            child.once('error', done);
+          });
+    this.stop();
+    await exited;
+    if (this.child === child) this.child = null;
   }
 
   addListener(fn) {

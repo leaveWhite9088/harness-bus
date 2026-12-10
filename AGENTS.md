@@ -20,7 +20,7 @@
 - **原生优先 + 代码即唯一真相**：后端、守护进程与 `hbus` CLI 用原生 ESM（`.mjs`），前端仪表盘用 TypeScript；非必要不加第三方运行时依赖。不写复述代码注释，不维护手工契约对照表，由 `ops-test.mjs` 全自动双向扫描源码校验 `cli` / `web` ↔ `backend` ↔ `daemon` 全链路。
 - **测试隔离与门禁**：测试必须走隔离目录（`AGENTD_DATA_DIR` / `run-isolated.mjs`），严禁污染 `~/.harness-bus` 或宿主配置。`packages/agentd/test/unit/` 新增单测以 `-test.mjs` 结尾（由 `scripts/run-unit.mjs` 自动全量执行）。
 - **分支开发纪律**：凡涉及代码逻辑变更、新增驱动/功能、架构重构或缺陷修复，一律从 `main` 切出独立短生命周期分支（如 `feat/*`、`fix/*`、`refactor/*`）开发与验证，严禁直接在 `main` 上堆砌未验完的改动；全部门禁与云端 CI 通过后经确认再合回 `main` 并清理分支。
-- **提交前必跑**：`npm run check`（`oxlint` 零警告通用检查 + 安全扫描 + 驱动/预检 + 全部核心与静态守卫单测 + 前端全量类型检查，快速单查可跑 `npm run lint`）；改动前端或网关时额外跑 `npm test -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`；发版打 tag 前核验 `npm run release:check` 与 `npm run release:drivers`（需要同步推荐 CLI 版本时加 `-- --update` 或在 `release:prepare` 中传 `--sync-drivers`）。提交采用 Conventional Commits。
+- **提交前必跑**：`npm run check`（`oxlint` 零警告通用检查 + 安全扫描 + 驱动/预检 + 全部核心与静态守卫单测 + 前端全量类型检查，快速单查可跑 `npm run lint`，改动 `packages/catalog/clis.json` 后跑 `npm run catalog:sync` 同步全部派生文档/徽章/技能/主题）；改动前端或网关时额外跑 `npm test -w @harness-bus/web`、`npm run build -w @harness-bus/web` 与 `npm test -w @harness-bus/backend`；发版打 tag 前核验 `npm run release:check`、`npm run release:drivers` 与维护者零成本漂移巡检 `npm run audit:upstream`（仅以真机实测结果通过 `-- --from-probes` 回写已验证版本，或 `-- --update` 仅更新推荐版本号而不伪造实测日期）。提交采用 Conventional Commits。
 
 ## 3. 十条历史踩坑铁律
 

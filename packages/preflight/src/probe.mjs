@@ -65,7 +65,11 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
         cmd: launch.cmd,
         args: [...launch.args],
         cwd,
-        env: buildProbeEnv(driver, launch, rootDir, cwd, 'health', { includeDriverEnv: true }),
+        env: {
+          ...buildProbeEnv(driver, launch, rootDir, cwd, 'health', { includeDriverEnv: true }),
+          AGENTD_VERIFY_BACKEND: '1',
+          AGENTD_VERIFY_BACKEND_TIMEOUT_MS: String(Math.max(3_000, timeoutMs - 1_500)),
+        },
       });
       const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, timeoutMs);
       const ms = Date.now() - t0;

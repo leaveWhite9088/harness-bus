@@ -37,7 +37,9 @@ function createAcpClient(env) {
     });
   const close = async () => {
     try { proc.stdin.end(); killTree(proc); } catch {}
-    await new Promise((r) => proc.once('close', r));
+    if (proc.exitCode === null && proc.signalCode === null) {
+      await new Promise((r) => proc.once('close', r));
+    }
   };
   return { request, notifications, close };
 }
@@ -208,6 +210,53 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     check('adapter surfaces agent_settled.failure instead of returning empty end_turn', Boolean(settledFail?.error?.message) && /model produced no visible output/i.test(settledFail.error.message), JSON.stringify(settledFail));
   } finally {
     await c.close();
+  }
+
+  // 3. AGENTD_VERIFY_BACKEND=1 genuinely launches backend binary on initialize and surfaces startup crashes
+  const crashingJs = join(tmp, 'crash-step.mjs');
+  writeFileSync(crashingJs, `console.error('unknown flag: --include-live-events'); process.exit(2);\n`, 'utf8');
+  const crashingBin = writeBinWrapper(tmp, 'crash-step', crashingJs);
+  const cBad = createAcpClient({
+    ...process.env,
+    PI_RPC_BIN: crashingBin,
+    PI_ADAPTER_NAME: 'stepcode',
+    PI_SESSION_DIR: join(tmp, 'crash-sess'),
+    AGENTD_BASE_CWD: workDir,
+    AGENTD_VERIFY_BACKEND: '1',
+  });
+  try {
+    const initBad = await cBad.request('initialize', { protocolVersion: 1 });
+    check(
+      'AGENTD_VERIFY_BACKEND=1 catches backend startup crash on initialize with real stderr',
+      Boolean(initBad?.error?.message?.includes('backend startup failed')) && /unknown flag: --include-live-events/.test(initBad.error.message),
+      JSON.stringify(initBad),
+    );
+  } finally {
+    await cBad.close();
+  }
+
+  const otherDir = join(tmp, 'other-work-dir');
+  mkdirSync(otherDir, { recursive: true });
+  const cGood = createAcpClient({
+    ...process.env,
+    PI_RPC_BIN: binWrapper,
+    PI_RPC_AUTO_APPROVE_UI: '1',
+    PI_ADAPTER_NAME: 'stepcode',
+    PI_SESSION_DIR: join(tmp, 'verify-ok-sess'),
+    AGENTD_BASE_CWD: workDir,
+    AGENTD_VERIFY_BACKEND: '1',
+    AGENTD_VERIFY_BACKEND_TIMEOUT_MS: '6000',
+  });
+  try {
+    const initGood = await cGood.request('initialize', { protocolVersion: 1 });
+    const afterSess = await cGood.request('session/new', { cwd: otherDir, mcpServers: [] });
+    check(
+      'AGENTD_VERIFY_BACKEND=1 verifies backend on initialize, stops verification child cleanly, and allows follow-up session/new in another cwd',
+      initGood?.result?.agentInfo?.name === 'stepcode' && Boolean(afterSess?.result?.sessionId),
+      JSON.stringify({ initGood, afterSess }),
+    );
+  } finally {
+    await cGood.close();
   }
 });
 

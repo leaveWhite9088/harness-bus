@@ -339,6 +339,31 @@ async function handle(method, params, id) {
         replyError(id, -32000, RPC_BIN ? `${ADAPTER_NAME} binary not found: ${RPC_BIN}` : `pi CLI entry not found: ${PI_CLI}`);
         return;
       }
+      if (process.env.AGENTD_VERIFY_BACKEND === '1') {
+        const rawTimeout = Number(process.env.AGENTD_VERIFY_BACKEND_TIMEOUT_MS);
+        const verifyTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 2_000 ? Math.min(rawTimeout, 120_000) : 12_000;
+        let verifyErr = null;
+        try {
+          rpc.ensureStarted(DEFAULT_CWD);
+          await rpc.command('get_state', {}, verifyTimeoutMs);
+        } catch (err) {
+          verifyErr = err;
+        } finally {
+          try {
+            await rpc.stopAndWait(2_000);
+          } catch {
+          }
+        }
+        if (verifyErr) {
+          const tail = String(rpc.stderrTail || rpc.lastError || '')
+            .trim()
+            .split(/\r?\n/)
+            .slice(-3)
+            .join(' | ');
+          replyError(id, -32000, `${ADAPTER_NAME} backend startup failed: ${verifyErr?.message ?? String(verifyErr)}${tail ? ` (${tail})` : ''}`);
+          return;
+        }
+      }
       reply(id, {
         protocolVersion: 1,
         agentInfo: { name: ADAPTER_NAME, title: ADAPTER_TITLE, version: '0.1.0' },
