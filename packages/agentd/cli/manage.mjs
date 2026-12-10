@@ -186,16 +186,29 @@ async function runThreadCli({ rest, flags, io, print }) {
       patch.cleanup = String(flags.cleanup);
       hasPatch = true;
     }
-    if (strVal(flags['hook-timeout'])) {
-      patch.hookTimeoutSec = Number(flags['hook-timeout']);
+    const parseStrictInt = (raw, flag) => {
+      const text = String(raw ?? '').trim();
+      if (!/^\d+$/.test(text)) {
+        return { ok: false, error: `参数 ${flag} 必须为正整数（收到 "${raw}"）` };
+      }
+      return { ok: true, value: Number(text) };
+    };
+    if (flags['hook-timeout'] !== undefined) {
+      const p = parseStrictInt(flags['hook-timeout'], '--hook-timeout');
+      if (!p.ok) return fail(p.error);
+      patch.hookTimeoutSec = p.value;
       hasPatch = true;
     }
-    if (strVal(flags['cooldown-hours'])) {
-      patch.cooldownHours = Number(flags['cooldown-hours']);
+    if (flags['cooldown-hours'] !== undefined) {
+      const p = parseStrictInt(flags['cooldown-hours'], '--cooldown-hours');
+      if (!p.ok) return fail(p.error);
+      patch.cooldownHours = p.value;
       hasPatch = true;
     }
-    if (strVal(flags['ttl-days'])) {
-      patch.ttlDays = Number(flags['ttl-days']);
+    if (flags['ttl-days'] !== undefined) {
+      const p = parseStrictInt(flags['ttl-days'], '--ttl-days');
+      if (!p.ok) return fail(p.error);
+      patch.ttlDays = p.value;
       hasPatch = true;
     }
     if (action === 'set' && !hasPatch) {

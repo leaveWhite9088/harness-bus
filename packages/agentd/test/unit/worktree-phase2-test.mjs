@@ -1,12 +1,13 @@
 import '../lib/isolate.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 
 const { WORKSPACES_DIR } = await import('../../core/base/index.mjs');
 const { pool } = await import('../../core/pool/index.mjs');
 const { readAudits } = await import('../../core/records/index.mjs');
 const { runIsolationHook } = await import('../../core/threads/hooks.mjs');
+const { unlinkSafeJunctions } = await import('../../core/threads/worktree.mjs');
 const {
   absorbThreadWorktree,
   diffThreadWorktree,
@@ -323,9 +324,9 @@ await withTmp('wt2-ports-', async (repo) => {
 
   const blocks = [p1.ports, p2.ports, p3.ports];
   const validSize = blocks.every((b) => b && b.end - b.start === 9);
+  const sortedBlocks = [...blocks].sort((a, b) => a.start - b.start);
   const nonOverlapping =
-    blocks[0].end < blocks[1].start && blocks[1].end < blocks[2].start ||
-    new Set(blocks.map((b) => b.start)).size === 3;
+    sortedBlocks[0].end < sortedBlocks[1].start && sortedBlocks[1].end < sortedBlocks[2].start;
   const env1 = pool.get(t1.key)?.spec?.extraEnv?.() ?? {};
   const envInjected = env1.HARNESS_BUS_PORT === String(p1.ports.start) && env1.HARNESS_BUS_PORT_END === String(p1.ports.end);
   const psText = formatPs({
@@ -391,26 +392,43 @@ await withTmp('wt2-sweep-', async (repo) => {
   const allAliveInCooldown = [pYoung.cwd, pNoConflict.cwd, pConflict.cwd, pEmpty.cwd].every((d) => existsSync(d));
   check('Phase2-5a: sweepIdle never touches active rooms within cooldown window even if main drifted', allAliveInCooldown);
 
-  // 5b: Past cooldown (+3h, < TTL 5d) -> conflict room & empty room cleaned; non-conflicting dirty room preserved; main repo untouched
-  // Re-touch thYoung by preparing it so only the others exceed cooldown, OR wait: test all past cooldown cleanly:
-  // For thYoung we already verified < cooldown in 5a; now test +3h where thNoConflict stays alive while thConflict & thEmpty clean!
+  // Count existing loose objects in .git/objects before drift probe (P1-7: probe must write 0 objects to user repo)
+  const countObjects = (gitObjDir) => {
+    let total = 0;
+    if (!existsSync(gitObjDir)) return 0;
+    for (const sub of readdirSync(gitObjDir)) {
+      if (sub === 'info' || sub === 'pack') continue;
+      try {
+        total += readdirSync(join(gitObjDir, sub)).length;
+      } catch {
+      }
+    }
+    return total;
+  };
+  const objectsBeforeSweep = countObjects(join(repo, '.git', 'objects'));
+
+  // 5b: Past cooldown (+3h, < TTL 5d) -> conflict room & empty room cleaned; non-conflicting dirty room preserved; main repo & .git/objects untouched
   await sweepIdle(60_000, { now: baseNow + 3 * 3600 * 1000 });
+  const objectsAfterSweep = countObjects(join(repo, '.git', 'objects'));
   const auditsAfterDrift = readAudits(100);
   const driftAudited = auditsAfterDrift.some(
     (a) => a.op === 'worktree.drift_cleanup' && a.target === thConflict.key && a.status === 'cleaned',
   );
   check(
-    'Phase2-5b: after cooldown, sweepIdle auto-cleans conflicting & empty rooms with audit while preserving non-conflicting dirty room and leaving main untouched',
+    'Phase2-5b: after cooldown, sweepIdle auto-cleans conflicting & empty rooms with audit while preserving non-conflicting dirty room, leaving main untouched, and writing zero loose objects into .git/objects',
     existsSync(pNoConflict.cwd) &&
       !existsSync(pConflict.cwd) &&
       !existsSync(pYoung.cwd) &&
       !existsSync(pEmpty.cwd) &&
       readNorm(join(repo, 'shared.txt')) === 'main-drifted-line1\nline2\nline3\n' &&
+      objectsAfterSweep === objectsBeforeSweep &&
       driftAudited,
     JSON.stringify({
       noConflictAlive: existsSync(pNoConflict.cwd),
       conflictAlive: existsSync(pConflict.cwd),
       emptyAlive: existsSync(pEmpty.cwd),
+      objectsBeforeSweep,
+      objectsAfterSweep,
       driftAudited,
     }),
   );
@@ -518,11 +536,14 @@ await withTmp('wt2-cli-', async (repo) => {
     const showJson = parseJson(showRes.stdout);
     const clearSymRes = runHbus(['thread', 'isolation', 'set', '-C', repo, '--clear-symlink-dirs', '--json']);
     const clearSymJson = parseJson(clearSymRes.stdout);
+    const badTimeoutRes = runHbus(['thread', 'isolation', 'set', '-C', repo, '--hook-timeout', '30s']);
+    const badCooldownRes = runHbus(['thread', 'isolation', 'set', '-C', repo, '--cooldown-hours', 'abc']);
+    const afterBadShow = parseJson(runHbus(['thread', 'isolation', 'show', '-C', repo, '--json']).stdout);
     const resetRes = runHbus(['thread', 'isolation', 'reset', '-C', repo, '--json']);
     const resetJson = parseJson(resetRes.stdout);
 
     check(
-      'Phase2-7a: hbus thread isolation set/show/clear/reset CLI round-trips workspace private isolation config',
+      'Phase2-7a: hbus thread isolation set/show/clear/reset CLI round-trips config and rejects invalid numeric flags (exit 2) without clobbering saved values',
       setRes.status === 0 &&
         setJson?.config?.symlinkDirs?.join(',') === 'node_modules,packages/web/node_modules' &&
         setJson?.config?.cooldownHours === 12 &&
@@ -532,10 +553,20 @@ await withTmp('wt2-cli-', async (repo) => {
         showJson?.config?.cooldownHours === 12 &&
         clearSymRes.status === 0 &&
         clearSymJson?.config?.symlinkDirs?.length === 0 &&
+        badTimeoutRes.status === 2 &&
+        badCooldownRes.status === 2 &&
+        afterBadShow?.config?.hookTimeoutSec === 45 &&
+        afterBadShow?.config?.cooldownHours === 12 &&
         resetRes.status === 0 &&
         resetJson?.config?.cooldownHours === 24 &&
         git(repo, ['status', '--porcelain']) === '',
-      JSON.stringify({ setStatus: setRes.status, setErr: setRes.stderr, showStatus: showRes.status, resetStatus: resetRes.status }),
+      JSON.stringify({
+        setStatus: setRes.status,
+        badTimeout: badTimeoutRes.status,
+        badCooldown: badCooldownRes.status,
+        preservedTimeout: afterBadShow?.config?.hookTimeoutSec,
+        resetStatus: resetRes.status,
+      }),
     );
 
     // Plant an orphan worktree and verify hbus doctor detects and --prune-worktrees cleans it via live daemon
@@ -565,6 +596,134 @@ await withTmp('wt2-cli-', async (repo) => {
   } finally {
     runHbus(['stop']);
   }
+});
+
+console.log('\n--- Phase 2 PR #64 hardening regressions ---');
+
+// 8. Regressions from adversarial review:
+//    (a) Quoted string setup/cleanup hooks (Windows cmd.exe /d /s /c verbatim + POSIX /bin/sh -c)
+//    (b) Deeply nested junctions (depth > 6) + symlink-at-slotPath safety
+//    (c) Monorepo subdir isolation.json inheritance & subpackage symlinkDirs anchoring
+//    (d) isolation.json preserved across last-thread removal & ephemeral sweep
+//    (e) Windows case-insensitive symlinkDirs exclusion + spaces/relative gitdir/deleted-repo orphan pruning
+await withTmp('wt2-regress-', async (baseTmp) => {
+  const repo = join(baseTmp, 'repo with spaces');
+  const hostTarget = join(baseTmp, 'host-deep-target');
+  const hookOut = join(baseTmp, 'quoted-hook-out.txt');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(hostTarget, { recursive: true });
+  writeFileSync(join(hostTarget, 'keep-deep.txt'), 'KEEP_DEEP_SENTINEL', 'utf8');
+
+  initGitRepo(repo, {
+    '.gitignore': 'node_modules/\n',
+    'packages/web/index.js': 'export const web = 1;\n',
+  });
+  mkdirSync(join(repo, 'node_modules', 'hoisted'), { recursive: true });
+  writeFileSync(join(repo, 'node_modules', 'hoisted', 'sentinel.txt'), 'HOISTED_NM', 'utf8');
+  mkdirSync(join(repo, 'packages', 'web', 'Vendor_Cache', 'item'), { recursive: true });
+  writeFileSync(join(repo, 'packages', 'web', 'Vendor_Cache', 'item', 'sentinel.txt'), 'SUB_VENDOR', 'utf8');
+
+  // (a) Quoted string command hook (must handle internal double quotes cleanly on Windows & POSIX)
+  const quotedSetupCmd = `"${process.execPath}" -e "require('fs').writeFileSync(${JSON.stringify(hookOut).replace(/"/g, "'")}, 'QUOTED_OK:' + process.env.HARNESS_BUS_PORT)"`;
+  const quotedHookRes = await runIsolationHook(quotedSetupCmd, {
+    cwd: repo,
+    env: { HARNESS_BUS_PORT: '19990' },
+    timeoutMs: 10_000,
+    label: 'setup',
+  });
+  check(
+    'Phase2-8a: string hooks with double-quoted executable and arguments execute cleanly on Windows and POSIX',
+    quotedHookRes.ok && existsSync(hookOut) && readNorm(hookOut) === 'QUOTED_OK:19990',
+    JSON.stringify({ quotedHookRes, content: existsSync(hookOut) ? readNorm(hookOut) : null }),
+  );
+
+  // (b) Deeply nested junction (depth 8 > old cap 6) + symlink at slotPath itself never deletes target contents
+  const fakeSlot = join(baseTmp, 'fake-deep-slot');
+  const deepDir = join(fakeSlot, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h');
+  mkdirSync(deepDir, { recursive: true });
+  const deepLink = join(deepDir, 'linked_dep');
+  symlinkSync(hostTarget, deepLink, process.platform === 'win32' ? 'junction' : 'dir');
+  unlinkSafeJunctions(fakeSlot, [], { scanNested: true });
+  const slotItselfLink = join(baseTmp, 'slot-itself-link');
+  symlinkSync(hostTarget, slotItselfLink, process.platform === 'win32' ? 'junction' : 'dir');
+  unlinkSafeJunctions(slotItselfLink, [], { scanNested: true });
+  check(
+    'Phase2-8b: unlinkSafeJunctions unlinks depth-8 junctions and symlinked slotPath root without touching host target',
+    !existsSync(deepLink) && !existsSync(slotItselfLink) && readNorm(join(hostTarget, 'keep-deep.txt')) === 'KEEP_DEEP_SENTINEL',
+  );
+
+  // (c) Monorepo subpackage anchoring: root isolation.json inherited by subpackage; subpackage isolation.json anchors local & hoisted symlinkDirs + case-insensitive exclusion on win32
+  const webDir = join(repo, 'packages', 'web');
+  setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['node_modules'] });
+  const thInherit = await resolveThread({ cwd: webDir, topic: 'mono-inherit', role: 'coder' });
+  const prepInherit = await prepareThreadExecution(thInherit.key);
+  const inheritedRootNm =
+    lstatSync(join(prepInherit.isolation.slotPath, 'node_modules')).isSymbolicLink() &&
+    readNorm(join(prepInherit.isolation.slotPath, 'node_modules', 'hoisted', 'sentinel.txt')) === 'HOISTED_NM';
+  await removeThread(thInherit.key);
+
+  // Now configure subpackage-specific isolation.json (testing lowercase vendor_cache on win32 too)
+  const subSymName = process.platform === 'win32' ? 'vendor_cache' : 'Vendor_Cache';
+  setWorkspaceIsolationConfig({ cwd: webDir, symlinkDirs: [subSymName, 'node_modules'], cooldownHours: 10 });
+  const thSub = await resolveThread({ cwd: webDir, topic: 'mono-sub', role: 'coder' });
+  const prepSub = await prepareThreadExecution(thSub.key);
+  const subDiff = await diffThreadWorktree(thSub.key, { includePatch: false });
+  const subMountedOk =
+    lstatSync(join(prepSub.cwd, subSymName)).isSymbolicLink() &&
+    lstatSync(join(prepSub.isolation.slotPath, 'node_modules')).isSymbolicLink() &&
+    !subDiff.hasChanges;
+  await removeThread(thSub.key);
+
+  // (d) Last thread removed -> isolation.json MUST STILL BE PRESERVED!
+  const cfgAfterRemove = getWorkspaceIsolationConfig({ cwd: webDir });
+  check(
+    'Phase2-8c & 8d: monorepo root/subpackage isolation config anchors properly, excludes case-insensitive symlinkDirs, and survives last-thread removal',
+    inheritedRootNm &&
+      subMountedOk &&
+      cfgAfterRemove.config.cooldownHours === 10 &&
+      cfgAfterRemove.config.symlinkDirs.includes(subSymName) &&
+      readNorm(join(repo, 'packages', 'web', 'Vendor_Cache', 'item', 'sentinel.txt')) === 'SUB_VENDOR',
+    JSON.stringify({ inheritedRootNm, subMountedOk, subDiff: subDiff.files, cfgAfterRemove: cfgAfterRemove.config }),
+  );
+  setWorkspaceIsolationConfig({ cwd: repo, reset: true });
+  setWorkspaceIsolationConfig({ cwd: webDir, reset: true });
+
+  // (e) Orphan reverse-inference with spaces in repo path, relative gitdir, and deleted main repo
+  const orphanWithSpaces = join(WORKSPACES_DIR, 'ws-space-orphan', 'worktrees', 'rel-gitdir-orphan');
+  mkdirSync(join(orphanWithSpaces, '..'), { recursive: true });
+  git(repo, ['worktree', 'add', '--detach', orphanWithSpaces, 'HEAD']);
+  // Rewrite .git file inside orphan to a relative gitdir pointer (unlink first because Windows git marks .git hidden)
+  const dotGitFile = join(orphanWithSpaces, '.git');
+  const origDotGit = readFileSync(dotGitFile, 'utf8');
+  const absGitDir = origDotGit.replace(/^gitdir:\s*/i, '').trim();
+  const relGitDir = relative(orphanWithSpaces, absGitDir).replace(/\\/g, '/');
+  unlinkSync(dotGitFile);
+  writeFileSync(dotGitFile, `gitdir: ${relGitDir}\n`, 'utf8');
+
+  // Also create a second orphan whose main repo was deleted externally
+  const goneRepo = join(baseTmp, 'deleted repo');
+  mkdirSync(goneRepo, { recursive: true });
+  initGitRepo(goneRepo, { 'a.txt': 'x\n' });
+  const orphanGone = join(WORKSPACES_DIR, 'ws-space-orphan', 'worktrees', 'gone-repo-orphan');
+  git(goneRepo, ['worktree', 'add', '--detach', orphanGone, 'HEAD']);
+  rmSync(goneRepo, { recursive: true, force: true });
+
+  const scanEdge = await inspectOrphanWorktrees({ prune: false });
+  const pruneEdge = await inspectOrphanWorktrees({ prune: true });
+  const spaceFound = scanEdge.orphans.find((o) => o.dirName === 'rel-gitdir-orphan');
+  const goneFound = scanEdge.orphans.find((o) => o.dirName === 'gone-repo-orphan');
+  check(
+    'Phase2-8e: orphan scan & prune handles spaces in repo path, relative gitdir, and deleted main repo cleanly',
+    Boolean(
+      spaceFound?.repoExists === true &&
+        goneFound?.repoExists === false &&
+        pruneEdge.pruned.length === 2 &&
+        pruneEdge.errors.length === 0 &&
+        !existsSync(orphanWithSpaces) &&
+        !existsSync(orphanGone),
+    ),
+    JSON.stringify({ spaceFound, goneFound, pruned: pruneEdge.pruned.length, errors: pruneEdge.errors }),
+  );
 });
 
 console.log(process.exitCode ? '\n=> ✗ WORKTREE PHASE 2 TESTS BROKEN' : '\n=> ✓ WORKTREE PHASE 2 TESTS OK');

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { canonicalDir, relativeInside, resolveInside } from './paths.mjs';
+import { canonicalDir, realAnchor, relativeInside, resolveInside } from './paths.mjs';
 
 const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_UNTRACKED_BYTES = 5 * 1024 * 1024;
@@ -22,7 +22,12 @@ const DEPENDENCY_MANIFEST_RE =
 const repoLocks = new Map();
 
 const normLockKey = (p) => {
-  const s = resolve(String(p)).replace(/[\\/]+$/, '');
+  let s = resolve(String(p));
+  try {
+    s = realAnchor(s);
+  } catch {
+  }
+  s = s.replace(/[\\/]+$/, '');
   return process.platform === 'win32' ? s.toLowerCase() : s;
 };
 
@@ -148,9 +153,14 @@ export async function resolveBaseRef(repoRoot, ref) {
   return r.stdout.trim();
 }
 
+function normExcludePath(p) {
+  const s = String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+}
+
 function isExcludedPath(relPath, excludeSet) {
   if (!excludeSet || excludeSet.size === 0) return false;
-  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const norm = normExcludePath(relPath);
   if (excludeSet.has(norm)) return true;
   for (const prefix of excludeSet) {
     if (norm.startsWith(`${prefix}/`)) return true;
@@ -161,21 +171,26 @@ function isExcludedPath(relPath, excludeSet) {
 export async function snapshotDirToCommit(
   dir,
   parentCommit,
-  { maxUntrackedBytes = DEFAULT_MAX_UNTRACKED_BYTES, label = 'harness-bus snapshot', excludePaths = [] } = {},
+  { maxUntrackedBytes = DEFAULT_MAX_UNTRACKED_BYTES, label = 'harness-bus snapshot', excludePaths = [], extraEnv = null } = {},
 ) {
   const absDir = canonicalDir(dir);
-  const excludeSet = new Set(
-    (excludePaths ?? []).map((p) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')).filter(Boolean),
-  );
+  const cleanExcludes = (excludePaths ?? [])
+    .map((p) => String(p ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
+    .filter(Boolean);
+  const excludeSet = new Set(cleanExcludes.map((p) => normExcludePath(p)));
   const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-idx-'));
   const tempIndex = join(tmp, 'index');
-  const idxEnv = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex, GIT_LITERAL_PATHSPECS: '1' };
+  const idxEnv = { ...SNAPSHOT_ENV, ...(extraEnv ?? {}), GIT_INDEX_FILE: tempIndex, GIT_LITERAL_PATHSPECS: '1' };
   const skippedLargeFiles = [];
   try {
     await gitExec(['--no-optional-locks', 'read-tree', parentCommit], { cwd: absDir, env: idxEnv });
     await gitExec(['--no-optional-locks', 'add', '-u', '--', '.'], { cwd: absDir, env: idxEnv });
 
-    const othersRes = await gitExec(['--no-optional-locks', 'ls-files', '--others', '--exclude-standard', '-z'], {
+    const lsArgs = ['--no-optional-locks', 'ls-files', '--others', '--exclude-standard', '-z'];
+    for (const ex of cleanExcludes) {
+      lsArgs.push(`--exclude=/${ex}`, `--exclude=/${ex}/`);
+    }
+    const othersRes = await gitExec(lsArgs, {
       cwd: absDir,
       env: idxEnv,
     });
@@ -293,10 +308,10 @@ function parseNumstatZ(raw) {
 export async function computeNetDiff(
   worktreeRoot,
   baseCommit,
-  { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true, excludePaths = [] } = {},
+  { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true, excludePaths = [], extraEnv = null } = {},
 ) {
-  const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, { label: 'harness-bus room-diff', excludePaths });
-  const baseTreeRes = await gitExec(['--no-optional-locks', 'rev-parse', `${baseCommit}^{tree}`], { cwd: worktreeRoot });
+  const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, { label: 'harness-bus room-diff', excludePaths, extraEnv });
+  const baseTreeRes = await gitExec(['--no-optional-locks', 'rev-parse', `${baseCommit}^{tree}`], { cwd: worktreeRoot, env: extraEnv });
   const baseTree = baseTreeRes.stdout.trim();
   if (snap.treeHash === baseTree) {
     return {
@@ -318,9 +333,11 @@ export async function computeNetDiff(
   const [nsRes, numRes] = await Promise.all([
     gitExec(['--no-optional-locks', 'diff-tree', '-r', '--name-status', '--find-renames', '-z', baseCommit, snap.commitHash], {
       cwd: worktreeRoot,
+      env: extraEnv,
     }),
     gitExec(['--no-optional-locks', 'diff-tree', '-r', '--numstat', '--find-renames', '-z', baseCommit, snap.commitHash], {
       cwd: worktreeRoot,
+      env: extraEnv,
     }),
   ]);
   const statuses = parseNameStatusZ(nsRes.stdout);
@@ -351,6 +368,7 @@ export async function computeNetDiff(
   if (includePatch) {
     const pRes = await gitExec(['--no-optional-locks', 'diff', '--no-ext-diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
       cwd: worktreeRoot,
+      env: extraEnv,
       maxBuffer: 16 * 1024 * 1024,
     });
     if (pRes.stdout.length > maxDiffChars) {
@@ -587,26 +605,50 @@ export async function absorbWorktreeToMain({
   }
 }
 
-export async function probeReadOnlyMergeConflict({ repoRoot, worktreeRoot, baseCommit, excludePaths = [] }) {
-  const diff = await computeNetDiff(worktreeRoot, baseCommit, { includePatch: false, excludePaths });
-  if (!diff.hasChanges) {
-    return { hasChanges: false, conflicted: false, conflicts: [], changedFiles: 0 };
-  }
-  const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot });
-  const headCommit = headRes.stdout.trim();
-  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, { label: 'harness-bus drift-probe', excludePaths });
-  const mergeRes = await gitExec(
-    ['--no-optional-locks', 'merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
-    { cwd: repoRoot, allowFail: true },
-  );
-  if (mergeRes.code !== 0 && mergeRes.code !== 1) {
-    throw new Error(`git merge-tree probe failed (${mergeRes.code}): ${String(mergeRes.stderr || mergeRes.stdout).trim()}`);
-  }
-  const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
-  return {
-    hasChanges: true,
-    conflicted: mergeRes.code === 1,
-    conflicts: parsed.conflicts,
-    changedFiles: diff.changedFiles,
+export async function probeReadOnlyMergeConflict({
+  repoRoot,
+  commonDir = null,
+  worktreeRoot,
+  baseCommit,
+  excludePaths = [],
+}) {
+  const gitCommon = commonDir || join(repoRoot, '.git');
+  const tmpObjDir = mkdtempSync(join(tmpdir(), 'hbus-git-obj-'));
+  const roEnv = {
+    GIT_OBJECT_DIRECTORY: tmpObjDir,
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: join(gitCommon, 'objects'),
   };
+  try {
+    const diff = await computeNetDiff(worktreeRoot, baseCommit, {
+      includePatch: false,
+      excludePaths,
+      extraEnv: roEnv,
+    });
+    if (!diff.hasChanges) {
+      return { hasChanges: false, conflicted: false, conflicts: [], changedFiles: 0 };
+    }
+    const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot, env: roEnv });
+    const headCommit = headRes.stdout.trim();
+    const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, {
+      label: 'harness-bus drift-probe',
+      excludePaths,
+      extraEnv: roEnv,
+    });
+    const mergeRes = await gitExec(
+      ['--no-optional-locks', 'merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
+      { cwd: repoRoot, env: roEnv, allowFail: true },
+    );
+    if (mergeRes.code !== 0 && mergeRes.code !== 1) {
+      throw new Error(`git merge-tree probe failed (${mergeRes.code}): ${String(mergeRes.stderr || mergeRes.stdout).trim()}`);
+    }
+    const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
+    return {
+      hasChanges: true,
+      conflicted: mergeRes.code === 1,
+      conflicts: parsed.conflicts,
+      changedFiles: diff.changedFiles,
+    };
+  } finally {
+    safeRmDir(tmpObjDir);
+  }
 }

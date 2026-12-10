@@ -6,27 +6,44 @@ const MAX_TAIL_CHARS = 2_000;
 function hookSpawnSpec(command) {
   if (Array.isArray(command)) {
     const [cmd, ...args] = command.map((x) => String(x));
-    return { cmd, args };
+    return { cmd, args, verbatim: false };
   }
   const text = String(command ?? '').trim();
+  if (/[\r\n\0]/.test(text)) {
+    throw new Error('钩子命令不能包含换行符或空字符');
+  }
   if (process.platform === 'win32') {
     const comspec = process.env.ComSpec || 'cmd.exe';
-    return { cmd: comspec, args: ['/d', '/s', '/c', text] };
+    // Wrap command in outer quotes with windowsVerbatimArguments so cmd.exe /d /s /c preserves internal quotes cleanly.
+    return { cmd: comspec, args: ['/d', '/s', '/c', `"${text}"`], verbatim: true };
   }
-  return { cmd: '/bin/sh', args: ['-c', text] };
+  return { cmd: '/bin/sh', args: ['-c', text], verbatim: false };
 }
 
 export function runIsolationHook(command, { cwd, env = {}, timeoutMs = 120_000, label = 'hook' } = {}) {
   if (!command || (Array.isArray(command) && command.length === 0)) {
     return Promise.resolve({ ok: true, skipped: true, code: 0, output: '' });
   }
-  const spec = hookSpawnSpec(command);
+  let spec;
+  try {
+    spec = hookSpawnSpec(command);
+  } catch (err) {
+    return Promise.resolve({
+      ok: false,
+      skipped: false,
+      code: 1,
+      timedOut: false,
+      ms: 0,
+      output: `${label} invalid command: ${err?.message ?? String(err)}`,
+    });
+  }
   const t0 = Date.now();
   return new Promise((resolvePromise) => {
     let stdoutTail = '';
     let stderrTail = '';
     let timedOut = false;
     let settled = false;
+    let graceTimer = null;
 
     let child;
     try {
@@ -35,6 +52,7 @@ export function runIsolationHook(command, { cwd, env = {}, timeoutMs = 120_000, 
         env: { ...process.env, ...env },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        windowsVerbatimArguments: spec.verbatim,
         detached: process.platform !== 'win32',
       });
     } catch (err) {
@@ -53,6 +71,7 @@ export function runIsolationHook(command, { cwd, env = {}, timeoutMs = 120_000, 
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
       resolvePromise(result);
     };
 
@@ -62,6 +81,24 @@ export function runIsolationHook(command, { cwd, env = {}, timeoutMs = 120_000, 
         killTree(child);
       } catch {
       }
+      // Guard against detached grandchildren keeping stdio pipes open after killTree.
+      graceTimer = setTimeout(() => {
+        try {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        } catch {
+        }
+        const combined = [stderrTail.trim(), stdoutTail.trim()].filter(Boolean).join('\n').slice(-MAX_TAIL_CHARS);
+        done({
+          ok: false,
+          skipped: false,
+          code: 124,
+          timedOut: true,
+          ms: Date.now() - t0,
+          output: `${label} 钩子执行超时 (${Math.round(timeoutMs / 1000)}s)${combined ? `: ${combined}` : ''}`,
+        });
+      }, 2_500);
+      graceTimer.unref?.();
     }, Math.max(1_000, timeoutMs));
     timer.unref?.();
 

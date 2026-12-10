@@ -153,24 +153,33 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     ]);
     let orphanReport = null;
     let offlineWorktreeDirs = 0;
+    let daemonRunning = running;
     if (wantPruneWorktrees || running) {
       try {
         orphanReport = await withDaemon(
           (c) => c.call('thread.orphans', { prune: wantPruneWorktrees, ...callerMeta() }),
           { start: wantPruneWorktrees },
         );
+        if (wantPruneWorktrees && !daemonRunning) {
+          daemonRunning = await isRunning();
+        }
       } catch (err) {
         orphanReport = { orphans: [], pruned: [], errors: [{ slotPath: '', error: err?.message ?? String(err) }] };
       }
     } else {
       const wsDir = join(process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus'), 'workspaces');
       if (existsSync(wsDir)) {
+        let wsEntries = [];
         try {
-          for (const id of readdirSync(wsDir)) {
+          wsEntries = readdirSync(wsDir);
+        } catch {
+        }
+        for (const id of wsEntries) {
+          try {
             const wtDir = join(wsDir, id, 'worktrees');
             if (existsSync(wtDir)) offlineWorktreeDirs += readdirSync(wtDir).length;
+          } catch {
           }
-        } catch {
         }
       }
     }
@@ -179,11 +188,12 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const authReport = authRes.ok ? authRes.report : null;
     const skills = statusSkills();
     const payload = {
-      daemonRunning: running,
+      daemonRunning,
       preflight: preData,
       ...(healthData ? { health: healthData } : {}),
       ...(authReport ? { auth: authReport } : {}),
       ...(orphanReport ? { orphanWorktrees: orphanReport } : {}),
+      ...(!orphanReport && offlineWorktreeDirs > 0 ? { offlineWorktreeDirs } : {}),
       skills,
     };
     const cliLines = formatDoctorCliLines(preData?.rows);
@@ -200,22 +210,30 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
     const orphanLines = [];
     if (orphanReport) {
+      const orphanErrs = orphanReport.errors ?? [];
       if (wantPruneWorktrees) {
-        orphanLines.push(
-          '隔离工作树孤儿清理 (--prune-worktrees):',
-          orphanReport.pruned?.length
-            ? `  ✓ 已安全修剪 ${orphanReport.pruned.length} 个孤儿隔离工作树`
-            : '  ✓ 未发现需要清理的孤儿隔离工作树',
-          ...(orphanReport.errors ?? []).map((e) => `  ✗ ${e.slotPath || 'prune'}: ${e.error}`),
-        );
-      } else if (orphanReport.orphans?.length) {
-        orphanLines.push(
-          `孤儿隔离工作树 (${orphanReport.orphans.length} 个残留):`,
-          ...orphanReport.orphans.map(
-            (o) => `  ! ${o.workspaceId}/${o.dirName} -> ${o.repoRoot ? `${o.repoRoot}${o.repoExists ? '' : ' (主仓已不存在)'}` : '未知主仓'}`,
-          ),
-          '  提示: 运行 "hbus doctor --prune-worktrees" 一键安全修剪自家数据区内的孤儿工作树。',
-        );
+        orphanLines.push('隔离工作树孤儿清理 (--prune-worktrees):');
+        if (orphanReport.pruned?.length) {
+          orphanLines.push(`  ✓ 已安全修剪 ${orphanReport.pruned.length} 个孤儿隔离工作树`);
+        } else if (orphanErrs.length === 0) {
+          orphanLines.push('  ✓ 未发现需要清理的孤儿隔离工作树');
+        }
+        for (const e of orphanErrs) {
+          orphanLines.push(`  ✗ ${e.slotPath || 'prune'}: ${e.error}`);
+        }
+      } else if (orphanReport.orphans?.length || orphanErrs.length) {
+        orphanLines.push(`孤儿隔离工作树 (${orphanReport.orphans?.length ?? 0} 个残留):`);
+        for (const o of orphanReport.orphans ?? []) {
+          orphanLines.push(
+            `  ! ${o.workspaceId}/${o.dirName} -> ${o.repoRoot ? `${o.repoRoot}${o.repoExists ? '' : ' (主仓已不存在)'}` : '未知主仓'}`,
+          );
+        }
+        for (const e of orphanErrs) {
+          orphanLines.push(`  ✗ ${e.slotPath || 'scan'}: ${e.error}`);
+        }
+        if (orphanReport.orphans?.length) {
+          orphanLines.push('  提示: 运行 "hbus doctor --prune-worktrees" 一键安全修剪自家数据区内的孤儿工作树。');
+        }
       }
     } else if (offlineWorktreeDirs > 0) {
       orphanLines.push(
@@ -224,7 +242,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
     const lines = [
       '=== Harness Bus Doctor ===',
-      `守护进程: ${running ? '运行中' : '未启动（按需自动拉起）'}`,
+      `守护进程: ${daemonRunning ? '运行中' : '未启动（按需自动拉起）'}`,
       '原生 CLI 探测:',
       ...cliLines,
       ...healthLines,
