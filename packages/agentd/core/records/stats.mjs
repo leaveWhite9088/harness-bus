@@ -1,7 +1,16 @@
-import { projectIdOf } from '../base/index.mjs';
+import { CLI_TYPES } from '@harness-bus/catalog';
+import { displayModelLabel, projectIdOf } from '../base/index.mjs';
 import { readAllReceipts } from './receipts.mjs';
 
 const DAY_MS = 86_400_000;
+const KNOWN_CLI_SET = new Set(CLI_TYPES);
+
+function inferCliFromTopic(topic) {
+  const m = /^run-([a-z0-9-]+)-[0-9a-f]{6}$/i.exec(String(topic ?? ''));
+  if (!m) return null;
+  const candidate = m[1].toLowerCase();
+  return KNOWN_CLI_SET.has(candidate) ? candidate : null;
+}
 
 function nonNegNum(v) {
   const n = Number(v);
@@ -128,9 +137,9 @@ export function computeStats({
     const workspaceLabel = wsInfo?.label || workspaceId;
     const thMeta = threadsByKey.get(agent) ?? null;
     const sepAt = agent.indexOf('~');
-    const topic = thMeta?.topic ?? (sepAt >= 0 ? agent.slice(sepAt + 1) : agent);
-    const cli = String(r.cli || thMeta?.type || 'unknown');
-    const model = r.model || thMeta?.model || null;
+    const topic = r.topic ?? thMeta?.topic ?? (sepAt >= 0 ? agent.slice(sepAt + 1) : agent);
+    const cli = String(r.cli || thMeta?.type || inferCliFromTopic(topic) || 'unknown');
+    const model = displayModelLabel(r.model) || displayModelLabel(thMeta?.model) || null;
     const status = String(r.status || 'done');
     const durationMs = nonNegNum(r.durationMs);
     const toolCalls = nonNegNum(r.toolCalls) ?? 0;

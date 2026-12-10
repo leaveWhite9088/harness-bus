@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { canonicalDir, realAnchor, relativeInside, resolveInside } from './paths.mjs';
@@ -365,6 +365,7 @@ export async function computeNetDiff(
 
   let patch = '';
   let patchTruncated = false;
+  let patchOmittedChars = 0;
   if (includePatch) {
     const pRes = await gitExec(['--no-optional-locks', 'diff', '--no-ext-diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
       cwd: worktreeRoot,
@@ -372,7 +373,8 @@ export async function computeNetDiff(
       maxBuffer: 16 * 1024 * 1024,
     });
     if (pRes.stdout.length > maxDiffChars) {
-      patch = `${pRes.stdout.slice(0, maxDiffChars)}\n... (diff truncated, ${pRes.stdout.length - maxDiffChars} chars omitted)`;
+      patchOmittedChars = pRes.stdout.length - maxDiffChars;
+      patch = `${pRes.stdout.slice(0, maxDiffChars)}\n... (差异已截断，省略 ${patchOmittedChars} 字符)`;
       patchTruncated = true;
     } else {
       patch = pRes.stdout;
@@ -389,6 +391,7 @@ export async function computeNetDiff(
     files,
     patch,
     patchTruncated,
+    patchOmittedChars,
     roomCommit: snap.commitHash,
     roomTree: snap.treeHash,
     skippedLargeFiles: snap.skippedLargeFiles,
@@ -552,11 +555,42 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
   }
 }
 
+function labelConflictMarkers(repoRoot, conflictPaths, mainCommit, roomCommit, roomLabel) {
+  if (!/^[0-9a-f]{40}$/i.test(String(mainCommit ?? '')) || !/^[0-9a-f]{40}$/i.test(String(roomCommit ?? ''))) return;
+  const cleanLabel = String(roomLabel || 'worktree').replace(/[\r\n]+/g, ' ').trim() || 'worktree';
+  const oursNeedle = `<<<<<<< ${mainCommit}`;
+  const theirsNeedle = `>>>>>>> ${roomCommit}`;
+  const oursRe = new RegExp(`^${oursNeedle}(?=\\r?$)`, 'gm');
+  const theirsRe = new RegExp(`^${theirsNeedle}(?=\\r?$)`, 'gm');
+  const oursRepl = '<<<<<<< 主目录 (current)';
+  const theirsRepl = `>>>>>>> 隔离房间 (${cleanLabel})`;
+  for (const rel of conflictPaths ?? []) {
+    let leaf;
+    try {
+      leaf = resolveLeafNoFollow(repoRoot, rel);
+    } catch {
+      continue;
+    }
+    const st = lstatOrNull(leaf);
+    if (!st || !st.isFile()) continue;
+    try {
+      const buf = readFileSync(leaf);
+      if (buf.includes(0)) continue;
+      const text = buf.toString('utf8');
+      if (!text.includes(oursNeedle) && !text.includes(theirsNeedle)) continue;
+      const updated = text.replace(oursRe, oursRepl).replace(theirsRe, theirsRepl);
+      if (updated !== text) writeFileSync(leaf, updated, 'utf8');
+    } catch {
+    }
+  }
+}
+
 export async function absorbWorktreeToMain({
   repoRoot,
   worktreeRoot,
   baseCommit,
   roomId,
+  roomLabel = null,
   excludePaths = [],
   beforeWriteHook = null,
 }) {
@@ -591,6 +625,9 @@ export async function absorbWorktreeToMain({
     }
 
     await applyTreeDelta(repoRoot, mainSnap.commitHash, parsed.treeHash, { beforeWriteHook });
+    if (mergeRes.code === 1 && parsed.conflicts.length > 0) {
+      labelConflictMarkers(repoRoot, parsed.conflicts, mainSnap.commitHash, diff.roomCommit, roomLabel || roomId);
+    }
 
     return {
       absorbed: mergeRes.code === 0,

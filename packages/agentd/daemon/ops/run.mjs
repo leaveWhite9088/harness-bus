@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
-import { CONFIG } from '../../core/base/index.mjs';
+import { CONFIG, displayModelLabel } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint, hasAuthHint } from '../../core/env/index.mjs';
 import { findJobOwner as findPoolJobOwner, getAgent, pool, providerChoiceOf } from '../../core/pool/index.mjs';
 import { channelsForCli } from '../../core/providers/index.mjs';
@@ -13,6 +13,21 @@ function providerIdOf(agent, fallbackThread = null) {
     if (typeof raw === 'string' && raw.trim()) return raw.trim();
   }
   return null;
+}
+
+function providerModelOf(agent, fallbackThread = null) {
+  for (const raw of [providerChoiceOf(agent?.spec), fallbackThread?.provider]) {
+    if (raw && typeof raw === 'object' && raw.model) {
+      const m = String(raw.model).trim();
+      if (m) return m;
+    }
+  }
+  return null;
+}
+
+function cleanDisplayEffort(raw) {
+  const s = String(raw ?? '').trim();
+  return s && s !== 'default' ? s : null;
 }
 
 const authHintOpts = (cli, providerId) => (providerId ? { providerId } : { channels: channelsForCli(cli) });
@@ -32,8 +47,9 @@ function tailSnapshot(a, jobId, mode = 'summary') {
     if (rec) rec.reply = reply;
   }
   const found = threads.findThreadByKey(a.name);
-  const resolvedModel = snap.model ?? snap.metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? null;
-  const resolvedEffort = snap.effort ?? snap.metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? a.preferEffort ?? null;
+  const provModel = providerModelOf(a, found?.th ?? null);
+  const resolvedModel = provModel || displayModelLabel(snap.model ?? snap.metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? null);
+  const resolvedEffort = cleanDisplayEffort(snap.effort ?? snap.metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? a.preferEffort ?? null);
   const base = {
     ...snap,
     thread: a.name,
@@ -165,6 +181,21 @@ async function executeRun(params, sock) {
 
   const isManaged = Boolean(callerAgent) || caller === 'managed';
   let targetKey = thread ?? null;
+  if (targetKey && !String(targetKey).includes(threads.SEP) && !pool.has(targetKey)) {
+    const shortName = String(targetKey).trim();
+    const matched = cwd ? threads.findThread({ cwd, topic: shortName }) : null;
+    if (matched) {
+      targetKey = matched.key;
+    } else if (cwd && !isManaged) {
+      const elsewhere = threads.findThreadsByTopicAcrossWorkspaces(shortName);
+      if (elsewhere.length > 0) {
+        throw new Error(
+          `unknown thread "${shortName}" in "${cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
+        );
+      }
+      throw new Error(`unknown thread "${shortName}" in "${cwd}"（若要新建命名会话请改用 --topic ${shortName}）`);
+    }
+  }
   if (callerAgent) {
     let previewKey = targetKey;
     if (!previewKey && cwd && topic) {
@@ -276,6 +307,7 @@ async function executeRun(params, sock) {
     caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
     thread: a.name,
     topic: latestFound?.th?.topic ?? found?.th?.topic ?? resolvedMeta?.topic ?? null,
+    workspaceRoot: latestFound?.ws?.root ?? found?.ws?.root ?? resolvedMeta?.workspaceRoot ?? null,
     cli: a.type,
     role: a.role ?? null,
     ...(runProviderId ? { providerId: runProviderId } : {}),
@@ -348,10 +380,16 @@ async function executeRun(params, sock) {
     }),
   );
 
-  const modelMeta = (metrics = null) => ({
-    model: metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null,
-    effort: metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? resolvedMeta?.effort ?? a.preferEffort ?? null,
-  });
+  const modelMeta = (metrics = null) => {
+    const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
+    const resolvedModel = provModel || displayModelLabel(metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null);
+    const resolvedEffort = cleanDisplayEffort(metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? resolvedMeta?.effort ?? a.preferEffort ?? null);
+    return { model: resolvedModel, effort: resolvedEffort };
+  };
+  const receiptModelOf = (metrics = null) => {
+    const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
+    return provModel || displayModelLabel(metrics?.modelName ?? metrics?.model ?? a.currentModel?.() ?? found?.th?.model ?? resolvedMeta?.model ?? null);
+  };
 
   const finish = async (result, error) => {
     inflightJobs.delete(started.jobId);
@@ -388,12 +426,13 @@ async function executeRun(params, sock) {
         : { result: payloadResult }),
     });
     if (!error?.neverStarted) {
+      const mForReceipt = error ? ev.metrics : payloadResult?.metrics;
       ev.receipt = appendReceipt(
         a.name,
         error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
         prompt,
         ev.id,
-        { ...task, ...mm },
+        { ...task, ...mm, receiptModel: receiptModelOf(mForReceipt) },
       );
     }
     publish(ev);
@@ -441,7 +480,15 @@ async function executeRun(params, sock) {
     ]);
     if (timer) clearTimeout(timer);
     if (outcome.timedOut) {
-      return { jobId: started.jobId, running: true, timedOut: true, ...task, ...modelMeta(), tail: tailSnapshot(a, started.jobId, 'tools') };
+      return {
+        jobId: started.jobId,
+        running: true,
+        timedOut: true,
+        ...task,
+        ...modelMeta(),
+        ...(prep?.isolated ? { isolation: prep.isolation } : {}),
+        tail: tailSnapshot(a, started.jobId, 'tools'),
+      };
     }
     return finalizeOutcome(outcome);
   }
@@ -573,6 +620,7 @@ export function runOps(_ctx) {
                 jobId: jid,
                 thread: owner.name,
                 topic: ownerView?.topic ?? null,
+                workspaceRoot: ownerView?.workspaceRoot ?? null,
                 cli: owner.type ?? null,
                 ...(waitProv ? { providerId: waitProv } : {}),
                 ...(waitIso ? { isolation: waitIso } : {}),
@@ -642,6 +690,7 @@ export function runOps(_ctx) {
             jobId: ev.jobId,
             thread: ev.agent ?? null,
             topic: ev.topic ?? null,
+            workspaceRoot: ev.workspaceRoot ?? null,
             cli: cliName,
             ...(waitProv ? { providerId: waitProv } : {}),
             ...(ev.isolation ? { isolation: ev.isolation } : {}),

@@ -209,6 +209,14 @@ export function atomicWriteText(file, content) {
 
 export const strVal = (v) => (v && v !== true ? String(v) : '');
 
+export function splitListArg(raw, { unique = false } = {}) {
+  const items = String(raw ?? '')
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return unique ? [...new Set(items)] : items;
+}
+
 export function parseJsonOr(text, fallback) {
   try {
     return JSON.parse(text);
@@ -249,16 +257,25 @@ export function findMissingValueFlag(flags) {
   return null;
 }
 
+const REPEATABLE_CSV_FLAGS = new Set(['symlink-dirs']);
+
 export function parseArgv(argv) {
   const positionals = [];
   const flags = {};
   const unknownShortFlags = [];
+  const assignFlag = (key, val) => {
+    if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '' && typeof val === 'string' && val !== '') {
+      flags[key] = `${flags[key]},${val}`;
+    } else {
+      flags[key] = val;
+    }
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const takeValue = (key) => {
       const next = argv[i + 1];
       if (next !== undefined && !FLAG_TOKEN_RE.test(next)) {
-        flags[key] = next;
+        assignFlag(key, next);
         i += 1;
       } else {
         flags[key] = true;
@@ -270,7 +287,7 @@ export function parseArgv(argv) {
     }
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
-      if (eq > 2) flags[a.slice(2, eq)] = a.slice(eq + 1);
+      if (eq > 2) assignFlag(a.slice(2, eq), a.slice(eq + 1));
       else {
         const key = a.slice(2);
         if (BOOL_FLAGS.has(key)) flags[key] = true;

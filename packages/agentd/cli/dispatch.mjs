@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
-import { callerMeta, resolveCwd, resolvePromptText, strVal, withDaemon } from './common.mjs';
-import { authFixHint, formatCliStatusLines, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail } from './format.mjs';
+import { callerMeta, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
+import { authFixHint, formatCliStatusLines, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
   const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
@@ -104,8 +104,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const renderOnce = async () => {
       const running = await isRunning();
       const data = running
-        ? await withDaemon((c) => c.call('thread.list', { ...(cwd ? { cwd } : {}), ...callerMeta() }), { start: false })
-        : { workspaces: [], threads: [], types: [] };
+        ? { daemonRunning: true, ...(await withDaemon((c) => c.call('thread.list', { ...(cwd ? { cwd } : {}), ...callerMeta() }), { start: false })) }
+        : { daemonRunning: false, workspaces: [], threads: [], types: [] };
       return data;
     };
     if (!flags.watch) {
@@ -146,7 +146,9 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const cwd = flags.thread && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
+    const threadArg = strVal(flags.thread);
+    const hasFullThreadKey = threadArg.includes('~');
+    const cwd = hasFullThreadKey && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
     const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
     const provPatch = providerPatchOf(flags);
     const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
@@ -215,7 +217,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         ...providerPatch,
         ...(strVal(flags.dir) ? { dir: String(flags.dir) } : {}),
       };
-      targets = String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean).map((cli) => ({ cli, ...shared }));
+      targets = splitListArg(flags.targets).map((cli) => ({ cli, ...shared }));
     }
     if (!targets.length) {
       io.err('缺少并行目标：请指定 --targets claude,codex 或 --spec-file <json>。');
@@ -284,7 +286,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }));
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
-    const waitIsoLine = formatIsoTurnLine(res.isolation, res.topic || res.thread);
+    const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
     const summary =
       res.reason === 'done'
         ? `任务完成: ${res.jobId}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'summary')}`

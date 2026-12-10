@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, strVal, winCmdSpec, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, splitListArg, strVal, winCmdSpec, withDaemon } from './common.mjs';
 import { formatStats } from './format.mjs';
 import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
@@ -80,7 +80,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const skillRows = installSkills({
       all: Boolean(flags.all),
       resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
-      onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
+      onlyTargets: flags.targets ? splitListArg(flags.targets, { unique: true }) : null,
     });
     let hello = null;
     let daemonError = null;
@@ -498,7 +498,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
 
   if (cmd === 'uninstall') {
     const removed = uninstallSkills({
-      onlyTargets: flags.targets ? String(flags.targets).split(',').map((s) => s.trim()).filter(Boolean) : null,
+      onlyTargets: flags.targets ? splitListArg(flags.targets, { unique: true }) : null,
       purgeCustom: Boolean(flags.force),
     });
     let stopped = false;

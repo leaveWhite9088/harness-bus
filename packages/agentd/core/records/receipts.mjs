@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { GLOBAL_DIR, projectIdOf, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
+import { GLOBAL_DIR, displayModelLabel, projectIdOf, workspaceDir, workspaceIdsOnDisk } from '../base/index.mjs';
 
 const fileOf = (project) => join(workspaceDir(project), 'receipts.jsonl');
 const auditFile = () => join(GLOBAL_DIR, 'audit.jsonl');
@@ -31,6 +31,8 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
     retryOf: task.retryOf ?? null,
     caller: task.caller ?? 'user',
     agent,
+    ...(task.cli ? { cli: String(task.cli) } : {}),
+    ...(task.topic ? { topic: String(task.topic) } : {}),
     sessionId: result?.sessionId ?? null,
     status,
     forced: Boolean(m.forced),
@@ -40,7 +42,7 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
     durationMs: m.durationMs ?? null,
     health: m.health ?? 'ok',
     attention: m.attention ?? [],
-    model: m.modelName ?? m.model ?? null,
+    model: displayModelLabel(task.receiptModel ?? m.modelName ?? task.model ?? m.model),
     tokens: m.tokens ?? null,
     context: m.context ?? null,
     chars: m.chars ?? 0,

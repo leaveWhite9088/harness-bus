@@ -678,6 +678,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       worktreeRoot: iso.slotPath,
       baseCommit: iso.baseCommit,
       roomId: `${ws.id}-${th.id}`,
+      roomLabel: th.topic || th.id,
       excludePaths: iso.linkedDirs ?? [],
       beforeWriteHook,
     });
