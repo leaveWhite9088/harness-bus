@@ -565,7 +565,7 @@ function labelConflictMarkers(repoRoot, conflictPaths, { mainCommit, baseCommit,
   const oursRe = new RegExp(`^(<{7,}) ${mainCommit}(?=\\r?$)`, 'gm');
   const baseRe = hasBaseOid ? new RegExp(`^(\\|{7,}) ${baseCommit}(?=\\r?$)`, 'gm') : null;
   const theirsRe = new RegExp(`^(>{7,}) ${roomCommit}(?=\\r?$)`, 'gm');
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   for (const rel of conflictPaths ?? []) {
     let leaf;
     try {

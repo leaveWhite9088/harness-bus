@@ -20,7 +20,7 @@ export function parseSymlinkDirsFlag(raw, cwd, { platform = process.platform } =
       continue;
     }
     const parent = dirname(trimmed);
-    if (cwd && parent !== '.' && parent !== trimmed && existsSync(resolve(cwd, parent))) {
+    if (cwd && parent !== '.' && parent !== trimmed && /\s/.test(parent) && existsSync(resolve(cwd, parent))) {
       out.push(trimmed);
       continue;
     }

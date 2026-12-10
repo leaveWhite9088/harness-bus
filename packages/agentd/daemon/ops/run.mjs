@@ -567,12 +567,14 @@ export function runOps(_ctx) {
         const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
         if (s.status === 'fulfilled') return s.value;
         const errMsg = s.reason?.message ?? String(s.reason);
-        const foundTh = target?.thread
-          ? (threads.findThreadByKey(target.thread)?.th ??
-            (!String(target.thread).includes(threads.SEP) && (target.cwd || cwd)
-              ? threads.findThread({ cwd: target.cwd || cwd, topic: String(target.thread) })?.th ?? null
-              : null))
-          : null;
+        let foundTh = target?.thread ? (threads.findThreadByKey(target.thread)?.th ?? null) : null;
+        if (!foundTh && target?.thread && !String(target.thread).includes(threads.SEP) && (target.cwd || cwd)) {
+          try {
+            foundTh = threads.findThread({ cwd: target.cwd || cwd, topic: String(target.thread) })?.th ?? null;
+          } catch {
+            foundTh = null;
+          }
+        }
         const cliName = target?.cli ?? foundTh?.type ?? null;
         const targetProv =
           target?.provider === null || target?.provider === ''

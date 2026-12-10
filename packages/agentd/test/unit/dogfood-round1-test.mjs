@@ -144,6 +144,7 @@ try {
   mkdirSync(join(wsA, 'my deps', 'node_modules'), { recursive: true });
   mkdirSync(join(wsA, 'custom pkg'), { recursive: true });
   const psSplitDirs = parseSymlinkDirsFlag('backend/node_modules web/node_modules', wsA, { platform: 'win32' });
+  const psSplitSubThenBare = parseSymlinkDirsFlag('backend/node_modules node_modules', wsA, { platform: 'win32' });
   const psSplitBareAndSub = parseSymlinkDirsFlag('node_modules web/.venv', wsA, { platform: 'win32' });
   const realSpaceDir = parseSymlinkDirsFlag('my deps/node_modules', wsA, { platform: 'win32' });
   const futureSpaceDir = parseSymlinkDirsFlag('future space/node_modules', wsA, { platform: 'win32' });
@@ -160,6 +161,7 @@ try {
       findMissingValueFlag(missingValRep.flags) === 'symlink-dirs' &&
       emptyValRep.flags['symlink-dirs'] === 'backend/node_modules' &&
       psSplitDirs.join(',') === 'backend/node_modules,web/node_modules' &&
+      psSplitSubThenBare.join(',') === 'backend/node_modules,node_modules' &&
       psSplitBareAndSub.join(',') === 'node_modules,web/.venv' &&
       realSpaceDir.length === 1 &&
       realSpaceDir[0] === 'my deps/node_modules' &&
@@ -176,6 +178,7 @@ try {
       missingVal: findMissingValueFlag(missingValRep.flags),
       emptyVal: emptyValRep.flags['symlink-dirs'],
       psSplitDirs,
+      psSplitSubThenBare,
       psSplitBareAndSub,
       realSpaceDir,
       futureSpaceDir,
@@ -396,11 +399,16 @@ try {
   } catch (e) {
     missingShortRunErr = e.message;
   }
+  const fanoutMissingCwd = await rOps.fanout({
+    cwd: wsA,
+    prompt: 'hi',
+    targets: [{ thread: 'short-bad-cwd', cwd: join(tmp, 'does-not-exist-dir') }],
+  });
   const refSame = threadCommandRef({ thread: thTemp.key, topic: 'named-gone', workspaceRoot: wsA }, wsA);
   const refOther = threadCommandRef({ thread: thTemp.key, topic: 'named-gone', workspaceRoot: wsA }, wsB);
   const refSpaced = threadCommandRef({ thread: 'ws~my-topic', topic: 'my topic', workspaceRoot: wsA }, wsA);
   check(
-    'R1-11/R1-12: cross-cwd lookup gives clear 1-match & multi-match hints (suppressed for managed), command refs adapt to cwd and quote spaces',
+    'R1-11/R1-12: cross-cwd lookup gives clear 1-match & multi-match hints (suppressed for managed), fanout survives bad target cwd, and command refs adapt to cwd and quote spaces',
     crossUserErr.includes('unknown thread "named-gone"') &&
       crossUserErr.includes(thTemp.key) &&
       !crossUserErr.includes('is required') &&
@@ -408,10 +416,12 @@ try {
       crossManagedErr.includes('unknown thread "named-gone"') &&
       !crossManagedErr.includes(thTemp.key) &&
       missingShortRunErr.includes('--topic nonexistent-short') &&
+      fanoutMissingCwd.failed === 1 &&
+      fanoutMissingCwd.results[0]?.ok === false &&
       refSame === 'named-gone' &&
       refOther === thTemp.key &&
       refSpaced === '"my topic"',
-    JSON.stringify({ crossUserErr, crossMultiRunErr, crossManagedErr, missingShortRunErr, refSame, refOther, refSpaced }),
+    JSON.stringify({ crossUserErr, crossMultiRunErr, crossManagedErr, missingShortRunErr, fanoutMissingCwd, refSame, refOther, refSpaced }),
   );
 
   // R1-13: Real git repo conflict markers (diff3 + `$& $$` topic injection safety + non-UTF-8 GBK preservation + binary safety)
@@ -420,6 +430,7 @@ try {
   git(gitRepo, 'init', '-b', 'main');
   git(gitRepo, 'config', 'merge.conflictStyle', 'diff3');
   writeFileSync(join(gitRepo, 'app.txt'), 'line1\nline2\nline3\n', 'utf8');
+  writeFileSync(join(gitRepo, 'bom.txt'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('top\nmid\nbot\n', 'utf8')]));
   // Non-UTF-8 (GBK bytes for "你好") + ASCII line to trigger conflict without NUL bytes
   const gbkPrefix = Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a]);
   writeFileSync(join(gitRepo, 'gbk.txt'), Buffer.concat([gbkPrefix, Buffer.from('mid\nend\n')]));
@@ -431,17 +442,23 @@ try {
   const slotPath = prep.isolation.slotPath;
   writeFileSync(join(slotPath, 'app.txt'), 'line1\nfrom-room\nline3\n', 'utf8');
   writeFileSync(join(gitRepo, 'app.txt'), 'line1\nfrom-main\nline3\n', 'utf8');
+  writeFileSync(join(slotPath, 'bom.txt'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('top\nroom-bom\nbot\n', 'utf8')]));
+  writeFileSync(join(gitRepo, 'bom.txt'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('top\nmain-bom\nbot\n', 'utf8')]));
   writeFileSync(join(slotPath, 'gbk.txt'), Buffer.concat([gbkPrefix, Buffer.from('mid-room\nend\n')]));
   writeFileSync(join(gitRepo, 'gbk.txt'), Buffer.concat([gbkPrefix, Buffer.from('mid-main\nend\n')]));
 
   const absConf = await absorbThreadWorktree(wtTh.key);
   const conflictedMain = readFileSync(join(gitRepo, 'app.txt'), 'utf8');
+  const bomBufAfter = readFileSync(join(gitRepo, 'bom.txt'));
+  const bomIntact =
+    bomBufAfter.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) &&
+    bomBufAfter.toString('utf8').includes('<<<<<<< 主目录 (current)');
   const gbkBufAfter = readFileSync(join(gitRepo, 'gbk.txt'));
   const gbkIntact = gbkBufAfter.subarray(0, 4).equals(Buffer.from([0xc4, 0xe3, 0xba, 0xc3]));
   const absTextCross = formatThreadAbsorb(absConf, { invokeCwd: wsB });
   const absTextLocal = formatThreadAbsorb(absConf, { invokeCwd: gitRepo });
   check(
-    'R1-13: Flow A conflict labels diff3 markers safely (immune to $&/$$ in topic), preserves non-UTF-8 bytes, and prints copyable quoted discard command',
+    'R1-13: Flow A conflict labels diff3 markers safely (immune to $&/$$ in topic), preserves UTF-8 BOM & non-UTF-8 bytes, and prints copyable quoted discard command',
     absConf.conflicted === true &&
       conflictedMain.includes('<<<<<<< 主目录 (current)') &&
       conflictedMain.includes('||||||| 起点快照 (base)') &&
@@ -449,10 +466,11 @@ try {
       !/<<<<<<< [0-9a-f]{40}/.test(conflictedMain) &&
       !/\|\|\|\|\|\|\| [0-9a-f]{40}/.test(conflictedMain) &&
       !/>>>>>>> [0-9a-f]{40}/.test(conflictedMain) &&
+      bomIntact &&
       gbkIntact &&
       absTextCross.includes(`清理命令: hbus thread discard ${wtTh.key}`) &&
       absTextLocal.includes('清理命令: hbus thread discard "fix $& $$ bug"'),
-    JSON.stringify({ conflictedMain, gbkIntact, absTextCross, absTextLocal }),
+    JSON.stringify({ conflictedMain, bomIntact, gbkIntact, absTextCross, absTextLocal }),
   );
 
   // R1-14: Dirty room blocks reset; torn-down / clean / externally-deleted worktree & cold direct thread reset lazily without spawning or leaking state
