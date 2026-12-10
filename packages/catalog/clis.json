@@ -765,8 +765,8 @@
           "env": [],
           "home": ".gemini/config"
         },
-        "legacySkillDir": {
-          "home": ".gemini/antigravity/skills/harness-bus"
+        "legacyDir": {
+          "home": ".gemini/antigravity"
         },
         "verified": {
           "on": "2026-12-09",

@@ -113,7 +113,7 @@ const releasePkg = {
   bugs: {
     url: `https://github.com/${REPO_SLUG}/issues`,
   },
-  engines: { node: '>=22.0.0' },
+  engines: { node: '>=22.12.0' },
   publishConfig: {
     registry: 'https://registry.npmjs.org',
     access: 'public',

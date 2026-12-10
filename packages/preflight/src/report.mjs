@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describeDriverInstall, drivers as allDrivers } from '@harness-bus/drivers';
-import { authDirOf } from './auth.mjs';
+import { authDirOf, expandEntryPaths } from './auth.mjs';
 import { behaviourOf } from './probe.mjs';
 
 const RANK = { ok: 0, newer: 1, unknown: 2, older: 3, broken: 4, missing: 5 };
@@ -17,8 +17,8 @@ export function hintsFor(type, env = process.env) {
   const home = homedir();
   const dir = authDirOf(spec, env, home);
   if (!dir) return [];
-  const candidates = [...(spec.credentials ?? []), ...(hint.extraFiles ?? [])].filter((f) => !String(f).includes('*'));
-  const hasAny = candidates.some((f) => existsSync(String(f).startsWith('~/') ? join(home, String(f).slice(2)) : join(dir, f)));
+  const candidates = [...(spec.credentials ?? []), ...(hint.extraFiles ?? [])];
+  const hasAny = candidates.some((entry) => expandEntryPaths(dir, entry, home).some((c) => existsSync(c.file)));
   const dirEnvOverridden = (spec.dir?.env ?? []).some((k) => Boolean(String(env?.[k] ?? '').trim()));
   const hasHomeFallback = Boolean(hint.homeFallbackFile && !dirEnvOverridden && existsSync(join(home, hint.homeFallbackFile)));
   if (hasAny || hasHomeFallback) return [];

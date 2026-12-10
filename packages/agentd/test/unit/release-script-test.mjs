@@ -119,7 +119,7 @@ try {
   const wrongVerBundle = verifyReleaseBundle(tmp, '0.2.3');
   check('verifyReleaseBundle passes on complete bundle and rejects mismatched version', okBundle.ok && !wrongVerBundle.ok);
 
-  // Batch 3 #8: driver CLI version discovery, freshness check, and update sync
+  // Batch 3 #8: driver CLI version discovery, freshness check, and update sync on packages/catalog/clis.json
   const liveDrivers = collectDriverPackages(REPO_ROOT);
   check(
     'collectDriverPackages reads packages/catalog/clis.json and finds all 9 npm packages and 3 standalone binaries in live repo',
@@ -131,8 +131,9 @@ try {
   const catTmp = mkdtempSync(join(tmpdir(), 'hbus-cat-sync-'));
   try {
     mkdirSync(join(catTmp, 'packages', 'catalog'), { recursive: true });
+    const catFile = join(catTmp, 'packages', 'catalog', 'clis.json');
     writeFileSync(
-      join(catTmp, 'packages', 'catalog', 'clis.json'),
+      catFile,
       JSON.stringify(
         {
           clis: [
@@ -141,6 +142,14 @@ try {
               packages: [{ name: '@demo/cli', version: '1.0.0' }],
               verified: { on: '2026-11-01', note: 'checked on 1.0.0' },
             },
+            {
+              type: 'multi',
+              packages: [
+                { name: '@demo/adapter', version: '0.2.2' },
+                { name: '@demo/other', version: '2.1.0' },
+              ],
+              verified: { on: '2026-11-01', note: 'checked on adapter 0.2.2 with Demo CLI 2.1.0 (earlier 0.2.2-rc.5)' },
+            },
           ],
         },
         null,
@@ -148,41 +157,30 @@ try {
       ) + '\n',
       'utf8',
     );
-    const catCheck = await checkDriverVersions(catTmp, { fetchLatest: async () => '1.3.0' });
-    const catSync = syncDriverVersions(catTmp, catCheck.outdated, { dryRun: false, date: '2026-12-10' });
-    const catAfter = JSON.parse(readFileSync(join(catTmp, 'packages', 'catalog', 'clis.json'), 'utf8'));
+    const catCheck = await checkDriverVersions(catTmp, {
+      fetchLatest: async (name) => ({ '@demo/cli': '1.3.0', '@demo/adapter': '0.2.3', '@demo/other': '2.2.0' }[name]),
+    });
+    const catDry = syncDriverVersions(catTmp, catCheck.outdated, { dryRun: true });
+    const catBeforeWrite = JSON.parse(readFileSync(catFile, 'utf8'));
+    const catSync = syncDriverVersions(catTmp, catCheck.outdated, { dryRun: false });
+    const catAfter = JSON.parse(readFileSync(catFile, 'utf8'));
     check(
-      'syncDriverVersions updates packages/catalog/clis.json versions cleanly without faking verified.on/note',
-      catSync.changedFiles.join() === 'packages/catalog/clis.json' &&
+      'checkDriverVersions and syncDriverVersions update packages/catalog/clis.json (single + dual packages) without faking verified.on/note',
+      catCheck.outdated.length === 3 &&
+        catDry.changedFiles.join() === 'packages/catalog/clis.json' &&
+        catBeforeWrite.clis[0].packages[0].version === '1.0.0' &&
+        catSync.changedFiles.join() === 'packages/catalog/clis.json' &&
         catAfter.clis[0].packages[0].version === '1.3.0' &&
         catAfter.clis[0].verified.on === '2026-11-01' &&
-        catAfter.clis[0].verified.note === 'checked on 1.0.0',
+        catAfter.clis[0].verified.note === 'checked on 1.0.0' &&
+        catAfter.clis[1].packages[0].version === '0.2.3' &&
+        catAfter.clis[1].packages[1].version === '2.2.0' &&
+        catAfter.clis[1].verified.note.includes('earlier 0.2.2-rc.5'),
       JSON.stringify(catAfter),
     );
   } finally {
     rmSync(catTmp, { recursive: true, force: true });
   }
-  mkdirSync(join(tmp, 'packages', 'drivers', 'demo'), { recursive: true });
-  const demoDrvFile = join(tmp, 'packages', 'drivers', 'demo', 'index.mjs');
-  writeFileSync(
-    demoDrvFile,
-    "const PKG = '@demo/cli';\nexport default {\n  packages: [{ name: PKG, version: '1.0.0' }],\n  verified: { on: '2026-11-01', note: 'checked on 1.0.0' },\n};\n",
-    'utf8',
-  );
-  const drvCheck = await checkDriverVersions(tmp, { fetchLatest: async () => '1.2.3' });
-  const drvDry = syncDriverVersions(tmp, drvCheck.outdated, { dryRun: true, date: '2026-12-07' });
-  const drvApplied = syncDriverVersions(tmp, drvCheck.outdated, { dryRun: false, date: '2026-12-07' });
-  const demoAfter = readFileSync(demoDrvFile, 'utf8');
-  check(
-    'checkDriverVersions and syncDriverVersions detect and update outdated driver npm versions cleanly',
-    drvCheck.outdated.length === 1 &&
-      drvDry.changedFiles.length === 1 &&
-      drvApplied.changedFiles.length === 1 &&
-      demoAfter.includes("version: '1.2.3'") &&
-      demoAfter.includes("on: '2026-12-07'") &&
-      demoAfter.includes('checked on 1.2.3'),
-    demoAfter,
-  );
 
   const draft = buildTagNotesTemplate('0.2.2', ['ci: add idempotent publish check', 'chore: add release helper'], {
     cliSummary: renderCliNotesSummary(loadCliCatalog(REPO_ROOT)),
@@ -196,24 +194,38 @@ try {
       draft.includes('stepcode '),
   );
 
-  // Driver-derived SETUP_FOR_AI.md CLI matrix sync & drift gate
+  // Catalog-derived SETUP_FOR_AI.md CLI matrix sync & drift gate (works cleanly without node_modules!)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live SETUP_FOR_AI.md CLI version matrix matches packages/drivers', liveDocs.ok && liveDocs.checked, JSON.stringify(liveDocs.mismatches));
+  check('live SETUP_FOR_AI.md CLI version matrix matches packages/catalog/clis.json', liveDocs.ok && liveDocs.checked, JSON.stringify(liveDocs.mismatches));
 
   const docTmp = mkdtempSync(join(tmpdir(), 'hbus-drv-docs-'));
   try {
-    mkdirSync(join(docTmp, 'packages', 'drivers'), { recursive: true });
+    mkdirSync(join(docTmp, 'packages', 'catalog'), { recursive: true });
     writeFileSync(
-      join(docTmp, 'packages', 'drivers', 'index.mjs'),
-      [
-        'export function cliCatalog() {',
-        '  return [',
-        "    { type: 'demo', label: 'Demo CLI', kind: 'npm', packages: [{ name: '@demo/cli', version: '1.2.3' }], binaries: [], login: 'demo login', installCommand: 'npm install -g @demo/cli@1.2.3', installNote: null, installHint: 'npm install -g @demo/cli@1.2.3' },",
-        "    { type: 'binx', label: 'BinX', kind: 'binary', packages: [], binaries: [{ name: 'binx', version: '0.5.0' }], login: 'binx auth', installCommand: null, installNote: '官方安装包（支持 BINX_BIN）', installHint: '官方安装包（支持 BINX_BIN）' },",
-        '  ];',
-        '}',
-        '',
-      ].join('\n'),
+      join(docTmp, 'packages', 'catalog', 'clis.json'),
+      JSON.stringify(
+        {
+          clis: [
+            {
+              type: 'demo',
+              label: 'Demo CLI',
+              packages: [{ name: '@demo/cli', version: '1.2.3' }],
+              binaries: [],
+              auth: { login: 'demo login' },
+            },
+            {
+              type: 'binx',
+              label: 'BinX',
+              packages: [],
+              binaries: [{ name: 'binx', version: '0.5.0' }],
+              install: { note: '官方安装包（支持 BINX_BIN）' },
+              auth: { login: 'binx auth' },
+            },
+          ],
+        },
+        null,
+        2,
+      ) + '\n',
       'utf8',
     );
     writeFileSync(join(docTmp, 'package.json'), '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n', 'utf8');
@@ -230,7 +242,7 @@ try {
     const updatedDocText = readFileSync(join(docTmp, 'SETUP_FOR_AI.md'), 'utf8');
     const renderedSample = renderCliMatrixMarkdown(loadCliCatalog(docTmp));
     check(
-      'checkVersions detects stale SETUP_FOR_AI.md CLI table and syncDriverDocs repairs it while preserving CRLF',
+      'checkVersions detects stale SETUP_FOR_AI.md CLI table without node_modules and syncDriverDocs repairs it while preserving CRLF',
       !drifted.ok &&
         drifted.mismatches.some((m) => m.location.includes('SETUP_FOR_AI.md')) &&
         dryDoc.changedFiles.join() === 'SETUP_FOR_AI.md' &&
@@ -245,39 +257,6 @@ try {
   } finally {
     rmSync(docTmp, { recursive: true, force: true });
   }
-
-  // Batch 3 #8: anchored multi-package driver version replacement + prerelease boundary safety
-  mkdirSync(join(tmp, 'packages', 'drivers', 'multi'), { recursive: true });
-  const multiDrvFile = join(tmp, 'packages', 'drivers', 'multi', 'index.mjs');
-  writeFileSync(
-    multiDrvFile,
-    [
-      "const ADAPTER = '@demo/adapter';",
-      "const CLI = '@demo/cli';",
-      'export default {',
-      "  packages: [{ name: ADAPTER, version: '0.2.2' }, { name: CLI, version: '2.1.0' }],",
-      "  verified: { on: '2026-11-01', note: 'checked on adapter 0.2.2 with Demo CLI 2.1.0 (earlier 0.2.2-rc.5)' },",
-      '};',
-      '',
-    ].join('\n'),
-    'utf8',
-  );
-  syncDriverVersions(
-    tmp,
-    [
-      { file: 'packages/drivers/multi/index.mjs', name: '@demo/adapter', version: '0.2.2', latest: '0.2.3' },
-      { file: 'packages/drivers/multi/index.mjs', name: '@demo/cli', version: '2.1.0', latest: '2.2.0' },
-    ],
-    { dryRun: false, date: '2026-12-08' },
-  );
-  const multiAfter = readFileSync(multiDrvFile, 'utf8');
-  check(
-    'syncDriverVersions anchors replacements by package name, updates dual-version note, and does not corrupt prerelease versions',
-    multiAfter.includes("{ name: ADAPTER, version: '0.2.3' }") &&
-      multiAfter.includes("{ name: CLI, version: '2.2.0' }") &&
-      multiAfter.includes('on adapter 0.2.3 with Demo CLI 2.2.0 (earlier 0.2.2-rc.5)'),
-    multiAfter,
-  );
 
   // Batch 3 #8 & #9: release.mjs forbids --tag without --commit on pending version bumps; CI/publish run release:build + verify-bundle
   const relSrc = readFileSync(join(REPO_ROOT, 'scripts', 'release.mjs'), 'utf8');

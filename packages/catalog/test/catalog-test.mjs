@@ -4,11 +4,10 @@ import {
   CLI_TYPES,
   DEFAULT_CLI_ORDER,
   PLATFORM_DEPS_BYPASS_ENV_KEYS,
-  SHARED_SKILL_TARGET,
-  SKILL_TARGET_ORDER,
   buildSkillTargetSpecs,
   cliBinaryDirs,
   cliCapabilityGroups,
+  describeCliInstall,
   detectModelFamily,
   getCliSpec,
   platformDepsBypassEnvFor,
@@ -32,11 +31,11 @@ check(
   DEFAULT_CLI_ORDER.join(','),
 );
 check(
-  'SKILL_TARGET_ORDER covers shared + all CLI_TYPES exactly',
-  SKILL_TARGET_ORDER.length === CLI_TYPES.length + 1 &&
-    SKILL_TARGET_ORDER[0] === SHARED_SKILL_TARGET.id &&
-    CLI_TYPES.every((t) => SKILL_TARGET_ORDER.includes(t)),
-  SKILL_TARGET_ORDER.join(','),
+  'CLI_SPECS are deeply frozen against accidental caller mutation',
+  Object.isFrozen(CLI_SPECS) &&
+    Object.isFrozen(getCliSpec('codex').auth) &&
+    Object.isFrozen(getCliSpec('codex').auth.envKeys) &&
+    Object.isFrozen(getCliSpec('stepcode').binaryMatch.preferDirs),
 );
 check(
   'every CLI spec carries required identity, auth, skill, theme, and verified metadata',
@@ -94,18 +93,39 @@ check(
 );
 
 check(
-  'buildSkillTargetSpecs generates all 12 targets with legacy agy migration and verified provenance',
+  'buildSkillTargetSpecs generates all 12 targets with dynamic skillName, legacy agy migration, and verified provenance',
   (() => {
     const targets = buildSkillTargetSpecs('/home/me', {});
+    const customTargets = buildSkillTargetSpecs('/home/me', {}, 'custom-skill');
     const agy = targets.find((t) => t.id === 'agy');
+    const agyCustom = customTargets.find((t) => t.id === 'agy');
     const pi = targets.find((t) => t.id === 'pi');
     return (
       targets.length === 12 &&
+      targets[0].id === 'shared' &&
       targets[0].alwaysInstall === true &&
+      CLI_TYPES.every((t) => targets.some((x) => x.id === t)) &&
       agy?.skillDir === join('/home/me', '.gemini', 'config', 'skills', 'harness-bus') &&
       agy?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'harness-bus') &&
+      agyCustom?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'custom-skill') &&
       pi?.detectDir === join('/home/me', '.pi') &&
       pi?.skillDir === join('/home/me', '.pi', 'agent', 'skills', 'harness-bus')
+    );
+  })(),
+);
+
+check(
+  'describeCliInstall derives npm/binary install metadata and provider protocols cleanly',
+  (() => {
+    const claude = describeCliInstall(getCliSpec('claude'));
+    const grok = describeCliInstall(getCliSpec('grok'));
+    return (
+      claude?.kind === 'npm' &&
+      claude.installCommand.includes('@anthropic-ai/claude-code@') &&
+      claude.providerProtocols.join(',') === 'anthropic' &&
+      grok?.kind === 'binary' &&
+      grok.installCommand === null &&
+      grok.providerProtocols.join(',') === 'openai,anthropic'
     );
   })(),
 );

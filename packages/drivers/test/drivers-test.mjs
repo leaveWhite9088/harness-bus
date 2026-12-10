@@ -1512,8 +1512,11 @@ await withTmp('drivers-regressions-', async (regTmp) => {
 // Driver-owned runtime hooks reclaimed from preflight/core (auth.status.parse, codex.parseSessionWarning, pi.providerEnv)
 {
   check(
-    'drivers own their CLI-specific auth.status.parse functions',
-    ['opencode', 'codex', 'pi', 'kimi', 'grok'].every((t) => typeof getDriver(t).auth?.status?.parse === 'function'),
+    'every driver with auth.status declares either "json" or a parser function (no dangling parser string)',
+    Object.values(drivers).every((d) => {
+      const p = d.auth?.status?.parse;
+      return !d.auth?.status || p === undefined || p === 'json' || typeof p === 'function';
+    }) && ['opencode', 'codex', 'pi', 'kimi', 'grok'].every((t) => typeof getDriver(t).auth?.status?.parse === 'function'),
   );
   const codexWarn = getDriver('codex').parseSessionWarning({
     codex: { error: { message: 'Reconnecting... 1/5', additionalDetails: 'tls eof', willRetry: true } },

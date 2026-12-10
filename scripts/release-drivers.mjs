@@ -1,14 +1,14 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describeCliInstall } from '../packages/catalog/index.mjs';
 
 export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const CLI_MATRIX_BEGIN = '<!-- BEGIN:CLI_VERSIONS_TABLE -->';
 export const CLI_MATRIX_END = '<!-- END:CLI_VERSIONS_TABLE -->';
 
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
-const SKIP_DRIVER_DIRS = new Set(['shared', 'probes', 'test', 'node_modules']);
+const CATALOG_REL_PATH = 'packages/catalog/clis.json';
 
 export const isValidSemver = (v) => typeof v === 'string' && SEMVER_RE.test(v.trim());
 
@@ -47,50 +47,17 @@ export function isMainScript(metaUrl) {
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
-const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-function extractStringConsts(code) {
-  const consts = {};
-  for (const m of code.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
-    consts[m[1]] = m[2];
-  }
-  return consts;
-}
-
-const CATALOG_REL_PATH = 'packages/catalog/clis.json';
-
 export function collectDriverPackages(root = DEFAULT_ROOT) {
   const catalogFile = join(root, CATALOG_REL_PATH);
-  if (existsSync(catalogFile)) {
-    const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
-    const entries = [];
-    for (const cli of data.clis ?? []) {
-      for (const pkg of cli.packages ?? []) {
-        entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'npm', name: pkg.name, version: pkg.version });
-      }
-      for (const bin of cli.binaries ?? []) {
-        entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'binary', name: bin.name, version: bin.version });
-      }
-    }
-    return entries;
-  }
-  const driversDir = join(root, 'packages', 'drivers');
-  if (!existsSync(driversDir)) return [];
+  if (!existsSync(catalogFile)) return [];
+  const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
   const entries = [];
-  for (const name of readdirSync(driversDir).sort()) {
-    if (SKIP_DRIVER_DIRS.has(name)) continue;
-    const file = join(driversDir, name, 'index.mjs');
-    if (!existsSync(file)) continue;
-    const code = readFileSync(file, 'utf8');
-    const consts = extractStringConsts(code);
-    for (const [field, kind] of [['packages', 'npm'], ['binaries', 'binary']]) {
-      const block = new RegExp(`\\b${field}\\s*:\\s*\\[([\\s\\S]*?)\\]`).exec(code);
-      if (!block) continue;
-      for (const m of block[1].matchAll(/\{\s*name\s*:\s*(?:['"]([^'"]+)['"]|([A-Za-z_$][A-Za-z0-9_$]*))\s*,\s*version\s*:\s*['"]([^'"]+)['"]\s*\}/g)) {
-        const pkgName = m[1] ?? consts[m[2]] ?? null;
-        if (!pkgName) continue;
-        entries.push({ driver: name, file: relative(root, file).replace(/\\/g, '/'), kind, name: pkgName, version: m[3] });
-      }
+  for (const cli of data.clis ?? []) {
+    for (const pkg of cli.packages ?? []) {
+      entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'npm', name: pkg.name, version: pkg.version });
+    }
+    for (const bin of cli.binaries ?? []) {
+      entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'binary', name: bin.name, version: bin.version });
     }
   }
   return entries;
@@ -130,62 +97,37 @@ export async function checkDriverVersions(root = DEFAULT_ROOT, { fetchLatest = f
   };
 }
 
-export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun = false, date = new Date().toISOString().slice(0, 10) } = {}) {
-  const byFile = new Map();
+export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun = false } = {}) {
+  const validUpdates = [];
   for (const u of updates) {
-    if (!u?.file || !u?.version || !u?.latest || u.version === u.latest) continue;
+    if (!u?.version || !u?.latest || u.version === u.latest) continue;
     if (!isValidSemver(u.latest)) throw new Error(`Invalid driver semver "${u.latest}" for ${u.name}`);
-    if (!byFile.has(u.file)) byFile.set(u.file, []);
-    byFile.get(u.file).push(u);
+    validUpdates.push(u);
   }
-  const changedFiles = [];
-  for (const [relFile, list] of byFile) {
-    const abs = join(root, relFile);
-    const prev = readFileSync(abs, 'utf8');
-    if (relFile === CATALOG_REL_PATH) {
-      const eol = prev.includes('\r\n') ? '\r\n' : '\n';
-      const trailing = /\r?\n$/.test(prev) ? eol : '';
-      const data = JSON.parse(prev);
-      for (const u of list) {
-        const targetClis = u.driver ? (data.clis ?? []).filter((c) => c.type === u.driver) : (data.clis ?? []);
-        for (const cli of targetClis) {
-          for (const field of ['packages', 'binaries']) {
-            for (const item of cli[field] ?? []) {
-              if ((!u.name || item.name === u.name) && item.version === u.version) {
-                item.version = u.latest;
-              }
-            }
+  if (!validUpdates.length) return { changedFiles: [], dryRun };
+  const abs = join(root, CATALOG_REL_PATH);
+  if (!existsSync(abs)) return { changedFiles: [], dryRun };
+  const prev = readFileSync(abs, 'utf8');
+  const eol = prev.includes('\r\n') ? '\r\n' : '\n';
+  const trailing = /\r?\n$/.test(prev) ? eol : '';
+  const data = JSON.parse(prev);
+  for (const u of validUpdates) {
+    const targetClis = u.driver ? (data.clis ?? []).filter((c) => c.type === u.driver) : (data.clis ?? []);
+    for (const cli of targetClis) {
+      for (const field of ['packages', 'binaries']) {
+        for (const item of cli[field] ?? []) {
+          if ((!u.name || item.name === u.name) && item.version === u.version) {
+            item.version = u.latest;
           }
         }
       }
-      const next = `${JSON.stringify(data, null, 2).replace(/\n/g, eol)}${trailing}`;
-      if (next !== prev) {
-        changedFiles.push(relFile);
-        if (!dryRun) writeFileSync(abs, next, 'utf8');
-      }
-      continue;
     }
-    const consts = extractStringConsts(prev);
-    let next = prev;
-    for (const u of list) {
-      const escOld = escapeRe(u.version);
-      if (u.name) {
-        const nameAlts = [`['"]${escapeRe(u.name)}['"]`, ...Object.entries(consts).filter(([, v]) => v === u.name).map(([k]) => escapeRe(k))];
-        next = next.replace(
-          new RegExp(`(\\{\\s*name\\s*:\\s*(?:${nameAlts.join('|')})\\s*,\\s*version\\s*:\\s*['"])${escOld}(['"])`),
-          `$1${u.latest}$2`,
-        );
-      } else {
-        next = next.replace(new RegExp(`(version\\s*:\\s*['"])${escOld}(['"])`), `$1${u.latest}$2`);
-      }
-      next = next.replace(new RegExp(`(on\\s+(?:adapter\\s+)?)${escOld}(?![0-9A-Za-z.-])`), `$1${u.latest}`);
-      next = next.replace(new RegExp(`(with\\s+[^'"\\n]*?\\s+)${escOld}(?![0-9A-Za-z.-])`), `$1${u.latest}`);
-    }
-    next = next.replace(/(verified\s*:\s*\{[\s\S]{0,40}?on\s*:\s*['"])\d{4}-\d{2}-\d{2}(['"])/, `$1${date}$2`);
-    if (next !== prev) {
-      changedFiles.push(relFile);
-      if (!dryRun) writeFileSync(abs, next, 'utf8');
-    }
+  }
+  const next = `${JSON.stringify(data, null, 2).replace(/\n/g, eol)}${trailing}`;
+  const changedFiles = [];
+  if (next !== prev) {
+    changedFiles.push(CATALOG_REL_PATH);
+    if (!dryRun) writeFileSync(abs, next, 'utf8');
   }
   return { changedFiles, dryRun };
 }
@@ -195,16 +137,10 @@ function escapeMdCell(value) {
 }
 
 export function loadCliCatalog(root = DEFAULT_ROOT) {
-  const indexFile = join(root, 'packages', 'drivers', 'index.mjs');
-  if (!existsSync(indexFile)) return null;
-  const href = pathToFileURL(indexFile).href;
-  const script = `import(${JSON.stringify(href)}).then((m) => process.stdout.write(JSON.stringify(m.cliCatalog())));`;
-  const raw = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: root,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return JSON.parse(raw);
+  const catalogFile = join(root, CATALOG_REL_PATH);
+  if (!existsSync(catalogFile)) return null;
+  const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
+  return (data.clis ?? []).map((cli) => describeCliInstall(cli));
 }
 
 export function renderCliMatrixMarkdown(catalog = []) {
@@ -280,7 +216,7 @@ export function checkDriverDocs(root = DEFAULT_ROOT, { catalog = null } = {}) {
     return {
       ok: false,
       checked: true,
-      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: 'synced with packages/drivers', actual: 'out of date (run: npm run release:drivers -- --sync-docs)' }],
+      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: 'synced with packages/catalog/clis.json', actual: 'out of date (run: npm run release:drivers -- --sync-docs)' }],
     };
   }
   return { ok: true, checked: true, mismatches: [] };
@@ -303,9 +239,9 @@ function printUsage() {
 
 Usage:
   node scripts/release-drivers.mjs [--update] [--sync-docs] [--dry-run] [--json]
-      Check pinned CLI npm package versions in packages/drivers against npm registry;
+      Check pinned CLI npm package versions in packages/catalog/clis.json against npm registry;
       with --update, bump outdated entries to latest and refresh SETUP_FOR_AI.md;
-      with --sync-docs, refresh SETUP_FOR_AI.md from packages/drivers offline.
+      with --sync-docs, refresh SETUP_FOR_AI.md from packages/catalog/clis.json offline.
 `);
 }
 

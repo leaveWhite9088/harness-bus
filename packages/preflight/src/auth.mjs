@@ -75,7 +75,7 @@ function entrySegments(entry) {
   return String(entry).split(/[\\/]+/).filter((s) => s.length > 0);
 }
 
-function expandEntryPaths(dir, entry, home, fs = nodeFs) {
+export function expandEntryPaths(dir, entry, home, fs = nodeFs) {
   const raw = String(entry ?? '');
   const segments = entrySegments(raw.startsWith('~/') ? raw.slice(2) : raw);
   if (!segments.includes('*')) {
@@ -248,7 +248,8 @@ function parseJsonStatus(stdout, stderr) {
 
 function parseStatusOutput(parser, stdout, stderr) {
   if (typeof parser === 'function') return parser(stdout, stderr, stripAnsi(`${stdout}\n${stderr}`));
-  return parseJsonStatus(stdout, stderr);
+  if (parser === undefined || parser === null || parser === 'json') return parseJsonStatus(stdout, stderr);
+  throw new Error(`unsupported auth.status.parse value "${parser}" (expected "json" or a parser function)`);
 }
 
 function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {

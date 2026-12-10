@@ -16,6 +16,9 @@ export function defineDriver(type, hooks = {}) {
         ...(spec.auth.status || hookAuth?.status ? { status: { ...(spec.auth.status ?? {}), ...(hookAuth?.status ?? {}) } } : {}),
       }
     : hookAuth;
+  if (auth?.status && auth.status.parse !== undefined && auth.status.parse !== 'json' && typeof auth.status.parse !== 'function') {
+    throw new Error(`driver "${type}" declares auth.status.parse="${auth.status.parse}" without providing a parser function`);
+  }
   const provider = spec.provider ? { ...spec.provider, ...(hookProvider ?? {}) } : hookProvider;
   return {
     type: spec.type,

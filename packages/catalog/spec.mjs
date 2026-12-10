@@ -1,6 +1,16 @@
 import { dirname, join, resolve } from 'node:path';
 import rawCatalog from './clis.json' with { type: 'json' };
 
+function deepFreeze(val) {
+  if (!val || typeof val !== 'object' || val instanceof RegExp || Object.isFrozen(val)) return val;
+  if (Array.isArray(val)) {
+    for (const item of val) deepFreeze(item);
+  } else {
+    for (const v of Object.values(val)) deepFreeze(v);
+  }
+  return Object.freeze(val);
+}
+
 function hydrateCliSpec(entry) {
   const binaryMatch = entry.binaryMatch
     ? {
@@ -10,32 +20,33 @@ function hydrateCliSpec(entry) {
           : {}),
       }
     : undefined;
-  return Object.freeze({
+  return deepFreeze({
     ...entry,
-    packages: Object.freeze((entry.packages ?? []).map((p) => Object.freeze({ ...p }))),
-    binaries: Object.freeze((entry.binaries ?? []).map((b) => Object.freeze({ ...b }))),
-    ...(binaryMatch ? { binaryMatch: Object.freeze(binaryMatch) } : {}),
+    packages: (entry.packages ?? []).map((p) => ({ ...p })),
+    binaries: (entry.binaries ?? []).map((b) => ({ ...b })),
+    ...(binaryMatch ? { binaryMatch } : {}),
   });
 }
 
-export const CLI_SPECS = Object.freeze(rawCatalog.clis.map(hydrateCliSpec));
+export const CLI_SPECS = deepFreeze(rawCatalog.clis.map(hydrateCliSpec));
 const CLI_SPEC_BY_TYPE = Object.freeze(Object.fromEntries(CLI_SPECS.map((c) => [c.type, c])));
 export const CLI_TYPES = Object.freeze(CLI_SPECS.map((c) => c.type));
 export const DEFAULT_CLI_ORDER = Object.freeze([...rawCatalog.defaultCliOrder]);
-export const SKILL_TARGET_ORDER = Object.freeze([...rawCatalog.skillTargetOrder]);
-export const SHARED_SKILL_TARGET = Object.freeze(rawCatalog.sharedSkillTarget);
+const SKILL_TARGET_ORDER = Object.freeze([...rawCatalog.skillTargetOrder]);
+const SHARED_SKILL_TARGET = deepFreeze({ ...rawCatalog.sharedSkillTarget });
 
-const MODEL_FAMILY_RULES = Object.freeze(
-  rawCatalog.modelFamilies.map((r) => Object.freeze({ family: r.family, re: new RegExp(r.pattern, r.flags ?? '') })),
+const MODEL_FAMILY_RULES = deepFreeze(
+  rawCatalog.modelFamilies.map((r) => ({ family: r.family, re: new RegExp(r.pattern, r.flags ?? '') })),
 );
 
 const BYPASS_BY_PKG = new Map();
 const ALL_BYPASS_ENV_KEYS = [];
 for (const c of CLI_SPECS) {
   for (const item of c.platformDepsBypass ?? []) {
-    const keys = [...(item.envKeys ?? [])];
-    BYPASS_BY_PKG.set(item.pkg, Object.freeze(keys));
-    for (const k of keys) {
+    const prev = BYPASS_BY_PKG.get(item.pkg) ?? [];
+    const merged = [...new Set([...prev, ...(item.envKeys ?? [])])];
+    BYPASS_BY_PKG.set(item.pkg, Object.freeze(merged));
+    for (const k of item.envKeys ?? []) {
       if (!ALL_BYPASS_ENV_KEYS.includes(k)) ALL_BYPASS_ENV_KEYS.push(k);
     }
   }
@@ -122,12 +133,42 @@ export function buildSkillTargetSpecs(home, env = {}, skillName = 'harness-bus')
     const detectDir = s.detectDir ? resolveDirSpec(s.detectDir, env, home) : rootDir;
     const extra = {};
     if (s.fallbackDetectDir) extra.fallbackDetectDir = resolveDirSpec(s.fallbackDetectDir, env, home);
-    if (s.legacySkillDir) extra.legacy = { skillDir: resolveDirSpec(s.legacySkillDir, env, home) };
+    if (s.legacyDir) extra.legacy = { skillDir: join(resolveDirSpec(s.legacyDir, env, home), 'skills', skillName) };
     if (s.verified) extra.verified = s.verified;
     byId.set(c.type, mk(c.type, c.skillLabel || c.label, detectDir, join(rootDir, 'skills', skillName), extra));
   }
 
   return SKILL_TARGET_ORDER.map((id) => byId.get(id)).filter(Boolean);
+}
+
+export function describeCliInstall(spec) {
+  if (!spec) return null;
+  const pkgs = Array.isArray(spec.packages) ? spec.packages.map((p) => ({ name: p.name, version: p.version })) : [];
+  const bins = Array.isArray(spec.binaries) ? spec.binaries.map((b) => ({ name: b.name, version: b.version })) : [];
+  const kind = pkgs.length > 0 ? 'npm' : 'binary';
+  const installCommand = pkgs.length > 0 ? `npm install -g ${pkgs.map((p) => `${p.name}@${p.version}`).join(' ')}` : null;
+  const latestCommand = pkgs.length > 0 ? `npm install -g ${pkgs.map((p) => p.name).join(' ')}` : null;
+  const installNote = typeof spec.install?.note === 'string' && spec.install.note.trim() ? spec.install.note.trim() : null;
+  const installHint = installCommand
+    ? (installNote ? `${installCommand}（${installNote}）` : installCommand)
+    : (installNote || `请按 ${spec.label || spec.type} 官方安装指引获取独立二进制`);
+  const providerProtocols = spec.provider
+    ? [...new Set((spec.provider.protocols ?? [spec.provider.protocol]).filter(Boolean))]
+    : [];
+  return {
+    type: spec.type,
+    label: spec.label,
+    kind,
+    packages: pkgs,
+    binaries: bins,
+    verified: spec.verified ?? null,
+    login: spec.auth?.login ?? null,
+    providerProtocols,
+    installCommand,
+    latestCommand,
+    installNote,
+    installHint,
+  };
 }
 
 export function cliCapabilityGroups() {
