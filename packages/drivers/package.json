@@ -1,6 +1,6 @@
 {
   "name": "@harness-bus/drivers",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "type": "module",
   "description": "What is specific to each CLI (how to start it, hand it rules and MCP servers, which versions were checked). No dependencies.",

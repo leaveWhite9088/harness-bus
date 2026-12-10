@@ -1,6 +1,6 @@
 {
   "name": "@harness-bus/agentd",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "Resident local runtime & protocol bus daemon (agentd) with unified hbus CLI, named workspaces/threads, and ACP execution pool.",
   "type": "module",
