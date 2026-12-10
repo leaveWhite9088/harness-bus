@@ -336,6 +336,18 @@ await withTmp('sec-wsA-', async (rootA) =>
       const runMutateDenied = await withEnv({ AGENTD_MAX_DEPTH: '2' }, () =>
         rejectsMatch(() => rOps.run(scopeArgs('run', asA({ cwd: rootA, topic: 'reviewer', cli: 'dsh', prompt: 'mutate', maxDepth: 2 }))), /not allowed to mutate/),
       );
+      const auditsBeforeBadCliMutate = readAudits(200).length;
+      const badCliMutateDenied = await withEnv({ AGENTD_MAX_DEPTH: '2' }, () =>
+        rejectsMatch(() => rOps.run(scopeArgs('run', asA({ cwd: rootA, topic: 'reviewer', cli: 'no-such-cli', prompt: 'mutate-invalid', maxDepth: 2 }))), /not allowed to mutate/),
+      );
+      const badCliMutateAudited = readAudits(200)
+        .slice(auditsBeforeBadCliMutate)
+        .some((a) => a.actor === `agent:${resA.key}` && a.op === 'run' && a.target === 'reviewer' && a.status === 'denied' && /not allowed to mutate/.test(a.detail ?? ''));
+      check(
+        'managed agent passing invalid CLI to mutate existing topic is rejected as mutation denial and audited',
+        badCliMutateDenied && badCliMutateAudited,
+        JSON.stringify({ badCliMutateDenied, badCliMutateAudited }),
+      );
       delete agentA.run;
       const staleTurnDenied = await withEnv({ AGENTD_MAX_DEPTH: '3' }, () =>
         rejectsMatch(() => rOps.run(scopeArgs('run', asA({ thread: resA2.key, prompt: 'after-turn delegate', maxDepth: 3 }))), /no active turn for cross-CLI delegation/),

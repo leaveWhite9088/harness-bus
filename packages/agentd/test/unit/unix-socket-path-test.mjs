@@ -42,6 +42,20 @@ const callPipe = (socket, id, op) =>
     socket.write(`${JSON.stringify({ id, op, args: {} })}\n`);
   });
 
+function waitForExit(child, timeoutMs = 10_000) {
+  return new Promise((resolve, reject) => {
+    const onExit = (...args) => {
+      clearTimeout(timer);
+      resolve(args);
+    };
+    const timer = setTimeout(() => {
+      child.off('exit', onExit);
+      reject(new Error('agentd did not exit after shutdown'));
+    }, timeoutMs);
+    child.once('exit', onExit);
+  });
+}
+
 test('defaultPosixPipe keeps short paths and hashes long paths', () => {
   assert.equal(defaultPosixPipe('/tmp/harness-bus'), '/tmp/harness-bus/agentd.sock');
   const dataDir = posix.join('/tmp', 'd'.repeat(130));
@@ -67,10 +81,7 @@ test('agentd cold-starts with a long data directory over unix socket', { skip: p
       socket = await connectWithRetry(pipe);
       assert.equal((await callPipe(socket, 'hello', 'hello')).protocol, 3);
       assert.equal((await callPipe(socket, 'shutdown', 'daemon.shutdown')).stopping, true);
-      await Promise.race([
-        new Promise((r) => child.once('exit', r)),
-        sleep(10_000).then(() => { throw new Error('agentd did not exit after shutdown'); }),
-      ]);
+      await waitForExit(child);
     } finally {
       socket?.destroy();
       if (!child.killed && child.exitCode === null) child.kill('SIGTERM');

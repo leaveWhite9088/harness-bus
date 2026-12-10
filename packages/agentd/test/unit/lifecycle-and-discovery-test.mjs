@@ -1,8 +1,8 @@
 import '../lib/isolate.mjs';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { chmodSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
-const { candidateNodeModuleRoots, cliAvailability, currentInstall, enrichAuthError, formatAuthHint, idleRunMs } = await import('../../core/env/index.mjs');
+const { CLIS_FILE, candidateNodeModuleRoots, cliAvailability, currentInstall, enrichAuthError, formatAuthHint, idleRunMs } = await import('../../core/env/index.mjs');
 const { aliveCount, ensureProcessSlot, pool } = await import('../../core/pool/index.mjs');
 const { formatList } = await import('../../cli/format.mjs');
 const { rejectsMatch, withEnv, withTmp } = await import('../lib/helpers.mjs');
@@ -28,18 +28,30 @@ await withEnv({ AGENTD_MAX_PROCESSES: '2' }, async () => {
   try {
     let spawned3 = false;
     await ensureProcessSlot(a3, () => { a3.child = { pid: 3003 }; spawned3 = true; });
-    check('ensureProcessSlot evicts least-recently-used idle process when hitting maxProcesses', spawned3 && a1.shutdownCount === 1 && a1.child === null && Boolean(a2.child) && Boolean(a3.child) && aliveCount() === 2);
+    check(
+      'ensureProcessSlot evicts least-recently-used idle process when hitting maxProcesses',
+      spawned3 && a1.shutdownCount === 1 && a1.child === null && Boolean(a2.child) && Boolean(a3.child) && aliveCount() === 2,
+      JSON.stringify({ spawned3, a1: a1.shutdownCount, alive: aliveCount() }),
+    );
 
     a2.busy = true;
     a2.inUse = true;
     a3.lastActive = 9000;
     let spawned4 = false;
     await ensureProcessSlot(a4, () => { a4.child = { pid: 4004 }; spawned4 = true; });
-    check('ensureProcessSlot skips busy process even if older and evicts idle process instead', spawned4 && a2.shutdownCount === 0 && Boolean(a2.child) && a3.shutdownCount === 1 && a3.child === null && Boolean(a4.child));
+    check(
+      'ensureProcessSlot skips busy process even if older and evicts idle process instead',
+      spawned4 && a2.shutdownCount === 0 && Boolean(a2.child) && a3.shutdownCount === 1 && a3.child === null && Boolean(a4.child),
+      JSON.stringify({ spawned4, a2: a2.shutdownCount, a3: a3.shutdownCount }),
+    );
 
     a4._initializing = true;
     const blockedAllBusy = await rejectsMatch(() => ensureProcessSlot(a5, () => { a5.child = { pid: 5005 }; }), /active agent processes are busy/);
-    check('ensureProcessSlot never evicts busy or initializing processes and throws clear error when all slots are active', blockedAllBusy && a2.shutdownCount === 0 && a4.shutdownCount === 0 && a5.child === null);
+    check(
+      'ensureProcessSlot never evicts busy or initializing processes and throws clear error when all slots are active',
+      blockedAllBusy && a2.shutdownCount === 0 && a4.shutdownCount === 0 && a5.child === null,
+      JSON.stringify({ blockedAllBusy, a2: a2.shutdownCount, a4: a4.shutdownCount }),
+    );
   } finally {
     for (const a of [a1, a2, a3, a4, a5]) pool.delete(a.name);
   }
@@ -74,7 +86,7 @@ await withEnv({ AGENTD_MAX_PROCESSES: '2' }, async () => {
   );
 }
 
-// 3. Live CLI discovery & broken optional platform-dep recovery without restart
+// 3. Live CLI discovery, transient manifest read recovery & broken optional platform-dep recovery without restart
 await withTmp('hbus-live-discovery-', async (tmpRoot) => {
   const nmDir = join(tmpRoot, 'node_modules');
   const binDir = join(tmpRoot, 'bin');
@@ -86,6 +98,7 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
     check(
       'cliAvailability reports uninstalled CLIs cleanly when directories are empty',
       before.qoder?.installed === false && before.grok?.installed === false && before.stepcode?.installed === false && Boolean(before.qoder?.authHint) && Boolean(before.stepcode?.authHint),
+      JSON.stringify({ qoder: before.qoder, grok: before.grok, stepcode: before.stepcode }),
     );
 
     const qoderPkg = join(nmDir, '@qoder-ai', 'qodercli');
@@ -104,6 +117,7 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
     check(
       'newly installed npm CLI and standalone binaries are discovered live without restart or clis.json',
       after.qoder?.installed === true && after.grok?.installed === true && after.stepcode?.installed === true && after.codex?.installed === false,
+      JSON.stringify({ qoder: after.qoder?.installed, grok: after.grok?.installed, stepcode: after.stepcode?.installed, codex: after.codex?.installed }),
     );
 
     // D-1 Plan B: broken npm install missing host platform optional dep is skipped, surfaces brokenHint in list, and recovers live once repaired
@@ -133,8 +147,30 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
         listOut.includes(hostOptPkg) &&
         fixedAvail?.installed === true &&
         fixedAvail?.broken === false,
+      JSON.stringify({ brokenDir, brokenMeta, brokenAvail, fixedAvail }),
     );
   });
+
+  // Regression: transient corrupt/locked clis.json read must NOT poison mtime cache with null
+  const manifestPkg = join(tmpRoot, 'manifest-pkg');
+  mkdirSync(manifestPkg, { recursive: true });
+  writeFileSync(join(manifestPkg, 'package.json'), JSON.stringify({ name: 'fake-manifest-pkg', version: '1.0.0' }), 'utf8');
+  mkdirSync(dirname(CLIS_FILE), { recursive: true });
+  try {
+    writeFileSync(CLIS_FILE, '{"packages":', 'utf8');
+    const fixedTime = statSync(CLIS_FILE).mtime;
+    const beforeDir = await withEnv({ AGENTD_NODE_MODULES: join(tmpRoot, 'empty-nm') }, () => currentInstall().dir('fake-manifest-pkg'));
+    writeFileSync(CLIS_FILE, JSON.stringify({ packages: { 'fake-manifest-pkg': { dir: manifestPkg } } }), 'utf8');
+    utimesSync(CLIS_FILE, fixedTime, fixedTime);
+    const afterDir = await withEnv({ AGENTD_NODE_MODULES: join(tmpRoot, 'empty-nm') }, () => currentInstall().dir('fake-manifest-pkg'));
+    check(
+      'transient clis.json read/parse failure does not poison manifest cache for the same mtime',
+      beforeDir === null && afterDir === manifestPkg,
+      JSON.stringify({ beforeDir, afterDir, expected: manifestPkg }),
+    );
+  } finally {
+    rmSync(CLIS_FILE, { force: true });
+  }
 });
 
 // 4. Per-driver auth error hints
@@ -142,9 +178,12 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
   const qoderErr = enrichAuthError('qoder', new Error('Authentication required'));
   const qoderErrAgain = enrichAuthError('qoder', qoderErr);
   check('enrichAuthError attaches driver-specific login command once without duplicating', qoderErr.message.includes('qodercli login') && qoderErrAgain.message.split('登录提示（').length === 2, qoderErrAgain.message);
-  check('formatAuthHint resolves grok-specific login command', Boolean(formatAuthHint('grok', 'HTTP 401 Unauthorized')?.includes('grok login')));
-  check('formatAuthHint resolves stepcode-specific login command', Boolean(formatAuthHint('stepcode', 'HTTP 401 Unauthorized')?.includes('step login')));
-  check('enrichAuthError leaves non-auth errors untouched', enrichAuthError('codex', new Error('ENOENT: file not found')).message === 'ENOENT: file not found');
+  const grokHint = formatAuthHint('grok', 'HTTP 401 Unauthorized');
+  check('formatAuthHint resolves grok-specific login command', Boolean(grokHint?.includes('grok login')), String(grokHint));
+  const stepHint = formatAuthHint('stepcode', 'HTTP 401 Unauthorized');
+  check('formatAuthHint resolves stepcode-specific login command', Boolean(stepHint?.includes('step login')), String(stepHint));
+  const nonAuthErr = enrichAuthError('codex', new Error('ENOENT: file not found'));
+  check('enrichAuthError leaves non-auth errors untouched', nonAuthErr.message === 'ENOENT: file not found', nonAuthErr.message);
 
   const provErr = enrichAuthError('kimi', new Error('HTTP 401 Invalid API key'), { providerId: 'm4-relay' });
   const provErrAgain = enrichAuthError('kimi', provErr, { providerId: 'm4-relay' });
@@ -156,12 +195,17 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
       !provErr.message.includes('登录 Kimi 账号') &&
       provErrAgain.message.split('渠道鉴权提示（').length === 2 &&
       Boolean(nativeWithChannel?.includes('原生自带登录') && nativeWithChannel.includes('--provider m4-relay')),
+    `${provErr.message}\n---\n${nativeWithChannel}`,
   );
 }
 
 // 5. Default idle timeout adapts for deep reasoning tiers (8 min default, 10 min for high/xhigh/max)
 await withEnv({ AGENTD_IDLE_RUN_MS: undefined }, () => {
-  check('idleRunMs defaults to 8 min and relaxes to 10 min for high/xhigh/max reasoning effort', idleRunMs() === 480_000 && idleRunMs('medium') === 480_000 && idleRunMs('high') === 600_000 && idleRunMs('max') === 600_000);
+  check(
+    'idleRunMs defaults to 8 min and relaxes to 10 min for high/xhigh/max reasoning effort',
+    idleRunMs() === 480_000 && idleRunMs('medium') === 480_000 && idleRunMs('high') === 600_000 && idleRunMs('max') === 600_000,
+    JSON.stringify({ def: idleRunMs(), med: idleRunMs('medium'), high: idleRunMs('high'), max: idleRunMs('max') }),
+  );
 });
 await withEnv({ AGENTD_IDLE_RUN_MS: '90000' }, () => {
   check('AGENTD_IDLE_RUN_MS explicitly overrides default idle timeout', idleRunMs('high') === 90_000, String(idleRunMs('high')));

@@ -146,17 +146,29 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
 
   try {
     const init = await c.request('initialize', { protocolVersion: 1 });
-    check('initialize reports custom PI_ADAPTER_NAME/PI_ADAPTER_TITLE for stepcode', init?.result?.agentInfo?.name === 'stepcode' && init?.result?.agentInfo?.title === 'Step Code (RPC adapter)');
+    check(
+      'initialize reports custom PI_ADAPTER_NAME/PI_ADAPTER_TITLE for stepcode',
+      init?.result?.agentInfo?.name === 'stepcode' && init?.result?.agentInfo?.title === 'Step Code (RPC adapter)',
+      JSON.stringify(init?.result?.agentInfo),
+    );
 
     const sess = await c.request('session/new', { cwd: workDir, mcpServers: [] });
     const sid = sess?.result?.sessionId;
     const modelOpt = sess?.result?.configOptions?.find((o) => o.id === 'model');
     const thinkOpt = sess?.result?.configOptions?.find((o) => o.id === 'thinking');
-    check('session/new succeeds over standalone binary RPC and exposes model + thinking configOptions', sid === 'step-sid-1' && modelOpt?.currentValue === 'step/step-3.7-flash' && modelOpt?.options?.some((o) => o.value === 'step/step-5') && thinkOpt?.category === 'thought_level' && thinkOpt?.currentValue === 'medium');
+    check(
+      'session/new succeeds over standalone binary RPC and exposes model + thinking configOptions',
+      sid === 'step-sid-1' && modelOpt?.currentValue === 'step/step-3.7-flash' && modelOpt?.options?.some((o) => o.value === 'step/step-5') && thinkOpt?.category === 'thought_level' && thinkOpt?.currentValue === 'medium',
+      JSON.stringify({ sid, modelOpt, thinkOpt }),
+    );
 
     const switched = await c.request('session/set_config_option', { sessionId: sid, configId: 'model', value: 'step/step-5' });
     const switchedThink = await c.request('session/set_config_option', { sessionId: sid, configId: 'thinking', value: 'high' });
-    check('session/set_config_option updates model and thinking level cleanly', switched?.result?.configOptions?.find((o) => o.id === 'model')?.currentValue === 'step/step-5' && switchedThink?.result?.configOptions?.find((o) => o.id === 'thinking')?.currentValue === 'high');
+    check(
+      'session/set_config_option updates model and thinking level cleanly',
+      switched?.result?.configOptions?.find((o) => o.id === 'model')?.currentValue === 'step/step-5' && switchedThink?.result?.configOptions?.find((o) => o.id === 'thinking')?.currentValue === 'high',
+      JSON.stringify({ switched: switched?.result?.configOptions, switchedThink: switchedThink?.result?.configOptions }),
+    );
 
     const promptRes = await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'hello' }] });
     const updates = c.notifications.filter((n) => n.method === 'session/update').map((n) => n.params.update);
@@ -170,12 +182,14 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
         toolStarts.some((t) => t.title.startsWith('read_file:') && t.kind === 'read') &&
         toolStarts.some((t) => t.title.startsWith('run_command:') && t.kind === 'execute') &&
         usage?.used === 2048 && usage?.size === 262144,
+      JSON.stringify({ stopReason: promptRes?.result?.stopReason, text, thoughts, toolStarts, usage }),
     );
 
     const spawnedArgs = existsSync(argsLog) ? JSON.parse(readFileSync(argsLog, 'utf8')) : [];
     check(
       'adapter forwards --mode rpc, --session-dir, PI_RPC_ARGS (--include-live-events etc.) and --append-system-prompt',
       ['--mode', 'rpc', ...extraArgs, '--append-system-prompt', rulesFile].every((a) => spawnedArgs.includes(a)),
+      JSON.stringify(spawnedArgs),
     );
 
     const uiResponses = existsSync(uiLog) ? JSON.parse(readFileSync(uiLog, 'utf8')) : [];
@@ -185,11 +199,13 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
         uiResponses.find((r) => r.id === 'ui-confirm-1')?.confirmed === true &&
         uiResponses.find((r) => r.id === 'ui-input-1')?.cancelled === true &&
         !uiResponses.some((r) => r.id === 'ui-notify-1'),
+      JSON.stringify(uiResponses),
     );
 
-    check('adapter handles /compact passthrough cleanly', (await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: '/compact' }] }))?.result?.stopReason === 'end_turn');
+    const compactRes = await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: '/compact' }] });
+    check('adapter handles /compact passthrough cleanly', compactRes?.result?.stopReason === 'end_turn', JSON.stringify(compactRes));
     const settledFail = await c.request('session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'fail-settled' }] });
-    check('adapter surfaces agent_settled.failure instead of returning empty end_turn', Boolean(settledFail?.error?.message) && /model produced no visible output/i.test(settledFail.error.message));
+    check('adapter surfaces agent_settled.failure instead of returning empty end_turn', Boolean(settledFail?.error?.message) && /model produced no visible output/i.test(settledFail.error.message), JSON.stringify(settledFail));
   } finally {
     await c.close();
   }

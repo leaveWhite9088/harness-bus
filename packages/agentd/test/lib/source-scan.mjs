@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DEFAULT_SKIP = new Set(['node_modules', 'dist', 'dist-pkg', 'data', 'logs']);
+const DEFAULT_SKIP = new Set(['node_modules', 'dist', 'dist-pkg']);
 
 export function walkFiles(dir, filterRe, skip = DEFAULT_SKIP) {
   if (!existsSync(dir)) return [];

@@ -42,6 +42,7 @@ const {
   updateCacheFile,
 } = await import('../../cli/index.mjs');
 const { targetSpecOf } = await import('../../cli/common.mjs');
+const { subHelpText } = await import('../../cli/help.mjs');
 const { HBUS_BIN, parseJson, runHbus: runHbusBase, throwsMatch, withTmp } = await import('../lib/helpers.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
@@ -74,31 +75,79 @@ const runHbusAsync = (args, extraEnv = {}, { input, keepStdinOpen = false, timeo
 
 console.log('\n=== hbus CLI & skill distributor ===\n');
 
-// 1. parseArgv, runCli flag validation, upgrade guard, role markdown & provider formatters
+// 1. parseArgv, subHelpText prototype guard, runCli flag validation, upgrade guard, role markdown & provider formatters
 {
   const parsed = parseArgv(['run', '--cli', 'codex', '--topic=auth', '--async', '--', '--literal', 'hello world']);
-  check('parseArgv handles flags, =value, booleans, and -- separator', parsed.positionals.join('|') === 'run|--literal|hello world' && parsed.flags.cli === 'codex' && parsed.flags.topic === 'auth' && parsed.flags.async === true);
+  check(
+    'parseArgv handles flags, =value, booleans, and -- separator',
+    parsed.positionals.join('|') === 'run|--literal|hello world' &&
+      parsed.flags.cli === 'codex' &&
+      parsed.flags.topic === 'auth' &&
+      parsed.flags.async === true,
+    JSON.stringify(parsed),
+  );
+
   const boolPos = parseArgv(['run', '--cli', 'codex', '--async', 'inspect auth flow']);
-  check('parseArgv boolean flags do not swallow following positional prompt', boolPos.flags.async === true && boolPos.positionals.join('|') === 'run|inspect auth flow');
-  check('parseArgv parses -n <count> short flag for logs', parseArgv(['logs', '-n', '5']).flags.n === '5');
+  check(
+    'parseArgv boolean flags do not swallow following positional prompt',
+    boolPos.flags.async === true && boolPos.positionals.join('|') === 'run|inspect auth flow',
+    JSON.stringify(boolPos),
+  );
+
+  const logsShort = parseArgv(['logs', '-n', '5']);
+  check('parseArgv parses -n <count> short flag for logs', logsShort.flags.n === '5', JSON.stringify(logsShort));
 
   const shortC = parseArgv(['run', '-C', '/tmp/sub', '--sync-wait', '45', '--cli', 'codex', 'hello']);
   const shortCEq = parseArgv(['list', '-C=/tmp/sub2']);
+  check(
+    'parseArgv maps -C / -C= to cwd and parses --sync-wait cleanly',
+    shortC.flags.cwd === '/tmp/sub' &&
+      shortC.flags['sync-wait'] === '45' &&
+      shortC.positionals.join('|') === 'run|hello' &&
+      shortCEq.flags.cwd === '/tmp/sub2',
+    JSON.stringify({ shortC, shortCEq }),
+  );
+
   const tailFull = parseArgv(['tail', 'job-1', '--mode', 'tools', '--full']);
   const docProbe = parseArgv(['doctor', '--probe', 'codex']);
+  check(
+    'parseArgv treats --full and --probe as boolean flags without consuming positional arguments',
+    tailFull.flags.full === true &&
+      docProbe.flags.probe === true &&
+      docProbe.positionals.join('|') === 'doctor|codex',
+    JSON.stringify({ tailFull, docProbe }),
+  );
+
   const provBools = parseArgv(['provider', 'add', '--discover', '--test', 'my-gw', '--api-key-stdin']);
   const fanAsync = parseArgv(['fanout', '--targets', 'codex,dsh', '--sync-wait', '0', 'check all']);
   check(
-    'parseArgv supports -C / -C=, --sync-wait, --full, --probe, fanout --sync-wait 0, and provider boolean flags without eating positionals',
-    shortC.flags.cwd === '/tmp/sub' && shortC.flags['sync-wait'] === '45' && shortC.positionals.join('|') === 'run|hello' &&
-      shortCEq.flags.cwd === '/tmp/sub2' && tailFull.flags.full === true && docProbe.flags.probe === true && docProbe.positionals.join('|') === 'doctor|codex' &&
-      provBools.flags.discover && provBools.flags.test && provBools.flags['api-key-stdin'] && provBools.positionals.join('|') === 'provider|add|my-gw' &&
-      fanAsync.flags['sync-wait'] === '0' && fanAsync.positionals.join('|') === 'fanout|check all',
+    'parseArgv handles provider boolean flags and fanout --sync-wait 0 without eating positionals',
+    provBools.flags.discover === true &&
+      provBools.flags.test === true &&
+      provBools.flags['api-key-stdin'] === true &&
+      provBools.positionals.join('|') === 'provider|add|my-gw' &&
+      fanAsync.flags['sync-wait'] === '0' &&
+      fanAsync.positionals.join('|') === 'fanout|check all',
+    JSON.stringify({ provBools, fanAsync }),
+  );
+
+  // Prototype-chain safety for subHelpText
+  const protoHits = ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty'].filter((k) => subHelpText(k) !== null);
+  check(
+    'subHelpText ignores Object.prototype keys and only resolves own help topics',
+    protoHits.length === 0 && typeof subHelpText('run') === 'string' && typeof subHelpText('provider') === 'string',
+    JSON.stringify({ protoHits }),
   );
 
   // Batch 3 #5a: short flags (-h/-C) not swallowed as values + missing flag values rejected
   const pHelp = parseArgv(['run', '--cli', '-h']);
   const pCwd = parseArgv(['run', '-C', '--cli', 'codex', 'hello']);
+  check(
+    'parseArgv does not swallow short flags (-h / -C) as missing flag values',
+    pHelp.flags.help === true && pHelp.flags.cli === true && pCwd.flags.cwd === true && pCwd.flags.cli === 'codex',
+    JSON.stringify({ pHelp, pCwd }),
+  );
+
   const cap = async (argv) => {
     const out = [];
     const err = [];
@@ -109,11 +158,11 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const rTimeout = await cap(['wait', '--timeout']);
   const rFile = await cap(['run', '--file', '--async', 'hi']);
   check(
-    'parseArgv preserves short flags (-h/-C) and runCli rejects value-taking flags missing a value',
-    pHelp.flags.help === true && pHelp.flags.cli === true && pCwd.flags.cwd === true && pCwd.flags.cli === 'codex' &&
-      rHelp.code === 0 && rHelp.out.includes('hbus run') &&
+    'runCli displays command help for --cli -h and exits 2 when value-taking flags miss their value',
+    rHelp.code === 0 && rHelp.out.includes('hbus run') &&
       rTimeout.code === 2 && rTimeout.err.includes('--timeout') &&
       rFile.code === 2 && rFile.err.includes('--file'),
+    JSON.stringify({ rHelp: rHelp.code, rTimeout, rFile }),
   );
 
   // Batch 1 #9 & Batch 3 #6: upgrade restarts daemon before running new init and only falls back to installSkills on spawn error
@@ -121,32 +170,45 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
   const restartIdx = upgBlock.indexOf("winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart'])");
   const initIdx = upgBlock.indexOf('winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs])');
+  check(
+    'Batch 1 #9: hbus upgrade restarts daemon before running new init and avoids shell:true',
+    restartIdx > 0 && initIdx > restartIdx && !upgBlock.includes('shell:'),
+    JSON.stringify({ restartIdx, initIdx }),
+  );
   const installFallbackBlock = upgBlock.slice(upgBlock.indexOf('if (initRun.error)'), upgBlock.indexOf('const okMsg ='));
   check(
-    'Batch 1 #9 & Batch 3 #6: hbus upgrade restarts daemon before running new init, avoids shell:true, skips local entry on source checkout, only falls back to installSkills on spawn error, and propagates non-zero init exit',
-    restartIdx > 0 && initIdx > restartIdx && !upgBlock.includes('shell:') &&
-      upgBlock.includes('installPrefix !== null && existsSync(localHbusEntry)') &&
+    'Batch 3 #6: hbus upgrade skips local entry on source checkout, falls back to installSkills only on spawn error, and propagates non-zero init exit',
+    upgBlock.includes('installPrefix !== null && existsSync(localHbusEntry)') &&
       installFallbackBlock.includes('installSkills(') &&
       installFallbackBlock.indexOf('installSkills(') < installFallbackBlock.indexOf('else if') &&
       installFallbackBlock.includes('return exitCode;'),
+    installFallbackBlock.slice(0, 260),
   );
 
   const fmParsed = parseRoleMarkdown('---\nname: 安全审计员\nrole: 专注鉴权与注入漏洞\ncli: claude\nmodel: claude-opus-4-6\ndir: packages/api\n---\n\n只读审查，列出高危问题。\n', { filePath: '/tmp/sec-auditor.md' });
+  check(
+    'parseRoleMarkdown extracts YAML frontmatter fields and strips frontmatter block from prompt body',
+    fmParsed.id === 'sec-auditor' && fmParsed.name === '安全审计员' && fmParsed.role === '专注鉴权与注入漏洞' &&
+      fmParsed.type === 'claude' && fmParsed.model === 'claude-opus-4-6' && fmParsed.dir === 'packages/api' &&
+      fmParsed.prompt === '只读审查，列出高危问题。' && !fmParsed.prompt.includes('---'),
+    JSON.stringify(fmParsed),
+  );
+
   const plainParsed = parseRoleMarkdown('# 前端架构师\n\n保持组件单一职责。\n', { filePath: '/tmp/fe-arch.md' });
   const bomParsed = parseRoleMarkdown('\uFEFF---  \r\nname: BOM 审查员\r\nrole: 处理编码头\r\n--- \r\n\r\n只读检查。\r\n', { filePath: '/tmp/bom-check.md' });
   check(
-    'parseRoleMarkdown extracts YAML frontmatter (incl. UTF-8 BOM & trailing spaces), strips duplicate frontmatter, and falls back to filename id + H1 heading',
-    fmParsed.id === 'sec-auditor' && fmParsed.name === '安全审计员' && fmParsed.role === '专注鉴权与注入漏洞' &&
-      fmParsed.type === 'claude' && fmParsed.model === 'claude-opus-4-6' && fmParsed.dir === 'packages/api' &&
-      fmParsed.prompt === '只读审查，列出高危问题。' && !fmParsed.prompt.includes('---') &&
-      plainParsed.id === 'fe-arch' && plainParsed.name === '前端架构师' && plainParsed.prompt.includes('保持组件单一职责') &&
+    'parseRoleMarkdown falls back to filename id + H1 heading and tolerates UTF-8 BOM & trailing spaces',
+    plainParsed.id === 'fe-arch' && plainParsed.name === '前端架构师' && plainParsed.prompt.includes('保持组件单一职责') &&
       bomParsed.name === 'BOM 审查员' && bomParsed.role === '处理编码头' && bomParsed.prompt === '只读检查。',
+    JSON.stringify({ plainParsed, bomParsed }),
   );
 
+  const parsedCtxMap = parseContextMap('glm-4.7=200k,gpt-5=1m,old=0');
   check(
     'parseContextSize and parseContextMap parse K/M suffixes, exact integers, and clear values',
     parseContextSize('200k') === 200_000 && parseContextSize('1M') === 1_000_000 && parseContextSize('128000') === 128_000 && parseContextSize('0') === 0 &&
-      JSON.stringify(parseContextMap('glm-4.7=200k,gpt-5=1m,old=0')) === JSON.stringify({ 'glm-4.7': 200_000, 'gpt-5': 1_000_000, old: 0 }),
+      JSON.stringify(parsedCtxMap) === JSON.stringify({ 'glm-4.7': 200_000, 'gpt-5': 1_000_000, old: 0 }),
+    JSON.stringify(parsedCtxMap),
   );
   check('parseContextMap rejects malformed entries with actionable error', throwsMatch(() => parseContextMap('broken-entry'), /格式无效/));
 
@@ -158,30 +220,37 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   });
   const provShowText = formatProviderShow({ ...provBase, support: [{ type: 'codex', label: 'Codex', supported: true, enabled: true, protocol: 'openai', reason: null }], usedBy: ['ws-a~topic'] });
   const provDiscText = formatProviderDiscover({ models: ['glm-4.7'], contexts: { 'glm-4.7': 200_000 }, errors: {} }, { endpoints: { openai: 'https://relay.test/v1' } });
-  check('formatProviderList shows endpoints, contexts, keyHint, and CLI protocol matrix', ['relay-1', 'https://relay.test/v1', 'glm-4.7(200K)', '…9999', '协议: openai'].every((s) => provListText.includes(s)));
-  check('formatProviderTest renders readable endpoint precheck and per-CLI results', ['接口预检', 'HTTP 200', '工具实测 (1/1 通过', '跳过: needs an anthropic endpoint'].every((s) => provTestText.includes(s)));
-  check('formatProviderShow renders contexts, CLI support matrix, and active thread usage', ['上下文 200K', '可用 (openai)', 'ws-a~topic'].every((s) => provShowText.includes(s)));
-  check('formatProviderDiscover renders discovered models and context sizes', ['发现模型 (1)', 'glm-4.7', '[200K]'].every((s) => provDiscText.includes(s)));
-  check('providerHelpText documents discover, update, show, and key input options', ['hbus provider discover', 'hbus provider update', '--api-key-env'].every((s) => providerHelpText().includes(s)));
+  check('formatProviderList shows endpoints, contexts, keyHint, and CLI protocol matrix', ['relay-1', 'https://relay.test/v1', 'glm-4.7(200K)', '…9999', '协议: openai'].every((s) => provListText.includes(s)), provListText);
+  check('formatProviderTest renders readable endpoint precheck and per-CLI results', ['接口预检', 'HTTP 200', '工具实测 (1/1 通过', '跳过: needs an anthropic endpoint'].every((s) => provTestText.includes(s)), provTestText);
+  check('formatProviderShow renders contexts, CLI support matrix, and active thread usage', ['上下文 200K', '可用 (openai)', 'ws-a~topic'].every((s) => provShowText.includes(s)), provShowText);
+  check('formatProviderDiscover renders discovered models and context sizes', ['发现模型 (1)', 'glm-4.7', '[200K]'].every((s) => provDiscText.includes(s)), provDiscText);
+  const provHelpStr = providerHelpText();
+  check('providerHelpText documents discover, update, show, and key input options', ['hbus provider discover', 'hbus provider update', '--api-key-stdin'].every((s) => provHelpStr.includes(s)), provHelpStr.slice(0, 200));
 }
 
-// 2. Skill distribution: idempotent install, selective client detection, custom.md preservation, env targets, and #49 drift fixes
+// 2. Skill distribution: idempotent install, selective client detection, custom.md preservation, env targets, provenance & #49 drift fixes
 await withTmp('hbus-home-', async (fakeHome) => {
   mkdirSync(join(fakeHome, '.claude'), { recursive: true });
   mkdirSync(join(fakeHome, '.codex'), { recursive: true });
 
   const first = installSkills({ homeDir: fakeHome });
-  check('installSkills installs shared (.agents) plus detected clients only', first.filter((r) => r.installed).map((r) => r.id).sort().join(',') === 'claude,codex,shared');
+  const installedIds = first.filter((r) => r.installed).map((r) => r.id).sort().join(',');
+  check('installSkills installs shared (.agents) plus detected clients only', installedIds === 'claude,codex,shared', installedIds);
+
   const claudeDir = join(fakeHome, '.claude', 'skills', 'harness-bus');
   const claudeRouting = join(claudeDir, 'references', 'routing.md');
   const claudePlaybooks = join(claudeDir, 'references', 'playbooks.md');
   const claudeCustom = join(claudeDir, 'references', 'custom.md');
-  check('installed SKILL.md and references match official sources', [
-    [join(claudeDir, 'SKILL.md'), SKILL_SOURCE],
-    [claudeRouting, ROUTING_SOURCE],
-    [claudePlaybooks, PLAYBOOKS_SOURCE],
-    [claudeCustom, CUSTOM_SOURCE],
-  ].every(([dst, src]) => existsSync(dst) && readFileSync(dst, 'utf8') === readFileSync(src, 'utf8')));
+  check(
+    'installed SKILL.md and references match official sources',
+    [
+      [join(claudeDir, 'SKILL.md'), SKILL_SOURCE],
+      [claudeRouting, ROUTING_SOURCE],
+      [claudePlaybooks, PLAYBOOKS_SOURCE],
+      [claudeCustom, CUSTOM_SOURCE],
+    ].every(([dst, src]) => existsSync(dst) && readFileSync(dst, 'utf8') === readFileSync(src, 'utf8')),
+    claudeDir,
+  );
 
   writeFileSync(claudeRouting, '# Stale Routing\n', 'utf8');
   writeFileSync(claudePlaybooks, '# Stale Playbooks\n', 'utf8');
@@ -189,22 +258,33 @@ await withTmp('hbus-home-', async (fakeHome) => {
   const second = installSkills({ homeDir: fakeHome });
   check(
     'installSkills refreshes official SKILL.md, routing.md & playbooks.md while preserving user references/custom.md',
-    second.filter((r) => r.action === 'updated').length === 3 && second.filter((r) => r.playbooksAction === 'updated').length === 3 &&
-      second.filter((r) => r.routingAction === 'updated').length === 3 && second.filter((r) => r.customAction === 'kept').length === 3 &&
+    second.filter((r) => r.action === 'updated').length === 3 &&
+      second.filter((r) => r.playbooksAction === 'updated').length === 3 &&
+      second.filter((r) => r.routingAction === 'updated').length === 3 &&
+      second.filter((r) => r.customAction === 'kept').length === 3 &&
       readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8') &&
       readFileSync(claudePlaybooks, 'utf8') === readFileSync(PLAYBOOKS_SOURCE, 'utf8') &&
       readFileSync(claudeCustom, 'utf8') === '# My Personal Overrides\n',
+    JSON.stringify(second.filter((r) => r.installed)),
   );
 
   const resetRes = installSkills({ homeDir: fakeHome, resetCustom: true });
-  check('installSkills with resetCustom restores starter references/custom.md', resetRes.filter((r) => r.customAction === 'reset').length === 3 && readFileSync(claudeCustom, 'utf8') === readFileSync(CUSTOM_SOURCE, 'utf8'));
-  check('statusSkills reports mounted clients, playbooks, routing, and custom override file accurately', statusSkills({ homeDir: fakeHome }).filter((r) => r.installed && r.routingInstalled && r.playbooksInstalled && r.customInstalled).length === 3);
+  check(
+    'installSkills with resetCustom restores starter references/custom.md',
+    resetRes.filter((r) => r.customAction === 'reset').length === 3 && readFileSync(claudeCustom, 'utf8') === readFileSync(CUSTOM_SOURCE, 'utf8'),
+    JSON.stringify(resetRes.filter((r) => r.installed).map((r) => r.customAction)),
+  );
+
+  const statusRows = statusSkills({ homeDir: fakeHome });
+  const mountedCount = statusRows.filter((r) => r.installed && r.routingInstalled && r.playbooksInstalled && r.customInstalled).length;
+  check('statusSkills reports mounted clients, playbooks, routing, and custom override file accurately', mountedCount === 3, `mounted=${mountedCount}`);
 
   const removed = uninstallSkills({ homeDir: fakeHome });
   check(
     'uninstallSkills removes every installed skill folder without leaving remnants when custom.md is untouched',
     removed.filter((r) => r.removed && !r.customPreserved).length === 3 &&
       ['.claude', '.codex', '.agents'].every((d) => !existsSync(join(fakeHome, d, 'skills', 'harness-bus'))),
+    JSON.stringify(removed.filter((r) => r.removed)),
   );
 
   installSkills({ homeDir: fakeHome });
@@ -212,11 +292,20 @@ await withTmp('hbus-home-', async (fakeHome) => {
   const claudeKeepRow = uninstallSkills({ homeDir: fakeHome }).find((r) => r.id === 'claude');
   check(
     'uninstallSkills preserves customized references/custom.md by default while removing official skill files',
-    claudeKeepRow?.removed && claudeKeepRow?.customPreserved && !existsSync(join(claudeDir, 'SKILL.md')) && !existsSync(claudeRouting) && !existsSync(claudePlaybooks) &&
-      existsSync(claudeCustom) && readFileSync(claudeCustom, 'utf8').includes('Prefer codex for Go.'),
+    Boolean(claudeKeepRow?.removed && claudeKeepRow?.customPreserved) &&
+      !existsSync(join(claudeDir, 'SKILL.md')) &&
+      !existsSync(claudeRouting) &&
+      !existsSync(claudePlaybooks) &&
+      existsSync(claudeCustom) &&
+      readFileSync(claudeCustom, 'utf8').includes('Prefer codex for Go.'),
+    JSON.stringify(claudeKeepRow),
   );
   const purged = uninstallSkills({ homeDir: fakeHome, purgeCustom: true });
-  check('uninstallSkills with purgeCustom=true deletes customized references/custom.md and removes skill folder cleanly', purged.find((r) => r.id === 'claude')?.removed === true && !existsSync(claudeDir));
+  check(
+    'uninstallSkills with purgeCustom=true deletes customized references/custom.md and removes skill folder cleanly',
+    purged.find((r) => r.id === 'claude')?.removed === true && !existsSync(claudeDir),
+    JSON.stringify(purged.find((r) => r.id === 'claude')),
+  );
 
   const customEnv = {
     CLAUDE_CONFIG_DIR: join(fakeHome, 'env-claude'),
@@ -245,6 +334,17 @@ await withTmp('hbus-home-', async (fakeHome) => {
       expectedSkillDirs.every(([id, dir]) => envTargets.some((t) => t.id === id && t.skillDir === dir)) &&
       ['dsh', 'mcode', 'stepcode'].every((id) => envInstall.some((r) => r.id === id && r.installed)) &&
       [customEnv.DSH_HOME, customEnv.MINIMAX_DATA_DIR, customEnv.STEP_CODING_AGENT_DIR].every((d) => existsSync(join(d, 'skills', 'harness-bus', 'SKILL.md'))),
+    JSON.stringify(envTargets.map((t) => [t.id, t.skillDir])),
+  );
+
+  // Provenance check (PR #50): every skill target keeps a verified date + version or note
+  const missingProvenance = envTargets
+    .filter((t) => !(typeof t.verified?.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.verified.on) && (typeof t.verified.version === 'string' || typeof t.verified.note === 'string')))
+    .map((t) => t.id);
+  check(
+    'skillTargets preserves verification provenance metadata (date + version or note) on all 12 targets',
+    envTargets.length === 12 && missingProvenance.length === 0,
+    JSON.stringify({ count: envTargets.length, missingProvenance }),
   );
 });
 
@@ -255,12 +355,20 @@ await withTmp('hbus-drift-', async (driftHome) => {
     agyTarget?.detectDir === join(driftHome, '.gemini', 'config') &&
       agyTarget?.skillDir === join(driftHome, '.gemini', 'config', 'skills', 'harness-bus') &&
       agyTarget?.legacy?.skillDir === join(driftHome, '.gemini', 'antigravity', 'skills', 'harness-bus'),
+    JSON.stringify(agyTarget),
   );
+
   const qoderEnv = skillTargets(driftHome, { QODER_CONFIG_DIR: join(driftHome, 'qoder-cfg'), QODER_HOME: join(driftHome, 'qoder-home') }).find((t) => t.id === 'qoder');
-  check('qoder target honours QODER_CONFIG_DIR and ignores QODER_HOME', qoderEnv?.skillDir === join(driftHome, 'qoder-cfg', 'skills', 'harness-bus'));
+  check('qoder target honours QODER_CONFIG_DIR and ignores QODER_HOME', qoderEnv?.skillDir === join(driftHome, 'qoder-cfg', 'skills', 'harness-bus'), qoderEnv?.skillDir);
+
   const stepOverride = skillTargets(driftHome, { STEP_CODING_AGENT_DIR: join(driftHome, 'sc', 'agent') }).find((t) => t.id === 'stepcode');
   const stepDefault = skillTargets(driftHome, {}).find((t) => t.id === 'stepcode');
-  check('stepcode target writes into <agentDir>/skills when STEP_CODING_AGENT_DIR is set and keeps ~/.stepcode/skills otherwise', stepOverride?.skillDir === join(driftHome, 'sc', 'agent', 'skills', 'harness-bus') && stepDefault?.skillDir === join(driftHome, '.stepcode', 'skills', 'harness-bus'));
+  check(
+    'stepcode target writes into <agentDir>/skills when STEP_CODING_AGENT_DIR is set and keeps ~/.stepcode/skills otherwise',
+    stepOverride?.skillDir === join(driftHome, 'sc', 'agent', 'skills', 'harness-bus') &&
+      stepDefault?.skillDir === join(driftHome, '.stepcode', 'skills', 'harness-bus'),
+    JSON.stringify({ override: stepOverride?.skillDir, def: stepDefault?.skillDir }),
+  );
 
   const legacyDir = join(driftHome, '.gemini', 'antigravity', 'skills', 'harness-bus');
   const newCustom = join(driftHome, '.gemini', 'config', 'skills', 'harness-bus', 'references', 'custom.md');
@@ -270,20 +378,38 @@ await withTmp('hbus-drift-', async (driftHome) => {
   writeFileSync(join(legacyDir, 'references', 'routing.md'), 'legacy routing\n', 'utf8');
   writeFileSync(join(legacyDir, 'references', 'custom.md'), '# My agy overrides\n', 'utf8');
   const migrated = installSkills({ homeDir: driftHome, env: {} }).find((r) => r.id === 'agy');
-  check('installSkills migrates a customized legacy agy custom.md into the new root and removes the legacy copy', migrated?.legacyAction === 'migrated' && readFileSync(newCustom, 'utf8') === '# My agy overrides\n' && !existsSync(legacyDir));
+  check(
+    'installSkills migrates a customized legacy agy custom.md into the new root and removes the legacy copy',
+    migrated?.legacyAction === 'migrated' && readFileSync(newCustom, 'utf8') === '# My agy overrides\n' && !existsSync(legacyDir),
+    JSON.stringify(migrated),
+  );
 
   mkdirSync(join(legacyDir, 'references'), { recursive: true });
   writeFileSync(join(legacyDir, 'references', 'custom.md'), '# Newer legacy overrides\n', 'utf8');
   writeFileSync(newCustom, '# Existing new overrides\n', 'utf8');
   const kept = installSkills({ homeDir: driftHome, env: {} }).find((r) => r.id === 'agy');
-  check('installSkills keeps a legacy custom.md when the new root already holds a different customization', kept?.legacyAction === 'kept-custom' && readFileSync(newCustom, 'utf8') === '# Existing new overrides\n' && existsSync(join(legacyDir, 'references', 'custom.md')));
+  check(
+    'installSkills keeps a legacy custom.md when the new root already holds a different customization',
+    kept?.legacyAction === 'kept-custom' && readFileSync(newCustom, 'utf8') === '# Existing new overrides\n' && existsSync(join(legacyDir, 'references', 'custom.md')),
+    JSON.stringify(kept),
+  );
 
   const rows = installSkills({ homeDir: driftHome, env: {} });
   const skippedIds = rows.filter((r) => r.action === 'skipped').map((r) => r.id);
   const installLines = formatSkillInstallLines(rows);
-  check('init skill section ends with a summary line naming every skipped target', skippedIds.length > 0 && installLines.at(-1)?.includes(`已跳过 ${skippedIds.length} 个未探测到的目标`) && skippedIds.every((id) => installLines.at(-1)?.includes(id)));
+  check(
+    'init skill section ends with a summary line naming every skipped target',
+    skippedIds.length > 0 &&
+      Boolean(installLines.at(-1)?.includes(`已跳过 ${skippedIds.length} 个未探测到的目标`)) &&
+      skippedIds.every((id) => installLines.at(-1)?.includes(id)),
+    installLines.at(-1),
+  );
   const statusLines = formatSkillStatusLines(statusSkills({ homeDir: driftHome, env: {} }));
-  check('doctor skill section lists all 12 targets and marks the undetected ones', statusLines.length === 12 && statusLines.filter((l) => l.includes('未探测到')).length === skippedIds.length);
+  check(
+    'doctor skill section lists all 12 targets and marks the undetected ones',
+    statusLines.length === 12 && statusLines.filter((l) => l.includes('未探测到')).length === skippedIds.length,
+    statusLines.join('\n'),
+  );
 });
 
 // 3. Formatters & auth error hint
@@ -293,30 +419,54 @@ await withTmp('hbus-drift-', async (driftHome) => {
     workspaces: [{ id: 'ws-demo', label: 'demo', threads: [{ id: 'auth', topic: 'auth', type: 'codex', model: 'gpt-6-sol', activeEffort: 'medium', busy: true, waiting: 0, activity: { phase: 'tool', elapsedMs: 12_400, idleMs: 400, openToolSummary: 'read src/auth.ts' } }, ephThread] }],
   });
   const psAllText = formatPs({ workspaces: [{ id: 'ws-demo', label: 'demo', threads: [ephThread] }] }, { all: true });
-  check('formatPs shows model(effort), folds finished ephemeral threads by default, and reveals them with --all', ['1 个运行/排队中', 'RUNNING', 'gpt-6-sol(medium)', 'read src/auth.ts', '已折叠 1 个'].every((s) => psText.includes(s)) && !psText.includes('run-codex-aaa111') && psAllText.includes('run-codex-aaa111'));
+  check(
+    'formatPs shows model(effort), folds finished ephemeral threads by default, and reveals them with --all',
+    ['1 个运行/排队中', 'RUNNING', 'gpt-6-sol(medium)', 'read src/auth.ts', '已折叠 1 个'].every((s) => psText.includes(s)) &&
+      !psText.includes('run-codex-aaa111') &&
+      psAllText.includes('run-codex-aaa111'),
+    `${psText}\n---\n${psAllText}`,
+  );
 
   const timedText = formatRunResult({ cli: 'codex', model: 'gpt-6-sol', effort: 'medium', topic: 'auth', jobId: 'job-99', thread: 'ws-demo~auth', timedOut: true, running: true, tail: { phase: 'tool', elapsedMs: 90_000, toolCalls: 4, openToolSummary: 'npm test' } });
-  check('formatRunResult prints [cli / model(effort) / topic] and follow-up wait/tail commands', ['[codex / gpt-6-sol(medium) / auth]', 'job-99', 'hbus wait job-99', 'hbus tail job-99'].every((s) => timedText.includes(s)));
+  check('formatRunResult prints [cli / model(effort) / topic] and follow-up wait/tail commands', ['[codex / gpt-6-sol(medium) / auth]', 'job-99', 'hbus wait job-99', 'hbus tail job-99'].every((s) => timedText.includes(s)), timedText);
 
   const fanoutText = formatFanoutResult({ totalMs: 4200, succeeded: 1, running: 0, failed: 0, results: [{ ok: true, cli: 'codex', model: 'gpt-6-sol', effort: 'high', role: 'reviewer', jobId: 'j-f1', metrics: { durationMs: 4000, toolCalls: 2 }, reply: { text: 'LGTM' } }] });
-  check('formatFanoutResult displays model(effort) in each branch header', fanoutText.includes('[codex/gpt-6-sol(high)/reviewer]'));
+  check('formatFanoutResult displays model(effort) in each branch header', fanoutText.includes('[codex/gpt-6-sol(high)/reviewer]'), fanoutText);
 
   const longScript = `node --input-type=module <<'NODE'\n${'console.log(1234567890);\n'.repeat(10)}NODE`;
   const toolsTail = formatTail({ jobId: 'j-t1', thread: 'ws-demo~rev', cli: 'codex', model: 'gpt-6.2-sol', effort: 'high', running: true, phase: 'thought', elapsedMs: 246_000, idleMs: 120_000, toolCalls: 1, thinkingChars: 4200, thinkingRecent60s: 380, lastThoughtMs: 4_000, thoughtTail: 'verifying edge case in scheduler timeout', openToolSummary: longScript, openToolMs: 5_000, recentTools: [{ id: 't1', status: 'completed', title: longScript }] }, 'tools');
   const fullToolsTail = formatTail({ jobId: 'j-t1', thread: 'ws-demo~rev', running: false, elapsedMs: 1000, idleMs: 0, toolCalls: 1, recentTools: [{ id: 't1', status: 'completed', title: longScript }] }, 'tools', { full: true });
-  check('formatTail clips multiline commands in tools mode, shows thinking activity, and keeps full commands with --full', ['[codex / gpt-6.2-sol(high)]', '思考活跃度: 累计 4200 字', '近60s +380字', 'verifying edge case in scheduler timeout', '…'].every((s) => toolsTail.includes(s)) && !toolsTail.includes('\nconsole.log(1234567890);') && fullToolsTail.includes('\nconsole.log(1234567890);'));
+  check(
+    'formatTail clips multiline commands in tools mode, shows thinking activity, and keeps full commands with --full',
+    ['[codex / gpt-6.2-sol(high)]', '思考活跃度: 累计 4200 字', '近60s +380字', 'verifying edge case in scheduler timeout', '…'].every((s) => toolsTail.includes(s)) &&
+      !toolsTail.includes('\nconsole.log(1234567890);') &&
+      fullToolsTail.includes('\nconsole.log(1234567890);'),
+    toolsTail,
+  );
 
   const upstreamRetry = { count: 2, at: Date.now(), message: 'Reconnecting... 2/5 — tls handshake eof', willRetry: true };
   const reconPs = formatPs({ workspaces: [{ id: 'ws-demo', label: 'demo', threads: [{ id: 'codex-net', topic: 'codex-net', type: 'codex', model: 'gpt-6.2-sol', busy: true, waiting: 0, activity: { phase: 'reconnecting', elapsedMs: 90_000, idleMs: 80_000, upstreamRetry } }] }] });
   const reconTail = formatTail({ jobId: 'j-recon-1', thread: 'ws-demo~codex-net', cli: 'codex', running: true, phase: 'reconnecting', elapsedMs: 90_000, idleMs: 80_000, toolCalls: 1, upstreamRetry }, 'tools');
-  check('formatPs and formatTail display upstream reconnect count and cause clearly', reconPs.includes('reconnecting') && reconPs.includes('重连(2)') && reconTail.includes('运行中(reconnecting)') && reconTail.includes('上游重连中 (第 2 次): Reconnecting... 2/5 — tls handshake eof'));
+  check(
+    'formatPs and formatTail display upstream reconnect count and cause clearly',
+    reconPs.includes('reconnecting') && reconPs.includes('重连(2)') &&
+      reconTail.includes('运行中(reconnecting)') &&
+      reconTail.includes('上游重连中 (第 2 次): Reconnecting... 2/5 — tls handshake eof'),
+    `${reconPs}\n---\n${reconTail}`,
+  );
 
   const truncText = formatRunResult({ cli: 'codex', topic: 'auth', metrics: { durationMs: 1200, toolCalls: 1, context: { used: 78_000, size: 100_000, percent: 78.2 } }, reply: { text: 'head...tail', omitted: 2500, file: '/tmp/full.md' } });
-  check('formatRunResult prints context usage percent and full reply path when fitReply omits characters', ['上下文 78%', '回复已自动头尾裁剪', '/tmp/full.md'].every((s) => truncText.includes(s)));
+  check('formatRunResult prints context usage percent and full reply path when fitReply omits characters', ['上下文 78%', '回复已自动头尾裁剪', '/tmp/full.md'].every((s) => truncText.includes(s)), truncText);
 
   const hint = authFixHint('codex', 'Error: Authentication required');
-  check('authFixHint produces clear human-friendly guidance on auth failures', Boolean(hint?.includes('codex') && hint.includes('hbus ui')));
-  check('authFixHint uses driver-specific hint map and avoids duplicating existing daemon login hints', Boolean(authFixHint('qoder', 'Authentication required', { qoder: '运行 "qodercli login" 登录' })?.includes('qodercli login')) && authFixHint('qoder', 'Authentication required\n登录提示（qoder）：运行 "qodercli login" 登录') === null);
+  check('authFixHint produces clear human-friendly guidance on auth failures', Boolean(hint?.includes('codex') && hint.includes('hbus ui')), String(hint));
+  const qoderHint = authFixHint('qoder', 'Authentication required', { qoder: '运行 "qodercli login" 登录' });
+  const qoderDup = authFixHint('qoder', 'Authentication required\n登录提示（qoder）：运行 "qodercli login" 登录');
+  check(
+    'authFixHint uses driver-specific hint map and avoids duplicating existing daemon login hints',
+    Boolean(qoderHint?.includes('qodercli login')) && qoderDup === null,
+    JSON.stringify({ qoderHint, qoderDup }),
+  );
 
   const listFormatted = formatList({
     clis: ['claude', 'codex', 'qoder'],
@@ -325,25 +475,52 @@ await withTmp('hbus-drift-', async (driftHome) => {
     workspaces: [{ id: 'ws-1', threads: [{ id: 'auth', topic: 'auth', type: 'claude', key: 'ws-1~auth', context: { used: 76_000, size: 100_000, percent: 76 } }] }],
     providers: [],
   });
-  check('formatList clearly separates installed/missing CLIs and surfaces thread context percentage', listFormatted.includes('已就绪工具 (2): claude, qoder') && listFormatted.includes('未安装工具 (1): codex') && listFormatted.includes('ctx=76%'));
-  check('padDisplay aligns CJK wide characters to exact terminal column width', displayWidth(padDisplay('算术引擎', 20)) === 20 && displayWidth(padDisplay('run-agy-ea6b8e', 20)) === 20);
+  check(
+    'formatList clearly separates installed/missing CLIs and surfaces thread context percentage',
+    listFormatted.includes('已就绪工具 (2): claude, qoder') && listFormatted.includes('未安装工具 (1): codex') && listFormatted.includes('ctx=76%'),
+    listFormatted,
+  );
+
+  const padCjk = padDisplay('算术引擎', 20);
+  const padAsc = padDisplay('run-agy-ea6b8e', 20);
+  check(
+    'padDisplay aligns CJK wide characters to exact terminal column width',
+    displayWidth(padCjk) === 20 && displayWidth(padAsc) === 20,
+    JSON.stringify({ cjk: displayWidth(padCjk), asc: displayWidth(padAsc) }),
+  );
+
   const [midHigh, midMed, midCjk] = [padDisplayMiddle('v5-gemini-4-carbon-high', 20), padDisplayMiddle('v5-gemini-4-carbon-med', 20), padDisplayMiddle('极长中文会话名称-高思考档', 20)];
-  check('padDisplayMiddle preserves distinguishing tail suffixes and exact column width for ASCII and CJK', [midHigh, midMed, midCjk].every((s) => displayWidth(s) === 20) && midHigh.trimEnd().endsWith('high') && midMed.trimEnd().endsWith('med') && midHigh !== midMed);
+  check(
+    'padDisplayMiddle preserves distinguishing tail suffixes and exact column width for ASCII and CJK',
+    [midHigh, midMed, midCjk].every((s) => displayWidth(s) === 20) && midHigh.trimEnd().endsWith('high') && midMed.trimEnd().endsWith('med') && midHigh !== midMed,
+    JSON.stringify({ midHigh, midMed, midCjk }),
+  );
 
   const modelsText = formatModels({
     cli: 'codex',
     catalog: { endpoint: { mode: 'custom', baseUrl: 'https://relay.example.test', models: { default: 'deepseek-reasoner' } }, default: 'gpt-5.4', models: [{ value: 'gpt-5.4', name: 'GPT-5.4' }, { value: 'gpt-5.4-mini', name: 'gpt-5.4-mini' }], effort: { current: 'high', options: [{ value: 'medium' }, { value: 'high' }] } },
     providers: [{ id: 'my-gw', name: 'My GW', types: ['codex', 'dsh'], models: ['custom-1'] }],
   });
-  check('formatModels renders endpoint mapping source, native models, default tag, effort options, and compatible providers', ['本机自定义映射', 'default→deepseek-reasoner', 'gpt-5.4 (GPT-5.4) [默认]', 'high[当前]', '--provider my-gw'].every((s) => modelsText.includes(s)));
+  check(
+    'formatModels renders endpoint mapping source, native models, default tag, effort options, and compatible providers',
+    ['本机自定义映射', 'default→deepseek-reasoner', 'gpt-5.4 (GPT-5.4) [默认]', 'high[当前]', '--provider my-gw'].every((s) => modelsText.includes(s)),
+    modelsText,
+  );
 
   const currentDefaultModels = formatModels({ cli: 'codex', catalog: { default: null, current: 'gpt-6-sol', models: [{ value: 'gpt-6-sol', name: 'gpt-6-sol', description: 'Fast balanced coding model' }, { value: 'gpt-6.2-sol', name: 'gpt-6.2-sol' }] } });
-  check('formatModels falls back to catalog.current for [默认] marker and displays native model description', currentDefaultModels.includes('默认模型: gpt-6-sol') && currentDefaultModels.includes('gpt-6-sol [默认] — Fast balanced coding model'));
+  check(
+    'formatModels falls back to catalog.current for [默认] marker and displays native model description',
+    currentDefaultModels.includes('默认模型: gpt-6-sol') && currentDefaultModels.includes('gpt-6-sol [默认] — Fast balanced coding model'),
+    currentDefaultModels,
+  );
 }
 
 // 3b. Daily cached version check & update notice
 await withTmp('hbus-upd-', async (updDir) => {
-  check('compareSemver orders versions and prereleases accurately', compareSemver('2.0.1', '2.0.0') > 0 && compareSemver('2.1.0', '2.0.9') > 0 && compareSemver('2.0.0', '2.0.0-rc.1') > 0 && compareSemver('2.0.0', '2.0.0') === 0);
+  check(
+    'compareSemver orders versions and prereleases accurately',
+    compareSemver('2.0.1', '2.0.0') > 0 && compareSemver('2.1.0', '2.0.9') > 0 && compareSemver('2.0.0', '2.0.0-rc.1') > 0 && compareSemver('2.0.0', '2.0.0') === 0,
+  );
   let fetchCalls = 0;
   const mockFetch = async () => {
     fetchCalls += 1;
@@ -351,24 +528,33 @@ await withTmp('hbus-upd-', async (updDir) => {
   };
   const t0 = 1_700_000_000_000;
   const firstCheck = await checkForUpdate({ currentVersion: '2.0.0', dataDir: updDir, now: t0, fetchImpl: mockFetch });
-  check('checkForUpdate detects newer version and caches it inside global/update-check.json', firstCheck.ok && firstCheck.hasUpdate && firstCheck.latest === '2.1.0' && fetchCalls === 1 && updateCacheFile(updDir) === join(updDir, 'global', 'update-check.json') && existsSync(join(updDir, 'global', 'update-check.json')) && !existsSync(join(updDir, 'update-check.json')));
+  check(
+    'checkForUpdate detects newer version and caches it inside global/update-check.json',
+    firstCheck.ok && firstCheck.hasUpdate && firstCheck.latest === '2.1.0' && fetchCalls === 1 &&
+      updateCacheFile(updDir) === join(updDir, 'global', 'update-check.json') &&
+      existsSync(join(updDir, 'global', 'update-check.json')) &&
+      !existsSync(join(updDir, 'update-check.json')),
+    JSON.stringify({ firstCheck, fetchCalls }),
+  );
   const secondCheck = await checkForUpdate({ currentVersion: '2.0.0', dataDir: updDir, now: t0 + 60_000, fetchImpl: mockFetch });
-  check('checkForUpdate uses 24h cache without hitting network again', secondCheck.ok && secondCheck.fromCache && secondCheck.hasUpdate && fetchCalls === 1);
+  check('checkForUpdate uses 24h cache without hitting network again', secondCheck.ok && secondCheck.fromCache && secondCheck.hasUpdate && fetchCalls === 1, JSON.stringify({ secondCheck, fetchCalls }));
   const notice = maybeNotifyUpdate({ currentVersion: '2.0.0', dataDir: updDir, command: 'list', asJson: false, now: t0 + 60_000, spawnBg: false });
-  check('maybeNotifyUpdate emits friendly notice for human output when update is cached', Boolean(notice?.includes('2.1.0') && notice.includes('hbus upgrade')));
-  check('maybeNotifyUpdate suppresses notice on --json and upgrade commands', maybeNotifyUpdate({ currentVersion: '2.0.0', dataDir: updDir, command: 'list', asJson: true, now: t0 + 60_000, spawnBg: false }) === null && maybeNotifyUpdate({ currentVersion: '2.0.0', dataDir: updDir, command: 'upgrade', asJson: false, now: t0 + 60_000, spawnBg: false }) === null);
+  check('maybeNotifyUpdate emits friendly notice for human output when update is cached', Boolean(notice?.includes('2.1.0') && notice.includes('hbus upgrade')), String(notice));
+  const jsonNotice = maybeNotifyUpdate({ currentVersion: '2.0.0', dataDir: updDir, command: 'list', asJson: true, now: t0 + 60_000, spawnBg: false });
+  const upgNotice = maybeNotifyUpdate({ currentVersion: '2.0.0', dataDir: updDir, command: 'upgrade', asJson: false, now: t0 + 60_000, spawnBg: false });
+  check('maybeNotifyUpdate suppresses notice on --json and upgrade commands', jsonNotice === null && upgNotice === null, JSON.stringify({ jsonNotice, upgNotice }));
   const failCheck = await checkForUpdate({ currentVersion: '2.0.0', dataDir: updDir, force: true, fetchImpl: async () => { throw new Error('offline'); } });
-  check('checkForUpdate degrades gracefully offline without throwing', failCheck.ok === false && /offline/.test(failCheck.error));
+  check('checkForUpdate degrades gracefully offline without throwing', failCheck.ok === false && /offline/.test(failCheck.error), JSON.stringify(failCheck));
 });
 
 // 4. End-to-end isolated CLI invocations against live isolated agentd
 try {
   const stoppedLogs = runHbus(['logs', '--json']);
-  check('hbus logs does not spawn daemon when stopped', stoppedLogs.status === 0 && parseJson(stoppedLogs.stdout)?.running === false);
+  check('hbus logs does not spawn daemon when stopped', stoppedLogs.status === 0 && parseJson(stoppedLogs.stdout)?.running === false, stoppedLogs.stdout + stoppedLogs.stderr);
 
   const stoppedRes = runHbus(['stop', '--json']);
   const stoppedJson = parseJson(stoppedRes.stdout);
-  check('hbus stop --json emits structured JSON when daemon is already stopped', stoppedRes.status === 0 && stoppedJson?.running === false && stoppedJson?.stopping === false);
+  check('hbus stop --json emits structured JSON when daemon is already stopped', stoppedRes.status === 0 && stoppedJson?.running === false && stoppedJson?.stopping === false, stoppedRes.stdout + stoppedRes.stderr);
 
   const helpRes = runHbus(['--help']);
   const threadHelpRes = runHbus(['thread', '--help']);
@@ -378,61 +564,122 @@ try {
       ['hbus run', 'hbus thread <show|update|reset|probe|recover|transcript|queue>', '--provider', '--dir', '-C', 'HBUS_CWD', '--sync-wait', '--probe', '--effort', '--timeout', 'hbus models', 'hbus upgrade', 'hbus init'].every((s) => helpRes.stdout.includes(s)) &&
       ['  hbus recover ', '  hbus transcript ', '  hbus queue '].every((s) => !helpRes.stdout.includes(s)) &&
       ['hbus thread recover', 'hbus thread transcript', 'hbus thread queue'].every((s) => threadHelpRes.stdout.includes(s)),
+    helpRes.stderr || threadHelpRes.stderr || helpRes.stdout.slice(0, 240),
   );
 
-  check('hbus upgrade safely skips npm overwrite when running inside source checkout', parseJson(runHbus(['upgrade', '--json']).stdout)?.skipped === 'source-checkout');
+  // Regression: prototype key on hbus help must report unknown topic instead of printing [native code]
+  const protoHelpRes = runHbus(['help', 'toString']);
+  check(
+    'hbus help toString reports unknown help topic (exit 2) without leaking Object.prototype function source',
+    protoHelpRes.status === 2 && protoHelpRes.stderr.includes('未知帮助主题') && !protoHelpRes.stdout.includes('[native code]'),
+    JSON.stringify({ status: protoHelpRes.status, stderr: protoHelpRes.stderr, stdout: protoHelpRes.stdout.slice(0, 160) }),
+  );
+
+  const upgRes = runHbus(['upgrade', '--json']);
+  check(
+    'hbus upgrade safely skips npm overwrite when running inside source checkout',
+    upgRes.status === 0 && parseJson(upgRes.stdout)?.skipped === 'source-checkout',
+    `${upgRes.status}: ${upgRes.stdout}${upgRes.stderr}`,
+  );
 
   for (const argv of [['upgrade'], ['restart'], ['thread', 'recover', 'core']]) {
     const r = runHbus(argv, { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
-    check(`managed child agent cannot invoke hbus ${argv.join(' ')}`, r.status !== 0 && /受管子代理不允许/.test(r.stderr + r.stdout));
+    check(`managed child agent cannot invoke hbus ${argv.join(' ')}`, r.status !== 0 && /受管子代理不允许/.test(r.stderr + r.stdout), `${r.status}: ${r.stderr}${r.stdout}`);
   }
 
   const missingTargets = [['thread', 'recover'], ['thread', 'transcript'], ['thread', 'queue']].map((a) => runHbus(a));
   const legacyRemoved = [['recover'], ['transcript'], ['queue']].map((a) => runHbus(a));
-  check('unified hbus thread recover/transcript/queue validate missing targets and removed legacy top-level commands exit 2', missingTargets.every((r) => r.status === 2) && legacyRemoved.every((r) => r.status === 2 && /未知子命令/.test(r.stderr)));
+  check(
+    'unified hbus thread recover/transcript/queue validate missing targets and removed legacy top-level commands exit 2',
+    missingTargets.every((r) => r.status === 2) && legacyRemoved.every((r) => r.status === 2 && /未知子命令/.test(r.stderr)),
+    JSON.stringify({ missing: missingTargets.map((r) => r.status), legacy: legacyRemoved.map((r) => [r.status, r.stderr.trim()]) }),
+  );
 
   const missingRoleShow = runHbus(['role', 'show']);
-  check('hbus role show without id exits 2 cleanly without querying undefined', missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr));
+  check(
+    'hbus role show without id exits 2 cleanly without querying undefined',
+    missingRoleShow.status === 2 && !/unknown role "undefined"/.test(missingRoleShow.stderr),
+    `${missingRoleShow.status}: ${missingRoleShow.stderr}`,
+  );
 
   const listRes = runHbus(['list', '--json']);
   const listJson = listRes.status === 0 ? parseJson(listRes.stdout) : null;
-  check('hbus list --json auto-starts isolated daemon and returns clis, installed/missing availability, and 6 built-in roles', Boolean(listJson && listJson.clis?.length >= 6 && Array.isArray(listJson.installedClis) && Array.isArray(listJson.missingClis) && Array.isArray(listJson.cliStatus) && listJson.roles?.length >= 6));
+  check(
+    'hbus list --json auto-starts isolated daemon and returns clis, installed/missing availability, and 6 built-in roles',
+    Boolean(listRes.status === 0 && listJson && listJson.clis?.length >= 6 && Array.isArray(listJson.installedClis) && Array.isArray(listJson.missingClis) && Array.isArray(listJson.cliStatus) && listJson.roles?.length >= 6),
+    `${listRes.status}: ${listRes.stderr || listRes.stdout.slice(0, 240)}`,
+  );
 
   const globalDir = join(process.env.AGENTD_DATA_DIR, 'global');
   mkdirSync(globalDir, { recursive: true });
   writeFileSync(join(globalDir, 'agentd.log'), Array.from({ length: 15 }, (_, i) => `line-${i + 1}`).join('\n') + '\n', 'utf8');
-  check('hbus logs -n 3 returns exactly 3 lines', parseJson(runHbus(['logs', '-n', '3', '--json']).stdout)?.lines?.length === 3);
+  const logs3Res = runHbus(['logs', '-n', '3', '--json']);
+  check(
+    'hbus logs -n 3 returns exactly 3 lines',
+    logs3Res.status === 0 && parseJson(logs3Res.stdout)?.lines?.length === 3,
+    `${logs3Res.status}: ${logs3Res.stdout}${logs3Res.stderr}`,
+  );
 
   const missTail = runHbus(['tail', 'ws-demo~topic-mx7abc-9z8y']);
-  check('hbus tail with real ~-containing jobId handles miss cleanly without raw stack trace', missTail.status === 1 && !/at AgentdClient\._onLine/.test(missTail.stderr));
+  check(
+    'hbus tail with real ~-containing jobId handles miss cleanly without raw stack trace',
+    missTail.status === 1 && !/at AgentdClient\._onLine/.test(missTail.stderr),
+    `${missTail.status}: ${missTail.stderr}`,
+  );
   const missCancel = runHbus(['cancel', 'ws-demo~topic-mx7abc-9z8y']);
-  check('hbus cancel with unknown ~-containing jobId exits cleanly without raw Node stack trace', missCancel.status === 1 && missCancel.stderr.includes('错误:') && !/at AgentdClient\._onLine/.test(missCancel.stderr));
+  check(
+    'hbus cancel with unknown ~-containing jobId exits cleanly without raw Node stack trace',
+    missCancel.status === 1 && missCancel.stderr.includes('错误:') && !/at AgentdClient\._onLine/.test(missCancel.stderr),
+    `${missCancel.status}: ${missCancel.stderr}`,
+  );
 
-  const modelsJson = parseJson(runHbus(['models', '--json']).stdout);
-  check('hbus models --json lists available CLIs and configured providers', Boolean(modelsJson && Array.isArray(modelsJson.clis) && modelsJson.clis.length >= 6 && Array.isArray(modelsJson.providers)));
+  const modelsRes = runHbus(['models', '--json']);
+  const modelsJson = parseJson(modelsRes.stdout);
+  check(
+    'hbus models --json lists available CLIs and configured providers',
+    Boolean(modelsRes.status === 0 && modelsJson && Array.isArray(modelsJson.clis) && modelsJson.clis.length >= 6 && Array.isArray(modelsJson.providers)),
+    `${modelsRes.status}: ${modelsRes.stderr || modelsRes.stdout.slice(0, 240)}`,
+  );
   const psRes = runHbus(['ps']);
-  check('hbus ps exits 0 immediately with snapshot table', psRes.status === 0 && psRes.stdout.includes('Harness Bus 状态'));
+  check('hbus ps exits 0 immediately with snapshot table', psRes.status === 0 && psRes.stdout.includes('Harness Bus 状态'), `${psRes.status}: ${psRes.stdout}${psRes.stderr}`);
 
   const emptyHome = join(process.env.AGENTD_DATA_DIR, 'empty-home');
   mkdirSync(emptyHome, { recursive: true });
-  const initZeroJson = parseJson(runHbus(['init', '--json'], { AGENTD_NODE_MODULES: join(process.env.AGENTD_DATA_DIR, 'empty-nm'), AGENTD_BIN_PATH: '', AGY_BIN: '', GROK_BIN: '', QODERCLI_BIN: '', HOME: emptyHome, USERPROFILE: emptyHome, APPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-appdata'), LOCALAPPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-localappdata') }).stdout);
-  check('hbus init emits icebreaker=null instead of fake codex prompt when zero CLIs are ready', Boolean(initZeroJson && Array.isArray(initZeroJson.readyClis) && initZeroJson.readyClis.length === 0 && initZeroJson.icebreaker === null));
+  const initZeroRes = runHbus(['init', '--json'], { AGENTD_NODE_MODULES: join(process.env.AGENTD_DATA_DIR, 'empty-nm'), AGENTD_BIN_PATH: '', AGY_BIN: '', GROK_BIN: '', QODERCLI_BIN: '', HOME: emptyHome, USERPROFILE: emptyHome, APPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-appdata'), LOCALAPPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-localappdata') });
+  const initZeroJson = parseJson(initZeroRes.stdout);
+  check(
+    'hbus init emits icebreaker=null instead of fake codex prompt when zero CLIs are ready',
+    Boolean(initZeroRes.status === 0 && initZeroJson && Array.isArray(initZeroJson.readyClis) && initZeroJson.readyClis.length === 0 && initZeroJson.icebreaker === null),
+    `${initZeroRes.status}: ${initZeroRes.stderr || initZeroRes.stdout.slice(0, 240)}`,
+  );
 
   await withTmp('hbus-cwd-', async (subDir) => {
     const envList = runHbus(['list', '--json'], { HBUS_CWD: subDir });
-    check('HBUS_CWD environment variable works with hbus list without --cwd flag', envList.status === 0 && Array.isArray(parseJson(envList.stdout)?.workspaces));
+    check(
+      'HBUS_CWD environment variable works with hbus list without --cwd flag',
+      envList.status === 0 && Array.isArray(parseJson(envList.stdout)?.workspaces),
+      `${envList.status}: ${envList.stderr || envList.stdout.slice(0, 240)}`,
+    );
 
     // Batch 3 #5b: explicit --topic containing '~' stays topic lookup + queue promote arg order
     const specExplicit = targetSpecOf('v1~v2', { topic: 'v1~v2', cwd: subDir });
     const specRawKey = targetSpecOf('ws123~topic1', { cwd: subDir });
     const promoRes = runHbus(['thread', 'queue', 'promote', '--topic', 'v1~v2', 'job-999', '-C', subDir]);
-    check('targetSpecOf keeps explicit --topic containing "~" as topic and queue promote accepts --topic <name> <jobId>', specExplicit.topic === 'v1~v2' && !specExplicit.thread && specRawKey.thread === 'ws123~topic1' && promoRes.status !== 2 && !/请指定要置顶的排队 jobId/.test(promoRes.stderr));
+    check(
+      'targetSpecOf keeps explicit --topic containing "~" as topic and queue promote accepts --topic <name> <jobId>',
+      specExplicit.topic === 'v1~v2' && !specExplicit.thread && specRawKey.thread === 'ws123~topic1' && promoRes.status !== 2 && !/请指定要置顶的排队 jobId/.test(promoRes.stderr),
+      JSON.stringify({ specExplicit, specRawKey, promoStatus: promoRes.status, promoErr: promoRes.stderr }),
+    );
 
     // Batch 3 #4: fanout --spec-file does not hang on open non-TTY stdin pipe
     const specPath = join(subDir, 'fanout-spec.json');
     writeFileSync(specPath, JSON.stringify([{ cli: 'nonexistent-cli-b3', prompt: 'check security' }]), 'utf8');
     const fanRes = await runHbusAsync(['fanout', '--spec-file', specPath, '--native', '--json'], {}, { keepStdinOpen: true, timeout: 10_000 });
-    check('hbus fanout --spec-file completes without blocking on open non-TTY stdin pipe', !fanRes.timedOut && fanRes.stdout.includes('"results"'));
+    check(
+      'hbus fanout --spec-file completes without blocking on open non-TTY stdin pipe',
+      !fanRes.timedOut && fanRes.stdout.includes('"results"'),
+      JSON.stringify({ timedOut: fanRes.timedOut, status: fanRes.status, stderr: fanRes.stderr }),
+    );
   });
 
   // Batch 3 #3: hbus ui fails non-zero when port is occupied by foreign HTTP server
@@ -441,7 +688,11 @@ try {
     await new Promise((r) => foreign.listen(0, '127.0.0.1', r));
     try {
       const uiRes = await runHbusAsync(['ui', '--port', String(foreign.address().port), '--no-open']);
-      check('hbus ui fails non-zero instead of reporting startup success when port is occupied by foreign service', uiRes.status !== 0 && !uiRes.stdout.includes('本地仪表盘已启动'));
+      check(
+        'hbus ui fails non-zero instead of reporting startup success when port is occupied by foreign service',
+        uiRes.status !== 0 && !uiRes.stdout.includes('本地仪表盘已启动'),
+        JSON.stringify({ status: uiRes.status, stdout: uiRes.stdout, stderr: uiRes.stderr }),
+      );
     } finally {
       await new Promise((r) => foreign.close(r));
     }
@@ -449,12 +700,26 @@ try {
 
   const provHelp = runHbus(['provider', '--help']);
   const provHelpAlt = runHbus(['help', 'provider']);
-  check('hbus provider --help and hbus help provider display detailed provider usage', provHelp.status === 0 && provHelpAlt.status === 0 && ['hbus provider discover', 'hbus provider update', '--api-key-stdin'].every((s) => provHelp.stdout.includes(s)) && provHelpAlt.stdout === provHelp.stdout);
+  check(
+    'hbus provider --help and hbus help provider display detailed provider usage',
+    provHelp.status === 0 && provHelpAlt.status === 0 &&
+      ['hbus provider discover', 'hbus provider update', '--api-key-stdin'].every((s) => provHelp.stdout.includes(s)) &&
+      provHelpAlt.stdout === provHelp.stdout,
+    JSON.stringify({ s1: provHelp.status, s2: provHelpAlt.status, match: provHelpAlt.stdout === provHelp.stdout }),
+  );
 
   const addProv = runHbus(['provider', 'add', '--id', 'cli-test-gw', '--name', 'CLI GW', '--openai', 'https://api.example.test/v1', '--api-key', 'sk-test-1234567890abcdef', '--models', 'gpt-test', '--contexts', 'gpt-test=200k', '--types', 'codex']);
-  check('hbus provider add saves provider cleanly without echoing raw API key', addProv.status === 0 && !addProv.stdout.includes('sk-test-1234567890abcdef') && addProv.stdout.includes('hbus ui') && addProv.stdout.includes('gpt-test(200K)'));
+  check(
+    'hbus provider add saves provider cleanly without echoing raw API key',
+    addProv.status === 0 && !addProv.stdout.includes('sk-test-1234567890abcdef') && addProv.stdout.includes('hbus ui') && addProv.stdout.includes('gpt-test(200K)'),
+    `${addProv.status}: ${addProv.stdout}${addProv.stderr}`,
+  );
   const showProv = runHbus(['provider', 'show', 'cli-test-gw']);
-  check('hbus provider show renders detailed provider view without raw secret', showProv.status === 0 && ['https://api.example.test/v1', '上下文 200K', '…cdef'].every((s) => showProv.stdout.includes(s)) && !showProv.stdout.includes('sk-test-1234567890abcdef'));
+  check(
+    'hbus provider show renders detailed provider view without raw secret',
+    showProv.status === 0 && ['https://api.example.test/v1', '上下文 200K', '…cdef'].every((s) => showProv.stdout.includes(s)) && !showProv.stdout.includes('sk-test-1234567890abcdef'),
+    `${showProv.status}: ${showProv.stdout}${showProv.stderr}`,
+  );
 
   // Mock remote relay server for discover / add --discover / incremental update
   const [KEY_ONE, KEY_TWO] = ['sk-test-mockrelay-1111aaaa', 'sk-test-mockrelay-2222bbbb'];
@@ -477,58 +742,119 @@ try {
   try {
     const discBefore = await runHbusAsync(['provider', 'discover', '--base-url', `${mockBase}/v1`, '--api-key-env', 'MOCK_RELAY_KEY', '--json'], { MOCK_RELAY_KEY: KEY_ONE });
     const discBeforeJson = parseJson(discBefore.stdout);
-    check('hbus provider discover probes remote models and contexts via --base-url and --api-key-env', discBefore.status === 0 && discBeforeJson?.models?.includes('glm-4.7') && discBeforeJson?.contexts?.['glm-4.7'] === 200_000 && !discBefore.stdout.includes(KEY_ONE));
+    check(
+      'hbus provider discover probes remote models and contexts via --base-url and --api-key-env',
+      discBefore.status === 0 && discBeforeJson?.models?.includes('glm-4.7') && discBeforeJson?.contexts?.['glm-4.7'] === 200_000 && !discBefore.stdout.includes(KEY_ONE),
+      `${discBefore.status}: ${discBefore.stdout}${discBefore.stderr}`,
+    );
 
     const badKeyDisc = await runHbusAsync(['provider', 'discover', '--openai', `${mockBase}/v1`, '--api-key', 'sk-test-wrongsecret9999']);
-    check('hbus provider discover fails non-zero on 401 and scrubs raw secret from error output', badKeyDisc.status === 1 && !`${badKeyDisc.stdout}${badKeyDisc.stderr}`.includes('sk-test-wrongsecret9999'));
+    check(
+      'hbus provider discover fails non-zero on 401 and scrubs raw secret from error output',
+      badKeyDisc.status === 1 && !`${badKeyDisc.stdout}${badKeyDisc.stderr}`.includes('sk-test-wrongsecret9999'),
+      `${badKeyDisc.status}: ${badKeyDisc.stderr}`,
+    );
 
     const addAuto = await runHbusAsync(['provider', 'add', '--name', 'My Relay', '--base-url', `${mockBase}/v1`, '--api-key-stdin', '--discover', '--json'], {}, { input: `${KEY_ONE}\n` });
     const addAutoJson = parseJson(addAuto.stdout);
-    check('hbus provider add supports auto-slug, --base-url, --api-key-stdin, and --discover', addAuto.status === 0 && addAutoJson?.id === 'my-relay' && addAutoJson?.keyHint === '…aaaa' && addAutoJson?.models?.includes('glm-4.7') && addAutoJson?.models?.includes('deepseek-r1') && addAutoJson?.contexts?.['glm-4.7'] === 200_000 && !addAuto.stdout.includes(KEY_ONE));
+    check(
+      'hbus provider add supports auto-slug, --base-url, --api-key-stdin, and --discover',
+      addAuto.status === 0 && addAutoJson?.id === 'my-relay' && addAutoJson?.keyHint === '…aaaa' &&
+        addAutoJson?.models?.includes('glm-4.7') && addAutoJson?.models?.includes('deepseek-r1') &&
+        addAutoJson?.contexts?.['glm-4.7'] === 200_000 && !addAuto.stdout.includes(KEY_ONE),
+      `${addAuto.status}: ${addAuto.stdout}${addAuto.stderr}`,
+    );
 
     const updPatch = await runHbusAsync(['provider', 'update', 'my-relay', '--anthropic', `${mockBase}/anthropic`, '--add-models', 'gpt-5', '--remove-models', 'deepseek-r1', '--contexts', 'gpt-5=1m', '--api-key-env', 'MOCK_RELAY_KEY_2', '--json'], { MOCK_RELAY_KEY_2: KEY_TWO });
     const updPatchJson = parseJson(updPatch.stdout);
-    check('hbus provider update merges endpoints, models, contexts, and rotates key without wiping existing fields', updPatch.status === 0 && updPatchJson?.endpoints?.openai === `${mockBase}/v1` && updPatchJson?.endpoints?.anthropic === `${mockBase}/anthropic` && updPatchJson?.keyHint === '…bbbb' && updPatchJson?.models?.includes('glm-4.7') && updPatchJson?.models?.includes('gpt-5') && !updPatchJson?.models?.includes('deepseek-r1') && updPatchJson?.contexts?.['glm-4.7'] === 200_000 && updPatchJson?.contexts?.['gpt-5'] === 1_000_000 && !updPatch.stdout.includes(KEY_TWO));
+    check(
+      'hbus provider update merges endpoints, models, contexts, and rotates key without wiping existing fields',
+      updPatch.status === 0 && updPatchJson?.endpoints?.openai === `${mockBase}/v1` && updPatchJson?.endpoints?.anthropic === `${mockBase}/anthropic` &&
+        updPatchJson?.keyHint === '…bbbb' && updPatchJson?.models?.includes('glm-4.7') && updPatchJson?.models?.includes('gpt-5') &&
+        !updPatchJson?.models?.includes('deepseek-r1') && updPatchJson?.contexts?.['glm-4.7'] === 200_000 &&
+        updPatchJson?.contexts?.['gpt-5'] === 1_000_000 && !updPatch.stdout.includes(KEY_TWO),
+      `${updPatch.status}: ${updPatch.stdout}${updPatch.stderr}`,
+    );
 
-    const updClearEpJson = parseJson((await runHbusAsync(['provider', 'update', 'my-relay', '--clear-openai', '--json'])).stdout);
-    check('hbus provider update --clear-openai drops only openai endpoint while keeping key and anthropic endpoint', !updClearEpJson?.endpoints?.openai && updClearEpJson?.endpoints?.anthropic === `${mockBase}/anthropic` && updClearEpJson?.keyHint === '…bbbb');
+    const updClearEp = await runHbusAsync(['provider', 'update', 'my-relay', '--clear-openai', '--json']);
+    const updClearEpJson = parseJson(updClearEp.stdout);
+    check(
+      'hbus provider update --clear-openai drops only openai endpoint while keeping key and anthropic endpoint',
+      updClearEp.status === 0 && !updClearEpJson?.endpoints?.openai && updClearEpJson?.endpoints?.anthropic === `${mockBase}/anthropic` && updClearEpJson?.keyHint === '…bbbb',
+      `${updClearEp.status}: ${updClearEp.stdout}${updClearEp.stderr}`,
+    );
 
-    const updReDiscJson = parseJson((await runHbusAsync(['provider', 'update', 'my-relay', '--openai', `${mockBase}/v1`, '--discover', '--json'])).stdout);
-    check('Batch 2 #4: hbus provider update --discover merges newly discovered remote models into provider.models', ['glm-4.7', 'gpt-5', 'deepseek-r1'].every((m) => updReDiscJson?.models?.includes(m)));
+    const updReDisc = await runHbusAsync(['provider', 'update', 'my-relay', '--openai', `${mockBase}/v1`, '--discover', '--json']);
+    const updReDiscJson = parseJson(updReDisc.stdout);
+    check(
+      'Batch 2 #4: hbus provider update --discover merges newly discovered remote models into provider.models',
+      updReDisc.status === 0 && ['glm-4.7', 'gpt-5', 'deepseek-r1'].every((m) => updReDiscJson?.models?.includes(m)),
+      `${updReDisc.status}: ${updReDisc.stdout}${updReDisc.stderr}`,
+    );
 
     const discSaved = await runHbusAsync(['provider', 'discover', 'my-relay', '--json']);
-    check('hbus provider discover <id> reuses stored endpoint and key cleanly', discSaved.status === 0 && parseJson(discSaved.stdout)?.models?.includes('glm-4.7'));
-    check('hbus provider remove deletes auto-created relay cleanly', (await runHbusAsync(['provider', 'remove', 'my-relay'])).status === 0);
+    check(
+      'hbus provider discover <id> reuses stored endpoint and key cleanly',
+      discSaved.status === 0 && parseJson(discSaved.stdout)?.models?.includes('glm-4.7'),
+      `${discSaved.status}: ${discSaved.stdout}${discSaved.stderr}`,
+    );
+    const rmRelay = await runHbusAsync(['provider', 'remove', 'my-relay']);
+    check('hbus provider remove deletes auto-created relay cleanly', rmRelay.status === 0, `${rmRelay.status}: ${rmRelay.stderr}`);
   } finally {
     await new Promise((r) => mockServer.close(r));
   }
 
   const blockedProv = runHbus(['provider', 'remove', 'cli-test-gw'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
   const blockedDisc = runHbus(['provider', 'discover', 'cli-test-gw'], { HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
-  check('managed child agent cannot mutate or discover providers via hbus CLI', [blockedProv, blockedDisc].every((r) => r.status !== 0 && /not allowed|requires a valid managed token/.test(r.stderr + r.stdout)));
-  check('user/host agent can remove provider via hbus CLI', runHbus(['provider', 'remove', 'cli-test-gw']).status === 0);
+  check(
+    'managed child agent cannot mutate or discover providers via hbus CLI',
+    [blockedProv, blockedDisc].every((r) => r.status !== 0 && /not allowed|requires a valid managed token/.test(r.stderr + r.stdout)),
+    JSON.stringify({ remove: [blockedProv.status, blockedProv.stderr], discover: [blockedDisc.status, blockedDisc.stderr] }),
+  );
+  const rmGw = runHbus(['provider', 'remove', 'cli-test-gw']);
+  check('user/host agent can remove provider via hbus CLI', rmGw.status === 0, `${rmGw.status}: ${rmGw.stderr}`);
 
   // role --help, add (--file & piped stdin without --stdin), remove, and invalid --port check
   const roleHelp = runHbus(['role', '--help']);
   const roleAdd = runHbus(['role', 'add', 'b2-audit', '--name', 'B2 审计', '--prompt', '专注核查边界条件', '--json']);
   const roleRm = runHbus(['role', 'remove', 'b2-audit']);
-  const roleMdOk = await withTmp('hbus-role-md-', (roleMdTmp) => {
+  check(
+    'Batch 2 #2: hbus role --help, role add --prompt, and role remove work cleanly',
+    roleHelp.status === 0 && roleHelp.stdout.includes('hbus role — 角色模板管理') && roleAdd.status === 0 && roleRm.status === 0,
+    JSON.stringify({ help: roleHelp.status, add: roleAdd.status, rm: roleRm.status }),
+  );
+
+  await withTmp('hbus-role-md-', (roleMdTmp) => {
     const roleMdFile = join(roleMdTmp, 'sec-review.md');
     writeFileSync(roleMdFile, '---\nname: 安全复核官\nrole: 专查越权与注入\ncli: claude\n---\n\n请只读审查并按风险分级输出。\n', 'utf8');
     const mdImport = runHbus(['role', 'add', '--file', roleMdFile, '--json']);
-    const mdShowJson = parseJson(runHbus(['role', 'show', 'sec-review', '--json']).stdout);
+    const mdShow = runHbus(['role', 'show', 'sec-review', '--json']);
+    const mdShowJson = parseJson(mdShow.stdout);
     const mdRm = runHbus(['role', 'remove', 'sec-review']);
-    return mdImport.status === 0 && parseJson(mdImport.stdout)?.id === 'sec-review' && mdShowJson?.name === '安全复核官' && mdShowJson?.role === '专查越权与注入' && mdShowJson?.type === 'claude' && mdShowJson?.prompt === '请只读审查并按风险分级输出。' && !String(mdShowJson?.prompt ?? '').includes('---') && mdRm.status === 0;
+    check(
+      'hbus role add --file imports markdown frontmatter cleanly and role show returns stripped prompt',
+      mdImport.status === 0 && parseJson(mdImport.stdout)?.id === 'sec-review' &&
+        mdShow.status === 0 && mdShowJson?.name === '安全复核官' && mdShowJson?.role === '专查越权与注入' &&
+        mdShowJson?.type === 'claude' && mdShowJson?.prompt === '请只读审查并按风险分级输出。' &&
+        !String(mdShowJson?.prompt ?? '').includes('---') && mdRm.status === 0,
+      JSON.stringify({ importStatus: mdImport.status, showStatus: mdShow.status, show: mdShowJson, rmStatus: mdRm.status }),
+    );
   });
+
   const pipeAdd = runHbus(['role', 'add', 'piped-auditor', '--json'], {}, { input: '\uFEFF--- \nname: 管道角色\nrole: 自动读取管道\n---\n\n请只读审查。\n' });
   const pipeJson = parseJson(pipeAdd.stdout);
-  runHbus(['role', 'remove', 'piped-auditor']);
+  const pipeRm = runHbus(['role', 'remove', 'piped-auditor']);
+  check(
+    'Batch 3 #5c: hbus role add auto-reads piped markdown stdin with BOM without --stdin',
+    pipeAdd.status === 0 && pipeJson?.id === 'piped-auditor' && pipeJson?.name === '管道角色' && pipeJson?.prompt === '请只读审查。' && pipeRm.status === 0,
+    `${pipeAdd.status}: ${pipeAdd.stdout}${pipeAdd.stderr}`,
+  );
+
   const uiBadPort = runHbus(['ui', '--port', 'abc', '--no-open']);
   check(
-    'Batch 2 #2/#5 & Batch 3 #5c: hbus role --help, role add (--file & piped stdin), role remove, and invalid --port check',
-    roleHelp.status === 0 && roleHelp.stdout.includes('hbus role — 角色模板管理') && roleAdd.status === 0 && roleRm.status === 0 && roleMdOk &&
-      pipeAdd.status === 0 && pipeJson?.id === 'piped-auditor' && pipeJson?.name === '管道角色' && pipeJson?.prompt === '请只读审查。' &&
-      uiBadPort.status === 2 && /无效端口号/.test(uiBadPort.stderr),
+    'Batch 2 #5: hbus ui rejects non-numeric --port with exit 2',
+    uiBadPort.status === 2 && /无效端口号/.test(uiBadPort.stderr),
+    `${uiBadPort.status}: ${uiBadPort.stderr}`,
   );
 
   const b2MetaSample = {
@@ -537,7 +863,12 @@ try {
   };
   const b2List = formatList(b2MetaSample);
   const b2Ps = formatPs(b2MetaSample);
-  check('Batch 2 #9: formatList and formatPs display provider, subdir, and interrupted markers', ['provider=relay-x', 'dir=packages/api', '上次中断'].every((s) => b2List.includes(s)) && ['@relay-x', 'packages/api', 'interrupted'].every((s) => b2Ps.includes(s)));
+  check(
+    'Batch 2 #9: formatList and formatPs display provider, subdir, and interrupted markers',
+    ['provider=relay-x', 'dir=packages/api', '上次中断'].every((s) => b2List.includes(s)) &&
+      ['@relay-x', 'packages/api', 'interrupted'].every((s) => b2Ps.includes(s)),
+    `${b2List}\n---\n${b2Ps}`,
+  );
 } finally {
   runHbus(['stop']);
 }
@@ -551,7 +882,12 @@ await withTmp('hbus-offlog-', (offlineDir) => {
   const offEnv = { AGENTD_DATA_DIR: offlineDir, AGENTD_PIPE: offlinePipe };
   const offLogs = runHbus(['logs', '--lines', '5'], offEnv);
   const offLogsManaged = runHbus(['logs', '--lines', '5'], { ...offEnv, HARNESS_BUS_MANAGED_AGENT: 'ws-x~child-1' });
-  check('Batch 2 #3: hbus logs reads local agentd.log offline and still blocks managed child agents', offLogs.status === 0 && offLogs.stdout.includes('offline line beta') && offLogs.stdout.includes(offlineLogFile) && offLogsManaged.status === 1 && /受管子代理不允许执行/.test(offLogsManaged.stderr));
+  check(
+    'Batch 2 #3: hbus logs reads local agentd.log offline and still blocks managed child agents',
+    offLogs.status === 0 && offLogs.stdout.includes('offline line beta') && offLogs.stdout.includes(offlineLogFile) &&
+      offLogsManaged.status === 1 && /受管子代理不允许执行/.test(offLogsManaged.stderr),
+    JSON.stringify({ offStatus: offLogs.status, managedStatus: offLogsManaged.status, managedErr: offLogsManaged.stderr }),
+  );
 });
 
 await withTmp('hbus-doc-meta-', (docDir) => {
@@ -562,14 +898,19 @@ await withTmp('hbus-doc-meta-', (docDir) => {
   const rows = parseJson(docJsonRes.stdout)?.preflight?.rows ?? [];
   const claudeRow = rows.find((r) => r.type === 'claude');
   const grokRow = rows.find((r) => r.type === 'grok');
-  const docTextRes = runHbus(['doctor'], docEnv);
   check(
-    'hbus doctor --json and text output expose driver-derived verified versions and install hints for all 11 CLIs',
+    'hbus doctor --json exposes driver-derived verified versions and install hints for all 11 CLIs',
     docJsonRes.status === 0 && rows.length === 11 &&
       rows.every((r) => typeof r.installHint === 'string' && r.installHint.length > 0 && Array.isArray(r.packages) && r.packages.every((p) => p.wanted)) &&
-      claudeRow?.installCommand?.includes('@agentclientprotocol/claude-agent-acp@') && claudeRow?.installCommand?.includes('@anthropic-ai/claude-code@') &&
-      grokRow?.kind === 'binary' && /GROK_BIN/.test(grokRow?.installHint ?? '') &&
-      docTextRes.status === 0 && docTextRes.stdout.includes('原生 CLI 探测:') && docTextRes.stdout.includes('@agentclientprotocol/claude-agent-acp'),
+      Boolean(claudeRow?.installCommand?.includes('@agentclientprotocol/claude-agent-acp@') && claudeRow?.installCommand?.includes('@anthropic-ai/claude-code@')) &&
+      grokRow?.kind === 'binary' && /GROK_BIN/.test(grokRow?.installHint ?? ''),
+    `${docJsonRes.status}: rows=${rows.length} ${docJsonRes.stderr}`,
+  );
+  const docTextRes = runHbus(['doctor'], docEnv);
+  check(
+    'hbus doctor text output renders native CLI probe section and verified package hints',
+    docTextRes.status === 0 && docTextRes.stdout.includes('原生 CLI 探测:') && docTextRes.stdout.includes('@agentclientprotocol/claude-agent-acp'),
+    `${docTextRes.status}: ${docTextRes.stderr || docTextRes.stdout.slice(0, 260)}`,
   );
 });
 

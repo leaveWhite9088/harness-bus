@@ -67,7 +67,8 @@ console.log('\n=== runtime hardening & coverage ===\n');
   const waitP = client1.waitFor('job.done', () => true, 60_000);
   setTimeout(() => sock1.emit('close'), 20);
   const closedOk = await rejectsMatch(() => waitP, /connection closed/);
-  check('AgentdClient.waitFor rejects immediately when socket closes', closedOk && Date.now() - t0 < 2000);
+  const elapsed = Date.now() - t0;
+  check('AgentdClient.waitFor rejects immediately when socket closes', closedOk && elapsed < 2000, `closedOk=${closedOk} elapsed=${elapsed}ms`);
 
   const sock2 = makeMockClientSock();
   const client2 = new AgentdClient(sock2);
@@ -77,6 +78,7 @@ console.log('\n=== runtime hardening & coverage ===\n');
   check(
     'AgentdClient.close() rejects pending RPCs, clears pending map, unrefs and destroys socket',
     !res.ok && /closed/.test(res.e.message) && client2.pending.size === 0 && sock2.destroyed && !sock2.ended && sock2.unrefCount > 0,
+    JSON.stringify({ ok: res.ok, msg: res.e?.message, pending: client2.pending.size, destroyed: sock2.destroyed, ended: sock2.ended, unrefs: sock2.unrefCount }),
   );
 }
 
@@ -99,14 +101,19 @@ console.log('\n=== runtime hardening & coverage ===\n');
   const page1 = readTranscript(instA, 'sess-1', { afterSeq: 0, limit: 2 });
   const page2 = readTranscript(instA, 'sess-1', { afterSeq: 2, limit: 2 });
   const tail2 = readTranscript(instA, 'sess-1', { tail: true, limit: 2 });
-  check('transcripts readTranscript supports forward and tail pagination accurately', page1.total === 5 && page1.entries.length === 2 && page1.hasMore && page2.entries[0].seq === 3 && tail2.entries.map((e) => e.seq).join() === '4,5');
-  check('transcripts findJobSession locates session containing jobId', findJobSession(instA, 'j-3') === 'sess-1');
+  check(
+    'transcripts readTranscript supports forward and tail pagination accurately',
+    page1.total === 5 && page1.entries.length === 2 && page1.hasMore && page2.entries[0].seq === 3 && tail2.entries.map((e) => e.seq).join() === '4,5',
+    JSON.stringify({ page1: [page1.total, page1.entries.length, page1.hasMore], p2: page2.entries[0]?.seq, tail: tail2.entries.map((e) => e.seq) }),
+  );
+  const foundJobSess = findJobSession(instA, 'j-3');
+  check('transcripts findJobSession locates session containing jobId', foundJobSess === 'sess-1', String(foundJobSess));
 
   readTranscript(instAB, 'sess-2');
   forgetTranscripts('ws-alpha');
   forgetTranscriptsForInstance(instA);
   const stillOk = readTranscript(instAB, 'sess-2');
-  check('forgetTranscripts honors path separator boundary and keeps sibling project intact', stillOk.total === 1 && stillOk.entries[0].jobId === 'j-ab');
+  check('forgetTranscripts honors path separator boundary and keeps sibling project intact', stillOk.total === 1 && stillOk.entries[0].jobId === 'j-ab', JSON.stringify(stillOk));
 }
 
 // 5. pi-adapter session/resume passes params.cwd through to ensureStarted and rejects removed session/list & session/close
@@ -165,6 +172,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         (resumedCwd && realPath(resumedCwd).toLowerCase() === realPath(targetCwd).toLowerCase()) &&
         listed?.error?.code === -32601 &&
         closed?.error?.code === -32601,
+      JSON.stringify({ sid: res?.result?.sessionId, resumedCwd, targetCwd, listErr: listed?.error?.code, closeErr: closed?.error?.code }),
     );
   } finally {
     adapter.stdin.end();
@@ -205,8 +213,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     reqs.some((r) => r.method === 'session/set_config_option' && r.params.configId === 'model' && r.params.value === 'deep') &&
     reqs.some((r) => r.method === 'session/set_config_option' && r.params.configId === 'effort' && r.params.value === 'high') &&
     !saved('hardening~restart', 'SR-1')?.config;
-  check('AcpClient stop-and-restart preserves preferSession and resumes cleanly with updated preferModel/preferEffort', initialOk && afterShutdownOk && resumedOk);
-  check('AcpClient exposes no obsolete hot-switch methods or switcher', typeof client.chooseModel === 'undefined' && typeof client.chooseEffort === 'undefined' && !('modelDirty' in client) && !('switcher' in client.line));
+  check(
+    'AcpClient stop-and-restart preserves preferSession and resumes cleanly with updated preferModel/preferEffort',
+    initialOk && afterShutdownOk && resumedOk,
+    JSON.stringify({ initialOk, afterShutdownOk, resumedOk, reqs }),
+  );
+  check(
+    'AcpClient exposes no obsolete hot-switch methods or switcher',
+    typeof client.chooseModel === 'undefined' && typeof client.chooseEffort === 'undefined' && !('modelDirty' in client) && !('switcher' in client.line),
+  );
 }
 
 // 7. Gate 3a: daemon/server handles malformed frames & prototype op names without uncaughtException, and honors draining
@@ -282,6 +297,7 @@ await withTmp('hardening-singleton-', async (isoDir) => {
       JSON.parse(epBefore).pid === d1.pid && d2Code === 0 && isProcessAlive(d1.pid) &&
         existsSync(epFile) && readFileSync(epFile, 'utf8') === epBefore &&
         readFileSync(journalPath, 'utf8') === journalSeed && readFileSync(interruptedPath, 'utf8') === interruptedSeed,
+      JSON.stringify({ d1Pid: d1.pid, epPid: JSON.parse(epBefore).pid, d2Code, d1Alive: isProcessAlive(d1.pid) }),
     );
 
     const lcCheck = spawnSync(
@@ -297,7 +313,11 @@ await withTmp('hardening-singleton-', async (isoDir) => {
       { encoding: 'utf8' },
     );
     const lcOut = lcCheck.status === 0 ? parseJson(lcCheck.stdout.trim()) : null;
-    check('Gate 3b2: non-owning lifecycle.shutdown sets draining and closes server without unlinking live endpointFile', Boolean(lcOut?.drained && lcOut?.closed && existsSync(epFile) && readFileSync(epFile, 'utf8') === epBefore));
+    check(
+      'Gate 3b2: non-owning lifecycle.shutdown sets draining and closes server without unlinking live endpointFile',
+      Boolean(lcOut?.drained && lcOut?.closed && existsSync(epFile) && readFileSync(epFile, 'utf8') === epBefore),
+      JSON.stringify({ status: lcCheck.status, lcOut, epExists: existsSync(epFile) }),
+    );
   } finally {
     killTree(d1);
     if (d1.exitCode === null && d1.signalCode === null) await new Promise((r) => d1.once('exit', r));
@@ -315,7 +335,8 @@ await withTmp('hardening-singleton-', async (isoDir) => {
   const issuedOk = Boolean(tok && capturedEnv?.HARNESS_BUS_MANAGED_AGENT === 'ws-tok~child' && resolveManagedToken(tok) === 'ws-tok~child');
   acp.transport.child = null;
   handleProcessClose(acp, { code: 0, replaced: false });
-  check('Gate 2f: spawnProcess issues per-spawn HARNESS_BUS_MANAGED_TOKEN and process close revokes it cleanly', issuedOk && resolveManagedToken(tok) === null);
+  const afterClose = resolveManagedToken(tok);
+  check('Gate 2f: spawnProcess issues per-spawn HARNESS_BUS_MANAGED_TOKEN and process close revokes it cleanly', issuedOk && afterClose === null, JSON.stringify({ issuedOk, afterClose }));
 }
 
 // 10. Gate 3c: Client hardening (call error cleanup, _onLine listener isolation, createConnector races, AGENTD_PORT=0)
@@ -367,7 +388,11 @@ await withTmp('hardening-port0-', async (portZeroDir) => {
   );
   const out = r.status === 0 ? parseJson(r.stdout.trim()) : null;
   const portZeroOk = Boolean(out && out.PORT === 0 && out.ep?.port === 0 && out.ep?.host === '127.0.0.1');
-  check('Gate 3c: client hardening passes call error cleanup, listener isolation, connector races, and AGENTD_PORT=0', callCleanupOk && listenerIsoOk && dedupOk && inflightCloseOk && portZeroOk);
+  check(
+    'Gate 3c: client hardening passes call error cleanup, listener isolation, connector races, and AGENTD_PORT=0',
+    callCleanupOk && listenerIsoOk && dedupOk && inflightCloseOk && portZeroOk,
+    JSON.stringify({ callCleanupOk, listenerIsoOk, dedupOk, inflightCloseOk, portZeroOk, out }),
+  );
 });
 
 // 11. run-isolated stopIsolatedDaemon never blind-kills a stale/reused PID and cleanly stops a live isolated daemon
@@ -378,7 +403,11 @@ await withTmp('hardening-iso-stale-', async (staleDir) => {
     writeFileSync(join(staleDir, 'agentd.endpoint.json'), JSON.stringify({ pid: bystander.pid, transport: 'pipe', path: stalePipe }), 'utf8');
     const res = await stopIsolatedDaemon({ dataDir: staleDir, pipe: stalePipe });
     await sleep(250);
-    check('run-isolated stopIsolatedDaemon refuses to blind-kill a stale/reused PID when the isolated pipe is unreachable', res.mode === 'not-running' && isProcessAlive(bystander.pid));
+    check(
+      'run-isolated stopIsolatedDaemon refuses to blind-kill a stale/reused PID when the isolated pipe is unreachable',
+      res.mode === 'not-running' && isProcessAlive(bystander.pid),
+      JSON.stringify({ res, alive: isProcessAlive(bystander.pid) }),
+    );
   } finally {
     if (isProcessAlive(bystander.pid)) killTree(bystander);
     await waitForProcessExit(bystander.pid, 2_000, 50);
@@ -394,7 +423,11 @@ await withTmp('hardening-iso-live-', async (liveDir) => {
     const ready = await waitForFile(join(liveDir, 'agentd.endpoint.json'));
     const stopped = ready ? await stopIsolatedDaemon({ dataDir: liveDir, pipe: livePipe, timeoutMs: 5_000 }) : null;
     const gone = await waitForProcessExit(liveDaemon.pid, 3_000, 50);
-    check('run-isolated stopIsolatedDaemon verifies live daemon via its private pipe and shuts it down cleanly', ready && stopped?.mode === 'stopped' && stopped?.pid === liveDaemon.pid && gone);
+    check(
+      'run-isolated stopIsolatedDaemon verifies live daemon via its private pipe and shuts it down cleanly',
+      ready && stopped?.mode === 'stopped' && stopped?.pid === liveDaemon.pid && gone,
+      JSON.stringify({ ready, stopped, gone, pid: liveDaemon.pid }),
+    );
   } finally {
     if (isProcessAlive(liveDaemon.pid)) killTree(liveDaemon);
     await waitForProcessExit(liveDaemon.pid, 2_000, 50);
@@ -407,7 +440,11 @@ await withTmp('agentd-hardening-', async (dir) => {
   const tDead = new AcpTransport({ name: 'dead-transport' });
   const t0 = Date.now();
   const rDead = await settle(tDead.request('session/set_config_option', { sessionId: 's1' }, { timeoutMs: 60_000 }));
-  check('R-1a: AcpTransport.request fails immediately when no child process is running', !rDead.ok && /ACP process is not running/.test(rDead.e.message) && Date.now() - t0 < 500);
+  check(
+    'R-1a: AcpTransport.request fails immediately when no child process is running',
+    !rDead.ok && /ACP process is not running/.test(rDead.e.message) && Date.now() - t0 < 500,
+    JSON.stringify({ ok: rDead.ok, err: rDead.e?.message, ms: Date.now() - t0 }),
+  );
 
   // R-1b & R-1c: _setModelWithRetry aborts on dead child; ensureReady preserves preferSession on crash
   const a1 = new AcpClient('r1-sessions', { type: 'codex', defaultCwd: dir, launch: () => ({ cmd: 'x', args: [], env: {} }) });
@@ -418,7 +455,7 @@ await withTmp('agentd-hardening-', async (dir) => {
   a1.sessions.request = async () => { attempts += 1; throw new Error('r1-sessions ACP exited'); };
   const t1 = Date.now();
   const sw = await settle(a1.sessions._setModelWithRetry('m-new'));
-  check('R-1b: _setModelWithRetry does not retry when child is dead / ACP exited', !sw.ok && attempts === 1 && Date.now() - t1 < 500);
+  check('R-1b: _setModelWithRetry does not retry when child is dead / ACP exited', !sw.ok && attempts === 1 && Date.now() - t1 < 500, `attempts=${attempts} ms=${Date.now() - t1}`);
 
   const a2 = new AcpClient('r1-resume', { type: 'codex', defaultCwd: dir, launch: () => ({ cmd: 'x', args: [], env: {} }) });
   a2.sessions.preferSession = 'keep-me-sid';
@@ -427,7 +464,11 @@ await withTmp('agentd-hardening-', async (dir) => {
   let newCalls = 0;
   a2.sessions.request = async (m) => { if (m === 'session/new') newCalls += 1; return { sessionId: 'unexpected-new' }; };
   const res2 = await settle(a2.sessions.ensureReady(dir));
-  check('R-1c: ensureReady rethrows and preserves preferSession when resume fails on dead process', !res2.ok && a2.sessions.preferSession === 'keep-me-sid' && newCalls === 0);
+  check(
+    'R-1c: ensureReady rethrows and preserves preferSession when resume fails on dead process',
+    !res2.ok && a2.sessions.preferSession === 'keep-me-sid' && newCalls === 0,
+    JSON.stringify({ ok: res2.ok, preferSession: a2.sessions.preferSession, newCalls }),
+  );
 
   // R-2a & R-2b: shutdown during initProcess waiting aborts before spawning orphan; disposed agent refuses queued runs
   let releaseLock;
@@ -443,9 +484,17 @@ await withTmp('agentd-hardening-', async (dir) => {
   await aOrphan.shutdown({ clearQueue: true, dispose: true });
   releaseLock();
   const initRes = await initP;
-  check('R-2a: shutdown while initProcess is waiting (child === null) aborts before spawning any orphan', !initRes.ok && spawned === 0 && aOrphan._disposed === true);
+  check(
+    'R-2a: shutdown while initProcess is waiting (child === null) aborts before spawning any orphan',
+    !initRes.ok && spawned === 0 && aOrphan._disposed === true,
+    JSON.stringify({ ok: initRes.ok, spawned, disposed: aOrphan._disposed }),
+  );
   const qRes = await settle(aOrphan.startPrompt('after-dispose', {}).done);
-  check('R-2b: disposed agent refuses queued runs cleanly without respawning', !qRes.ok && qRes.e.kind === 'cancelled' && spawned === 0);
+  check(
+    'R-2b: disposed agent refuses queued runs cleanly without respawning',
+    !qRes.ok && qRes.e.kind === 'cancelled' && spawned === 0,
+    JSON.stringify({ ok: qRes.ok, kind: qRes.e?.kind, spawned }),
+  );
 
   // R-3: AcpTransport and PiRpc ignore primitive JSON lines and survive stdin EPIPE without uncaughtException
   const uncaught = [];
@@ -493,6 +542,7 @@ await withTmp('agentd-hardening-', async (dir) => {
   check(
     'R-4: lifecycle shutdown drains, stops pool with clearQueue+dispose BEFORE closing server and removing endpoint file',
     order.join('|') === 'draining:true|agent-stopped:epExists=true|server-closed|process-exit' && !existsSync(epFile) && shutdownOpts?.clearQueue === true && shutdownOpts?.dispose === true && exitedCode === 0,
+    JSON.stringify({ order, epExists: existsSync(epFile), shutdownOpts, exitedCode }),
   );
 
   // R-6 (#4): incoming prompt during graceful idle shutdown waits for stop and runs cleanly
@@ -517,7 +567,7 @@ await withTmp('agentd-hardening-', async (dir) => {
     releaseStop();
     await idleStop;
     const res = await settle(runP);
-    check('R-6: incoming prompt waits for graceful idle shutdown instead of failing cancelled-before-start', res.ok && res.r?.text === 'recovered-ok');
+    check('R-6: incoming prompt waits for graceful idle shutdown instead of failing cancelled-before-start', res.ok && res.r?.text === 'recovered-ok', JSON.stringify({ ok: res.ok, text: res.r?.text, err: res.e?.message }));
   }
 
   // R-7 (#5): AcpClient.cancel() during startup (!sessionId) blocks session/prompt without penalizing StopHealth
@@ -533,7 +583,11 @@ await withTmp('agentd-hardening-', async (dir) => {
     const cancelRes = agent.cancel(started.jobId);
     releaseInit();
     const doneRes = await settle(started.done);
-    check('R-7: cancel() succeeds during startup (!sessionId), blocks session/prompt, and does not penalize StopHealth', cancelRes.cancelled === true && !doneRes.ok && doneRes.e?.kind === 'cancelled' && promptCalls === 0 && agent.health.count === 0);
+    check(
+      'R-7: cancel() succeeds during startup (!sessionId), blocks session/prompt, and does not penalize StopHealth',
+      cancelRes.cancelled === true && !doneRes.ok && doneRes.e?.kind === 'cancelled' && promptCalls === 0 && agent.health.count === 0,
+      JSON.stringify({ cancelRes, kind: doneRes.e?.kind, promptCalls, health: agent.health.count }),
+    );
   }
 
   // R-10 (#8): eventsSince detects ring eviction and avoids hasMore off-by-one
@@ -548,6 +602,7 @@ await withTmp('agentd-hardening-', async (dir) => {
     check(
       'R-10: eventsSince detects ring eviction (reset:true) and avoids hasMore off-by-one',
       exact.reset === false && exact.events.length === 2 && exact.hasMore === false && hasMore.events.length === 1 && hasMore.hasMore === true && e1.seq < e2.seq && evicted.reset === true && evicted.reason === 'ring-evicted',
+      JSON.stringify({ exact: [exact.reset, exact.events.length, exact.hasMore], hasMore: [hasMore.events.length, hasMore.hasMore], evicted: [evicted.reset, evicted.reason] }),
     );
   }
 
@@ -567,11 +622,19 @@ await withTmp('agentd-hardening-', async (dir) => {
       const waitP = runOps().wait({ jobIds: ['job-b3-wait-1'], timeoutMs: 60_000 }, sock);
       setTimeout(() => sock.emit('close'), 25);
       const res = await waitP;
-      check('daemon wait aborts immediately on client socket disconnect and detaches close listener', res?.reason === 'disconnected' && Date.now() - tWait < 1000 && sock.listenerCount('close') === 0);
+      check(
+        'daemon wait aborts immediately on client socket disconnect and detaches close listener',
+        res?.reason === 'disconnected' && Date.now() - tWait < 1000 && sock.listenerCount('close') === 0,
+        JSON.stringify({ res, ms: Date.now() - tWait, listeners: sock.listenerCount('close') }),
+      );
 
       const tZero = Date.now();
       const zeroRes = await runOps().wait({ jobIds: ['job-b3-wait-1'], timeoutMs: 0 });
-      check('daemon wait with timeoutMs=0 returns immediately without defaulting to 60s', zeroRes?.reason === 'timeout' && Date.now() - tZero < 500 && zeroRes.active?.length === 1);
+      check(
+        'daemon wait with timeoutMs=0 returns immediately without defaulting to 60s',
+        zeroRes?.reason === 'timeout' && Date.now() - tZero < 500 && zeroRes.active?.length === 1,
+        JSON.stringify({ reason: zeroRes?.reason, ms: Date.now() - tZero, active: zeroRes?.active?.length }),
+      );
     } finally {
       pool.delete(fakeName);
     }

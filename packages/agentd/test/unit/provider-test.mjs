@@ -22,9 +22,9 @@ const ALL_9 = ['claude', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'p
 try {
   const saved = saveProvider(spec);
   check('a saved provider is listed', listProviders().length === 1 && listProviders()[0].id === 'acme');
-  check('the endpoint loses its trailing slash and an empty one is dropped', saved.endpoints.openai === 'https://api.acme.test/v1' && !('anthropic' in saved.endpoints));
+  check('the endpoint loses its trailing slash and an empty one is dropped', saved.endpoints.openai === 'https://api.acme.test/v1' && !('anthropic' in saved.endpoints), JSON.stringify(saved.endpoints));
   check('models given as text are split', saved.models.join() === 'm1,m2');
-  check('the list never carries the key, only its end', !JSON.stringify(listProviders()).includes(KEY) && saved.keyHint === '…6789');
+  check('the list never carries the key, only its end', !JSON.stringify(listProviders()).includes(KEY) && saved.keyHint === '…6789', saved.keyHint);
   check('the file holds the key (it is where the key lives)', readFileSync(process.env.AGENTD_PROVIDERS_FILE, 'utf8').includes(KEY));
 
   for (const [label, patch, re] of [
@@ -40,7 +40,11 @@ try {
 
   saveProvider({ ...spec, apiKey: '', name: 'Acme 2' });
   check('saving again without a key keeps the old one', getProvider('acme').apiKey === KEY && getProvider('acme').name === 'Acme 2');
-  check('by default a provider is enabled for all 9 provider-capable CLIs including mcode, grok and stepcode', JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(ALL_9));
+  check(
+    'by default a provider is enabled for all 9 provider-capable CLIs including mcode, grok and stepcode',
+    JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(ALL_9),
+    getProvider('acme').types.join(),
+  );
   check('the list says which CLIs there are to choose from', providerClis().length === 9 && providerClis().every((c) => c.scope === 'process'));
   check('a CLI that cannot take a provider is refused in the choice', throwsMatch(() => saveProvider({ ...spec, apiKey: '', types: ['nope'] }), /cannot take a provider/));
   saveProvider({ ...spec, apiKey: '', types: ['dsh'] });
@@ -56,6 +60,7 @@ try {
     'support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode/grok/stepcode yes, claude no (needs anthropic), and agy/qoder never',
     ['opencode', 'dsh', 'codex', 'pi', 'kimi', 'mcode', 'grok', 'stepcode'].every((t) => support[t].supported) &&
       !support.claude.supported && !support.agy.supported && !support.qoder.supported && /no way/.test(support.agy.reason) && /no way/.test(support.qoder.reason),
+    JSON.stringify(Object.entries(support).map(([k, v]) => [k, v.supported])),
   );
   check('a CLI that cannot take another provider is refused on an executor', throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'agy'), /cannot use another provider/));
   check('an executor may be given it when its CLI can start with it', cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'opencode').model === 'm2');
@@ -65,23 +70,31 @@ try {
 
   const bothEp = { openai: 'https://api.acme.test/v1', anthropic: 'https://api.acme.test/anthropic' };
   saveProvider({ ...spec, apiKey: '', endpoints: bothEp });
-  const mcodeDefaultOk = cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'mcode')?.model === 'm2';
+  check('mcode is accepted out of the box when enabled on the provider', cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'mcode')?.model === 'm2');
   saveProvider({ ...spec, apiKey: '', endpoints: bothEp, types: ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'pi'] });
-  const mcodeRefused = throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'mcode'), /not enabled for mcode/);
+  check('mcode is refused if explicitly unticked on the provider', throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'mcode'), /not enabled for mcode/));
   saveProvider({ ...spec, apiKey: '', endpoints: bothEp, types: ALL_9 });
-  check('mcode is accepted out of the box when enabled, and refused if explicitly unticked', mcodeDefaultOk && mcodeRefused);
   check('an unknown provider is refused', throwsMatch(() => cleanInstanceProvider({ id: 'nope' }, 'dsh'), /unknown provider/));
 
   const claude = providerForSpawn({ driver: getDriver('claude'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });
-  check("a process gets the driver's environment", claude.env.ANTHROPIC_BASE_URL === 'https://api.acme.test/anthropic' && claude.env.ANTHROPIC_AUTH_TOKEN === KEY);
+  check("a process gets the driver's environment", claude.env.ANTHROPIC_BASE_URL === 'https://api.acme.test/anthropic' && claude.env.ANTHROPIC_AUTH_TOKEN === KEY, JSON.stringify(claude.env));
   const dsh = providerForSpawn({ driver: getDriver('dsh'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });
   const patch = dsh.args[1];
-  check("a driver's files are written under the data folder, one folder per executor", dsh.args[0] === '--patch' && /workspaces[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch));
+  check("a driver's files are written under the data folder, one folder per executor", dsh.args[0] === '--patch' && /workspaces[\\/]p[\\/]provider-config[\\/]w[\\/]dsh-patch\.yml$/.test(patch) && existsSync(patch), patch);
   check('the file names the key by variable, not by value', !readFileSync(patch, 'utf8').includes(KEY) && readFileSync(patch, 'utf8').includes('SCAFFOLD_PROVIDER_KEY'));
-  check('the model to choose comes back', dsh.model === '["acme","m1"]');
+  check('the model to choose comes back', dsh.model === '["acme","m1"]', dsh.model);
   const mcode = providerForSpawn({ driver: getDriver('mcode'), name: 'p~m', choice: { id: 'acme', model: 'm1' }, env: {} });
   const mcodeCfg = join(mcode.env.MINIMAX_DATA_DIR, 'config.yaml');
-  check('mcode writes an isolated config.yaml under provider-config via MINIMAX_DATA_DIR with no plaintext key', /workspaces[\\/]p[\\/]provider-config[\\/]m$/.test(mcode.env.MINIMAX_DATA_DIR) && existsSync(mcodeCfg) && !readFileSync(mcodeCfg, 'utf8').includes(KEY) && readFileSync(mcodeCfg, 'utf8').includes('"${SCAFFOLD_PROVIDER_KEY}"') && mcode.env.SCAFFOLD_PROVIDER_KEY === KEY && mcode.model === 'm:custom_provider%3Aacme:m1:v:thinking');
+  check(
+    'mcode writes an isolated config.yaml under provider-config via MINIMAX_DATA_DIR with no plaintext key',
+    /workspaces[\\/]p[\\/]provider-config[\\/]m$/.test(mcode.env.MINIMAX_DATA_DIR) &&
+      existsSync(mcodeCfg) &&
+      !readFileSync(mcodeCfg, 'utf8').includes(KEY) &&
+      readFileSync(mcodeCfg, 'utf8').includes('"${SCAFFOLD_PROVIDER_KEY}"') &&
+      mcode.env.SCAFFOLD_PROVIDER_KEY === KEY &&
+      mcode.model === 'm:custom_provider%3Aacme:m1:v:thinking',
+    JSON.stringify({ dir: mcode.env.MINIMAX_DATA_DIR, model: mcode.model }),
+  );
   check('a CLI with no provider support cannot start with a custom provider', throwsMatch(() => providerForSpawn({ driver: getDriver('agy'), name: 'p~a', choice: { id: 'acme', model: 'm1' }, env: {} }), /cannot be used/));
 
   const seen = [];
@@ -115,46 +128,50 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const good = await checkEndpoint({ protocol: 'openai', endpoint: `${base}/v1`, apiKey: KEY, model: 'm1' });
-    check('an endpoint that answers is ok', good.ok && good.status === 200);
-    check('the OpenAI check posts to chat/completions with the model and a bearer key', seen[0].url === '/v1/chat/completions' && seen[0].body.model === 'm1' && seen[0].auth === `Bearer ${KEY}`);
+    check('an endpoint that answers is ok', good.ok && good.status === 200, JSON.stringify(good));
+    check('the OpenAI check posts to chat/completions with the model and a bearer key', seen[0].url === '/v1/chat/completions' && seen[0].body.model === 'm1' && seen[0].auth === `Bearer ${KEY}`, JSON.stringify(seen[0]));
     await checkEndpoint({ protocol: 'anthropic', endpoint: `${base}/anthropic`, apiKey: KEY, model: 'm1' });
-    check('the Anthropic check posts to v1/messages with the key in x-api-key', seen[1].url === '/anthropic/v1/messages' && seen[1].apiKey === KEY);
+    check('the Anthropic check posts to v1/messages with the key in x-api-key', seen[1].url === '/anthropic/v1/messages' && seen[1].apiKey === KEY, JSON.stringify(seen[1]));
     const refused = await checkEndpoint({ protocol: 'openai', endpoint: `${base}/v1`, apiKey: 'wrong-key-0123456789', model: 'm1' });
-    check("a refused key is reported with the endpoint's own words and never repeated", !refused.ok && refused.status === 401 && /invalid key/.test(refused.detail) && !refused.detail.includes('wrong-key-0123456789'));
+    check("a refused key is reported with the endpoint's own words and never repeated", !refused.ok && refused.status === 401 && /invalid key/.test(refused.detail) && !refused.detail.includes('wrong-key-0123456789'), JSON.stringify(refused));
 
     let ocHeaders = {};
     const ocCheck = await checkEndpoint({ protocol: 'openai', endpoint: 'https://opencode.ai/inference/go/openai/v1', apiKey: KEY, model: 'm1', fetchImpl: async (_url, init) => { ocHeaders = init.headers; return new Response(JSON.stringify({ id: 'ok' }), { status: 200 }); } });
-    check('checkEndpoint sends x-opencode-session and user-agent for opencode.ai endpoints', ocCheck.ok && /^ses_[0-9a-f]{24}$/.test(ocHeaders['x-opencode-session'] ?? '') && Boolean(ocHeaders['user-agent']));
+    check('checkEndpoint sends x-opencode-session and user-agent for opencode.ai endpoints', ocCheck.ok && /^ses_[0-9a-f]{24}$/.test(ocHeaders['x-opencode-session'] ?? '') && Boolean(ocHeaders['user-agent']), JSON.stringify(ocHeaders));
 
     const both = await discoverModels({ endpoints: { openai: `${base}/v1`, anthropic: `${base}/anthropic` }, apiKey: KEY });
-    check('discovery lists the models of every endpoint once, sorted', both.models.join() === 'a-model,b-model,c-model' && !Object.keys(both.errors).length);
+    check('discovery lists the models of every endpoint once, sorted', both.models.join() === 'a-model,b-model,c-model' && !Object.keys(both.errors).length, JSON.stringify(both));
     const partly = await discoverModels({ endpoints: { openai: `${base}/v1`, anthropic: `${base}/nothing` }, apiKey: KEY });
-    check('an endpoint with no listing is reported and the other still counts', partly.models.length === 2 && /HTTP 404/.test(partly.errors.anthropic ?? ''));
+    check('an endpoint with no listing is reported and the other still counts', partly.models.length === 2 && /HTTP 404/.test(partly.errors.anthropic ?? ''), JSON.stringify(partly));
     const denied = await discoverModels({ endpoints: { openai: `${base}/v1` }, apiKey: 'wrong-key-0123456789' });
-    check('a refused key gives no models and an error without the key', denied.models.length === 0 && /invalid key/.test(denied.errors.openai) && !JSON.stringify(denied).includes('wrong-key'));
-    check('a context length the listing states is returned for that model only', both.contexts['b-model'] === 1048576 && Object.keys(both.contexts).length === 1);
+    check('a refused key gives no models and an error without the key', denied.models.length === 0 && /invalid key/.test(denied.errors.openai) && !JSON.stringify(denied).includes('wrong-key'), JSON.stringify(denied));
+    check('a context length the listing states is returned for that model only', both.contexts['b-model'] === 1048576 && Object.keys(both.contexts).length === 1, JSON.stringify(both.contexts));
   } finally {
     server.close();
   }
 
   const ctxSaved = saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: KEY, endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'], contexts: { big: 1_000_000, small: 5, gone: 9_999_999 } });
-  check('a context length is kept for a chosen model; nonsense and models not chosen are dropped', JSON.stringify(ctxSaved.contexts) === '{"big":1000000}');
+  check('a context length is kept for a chosen model; nonsense and models not chosen are dropped', JSON.stringify(ctxSaved.contexts) === '{"big":1000000}', JSON.stringify(ctxSaved.contexts));
   check('saving without saying keeps what was there', saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: '', endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'] }).contexts.big === 1_000_000);
   const piModels = JSON.parse(getDriver('pi').provider.apply({ provider: { id: 'ctx-demo', apiKey: KEY, models: ['big', 'small'], contexts: { big: 1_000_000 } }, endpoint: 'https://x.example/v1', model: 'big', dir: '/tmp/x' }).files.find((x) => x.name === 'models.json').content).providers['ctx-demo'].models;
-  check("pi's models carry the context length, and a model without one is left to pi's default", piModels[0].contextWindow === 1_000_000 && piModels[1].contextWindow === undefined);
+  check("pi's models carry the context length, and a model without one is left to pi's default", piModels[0].contextWindow === 1_000_000 && piModels[1].contextWindow === undefined, JSON.stringify(piModels));
   const kimiToml = getDriver('kimi').provider.apply({ provider: { id: 'ctx-demo', apiKey: KEY, models: ['big', 'small'], contexts: { big: 1_000_000 } }, endpoint: 'https://x.example/v1', model: 'big', dir: '/tmp/x' }).files.find((x) => x.name === 'config.toml').content;
-  check("kimi's config.toml carries the context length, and defaults when none is given", kimiToml.includes('max_context_size = 1000000') && kimiToml.includes('max_context_size = 262144'));
+  check("kimi's config.toml carries the context length, and defaults when none is given", kimiToml.includes('max_context_size = 1000000') && kimiToml.includes('max_context_size = 262144'), kimiToml);
   const codexInst = buildInstance({ id: 'ctx-codex', type: 'codex', cwd: dir, provider: { id: 'ctx-demo', model: 'big' } });
   codexInst.sessionId = 'S-ctx';
   codexInst.tracker.onUpdate({ sessionUpdate: 'usage_update', used: 100_000, size: 258_400 }, 'S-ctx');
   const codexCtx = contextOf(codexInst);
-  check("an executor's context percent uses the provider's configured window instead of codex's 258K fallback", codexCtx?.size === 1_000_000 && codexCtx?.percent === 10);
+  check("an executor's context percent uses the provider's configured window instead of codex's 258K fallback", codexCtx?.size === 1_000_000 && codexCtx?.percent === 10, JSON.stringify(codexCtx));
 
   const down = await checkEndpoint({ protocol: 'openai', endpoint: 'http://127.0.0.1:1/v1', apiKey: KEY, model: 'm1', timeoutMs: 3000 });
-  check('an endpoint nobody listens on is reported, with no status', !down.ok && down.status === null && down.detail.length > 0);
+  check('an endpoint nobody listens on is reported, with no status', !down.ok && down.status === null && down.detail.length > 0, down.detail);
 
   const clisByType = Object.fromEntries(providerClis().map((c) => [c.type, c]));
-  check('providerClis exposes full protocols array for multi-protocol drivers (mcode, grok)', clisByType.mcode?.protocols?.join() === 'openai,anthropic' && clisByType.grok?.protocols?.join() === 'openai,anthropic' && clisByType.claude?.protocols?.join() === 'anthropic');
+  check(
+    'providerClis exposes full protocols array for multi-protocol drivers (mcode, grok)',
+    clisByType.mcode?.protocols?.join() === 'openai,anthropic' && clisByType.grok?.protocols?.join() === 'openai,anthropic' && clisByType.claude?.protocols?.join() === 'anthropic',
+    JSON.stringify([clisByType.mcode?.protocols, clisByType.grok?.protocols]),
+  );
 
   removeProvider('ctx-demo');
   check('a provider can be removed', removeProvider('acme').removed && listProviders().length === 0);

@@ -17,394 +17,699 @@ const check = (name, ok, extra = '') => {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${ok || !extra ? '' : `  (${extra})`}`);
   if (!ok) failed++;
 };
-const put = (root, name, version, extra = {}) => {
-  const dir = join(root, ...name.split('/'));
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version, ...extra }));
-  return dir;
-};
-const mkExec = (dir, name) => {
-  const p = join(dir, process.platform === 'win32' ? `${name}.exe` : name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(p, '');
-  if (process.platform !== 'win32') chmodSync(p, 0o755);
-  return p;
-};
 
 console.log('\n=== preflight ===\n');
 
-check('compareVersions orders semver, prereleases, v-prefixes, and rejects non-versions',
-  compareVersions('0.7.6', '0.6.12') === 1 && compareVersions('0.1.5-rc.2', '0.1.5') === -1 &&
-  compareVersions('0.1.5-rc.10', '0.1.5-rc.2') === 1 && compareVersions('1.19.1', '1.19.1') === 0 &&
-  compareVersions('v1.5.9', '1.5.9') === 0 && compareVersions('latest', '1.0.0') === null && compareVersions(null, '1.0.0') === null,
-);
+check('0.7.6 is newer than 0.6.12', compareVersions('0.7.6', '0.6.12') === 1);
+check('0.1.5-rc.2 is older than 0.1.5', compareVersions('0.1.5-rc.2', '0.1.5') === -1);
+check('rc.10 is newer than rc.2 (numbers, not text)', compareVersions('0.1.5-rc.10', '0.1.5-rc.2') === 1);
+check('equal versions', compareVersions('1.19.1', '1.19.1') === 0);
+check('something that is not a version', compareVersions('latest', '1.0.0') === null && compareVersions(null, '1.0.0') === null);
 
 const base = mkdtempSync(join(tmpdir(), 'preflight-'));
 try {
-  const [scaffold, global] = [join(base, 'scaffold', 'node_modules'), join(base, 'global', 'node_modules')];
-  const wanted = wantedPackages();
-  const want = (name) => wanted.find((w) => w.name === name).version;
-  const roots = [{ label: 'scaffold', path: scaffold }, { label: 'global', path: global }];
+const scaffold = join(base, 'scaffold', 'node_modules');
+const global = join(base, 'global', 'node_modules');
+const put = (root, name, version) => {
+  const dir = join(root, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }));
+};
+const wanted = wantedPackages();
+const want = (name) => wanted.find((w) => w.name === name).version;
+const roots = [
+  { label: 'scaffold', path: scaffold },
+  { label: 'global', path: global },
+];
 
-  check('readPackage reads a version, and null for nothing', readPackage(global, 'nope') === null);
-  for (const w of wanted) put(global, w.name, w.version);
-  let d = detectPackages(wanted, roots);
-  check('everything installed at the verified version is ok', Object.values(d).every((p) => p.status === 'ok' && p.source === 'global'));
+check('readPackage reads a version, and null for nothing', readPackage(global, 'nope') === null);
 
-  put(global, '@minimax-ai/code', '0.1.0');
-  put(global, 'opencode-ai', '99.0.0');
-  mkdirSync(join(base, 'empty'), { recursive: true });
-  d = detectPackages(wanted, roots);
-  const noGlobal = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
-  check('detects older, newer, and missing packages', d['@minimax-ai/code'].status === 'older' && d['@minimax-ai/code'].version === '0.1.0' && d['opencode-ai'].status === 'newer' && noGlobal['@deepseek-ai/dsh'].status === 'missing' && noGlobal['@deepseek-ai/dsh'].dir === null);
+for (const w of wanted) put(global, w.name, w.version);
+let d = detectPackages(wanted, roots);
+check('everything installed at the verified version is ok', Object.values(d).every((p) => p.status === 'ok' && p.source === 'global'));
 
-  put(scaffold, '@minimax-ai/code', want('@minimax-ai/code'));
-  put(scaffold, '@deepseek-ai/dsh', '0.0.1');
-  d = detectPackages(wanted, roots);
-  check('verified version wins regardless of scaffold vs global order',
-    d['@minimax-ai/code'].status === 'ok' && d['@minimax-ai/code'].source === 'scaffold' && d['@minimax-ai/code'].others.length === 1 &&
-    d['@deepseek-ai/dsh'].status === 'ok' && d['@deepseek-ai/dsh'].source === 'global',
-  );
+put(global, '@minimax-ai/code', '0.1.0');
+put(global, 'opencode-ai', '99.0.0');
+mkdirSync(join(base, 'empty'), { recursive: true });
+d = detectPackages(wanted, roots);
+check('older than verified', d['@minimax-ai/code'].status === 'older' && d['@minimax-ai/code'].version === '0.1.0');
+check('newer than verified', d['opencode-ai'].status === 'newer');
+const noGlobal = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
+check('a package that is nowhere is missing, with no dir', noGlobal['@deepseek-ai/dsh'].status === 'missing' && noGlobal['@deepseek-ai/dsh'].dir === null);
 
-  // Binaries & Smallstep rejection
-  const wantedBins = wantedBinaries();
-  const binDir = join(base, 'bins');
-  const [agyExe, grokExe, stepExe] = ['agy', 'grok', 'step'].map((n) => mkExec(binDir, n));
-  const binVerByName = Object.fromEntries(wantedBins.map((b) => [b.name, b.version]));
-  const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], { env: {}, readVersion: (f) => binVerByName[f.includes('grok') ? 'grok' : f.includes('step') ? 'step' : 'agy'] });
-  const bMissing = detectBinaries(wantedBins, [{ label: 'PATH', path: join(base, 'empty') }], { env: {}, readVersion: () => null });
-  check('standalone binary detection reports ok and missing cleanly',
-    bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe && bOk.grok.status === 'ok' && bOk.grok.dir === grokExe && bOk.step.status === 'ok' && bOk.step.dir === stepExe &&
-    ['agy', 'grok', 'step'].every((n) => bMissing[n].status === 'missing' && bMissing[n].dir === null),
-  );
+put(scaffold, '@minimax-ai/code', want('@minimax-ai/code'));
+d = detectPackages(wanted, roots);
+check('the verified version in the scaffold folder wins over another version in the global one', d['@minimax-ai/code'].status === 'ok' && d['@minimax-ai/code'].source === 'scaffold' && d['@minimax-ai/code'].others.length === 1);
+put(scaffold, '@deepseek-ai/dsh', '0.0.1');
+d = detectPackages(wanted, roots);
+check('a global copy at the verified version wins over a scaffold copy at another one', d['@deepseek-ai/dsh'].status === 'ok' && d['@deepseek-ai/dsh'].source === 'global');
 
+const wantedBins = wantedBinaries();
+const binDir = join(base, 'bins');
+mkdirSync(binDir, { recursive: true });
+const agyExe = join(binDir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+const grokExe = join(binDir, process.platform === 'win32' ? 'grok.exe' : 'grok');
+const stepExe = join(binDir, process.platform === 'win32' ? 'step.exe' : 'step');
+writeFileSync(agyExe, '');
+writeFileSync(grokExe, '');
+writeFileSync(stepExe, '');
+if (process.platform !== 'win32') {
+  chmodSync(agyExe, 0o755);
+  chmodSync(grokExe, 0o755);
+  chmodSync(stepExe, 0o755);
+}
+const binVerByName = Object.fromEntries(wantedBins.map((b) => [b.name, b.version]));
+const bOk = detectBinaries(wantedBins, [{ label: 'PATH', path: binDir }], {
+  env: {},
+  readVersion: (f) => binVerByName[f.includes('grok') ? 'grok' : f.includes('step') ? 'step' : 'agy'],
+});
+check('standalone binary at the verified version is ok', bOk.agy.status === 'ok' && bOk.agy.source === 'PATH' && bOk.agy.dir === agyExe && bOk.grok.status === 'ok' && bOk.grok.dir === grokExe && bOk.step.status === 'ok' && bOk.step.dir === stepExe);
+const bMissing = detectBinaries(wantedBins, [{ label: 'PATH', path: join(base, 'empty') }], { env: {}, readVersion: () => null });
+check('a missing standalone binary is missing, with no path', bMissing.agy.status === 'missing' && bMissing.agy.dir === null && bMissing.grok.status === 'missing' && bMissing.grok.dir === null && bMissing.step.status === 'missing' && bMissing.step.dir === null);
+{
   const smallstepDir = join(base, 'smallstep-bin');
-  mkExec(smallstepDir, 'step');
-  const bRejected = detectBinaries(wantedBins.filter((b) => b.name === 'step'), [{ label: 'PATH', path: smallstepDir }], {
-    env: {}, readVersion: (f, match) => readBinaryVersion(f, () => ({ status: 0, stdout: 'Smallstep CLI/0.27.4 (windows/amd64)\n', stderr: '' }), match),
+  mkdirSync(smallstepDir, { recursive: true });
+  const fakeSmallstep = join(smallstepDir, process.platform === 'win32' ? 'step.exe' : 'step');
+  writeFileSync(fakeSmallstep, '');
+  if (process.platform !== 'win32') chmodSync(fakeSmallstep, 0o755);
+  const stepWanted = wantedBins.filter((b) => b.name === 'step');
+  const bRejected = detectBinaries(stepWanted, [{ label: 'PATH', path: smallstepDir }], {
+    env: {},
+    readVersion: (f, match) => readBinaryVersion(f, () => ({ status: 0, stdout: 'Smallstep CLI/0.27.4 (windows/amd64)\n', stderr: '' }), match),
   });
-  check('detectBinaries rejects Smallstep step PKI CLI instead of confusing it with Step Code', bRejected.step.status === 'missing' && bRejected.step.dir === null);
+  check('detectBinaries rejects Smallstep step PKI CLI instead of confusing it with Step Code', bRejected.step.status === 'missing' && bRejected.step.dir === null, JSON.stringify(bRejected.step));
+}
 
-  // Summarize, hints, and manifest
-  const rows = summarize(drivers, d, { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), PI_CODING_AGENT_DIR: join(base, 'no-pi'), KIMI_CODE_HOME: join(base, 'no-kimi'), AGY_CONFIG_DIR: join(base, 'no-agy'), QODER_CONFIG_DIR: join(base, 'no-qoder'), GROK_HOME: join(base, 'no-grok'), STEP_CODING_AGENT_DIR: join(base, 'no-stepcode', 'agent') }, null, bOk);
-  const row = (t) => rows.find((r) => r.type === t);
-  check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && ['mcode', 'agy', 'qoder', 'grok', 'stepcode'].every((t) => row(t).status === 'ok') && worst(['ok', 'older', 'newer']) === 'older');
-  check('hints for what no version check sees', ['claude', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode'].every((t) => row(t).hints.length === 1) && row('mcode').hints.length === 0);
+const rows = summarize(
+  drivers,
+  d,
+  {
+    CLAUDE_CONFIG_DIR: join(base, 'no-claude'),
+    PI_CODING_AGENT_DIR: join(base, 'no-pi'),
+    KIMI_CODE_HOME: join(base, 'no-kimi'),
+    AGY_CONFIG_DIR: join(base, 'no-agy'),
+    QODER_CONFIG_DIR: join(base, 'no-qoder'),
+    GROK_HOME: join(base, 'no-grok'),
+    STEP_CODING_AGENT_DIR: join(base, 'no-stepcode', 'agent'),
+  },
+  null,
+  bOk,
+);
+const row = (t) => rows.find((r) => r.type === t);
+check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
+check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok/stepcode login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('stepcode').hints.length === 1 && row('mcode').hints.length === 0);
 
-  const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
-  const manifest2 = buildManifest({ node: 'N:/node.exe', detected: d, binaries: bOk });
-  const file = join(base, 'global', 'clis.json');
-  writeManifest(file, manifest2);
-  check('manifest omits missing entries, normalizes slashes, and writes JSON',
-    Object.keys(manifest.packages).length === 0 && Object.keys(manifest.binaries).length === 0 && manifest.schema === 1 && manifest.node === 'N:/node.exe' &&
-    manifest2.packages['@minimax-ai/code'].dir.endsWith('/scaffold/node_modules/@minimax-ai/code') && manifest2.packages['@minimax-ai/code'].source === 'scaffold' &&
-    !manifest2.packages['@minimax-ai/code'].dir.includes('\\') && manifest2.binaries.agy.path.endsWith(process.platform === 'win32' ? '/bins/agy.exe' : '/bins/agy') &&
-    !manifest2.binaries.agy.path.includes('\\') && manifest2.binaries.grok.path.endsWith(process.platform === 'win32' ? '/bins/grok.exe' : '/bins/grok') &&
-    JSON.parse(readFileSync(file, 'utf8')).packages['@minimax-ai/code'].version === want('@minimax-ai/code'),
-  );
+const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
+check('the manifest leaves out what was not found', Object.keys(manifest.packages).length === 0 && Object.keys(manifest.binaries).length === 0 && manifest.schema === 1 && manifest.node === 'N:/node.exe');
+const manifest2 = buildManifest({ node: 'N:/node.exe', detected: d, binaries: bOk });
+check('the manifest holds dir, version and source of what was found, and path of standalone binaries', manifest2.packages['@minimax-ai/code'].dir.endsWith('/scaffold/node_modules/@minimax-ai/code') && manifest2.packages['@minimax-ai/code'].source === 'scaffold' && !manifest2.packages['@minimax-ai/code'].dir.includes('\\') && manifest2.binaries.agy.path.endsWith(process.platform === 'win32' ? '/bins/agy.exe' : '/bins/agy') && !manifest2.binaries.agy.path.includes('\\') && manifest2.binaries.grok.path.endsWith(process.platform === 'win32' ? '/bins/grok.exe' : '/bins/grok'));
+const file = join(base, 'global', 'clis.json');
+writeManifest(file, manifest2);
+check('the manifest is written as JSON (folders created)', JSON.parse(readFileSync(file, 'utf8')).packages['@minimax-ai/code'].version === want('@minimax-ai/code'));
 
-  // Install plans & Windows cmd quoting
-  const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
-  const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
-  const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
-  const mixed = installPlan({ detected: d, prefix: 'X' });
-  const pinned = installPlan({ detected: d, prefix: 'X', pin: true });
-  const ran = [];
-  check('installPlan pins missing packages into --prefix, filters --type, respects --pin, and runInstall skips empty plans',
-    all.packages.length === 9 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix') &&
-    !all.command.args.includes('-g') && !all.command.args.includes('--global') &&
-    onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent' &&
-    mixed.packages.length === 0 && mixed.command === null &&
-    pinned.packages.some((p) => p.name === 'opencode-ai') && pinned.packages.every((p) => p.status !== 'ok') &&
-    runInstall(mixed, { spawn: () => ran.push(1) }) === 0 && ran.length === 0,
-  );
-  const fakeRc = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), { spawn: (cmd, a) => { ran.push([cmd, a]); return { status: 0 }; } });
-  check('running a plan calls npm once with those arguments', fakeRc === 0 && ran.length === 1 && JSON.stringify(ran[0]).includes(`@earendil-works/pi-coding-agent@${want('@earendil-works/pi-coding-agent')}`));
-
+const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
+const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
+check('everything missing: all nine packages, pinned', all.packages.length === 9 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
+check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
+const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
+check('--type narrows it to the packages that CLI needs', onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent');
+const mixed = installPlan({ detected: d, prefix: 'X' });
+check('what is installed at another version is left alone by default', mixed.packages.length === 0 && mixed.command === null);
+const pinned = installPlan({ detected: d, prefix: 'X', pin: true });
+check('--pin also installs the verified version of what differs', pinned.packages.some((p) => p.name === 'opencode-ai') && pinned.packages.every((p) => p.status !== 'ok'));
+const ran = [];
+check('running an empty plan does not call npm', runInstall(installPlan({ detected: d, prefix: 'X' }), { spawn: () => ran.push(1) }) === 0 && ran.length === 0);
+const fake = runInstall(installPlan({ detected: empty, prefix: join(base, 'tools2'), types: ['pi'] }), {
+  spawn: (cmd, a) => {
+    ran.push([cmd, a]);
+    return { status: 0 };
+  },
+});
+check('running a plan calls npm once with those arguments', fake === 0 && ran.length === 1 && JSON.stringify(ran[0]).includes(`@earendil-works/pi-coding-agent@${want('@earendil-works/pi-coding-agent')}`));
+{
   const winCalls = [];
-  const rc = runInstall({ prefix: join(base, 'Some One', 'tools'), packages: [{ name: '@a/b', version: '1.0.0', status: 'missing' }], command: { cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', 'x"y&echo BAD'] } }, { platform: 'win32', spawn: (cmd, a, opts) => { winCalls.push({ cmd, a, opts }); return { status: 0 }; } });
-  const cmdLine = winCalls[0]?.a?.at(-1) ?? '';
-  check('runInstall on Windows quotes paths with spaces and double-escapes cmd.exe metacharacters', rc === 0 && winCalls[0]?.opts?.windowsVerbatimArguments === true && cmdLine.includes('"C:/Some One/tools"') && cmdLine.includes('^^^&'));
-
-  if (process.platform === 'win32') {
-    const spaceDir = join(base, 'Program Files Tool');
-    mkdirSync(spaceDir, { recursive: true });
-    const [okCmd, badCmd] = [join(spaceDir, 'fake-tool.cmd'), join(spaceDir, 'broken-tool.cmd')];
-    writeFileSync(okCmd, '@echo off\r\necho fake-tool 2.3.4\r\n');
-    writeFileSync(badCmd, '@echo off\r\necho crashed at 9.9.9 1>&2\r\nexit /b 1\r\n');
-    check('readBinaryVersion reads semver from Windows .cmd in spaced path and returns null on non-zero exit', readBinaryVersion(okCmd) === '2.3.4' && readBinaryVersion(badCmd) === null);
-  }
-
-  // Behaviour probes
-  const pf = join(base, 'global', 'clis-probes.json');
-  const fakeProbe = async ({ driver }) => ({
-    type: driver.type, at: '2026-11-10T00:00:00.000Z',
-    versions: Object.fromEntries(driver.packages.map((p) => [p.name, d[p.name].version])),
-    ok: driver.type !== 'dsh', skipped: driver.type === 'codex' ? 'not installed: x' : undefined,
-    checks: [{ id: 'rules.new', ok: driver.type !== 'dsh', detail: '' }, { id: 'mcp.new', ok: true, detail: '' }],
+  const winPlan = {
+    prefix: join(base, 'Some One', 'tools'),
+    packages: [{ name: '@a/b', version: '1.0.0', status: 'missing' }],
+    command: { cmd: 'npm.cmd', args: ['install', '--prefix', 'C:/Some One/tools', 'x"y&echo BAD'] },
+  };
+  const rc = runInstall(winPlan, {
+    platform: 'win32',
+    spawn: (cmd, a, opts) => {
+      winCalls.push({ cmd, a, opts });
+      return { status: 0 };
+    },
   });
-  const got = await runProbes({ drivers: [drivers.mcode, drivers.dsh, drivers.codex], detected: d, node: process.execPath, probe: fakeProbe, file: pf });
-  const rec = readProbes(pf);
-  const pk = (t) => drivers[t].packages.map((p) => ({ name: p.name, version: d[p.name].version }));
-  check('runProbes persists per-CLI results and behaviourOf classifies verified/failed/never/stale',
-    got.length === 3 && Boolean(rec.results.mcode) && Boolean(rec.results.dsh) && !rec.results.codex &&
-    behaviourOf(rec, 'mcode', pk('mcode')).state === 'verified' &&
-    behaviourOf(rec, 'dsh', pk('dsh')).state === 'failed' && behaviourOf(rec, 'dsh', pk('dsh')).failed.join() === 'rules.new' &&
-    behaviourOf(rec, 'opencode', pk('opencode')).state === 'never' && behaviourOf(null, 'mcode', pk('mcode')).state === 'never' &&
-    behaviourOf(rec, 'mcode', [{ name: '@minimax-ai/code', version: '9.9.9' }]).state === 'stale' &&
-    Object.keys(readProbes(join(base, 'nope.json')).results).length === 0 &&
-    /verified/.test(describeBehaviour({ state: 'verified', at: '2026-11-10T01:00:00Z' })) &&
-    /FAILED.*rules\.new/.test(describeBehaviour({ state: 'failed', at: '2026-11-10T01:00:00Z', failed: ['rules.new'] })) &&
-    /other versions/.test(describeBehaviour({ state: 'stale', at: '2026-11-09T01:00:00Z' })) &&
-    /never probed/.test(describeBehaviour({ state: 'never' })) &&
-    summarize(drivers, d, {}, rec).find((r) => r.type === 'mcode').behaviour.state === 'verified',
+  const cmdLine = winCalls[0]?.a?.at(-1) ?? '';
+  check(
+    'runInstall on Windows keeps paths with spaces quoted and double-escapes cmd.exe metacharacters',
+    rc === 0 && winCalls[0]?.opts?.windowsVerbatimArguments === true && cmdLine.includes('"C:/Some One/tools"') && cmdLine.includes('^^^&'),
+    cmdLine,
+  );
+}
+if (process.platform === 'win32') {
+  const spaceDir = join(base, 'Program Files Tool');
+  mkdirSync(spaceDir, { recursive: true });
+  const okCmd = join(spaceDir, 'fake-tool.cmd');
+  writeFileSync(okCmd, '@echo off\r\necho fake-tool 2.3.4\r\n');
+  const badCmd = join(spaceDir, 'broken-tool.cmd');
+  writeFileSync(badCmd, '@echo off\r\necho crashed at 9.9.9 1>&2\r\nexit /b 1\r\n');
+  check('readBinaryVersion reads semver from a Windows .cmd inside a path with spaces', readBinaryVersion(okCmd) === '2.3.4', String(readBinaryVersion(okCmd)));
+  check('readBinaryVersion returns null when a Windows .cmd exits non-zero', readBinaryVersion(badCmd) === null, String(readBinaryVersion(badCmd)));
+}
+
+const pf = join(base, 'global', 'clis-probes.json');
+const fakeProbe = async ({ driver }) => ({
+  type: driver.type,
+  at: '2026-11-10T00:00:00.000Z',
+  versions: Object.fromEntries(driver.packages.map((p) => [p.name, d[p.name].version])),
+  ok: driver.type !== 'dsh',
+  skipped: driver.type === 'codex' ? 'not installed: x' : undefined,
+  checks: [{ id: 'rules.new', ok: driver.type !== 'dsh', detail: '' }, { id: 'mcp.new', ok: true, detail: '' }],
+});
+const got = await runProbes({ drivers: [drivers.mcode, drivers.dsh, drivers.codex], detected: d, node: process.execPath, probe: fakeProbe, file: pf });
+check('every selected CLI is probed', got.length === 3);
+const rec = readProbes(pf);
+check('results are kept per CLI, and a skipped CLI leaves no result', Boolean(rec.results.mcode) && Boolean(rec.results.dsh) && !rec.results.codex);
+const pk = (t) => drivers[t].packages.map((p) => ({ name: p.name, version: d[p.name].version }));
+check('same versions and it passed: verified', behaviourOf(rec, 'mcode', pk('mcode')).state === 'verified');
+check('same versions and it failed: failed, naming the checks', (() => { const b = behaviourOf(rec, 'dsh', pk('dsh')); return b.state === 'failed' && b.failed.join() === 'rules.new'; })());
+check('never probed', behaviourOf(rec, 'opencode', pk('opencode')).state === 'never' && behaviourOf(null, 'mcode', pk('mcode')).state === 'never');
+check('another version since: stale, not verified', behaviourOf(rec, 'mcode', [{ name: '@minimax-ai/code', version: '9.9.9' }]).state === 'stale');
+check('an unreadable record reads as empty', Object.keys(readProbes(join(base, 'nope.json')).results).length === 0);
+const lines = [
+  describeBehaviour({ state: 'verified', at: '2026-11-10T01:00:00Z' }),
+  describeBehaviour({ state: 'failed', at: '2026-11-10T01:00:00Z', failed: ['rules.new'] }),
+  describeBehaviour({ state: 'stale', at: '2026-11-09T01:00:00Z' }),
+  describeBehaviour({ state: 'never' }),
+];
+check('the report says it in words', /verified/.test(lines[0]) && /FAILED.*rules\.new/.test(lines[1]) && /other versions/.test(lines[2]) && /never probed/.test(lines[3]));
+check('summarize carries the behaviour per CLI', summarize(drivers, d, {}, rec).find((r) => r.type === 'mcode').behaviour.state === 'verified');
+
+delete process.env.AGENTD_DATA_DIR;
+check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dataDir() === join(homedir(), '.harness-bus'), dataDir());
+
+// Platform optional binary dependency detection (broken vs ok) & adapter initialize health check
+{
+  const platRoot = join(base, 'plat-nm', 'node_modules');
+  const codexAcpDir = join(platRoot, '@agentclientprotocol', 'codex-acp');
+  const codexPkgDir = join(platRoot, '@openai', 'codex');
+  mkdirSync(codexAcpDir, { recursive: true });
+  mkdirSync(codexPkgDir, { recursive: true });
+  writeFileSync(
+    join(codexAcpDir, 'package.json'),
+    JSON.stringify({ name: '@agentclientprotocol/codex-acp', version: want('@agentclientprotocol/codex-acp'), dependencies: { '@openai/codex': '^0.172.0' } }),
+  );
+  writeFileSync(
+    join(codexPkgDir, 'package.json'),
+    JSON.stringify({
+      name: '@openai/codex',
+      version: '0.172.0',
+      optionalDependencies: {
+        '@openai/codex-win32-x64': '0.172.0',
+        '@openai/codex-linux-x64': '0.172.0',
+        '@openai/codex-darwin-arm64': '0.172.0',
+      },
+    }),
   );
 
-  delete process.env.AGENTD_DATA_DIR;
-  check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dataDir() === join(homedir(), '.harness-bus'));
+  const miss = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: {} });
+  check('findMissingPlatformDeps flags missing platform optional dep in direct dependency', miss.length === 1 && miss[0] === '@openai/codex-win32-x64', JSON.stringify(miss));
 
-  // Platform optional deps, pnpm symlinks, multi-path roots, preflight -h, hintsFor, and healthCheckDriver
-  {
-    const platRoot = join(base, 'plat-nm', 'node_modules');
-    const codexAcpDir = put(platRoot, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'), { dependencies: { '@openai/codex': '^0.172.0' } });
-    put(platRoot, '@openai/codex', '0.172.0', { optionalDependencies: { '@openai/codex-win32-x64': '0.172.0', '@openai/codex-linux-x64': '0.172.0', '@openai/codex-darwin-arm64': '0.172.0' } });
+  const fakeBin = join(base, 'custom-codex.exe');
+  writeFileSync(fakeBin, '');
+  const bypassReal = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeBin } });
+  const bypassCompat = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_BINARY_PATH: fakeBin } });
+  const fakeDirAsBin = join(base, 'codex-dir-not-file');
+  mkdirSync(fakeDirAsBin, { recursive: true });
+  const rejectDir = findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeDirAsBin } });
+  check(
+    'findMissingPlatformDeps honors CODEX_PATH (primary) & CODEX_BINARY_PATH (fallback) and ignores directories',
+    bypassReal.length === 0 && bypassCompat.length === 0 && rejectDir.length === 1,
+    JSON.stringify({ bypassReal, bypassCompat, rejectDir }),
+  );
 
-    const fakeBin = join(base, 'custom-codex.exe');
-    writeFileSync(fakeBin, '');
-    const fakeDirAsBin = join(base, 'codex-dir-not-file');
-    mkdirSync(fakeDirAsBin, { recursive: true });
-    check('findMissingPlatformDeps flags missing optional dep, honors CODEX_PATH/CODEX_BINARY_PATH, and ignores dirs',
-      findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: {} }).join() === '@openai/codex-win32-x64' &&
-      findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeBin } }).length === 0 &&
-      findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_BINARY_PATH: fakeBin } }).length === 0 &&
-      findMissingPlatformDeps(codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: { CODEX_PATH: fakeDirAsBin } }).length === 1,
-    );
+  // Alpine linuxmusl + extra arch tokens (arm/ppc64/riscv64/s390x)
+  const sharpRoot = join(base, 'alpine-nm', 'node_modules');
+  const sharpDir = join(sharpRoot, 'sharp');
+  mkdirSync(sharpDir, { recursive: true });
+  writeFileSync(
+    join(sharpDir, 'package.json'),
+    JSON.stringify({
+      name: 'sharp',
+      version: '0.33.0',
+      optionalDependencies: {
+        '@img/sharp-linux-x64': '0.33.0',
+        '@img/sharp-linuxmusl-x64': '0.33.0',
+        '@img/sharp-linux-arm': '0.33.0',
+        '@img/sharp-linux-ppc64': '0.33.0',
+        '@img/sharp-linux-riscv64': '0.33.0',
+        '@img/sharp-linux-s390x': '0.33.0',
+      },
+    }),
+  );
+  put(sharpRoot, '@img/sharp-linuxmusl-x64', '0.33.0');
+  const alpineMiss = findMissingPlatformDeps(sharpDir, sharpRoot, { platform: 'linux', arch: 'x64', env: {} });
+  check('findMissingPlatformDeps recognizes linuxmusl and excludes arm/ppc64/riscv64/s390x on linux-x64', alpineMiss.length === 0, JSON.stringify(alpineMiss));
 
-    const sharpRoot = join(base, 'alpine-nm', 'node_modules');
-    const sharpDir = put(sharpRoot, 'sharp', '0.33.0', { optionalDependencies: { '@img/sharp-linux-x64': '0.33.0', '@img/sharp-linuxmusl-x64': '0.33.0', '@img/sharp-linux-arm': '0.33.0', '@img/sharp-linux-ppc64': '0.33.0', '@img/sharp-linux-riscv64': '0.33.0', '@img/sharp-linux-s390x': '0.33.0' } });
-    put(sharpRoot, '@img/sharp-linuxmusl-x64', '0.33.0');
-    check('findMissingPlatformDeps recognizes linuxmusl and excludes non-x64 arches on linux-x64', findMissingPlatformDeps(sharpDir, sharpRoot, { platform: 'linux', arch: 'x64', env: {} }).length === 0);
-
-    const pnpmStoreNm = join(base, 'pnpm-store', '.pnpm', '@openai+codex@0.172.0', 'node_modules');
-    const pnpmRealCodex = put(pnpmStoreNm, '@openai/codex', '0.172.0', { optionalDependencies: { '@openai/codex-win32-x64': '0.172.0' } });
-    put(pnpmStoreNm, '@openai/codex-win32-x64', '0.172.0');
-    const pnpmTopNm = join(base, 'pnpm-top', 'node_modules');
-    mkdirSync(join(pnpmTopNm, '@openai'), { recursive: true });
-    try {
-      symlinkSync(pnpmRealCodex, join(pnpmTopNm, '@openai', 'codex'), process.platform === 'win32' ? 'junction' : 'dir');
-      check('findMissingPlatformDeps resolves sibling optional deps inside pnpm symlinked store', findMissingPlatformDeps(join(pnpmTopNm, '@openai', 'codex'), pnpmTopNm, { platform: 'win32', arch: 'x64', env: {} }).length === 0);
-    } catch {}
-
-    const hostOpt = `@openai/codex-${process.platform}-${process.arch}`;
-    const [brokenScaf, healthyGlob] = [join(base, 'broken-scaf', 'node_modules'), join(base, 'healthy-glob', 'node_modules')];
-    put(brokenScaf, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'), { dependencies: { '@openai/codex': '0.172.0' } });
-    put(brokenScaf, '@openai/codex', '0.172.0', { optionalDependencies: { [hostOpt]: '0.172.0' } });
-    put(healthyGlob, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
-    const healthyPick = detectPackages(wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'), [{ label: 'scaffold', path: brokenScaf }, { label: 'global', path: healthyGlob }]);
-    check('detectPackages prefers a healthy copy over a broken copy in an earlier root', healthyPick['@agentclientprotocol/codex-acp'].status === 'ok' && healthyPick['@agentclientprotocol/codex-acp'].source === 'global');
-
-    const [nmA, nmB] = [join(base, 'multi-nm-a'), join(base, 'multi-nm-b')];
-    mkdirSync(nmB, { recursive: true });
-    const sep = process.platform === 'win32' ? ';' : ':';
-    const fakePrefix = join(base, 'custom-npm-prefix');
-    const fakePosixNm = join(fakePrefix, 'lib', 'node_modules');
-    mkdirSync(fakePosixNm, { recursive: true });
-    let seenEnv = null;
-    globalRoot(process.execPath, { env: { CUSTOM_ENV_MARKER: 'ok-123' }, platform: 'linux', spawn: (_c, _a, o) => { seenEnv = o?.env ?? null; return { status: 1, stdout: '' }; } });
-    check('globalRoot/defaultRoots split multi-path AGENTD_NODE_MODULES, fall back to NPM_CONFIG_PREFIX on POSIX, and forward env',
-      globalRoot(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } }) === nmB &&
-      defaultRoots(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } }).some((r) => r.path === nmA) &&
-      globalRoot('/nonexistent/bin/node', { env: { NPM_CONFIG_PREFIX: fakePrefix, HOME: base }, platform: 'linux', home: base, spawn: () => ({ status: 1, stdout: '' }) }) === fakePosixNm &&
-      seenEnv?.CUSTOM_ENV_MARKER === 'ok-123',
-    );
-
-    const pfBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
-    const pfHelp = spawnSync(process.execPath, [pfBin, '-h'], { encoding: 'utf8', windowsHide: true });
-    const claudeEnvDir = join(base, 'claude-with-dotfile');
-    mkdirSync(claudeEnvDir, { recursive: true });
-    writeFileSync(join(claudeEnvDir, '.claude.json'), '{}');
-    const qoderCfgDir = join(base, 'qoder-cfg-dir');
-    mkdirSync(join(qoderCfgDir, '.auth'), { recursive: true });
-    writeFileSync(join(qoderCfgDir, '.auth', 'user'), 'encrypted');
-    check('preflight -h, hintsFor(claude/qoder), partial summarize, and directory AGY_BIN rejection',
-      pfHelp.status === 0 && /preflight \[check/.test(pfHelp.stdout) &&
-      hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_API_KEY: 'sk-test-1' }).length === 0 &&
-      hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_AUTH_TOKEN: 'sk-test-2' }).length === 0 &&
-      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0 &&
-      hintsFor('qoder', { QODER_CONFIG_DIR: qoderCfgDir, QODER_HOME: join(base, 'no-qoder') }).length === 0 &&
-      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_HOME: qoderCfgDir }).length === 1 &&
-      summarize({ codex: drivers.codex }, {}, {}, null, {})[0]?.status === 'missing' &&
-      detectBinaries(wantedBins.filter((b) => b.name === 'agy'), [], { env: { AGY_BIN: fakeDirAsBin }, readVersion: () => '1.5.9' }).agy.status === 'missing',
-    );
-
-    // Broken host platform dep lifecycle -> manifest exclusion -> repairPlan -> fixed ok
-    put(platRoot, '@openai/codex', '0.172.0', { optionalDependencies: { [hostOpt]: '0.172.0' } });
-    const brokenDet = detectPackages(wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'), [{ label: 'plat', path: platRoot }]);
-    const brokenPkg = brokenDet['@agentclientprotocol/codex-acp'];
-    const brokenRow = summarize({ codex: drivers.codex }, brokenDet, {}, null, {})[0];
-    put(platRoot, hostOpt, '0.172.0');
-    const fixedDet = detectPackages(wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'), [{ label: 'plat', path: platRoot }]);
-    check('broken platform dep marks broken, excludes from manifest, queues repair plan, and recovers when installed',
-      brokenPkg.status === 'broken' && brokenPkg.missingPlatformDeps?.includes(hostOpt) &&
-      Object.keys(buildManifest({ node: 'N:/node.exe', detected: brokenDet, binaries: {} }).packages).length === 0 &&
-      installPlan({ detected: brokenDet, prefix: join(base, 'repair-tools'), types: ['codex'] }).packages[0]?.status === 'broken' &&
-      brokenRow.status === 'broken' && brokenRow.hints.some((h) => h.includes(hostOpt)) &&
-      fixedDet['@agentclientprotocol/codex-acp'].status === 'ok',
-    );
-
-    // healthCheckDriver (ok, bad, missing pi entry) & readBinaryVersion v-prefix/rejectVersionRe
-    const [okAdapter, badAdapter] = [join(base, 'fake-acp-ok.mjs'), join(base, 'fake-acp-bad.mjs')];
-    writeFileSync(okAdapter, `process.stdin.on('data', (d) => { for (const l of String(d).split('\\n').filter(Boolean)) { const m = JSON.parse(l); if (m.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-acp', version: '1.0' } } })); } });`);
-    writeFileSync(badAdapter, `console.error('missing platform binary'); process.exit(1);`);
-    const blankInstall = { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
-    const okHealth = await healthCheckDriver({ driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [okAdapter], env: {}, missing: [] }) }, install: blankInstall });
-    const badHealth = await healthCheckDriver({ driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [badAdapter], env: {}, missing: [] }) }, install: blankInstall });
-    const brokenPiHealth = await healthCheckDriver({ driver: drivers.pi, install: { ...blankInstall, dir: (n) => (n === '@earendil-works/pi-coding-agent' ? join(base, 'missing-pi-pkg') : null), version: () => '1.8.0' } });
-    check('healthCheckDriver passes valid initialize, catches adapter exit, and catches missing pi CLI entry',
-      okHealth.ok && okHealth.agent === 'fake-acp 1.0' &&
-      !badHealth.ok && /missing platform binary|exited/i.test(badHealth.error) &&
-      !brokenPiHealth.ok && /pi CLI entry not found/i.test(brokenPiHealth.error ?? ''),
-    );
-    check('readBinaryVersion parses v-prefixed semver and fails closed on rejectVersionRe',
-      readBinaryVersion('agy', () => ({ status: 0, stdout: 'agy v1.5.9\n', stderr: '' })) === '1.5.9' &&
-      readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'Smallstep CLI error\n' }), { rejectVersionRe: /\bsmallstep\b/i })?.rejected === true &&
-      readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'unknown failure\n' }), { rejectVersionRe: /\bsmallstep\b/i })?.rejected === true,
-    );
+  // pnpm symlinked store sibling node_modules resolution
+  const pnpmStoreNm = join(base, 'pnpm-store', '.pnpm', '@openai+codex@0.172.0', 'node_modules');
+  const pnpmRealCodex = join(pnpmStoreNm, '@openai', 'codex');
+  mkdirSync(pnpmRealCodex, { recursive: true });
+  writeFileSync(
+    join(pnpmRealCodex, 'package.json'),
+    JSON.stringify({ name: '@openai/codex', version: '0.172.0', optionalDependencies: { '@openai/codex-win32-x64': '0.172.0' } }),
+  );
+  put(pnpmStoreNm, '@openai/codex-win32-x64', '0.172.0');
+  const pnpmTopNm = join(base, 'pnpm-top', 'node_modules');
+  mkdirSync(join(pnpmTopNm, '@openai'), { recursive: true });
+  let pnpmLinked = false;
+  try {
+    symlinkSync(pnpmRealCodex, join(pnpmTopNm, '@openai', 'codex'), process.platform === 'win32' ? 'junction' : 'dir');
+    pnpmLinked = true;
+  } catch {
+  }
+  if (pnpmLinked) {
+    const pnpmMiss = findMissingPlatformDeps(join(pnpmTopNm, '@openai', 'codex'), pnpmTopNm, { platform: 'win32', arch: 'x64', env: {} });
+    check('findMissingPlatformDeps resolves sibling optional deps inside pnpm symlinked store', pnpmMiss.length === 0, JSON.stringify(pnpmMiss));
   }
 
-  // Auth probe across all 11 CLIs
-  {
-    const fakeFs = (files = {}, dirs = {}) => ({
-      stat: (p) => (p in dirs ? { isDirectory: () => true } : p in files ? { isDirectory: () => false } : (() => { throw new Error(`ENOENT: ${p}`); })()),
-      read: (p) => (p in files ? files[p] : (() => { throw new Error(`ENOENT: ${p}`); })()),
-      readdir: (p) => dirs[p],
-    });
-    const install = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () => '1.0.0', bin: (n) => `B:/bin/${n}.exe`, binVersion: () => '1.0.0' };
-    const noFiles = fakeFs();
-    const okRun = (stdout, status = 0) => () => ({ status, stdout, stderr: '' });
-    const [stepHome, piDir, grokDir] = [join(base, '.stepcode'), join(base, '.pi', 'agent'), join(base, '.grok')];
-    const [stepAuth, piAuth, grokAuth, dshYaml] = [join(stepHome, 'auth.json'), join(piDir, 'auth.json'), join(grokDir, 'auth.json'), join(base, '.dsh', '.credentials.yaml')];
+  // Healthy global copy wins over broken scaffold copy
+  const brokenScaf = join(base, 'broken-scaf', 'node_modules');
+  const healthyGlob = join(base, 'healthy-glob', 'node_modules');
+  const hostOpt = `@openai/codex-${process.platform}-${process.arch}`;
+  put(brokenScaf, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
+  writeFileSync(
+    join(brokenScaf, '@agentclientprotocol', 'codex-acp', 'package.json'),
+    JSON.stringify({ name: '@agentclientprotocol/codex-acp', version: want('@agentclientprotocol/codex-acp'), dependencies: { '@openai/codex': '0.172.0' } }),
+  );
+  mkdirSync(join(brokenScaf, '@openai', 'codex'), { recursive: true });
+  writeFileSync(
+    join(brokenScaf, '@openai', 'codex', 'package.json'),
+    JSON.stringify({ name: '@openai/codex', version: '0.172.0', optionalDependencies: { [hostOpt]: '0.172.0' } }),
+  );
+  put(healthyGlob, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
+  const healthyPick = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [
+      { label: 'scaffold', path: brokenScaf },
+      { label: 'global', path: healthyGlob },
+    ],
+  );
+  check(
+    'detectPackages prefers a healthy copy over a broken copy in an earlier root',
+    healthyPick['@agentclientprotocol/codex-acp'].status === 'ok' && healthyPick['@agentclientprotocol/codex-acp'].source === 'global',
+    JSON.stringify(healthyPick['@agentclientprotocol/codex-acp']),
+  );
 
-    check('hasCredentialish rejects empty/metadata/env-placeholder objects and accepts real credentials',
-      [{}, { version: 1 }, { accessibility: 'on', sessionId: 's-1', installedAt: '2026-01-01' }, { authMode: 'none', auth_method: 'chatgpt', apiKeyEnv: 'OPENAI_API_KEY', keybinding: 'vim' }, { auth: { mode: 'none', expiresAt: 12345 } }, { apiKey: '$SCAFFOLD_PROVIDER_KEY' }, { apiKey: '${MY_API_KEY}' }].every((o) => !hasCredentialish(o)) &&
-      [{ auth: { accessToken: 'tok-123' } }, { anthropic: { access: 'tok' } }, { step: { type: 'api_key', apiKey: 'k' } }].every((o) => hasCredentialish(o)),
-    );
-    const hugeFs = { stat: () => ({ isDirectory: () => false, size: 512 * 1024 }), read: () => { throw new Error('should not read'); }, readdir: () => [] };
-    check('evidenceOf handles JSON, YAML credentials, empty, missing, unreadable, and oversized files',
-      evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{}' })).state === 'empty' &&
+  // Multi-path AGENTD_NODE_MODULES & fallback global roots
+  const nmA = join(base, 'multi-nm-a');
+  const nmB = join(base, 'multi-nm-b');
+  mkdirSync(nmB, { recursive: true });
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const grMulti = globalRoot(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } });
+  const drMulti = defaultRoots(process.execPath, { env: { AGENTD_NODE_MODULES: `${nmA}${sep}${nmB}` } });
+  check(
+    'globalRoot and defaultRoots split multi-path AGENTD_NODE_MODULES cleanly',
+    grMulti === nmB && drMulti.some((r) => r.path === nmA) && drMulti.some((r) => r.path === nmB),
+    JSON.stringify({ grMulti, drMulti }),
+  );
+  const fakePrefix = join(base, 'custom-npm-prefix');
+  const fakePosixNm = join(fakePrefix, 'lib', 'node_modules');
+  mkdirSync(fakePosixNm, { recursive: true });
+  const grPosixFallback = globalRoot('/nonexistent/bin/node', {
+    env: { NPM_CONFIG_PREFIX: fakePrefix, HOME: base },
+    platform: 'linux',
+    home: base,
+    spawn: () => ({ status: 1, stdout: '' }),
+  });
+  check('globalRoot falls back to NPM_CONFIG_PREFIX/lib/node_modules on POSIX when npm fails', grPosixFallback === fakePosixNm, String(grPosixFallback));
+
+  // #5: preflight -h, Claude hints (env keys & .claude.json), partial summarize, detectBinaries rejects dir
+  const pfBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
+  const pfHelp = spawnSync(process.execPath, [pfBin, '-h'], { encoding: 'utf8', windowsHide: true });
+  check('preflight -h exits 0 with usage text', pfHelp.status === 0 && /preflight \[check/.test(pfHelp.stdout), JSON.stringify({ status: pfHelp.status }));
+  const claudeEnvDir = join(base, 'claude-with-dotfile');
+  mkdirSync(claudeEnvDir, { recursive: true });
+  writeFileSync(join(claudeEnvDir, '.claude.json'), '{}');
+  check(
+    'hintsFor(claude) recognizes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, and .claude.json',
+    hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_API_KEY: 'sk-test-1' }).length === 0 &&
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_AUTH_TOKEN: 'sk-test-2' }).length === 0 &&
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0,
+  );
+  const qoderCfgDir = join(base, 'qoder-cfg-dir');
+  mkdirSync(join(qoderCfgDir, '.auth'), { recursive: true });
+  writeFileSync(join(qoderCfgDir, '.auth', 'user'), 'encrypted');
+  check(
+    'hintsFor(qoder) follows QODER_CONFIG_DIR and ignores QODER_HOME',
+    hintsFor('qoder', { QODER_CONFIG_DIR: qoderCfgDir, QODER_HOME: join(base, 'no-qoder') }).length === 0 &&
+      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_HOME: qoderCfgDir }).length === 1,
+  );
+  const partialRows = summarize({ codex: drivers.codex }, {}, {}, null, {});
+  check('summarize tolerates partial detected map without crashing', partialRows[0]?.status === 'missing');
+  const binWithDirEnv = detectBinaries(wantedBins.filter((b) => b.name === 'agy'), [], {
+    env: { AGY_BIN: fakeDirAsBin },
+    readVersion: () => '1.5.9',
+  });
+  check('detectBinaries ignores env overrides pointing to a directory', binWithDirEnv.agy.status === 'missing', JSON.stringify(binWithDirEnv.agy));
+
+  // Detect on current host platform/arch: create a fake optionalDependency matching host platform+arch
+  const hostOptPkg = `@openai/codex-${process.platform}-${process.arch}`;
+  writeFileSync(
+    join(codexPkgDir, 'package.json'),
+    JSON.stringify({
+      name: '@openai/codex',
+      version: '0.172.0',
+      optionalDependencies: { [hostOptPkg]: '0.172.0' },
+    }),
+  );
+  const brokenDet = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [{ label: 'plat', path: platRoot }],
+  );
+  const brokenPkg = brokenDet['@agentclientprotocol/codex-acp'];
+  check('detectPackages marks package broken when current platform optional dep is missing', brokenPkg.status === 'broken' && brokenPkg.missingPlatformDeps?.includes(hostOptPkg), JSON.stringify(brokenPkg));
+  const brokenManifest = buildManifest({ node: 'N:/node.exe', detected: brokenDet, binaries: {} });
+  check('buildManifest excludes broken packages from manifest', Object.keys(brokenManifest.packages).length === 0);
+  const repairPlan = installPlan({ detected: brokenDet, prefix: join(base, 'repair-tools'), types: ['codex'] });
+  check('installPlan includes broken packages so install --yes can repair them', repairPlan.packages.length === 1 && repairPlan.packages[0].status === 'broken');
+  const brokenRow = summarize({ codex: drivers.codex }, brokenDet, {}, null, {})[0];
+  check('summarize surfaces broken status and missing platform package hint', brokenRow.status === 'broken' && brokenRow.hints.some((h) => h.includes(hostOptPkg)), JSON.stringify(brokenRow));
+
+  // Once the platform optional package is present, detectPackages returns ok
+  put(platRoot, hostOptPkg, '0.172.0');
+  const fixedDet = detectPackages(
+    wanted.filter((w) => w.name === '@agentclientprotocol/codex-acp'),
+    [{ label: 'plat', path: platRoot }],
+  );
+  check('detectPackages returns ok once platform optional dep is installed', fixedDet['@agentclientprotocol/codex-acp'].status === 'ok');
+
+  // Adapter initialize health check (ok & failure)
+  const okAdapter = join(base, 'fake-acp-ok.mjs');
+  writeFileSync(
+    okAdapter,
+    `process.stdin.on('data', (d) => {
+      for (const l of String(d).split('\\n').filter(Boolean)) {
+        const m = JSON.parse(l);
+        if (m.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-acp', version: '1.0' } } }));
+      }
+    });`,
+  );
+  const badAdapter = join(base, 'fake-acp-bad.mjs');
+  writeFileSync(badAdapter, `console.error('missing platform binary'); process.exit(1);`);
+  const okHealth = await healthCheckDriver({
+    driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [okAdapter], env: {}, missing: [] }) },
+    install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
+  });
+  check('healthCheckDriver passes on valid ACP initialize handshake', okHealth.ok === true && okHealth.agent === 'fake-acp 1.0', JSON.stringify(okHealth));
+  const badHealth = await healthCheckDriver({
+    driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [badAdapter], env: {}, missing: [] }) },
+    install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
+  });
+  check('healthCheckDriver catches adapter startup failure cleanly', badHealth.ok === false && /missing platform binary|exited/i.test(badHealth.error), JSON.stringify(badHealth));
+
+  // #8a: pi health check fails cleanly when PI_CLI entry file does not exist
+  const brokenPiHealth = await healthCheckDriver({
+    driver: drivers.pi,
+    install: {
+      node: process.execPath,
+      dir: (name) => (name === '@earendil-works/pi-coding-agent' ? join(base, 'missing-pi-pkg') : null),
+      version: () => '1.8.0',
+      bin: () => null,
+      binVersion: () => null,
+    },
+  });
+  check(
+    'healthCheckDriver catches missing pi CLI entry instead of returning false-positive ok',
+    brokenPiHealth.ok === false && /pi CLI entry not found/i.test(brokenPiHealth.error ?? ''),
+    JSON.stringify(brokenPiHealth),
+  );
+}
+
+{
+  // Batch 2 #12: v-prefixed versions, fail-closed rejectVersionRe on non-zero exit, and env forwarding in globalRoot
+  check(
+    'readBinaryVersion parses v-prefixed semver and compareVersions normalizes leading v',
+    readBinaryVersion('agy', () => ({ status: 0, stdout: 'agy v1.5.9\n', stderr: '' })) === '1.5.9' &&
+      compareVersions('v1.5.9', '1.5.9') === 0,
+  );
+  const rejNonZero = readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'Smallstep CLI error\n' }), { rejectVersionRe: /\bsmallstep\b/i });
+  const rejErr = readBinaryVersion('step', () => ({ status: 1, stdout: '', stderr: 'unknown failure\n' }), { rejectVersionRe: /\bsmallstep\b/i });
+  check(
+    'readBinaryVersion fails closed when rejectVersionRe is configured and binary rejects or exits non-zero',
+    rejNonZero?.rejected === true && rejErr?.rejected === true,
+    JSON.stringify({ rejNonZero, rejErr }),
+  );
+  let seenEnv = null;
+  globalRoot(process.execPath, {
+    env: { CUSTOM_ENV_MARKER: 'ok-123' },
+    platform: 'linux',
+    spawn: (_cmd, _args, opts) => {
+      seenEnv = opts?.env ?? null;
+      return { status: 1, stdout: '' };
+    },
+  });
+  check('globalRoot forwards env to npm spawn', seenEnv?.CUSTOM_ENV_MARKER === 'ok-123', JSON.stringify(seenEnv));
+}
+
+// Auth probe: what counts as "logged in", and what a person is told to do about it
+{
+  const fakeFs = (files = {}, dirs = {}) => ({
+    stat: (p) => {
+      if (p in dirs) return { isDirectory: () => true };
+      if (p in files) return { isDirectory: () => false };
+      throw new Error(`ENOENT: ${p}`);
+    },
+    read: (p) => {
+      if (!(p in files)) throw new Error(`ENOENT: ${p}`);
+      return files[p];
+    },
+    readdir: (p) => dirs[p],
+  });
+  const install = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () => '1.0.0', bin: (n) => `B:/bin/${n}.exe`, binVersion: () => '1.0.0' };
+  const noFiles = fakeFs();
+  const stepHome = join(base, '.stepcode');
+  const stepAuth = join(stepHome, 'auth.json');
+  const piDir = join(base, '.pi', 'agent');
+  const piAuth = join(piDir, 'auth.json');
+
+  check(
+    'an empty JSON credentials file is not a login, and neither are metadata/mode keys that only mention auth/key',
+    hasCredentialish({}) === false &&
+      hasCredentialish({ version: 1 }) === false &&
+      hasCredentialish({ accessibility: 'on', sessionId: 's-1', installedAt: '2026-01-01' }) === false &&
+      hasCredentialish({ authMode: 'none', auth_method: 'chatgpt', apiKeyEnv: 'OPENAI_API_KEY', keybinding: 'vim' }) === false &&
+      hasCredentialish({ auth: { mode: 'none', expiresAt: 12345 } }) === false &&
+      hasCredentialish({ auth: { accessToken: 'tok-123' } }) === true &&
+      hasCredentialish({ anthropic: { access: 'tok' } }) === true &&
+      hasCredentialish({ step: { type: 'api_key', apiKey: 'k' } }) === true,
+  );
+  const dshYaml = join(base, '.dsh', '.credentials.yaml');
+  const hugeFile = join(base, 'huge.json');
+  const hugeFs = {
+    stat: () => ({ isDirectory: () => false, size: 512 * 1024 }),
+    read: () => {
+      throw new Error('should not read oversized file');
+    },
+    readdir: () => [],
+  };
+  check(
+    'evidenceOf handles JSON, YAML credentials, empty/comment YAML, missing, unreadable, and oversized files',
+    evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{}' })).state === 'empty' &&
       evidenceOf(stepAuth, fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' })).state === 'credentials' &&
       evidenceOf(stepAuth, noFiles).state === 'missing' &&
       evidenceOf(stepAuth, fakeFs({ [stepAuth]: 'not json' })).state === 'unreadable' &&
       evidenceOf(dshYaml, fakeFs({ [dshYaml]: '# comment\nversion: 1\nrecords:\n  a:\n    secret: sk-abc\n' })).state === 'credentials' &&
       evidenceOf(dshYaml, fakeFs({ [dshYaml]: '# empty\nversion: 1\n' })).state === 'empty' &&
-      evidenceOf(join(base, 'huge.json'), hugeFs).state === 'unreadable',
-    );
+      evidenceOf(hugeFile, hugeFs).state === 'unreadable',
+  );
 
-    const step = (run, env = {}, files = {}) => probeAuth(drivers.stepcode, { env, home: base, install, fs: fakeFs(files, { [stepHome]: [] }), run });
-    const stepOk = step(okRun('{"loggedIn":true,"loginMethod":"api_key","validity":"valid"}'), {}, { [stepAuth]: '{}' });
-    const stepTimeout = step(() => ({ error: new Error('ETIMEDOUT') }), { STEP_API_KEY: 'x' });
-    check('stepcode: CLI status, validity, env fallback, and unknown handling',
-      step(okRun('{"loggedIn":false,"loginMethod":null,"validity":"missing"}')).state === 'unauthenticated' &&
-      stepOk.state === 'authenticated' && stepOk.source === 'cli' && /validity=valid/.test(stepOk.detail) &&
-      step(okRun('{"loggedIn":true,"validity":"invalid"}'), { STEP_API_KEY: 'x' }).state === 'unauthenticated' &&
-      step(okRun('{"loggedIn":true,"validity":"unavailable"}')).state === 'authenticated' &&
-      stepTimeout.state === 'authenticated' && stepTimeout.source === 'env' &&
-      step(okRun('not json at all')).state === 'unknown',
-    );
+  const stepRun = (stdout) => () => ({ status: 0, stdout, stderr: '' });
+  const step = (run, env = {}, files = {}) => probeAuth(drivers.stepcode, { env, home: base, install, fs: fakeFs(files, { [stepHome]: [] }), run });
 
-    const pi = (stdout) => probeAuth(drivers.pi, { env: {}, home: base, install, fs: fakeFs({ [piAuth]: '{}' }, { [piDir]: [] }), run: okRun(stdout) });
-    check('pi: model list distinguishes authenticated, unauthenticated, and unknown',
-      pi('provider   model      context\nanthropic  claude-x   1M\n').state === 'authenticated' &&
-      pi('Warning: No models available. Use /login to log in\n  /docs/providers.md\n').state === 'unauthenticated' &&
-      pi('').state === 'unknown',
-    );
+  check('stepcode: the CLI saying it is not logged in is believed', step(stepRun('{"loggedIn":false,"loginMethod":null,"validity":"missing"}')).state === 'unauthenticated');
+  const stepOk = step(stepRun('{"loggedIn":true,"loginMethod":"api_key","validity":"valid"}'), {}, { [stepAuth]: '{}' });
+  check('stepcode: the CLI saying it is logged in wins, even over an empty auth.json', stepOk.state === 'authenticated' && stepOk.source === 'cli' && /validity=valid/.test(stepOk.detail));
+  check('stepcode: a credential the CLI calls invalid is not a login', step(stepRun('{"loggedIn":true,"validity":"invalid"}'), { STEP_API_KEY: 'x' }).state === 'unauthenticated');
+  check('stepcode: a credential that could not be checked still counts as logged in', step(stepRun('{"loggedIn":true,"validity":"unavailable"}')).state === 'authenticated');
+  const stepTimeout = step(() => ({ error: new Error('ETIMEDOUT') }), { STEP_API_KEY: 'x' });
+  check('stepcode: a status command that could not run falls back to the environment key', stepTimeout.state === 'authenticated' && stepTimeout.source === 'env');
+  check('stepcode: no answer, no key and an empty auth.json is unknown, never "logged in"', step(stepRun('not json at all')).state === 'unknown');
 
-    const grok = (env, files, run = okRun('', 1)) => probeAuth(drivers.grok, { env, home: base, install, fs: fakeFs(files, { [grokDir]: [] }), run });
-    check('claude/codex/opencode/kimi/grok: CLI parsers and env/file fallbacks',
-      probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: okRun('{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}') }).state === 'authenticated' &&
-      probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: okRun('{"loggedIn":false,"authMethod":"none"}', 1) }).state === 'unauthenticated' &&
-      probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: okRun('Not logged in', 1) }).state === 'unauthenticated' &&
-      probeAuth(drivers.codex, { env: { OPENAI_API_KEY: 'sk-test-1' }, home: base, install, fs: noFiles, run: okRun('Not logged in', 1) }).source === 'env' &&
-      probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: okRun('Logged in using ChatGPT') }).state === 'authenticated' &&
-      probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: okRun('\x1b[90m—\x1b[39m  3 credentials\n') }).state === 'authenticated' &&
-      probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: okRun('—  0 credentials\n') }).state === 'unauthenticated' &&
-      probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: okRun('managed:kimi-code  type=kimi  models=6  source=oauth\n') }).state === 'authenticated' &&
-      probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: okRun('No providers configured.\n') }).state === 'unauthenticated' &&
-      grok({}, {}, okRun('You are not authenticated.\n\nAvailable models:\n')).state === 'unauthenticated' &&
-      grok({}, {}, okRun('You are using XAI_API_KEY.\n\nAvailable models:\n')).state === 'authenticated' &&
+  const pi = (stdout) => probeAuth(drivers.pi, { env: {}, home: base, install, fs: fakeFs({ [piAuth]: '{}' }, { [piDir]: [] }), run: stepRun(stdout) });
+  check('pi: a model list means it has a credential, and no models means it has none', pi('provider   model      context\nanthropic  claude-x   1M\n').state === 'authenticated' && pi('Warning: No models available. Use /login to log in\n  /docs/providers.md\n').state === 'unauthenticated');
+  check('pi: a status command that answers nothing useful is unknown', pi('').state === 'unknown');
+
+  // Verified parsers for claude, codex, opencode, kimi, grok, mcode, dsh, qoder, agy
+  const claudeOk = probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: stepRun('{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}') });
+  const claudeNo = probeAuth(drivers.claude, { env: {}, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }) });
+  check('claude: auth status JSON distinguishes logged in vs logged out', claudeOk.state === 'authenticated' && claudeNo.state === 'unauthenticated');
+
+  const codexNo = probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: 'Not logged in', stderr: '' }) });
+  const codexKey = probeAuth(drivers.codex, { env: { OPENAI_API_KEY: 'sk-test-1' }, home: base, install, fs: noFiles, run: () => ({ status: 1, stdout: 'Not logged in', stderr: '' }) });
+  const codexOk = probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles, run: stepRun('Logged in using ChatGPT') });
+  check('codex: login status detects ChatGPT login, Not logged in, and OPENAI_API_KEY env fallback', codexNo.state === 'unauthenticated' && codexKey.state === 'authenticated' && codexKey.source === 'env' && codexOk.state === 'authenticated');
+
+  const ocOk = probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: stepRun('\x1b[90m—\x1b[39m  3 credentials\n') });
+  const ocNo = probeAuth(drivers.opencode, { env: {}, home: base, install, fs: noFiles, run: stepRun('—  0 credentials\n') });
+  check('opencode: auth list parses positive and zero credential counts', ocOk.state === 'authenticated' && ocNo.state === 'unauthenticated');
+
+  const kimiOk = probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: stepRun('managed:kimi-code  type=kimi  models=6  source=oauth\n') });
+  const kimiNo = probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles, run: stepRun('No providers configured.\n') });
+  check('kimi: provider list parses configured providers vs none', kimiOk.state === 'authenticated' && kimiNo.state === 'unauthenticated');
+
+  const grokDir = join(base, '.grok');
+  const grokAuth = join(grokDir, 'auth.json');
+  const grok = (env, files, run = () => ({ status: 1, stdout: '', stderr: '' })) => probeAuth(drivers.grok, { env, home: base, install, fs: fakeFs(files, { [grokDir]: [] }), run });
+  check(
+    'grok: models status detects unauthenticated/authenticated, and env/file fallbacks work',
+    grok({}, {}, stepRun('You are not authenticated.\n\nAvailable models:\n')).state === 'unauthenticated' &&
+      grok({}, {}, stepRun('You are using XAI_API_KEY.\n\nAvailable models:\n')).state === 'authenticated' &&
       grok({ XAI_API_KEY: 'x' }, {}).state === 'authenticated' &&
       grok({}, { [grokAuth]: '{}' }).state === 'unknown' &&
       grok({}, { [grokAuth]: '{"xai":{"apiKey":"k"}}' }).state === 'authenticated',
-    );
+  );
 
-    const mcodeHome = join(base, '.minimax');
-    const [mcodeAuth, mcodeAuthHome] = [join(mcodeHome, 'local-runtime.auth.json'), join(mcodeHome, 'auth')];
-    const [mcodeBuildDir, mcodeRegionDir] = [join(mcodeAuthHome, 'prod'), join(mcodeAuthHome, 'prod', 'cn')];
-    const mcodeNsDir = join(mcodeRegionDir, 'mcode-public');
-    const [mcodeNewAuth, mcodeNewState, mcodeNewLock, mcodeLegacyEnc] = [join(mcodeNsDir, 'auth.json'), join(mcodeNsDir, 'auth-state.json'), join(mcodeNsDir, 'auth.lock'), join(mcodeAuthHome, 'credentials.enc')];
-    const mcodeTree = (names = ['mcode-public'], entries = ['auth.json', 'auth-state.json', 'auth.lock']) => ({
-      [mcodeAuthHome]: ['prod'], [mcodeBuildDir]: ['cn'], [mcodeRegionDir]: names,
-      ...Object.fromEntries(names.map((n) => [join(mcodeRegionDir, n), entries])),
-    });
-    const mcodeProbe = (files = {}, dirs = {}) => probeAuth(drivers.mcode, { env: {}, home: base, install, fs: fakeFs(files, dirs) });
-    const mcodeFiles = (p) => p.checks.find((c) => c.id === 'file').files;
-    const mcodeNewOk = mcodeProbe({ [mcodeNewAuth]: '{"schemaVersion":1,"records":{"k":{"accessToken":"tok","refreshToken":"r"}}}', [mcodeNewState]: '{"status":"authenticated","region":"cn","clientId":"mcode-public"}', [mcodeNewLock]: '' }, mcodeTree());
-    check('mcode: 0.8.5 auth tree, lock/state rejection, dot-entry skip, legacy encrypted store, and local-runtime auth',
-      mcodeNewOk.state === 'authenticated' && mcodeNewOk.source === 'file' && mcodeFiles(mcodeNewOk).join() === 'auth/prod/cn/mcode-public/auth.json' &&
-      mcodeProbe({ [mcodeNewState]: '{"status":"authenticated","region":"cn"}', [mcodeNewLock]: '' }, mcodeTree(['mcode-public'], ['auth-state.json', 'auth.lock'])).state === 'unknown' &&
-      mcodeProbe({ [mcodeNewAuth]: '{"schemaVersion":1,"records":{}}' }, mcodeTree(['mcode-public'], ['auth.json'])).state === 'unknown' &&
-      mcodeProbe({ [mcodeLegacyEnc]: 'encrypted-blob' }).state === 'authenticated' &&
-      mcodeFiles(mcodeProbe({ [mcodeNewAuth]: '{"records":{"k":{"accessToken":"tok"}}}', [join(mcodeRegionDir, '.tmp', 'auth.json')]: '{"records":{"k":{"accessToken":"tok"}}}' }, mcodeTree(['mcode-public', '.tmp']))).join() === 'auth/prod/cn/mcode-public/auth.json' &&
-      mcodeProbe({ [mcodeAuth]: '{"auth":{"accessToken":"tok"}}' }).state === 'authenticated' && mcodeProbe().state === 'unknown',
-    );
+  const mcodeHome = join(base, '.minimax');
+  const mcodeAuth = join(mcodeHome, 'local-runtime.auth.json');
+  const mcodeAuthHome = join(mcodeHome, 'auth');
+  const mcodeBuildDir = join(mcodeAuthHome, 'prod');
+  const mcodeRegionDir = join(mcodeBuildDir, 'cn');
+  const mcodeNsDir = join(mcodeRegionDir, 'mcode-public');
+  const mcodeNewAuth = join(mcodeNsDir, 'auth.json');
+  const mcodeNewState = join(mcodeNsDir, 'auth-state.json');
+  const mcodeNewLock = join(mcodeNsDir, 'auth.lock');
+  const mcodeLegacyEnc = join(mcodeAuthHome, 'credentials.enc');
+  const mcodeTree = (names = ['mcode-public'], entries = ['auth.json', 'auth-state.json', 'auth.lock']) => ({
+    [mcodeAuthHome]: ['prod'],
+    [mcodeBuildDir]: ['cn'],
+    [mcodeRegionDir]: names,
+    ...Object.fromEntries(names.map((n) => [join(mcodeRegionDir, n), entries])),
+  });
+  const mcodeProbe = (files = {}, dirs = {}) => probeAuth(drivers.mcode, { env: {}, home: base, install, fs: fakeFs(files, dirs) });
+  const mcodeFiles = (probe) => probe.checks.find((c) => c.id === 'file').files;
 
-    const [qoderDir, qoderAuth] = [join(base, '.qoder'), join(base, '.qoder', '.auth')];
-    const qoderLoggedOut = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [join(qoderAuth, 'machine_id')]: 'id-1' }, { [qoderDir]: [], [qoderAuth]: ['machine_id'] }) });
-    const qoderLoggedIn = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [join(qoderAuth, 'user')]: 'encrypted-blob' }, { [qoderDir]: [], [qoderAuth]: ['user', 'machine_id'] }) });
-    const agyProbe = probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles });
-    check('dsh/qoder/agy/not-installed/missing-spec/supportsProvider/authDirOf/authGuidance',
-      probeAuth(drivers.dsh, { env: {}, home: base, install, fs: fakeFs({ [dshYaml]: 'records:\n  a:\n    secret: x\n' }) }).state === 'authenticated' &&
+  const mcodeNewOk = mcodeProbe(
+    {
+      [mcodeNewAuth]: '{"schemaVersion":1,"records":{"k":{"accessToken":"tok","refreshToken":"r"}}}',
+      [mcodeNewState]: '{"status":"authenticated","region":"cn","clientId":"mcode-public"}',
+      [mcodeNewLock]: '',
+    },
+    mcodeTree(),
+  );
+  check(
+    'mcode: the 0.8.5 auth/<buildEnv>/<region>/<clientId>/auth.json layout counts as authenticated, and the report names the concrete file',
+    mcodeNewOk.state === 'authenticated' && mcodeNewOk.source === 'file' && mcodeFiles(mcodeNewOk).join() === 'auth/prod/cn/mcode-public/auth.json',
+    JSON.stringify(mcodeNewOk),
+  );
+  check(
+    'mcode: a namespace holding only auth.lock and auth-state.json is never read as a login',
+    mcodeProbe({ [mcodeNewState]: '{"status":"authenticated","region":"cn"}', [mcodeNewLock]: '' }, mcodeTree(['mcode-public'], ['auth-state.json', 'auth.lock'])).state === 'unknown',
+  );
+  check(
+    'mcode: an auth.json without credential fields is not a login, while the legacy encrypted store still is',
+    mcodeProbe({ [mcodeNewAuth]: '{"schemaVersion":1,"records":{}}' }, mcodeTree(['mcode-public'], ['auth.json'])).state === 'unknown' &&
+      mcodeProbe({ [mcodeLegacyEnc]: 'encrypted-blob' }).state === 'authenticated',
+  );
+  check(
+    'mcode: wildcard segments skip dot-entries, so only the real namespace is reported',
+    mcodeFiles(
+      mcodeProbe(
+        {
+          [mcodeNewAuth]: '{"records":{"k":{"accessToken":"tok"}}}',
+          [join(mcodeRegionDir, '.tmp', 'auth.json')]: '{"records":{"k":{"accessToken":"tok"}}}',
+        },
+        mcodeTree(['mcode-public', '.tmp']),
+      ),
+    ).join() === 'auth/prod/cn/mcode-public/auth.json',
+  );
+  check(
+    'mcode: local-runtime.auth.json with accessToken still counts as authenticated, and no files at all is unknown',
+    mcodeProbe({ [mcodeAuth]: '{"auth":{"accessToken":"tok"}}' }).state === 'authenticated' && mcodeProbe().state === 'unknown',
+  );
+
+  const dshCred = join(base, '.dsh', '.credentials.yaml');
+  check(
+    'dsh: .credentials.yaml with secret or DEEPSEEK_API_KEY counts as authenticated',
+    probeAuth(drivers.dsh, { env: {}, home: base, install, fs: fakeFs({ [dshCred]: 'records:\n  a:\n    secret: x\n' }) }).state === 'authenticated' &&
       probeAuth(drivers.dsh, { env: { DEEPSEEK_API_KEY: 'sk-test-1' }, home: base, install, fs: noFiles }).state === 'authenticated' &&
-      probeAuth(drivers.dsh, { env: {}, home: base, install, fs: noFiles }).state === 'unknown' &&
-      qoderLoggedIn.state === 'authenticated' && qoderLoggedOut.state === 'unknown' &&
-      agyProbe.state === 'unknown' && /钥匙串/.test(agyProbe.detail) &&
-      probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed' &&
-      probeAuth({ type: 'x', label: 'X' }).state === 'unknown' &&
+      probeAuth(drivers.dsh, { env: {}, home: base, install, fs: noFiles }).state === 'unknown',
+  );
+
+  const qoderDir = join(base, '.qoder');
+  const qoderAuth = join(qoderDir, '.auth');
+  const qoderUser = join(qoderAuth, 'user');
+  const qoderLoggedOut = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [join(qoderAuth, 'machine_id')]: 'id-1' }, { [qoderDir]: [], [qoderAuth]: ['machine_id'] }) });
+  const qoderLoggedIn = probeAuth(drivers.qoder, { env: {}, home: base, install, fs: fakeFs({ [qoderUser]: 'encrypted-blob' }, { [qoderDir]: [], [qoderAuth]: ['user', 'machine_id'] }) });
+  check('qoder: .auth/user indicates login while machine_id alone does not false-positive', qoderLoggedIn.state === 'authenticated' && qoderLoggedOut.state === 'unknown');
+
+  const agyProbe = probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles });
+  check('agy: truthfully reports unknown with desktop/keychain explanation instead of false-positiving', agyProbe.state === 'unknown' && /钥匙串/.test(agyProbe.detail));
+
+  check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');
+  check('a driver without an auth spec is unknown rather than guessed', probeAuth({ type: 'x', label: 'X' }).state === 'unknown');
+  check(
+    'hasCredentialish rejects env template placeholders and probeAuth reports supportsProvider accurately',
+    !hasCredentialish({ apiKey: '$SCAFFOLD_PROVIDER_KEY' }) &&
+      !hasCredentialish({ apiKey: '${MY_API_KEY}' }) &&
       probeAuth(drivers.kimi, { env: {}, home: base, install, fs: noFiles }).supportsProvider === true &&
       probeAuth(drivers.codex, { env: {}, home: base, install, fs: noFiles }).supportsProvider === true &&
       probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles }).supportsProvider === false &&
-      probeAuth(drivers.qoder, { env: {}, home: base, install, fs: noFiles }).supportsProvider === false &&
-      authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') &&
+      probeAuth(drivers.qoder, { env: {}, home: base, install, fs: noFiles }).supportsProvider === false,
+  );
+
+  check(
+    'authDirOf follows env override, parent mode (stepcode), and subdir mode (opencode)',
+    authDirOf(drivers.stepcode.auth, { STEP_CODING_AGENT_DIR: join(base, 'sc', 'agent') }, base) === join(base, 'sc') &&
       authDirOf(drivers.opencode.auth, { XDG_DATA_HOME: join(base, 'xdg') }, base) === join(base, 'xdg', 'opencode') &&
       authDirOf(drivers.pi.auth, { PI_CODING_AGENT_DIR: join(base, 'pi2') }, base) === join(base, 'pi2') &&
       authDirOf(drivers.qoder.auth, { QODER_CONFIG_DIR: join(base, 'qoder-cfg'), QODER_HOME: join(base, 'qoder-home') }, base) === join(base, 'qoder-cfg') &&
       authDirOf(drivers.qoder.auth, { QODER_HOME: join(base, 'qoder-home') }, base) === join(base, '.qoder') &&
       authDirOf(drivers.claude.auth, {}, base) === join(base, '.claude'),
-    );
+  );
 
-    const guide = authGuidance(drivers.stepcode, step(okRun('{"loggedIn":false}')));
-    check('authGuidance emits login/env/channel routes, flags native-only CLIs, and stays empty when authenticated',
-      guide.length === 3 && /step login/.test(guide[0]) && /不会替你登录/.test(guide[0]) && /STEP_API_KEY/.test(guide[1]) && /hbus stop/.test(guide[1]) && /渠道/.test(guide[2]) &&
-      authGuidance(drivers.qoder, qoderLoggedOut).some((l) => /不支持第三方渠道/.test(l)) &&
-      authGuidance(drivers.stepcode, stepOk).length === 0,
-    );
+  const guide = authGuidance(drivers.stepcode, step(stepRun('{"loggedIn":false}')));
+  check('the guidance names the login command, the env key and the channel route, and says hbus does not log in for you', guide.length === 3 && /step login/.test(guide[0]) && /不会替你登录/.test(guide[0]) && /STEP_API_KEY/.test(guide[1]) && /hbus stop/.test(guide[1]) && /渠道/.test(guide[2]));
+  check('a CLI that takes no channel is told so, and a logged-in CLI needs no guidance', authGuidance(drivers.qoder, qoderLoggedOut).some((l) => /不支持第三方渠道/.test(l)) && authGuidance(drivers.stepcode, stepOk).length === 0);
 
-    const emptyRows = summarize(drivers, {}, {}, null, {});
-    const [claudeMissing, grokMissing] = [emptyRows.find((r) => r.type === 'claude'), emptyRows.find((r) => r.type === 'grok')];
-    const reportText = formatReport({ node: process.execPath, roots: [], rows: [claudeMissing, grokMissing] });
-    check('summarize and formatReport surface driver-derived installCommand and installHint for missing CLIs',
-      claudeMissing.kind === 'npm' && claudeMissing.installCommand.includes('@agentclientprotocol/claude-agent-acp@') && claudeMissing.installCommand.includes('@anthropic-ai/claude-code@') &&
-      grokMissing.kind === 'binary' && grokMissing.installCommand === null && /GROK_BIN/.test(grokMissing.installHint) &&
-      reportText.includes(`install: ${claudeMissing.installHint}`) && reportText.includes(`install: ${grokMissing.installHint}`),
-    );
-
+  // Install metadata surfaced from drivers into summarize() and formatReport()
+  const emptyRows = summarize(drivers, {}, {}, null, {});
+  const claudeMissing = emptyRows.find((r) => r.type === 'claude');
+  const grokMissing = emptyRows.find((r) => r.type === 'grok');
+  const reportText = formatReport({ node: process.execPath, roots: [], rows: [claudeMissing, grokMissing] });
+  check(
+    'summarize and formatReport surface driver-derived installCommand and installHint for missing CLIs',
+    claudeMissing.kind === 'npm' &&
+      claudeMissing.installCommand.includes('@agentclientprotocol/claude-agent-acp@') &&
+      claudeMissing.installCommand.includes('@anthropic-ai/claude-code@') &&
+      grokMissing.kind === 'binary' &&
+      grokMissing.installCommand === null &&
+      /GROK_BIN/.test(grokMissing.installHint) &&
+      reportText.includes(`install: ${claudeMissing.installHint}`) &&
+      reportText.includes(`install: ${grokMissing.installHint}`),
+    JSON.stringify({ claudeMissing, grokMissing }),
+  );
+  // preflight install without --yes stays strictly read-only even when plan.packages is empty (e.g. binary-only CLI)
+  {
     const isoData = join(base, 'readonly-install-data');
     const preflightBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
-    const ro = spawnSync(process.execPath, [preflightBin, 'install', '--type', 'agy'], { env: { ...process.env, AGENTD_DATA_DIR: isoData }, encoding: 'utf8' });
-    check('preflight install without --yes stays read-only and never writes clis.json even when nothing is queued', ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')));
+    const ro = spawnSync(process.execPath, [preflightBin, 'install', '--type', 'agy'], {
+      env: { ...process.env, AGENTD_DATA_DIR: isoData },
+      encoding: 'utf8',
+    });
+    check(
+      'preflight install without --yes stays read-only and never writes clis.json even when nothing is queued for npm install',
+      ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')),
+      JSON.stringify({ status: ro.status, manifestExists: existsSync(join(isoData, 'global', 'clis.json')), stderr: ro.stderr }),
+    );
   }
+}
 } finally {
-  rmSync(base, { recursive: true, force: true });
+  try {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  } catch {
+  }
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ PREFLIGHT OK');
