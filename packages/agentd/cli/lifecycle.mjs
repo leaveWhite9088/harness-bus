@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
@@ -59,7 +60,7 @@ function initInstallGuideLines(rows) {
       const login = r.login ? `；登录: ${r.login}` : '';
       return `  - ${String(r.label || r.type).padEnd(12)} ${cmd}${login}`;
     }),
-    '  （运行 "hbus doctor" 可查看全部 11 款工具的已验证版本号与精确安装命令；安装或修复完成后运行 "hbus init && hbus doctor --probe" 验证。）',
+    `  （运行 "hbus doctor" 可查看全部 ${cliCapabilityGroups().total} 款工具的已验证版本号与精确安装命令；安装或修复完成后运行 "hbus init && hbus doctor --probe" 验证。）`,
   ];
 }
 

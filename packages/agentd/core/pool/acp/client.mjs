@@ -57,6 +57,7 @@ export class AcpClient {
       getRun: () => this.run,
       getContextSize: () => this.configuredContextSize(),
       onAutoCompact: (info) => this.onCompact?.(info),
+      parseSessionWarning: (meta) => this.spec.driver?.parseSessionWarning?.(meta) ?? null,
     });
     this.onExit = null;
     this.health = new StopHealth();

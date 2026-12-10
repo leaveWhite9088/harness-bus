@@ -1,6 +1,38 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { detectModelFamily, getCliSpec } from '@harness-bus/catalog';
+
+export { detectModelFamily };
+
+export function defineDriver(type, hooks = {}) {
+  const spec = getCliSpec(type);
+  if (!spec) throw new Error(`unknown CLI spec "${type}" in @harness-bus/catalog`);
+  const { auth: hookAuth, provider: hookProvider, ...restHooks } = hooks;
+  const auth = spec.auth
+    ? {
+        ...spec.auth,
+        ...(hookAuth ?? {}),
+        ...(spec.auth.status || hookAuth?.status ? { status: { ...(spec.auth.status ?? {}), ...(hookAuth?.status ?? {}) } } : {}),
+      }
+    : hookAuth;
+  const provider = spec.provider ? { ...spec.provider, ...(hookProvider ?? {}) } : hookProvider;
+  return {
+    type: spec.type,
+    label: spec.label,
+    description: spec.description,
+    authHint: spec.authHint,
+    ...(auth ? { auth } : {}),
+    packages: spec.packages.map((p) => ({ ...p })),
+    ...(spec.binaries.length ? { binaries: spec.binaries.map((b) => ({ ...b })) } : {}),
+    ...(spec.binaryMatch ? { binaryMatch: spec.binaryMatch } : {}),
+    ...(spec.install ? { install: { ...spec.install } } : {}),
+    verified: { ...spec.verified },
+    capabilities: { ...spec.capabilities },
+    ...(provider ? { provider } : {}),
+    ...restHooks,
+  };
+}
 
 export const slash = (p) => String(p).replace(/\\/g, '/');
 
@@ -51,14 +83,6 @@ export const providerModels = (provider, model) =>
 export function contextWindowOf(provider, model, fallback = 200000) {
   const ctx = model ? Number(provider.contexts?.[model]) : NaN;
   return Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : fallback;
-}
-
-export function detectModelFamily(model) {
-  const s = String(model ?? '');
-  if (/deepseek/i.test(s)) return 'deepseek';
-  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return 'zai';
-  if (/qwen|qwq/i.test(s)) return 'qwen';
-  return null;
 }
 
 function stripTomlComment(line) {

@@ -1,26 +1,26 @@
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
 import { modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
+const isPathLine = (l) => /^[/\\]/.test(l) || /^[A-Za-z]:[\\/]/.test(l);
 
-export default {
-  type: 'pi',
-  label: 'Pi',
-  description: 'A separate pi instance, exposed through an ACP adapter over pi RPC mode.',
-  authHint: '运行 "hbus ui" 配置第三方兼容渠道，或在 ~/.pi/agent 中配置凭证',
+function parsePiModelsStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
+  const rows = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !/^warning\b/i.test(l) && !/^no models available/i.test(l) && !isPathLine(l) && !/^provider\s+model\b/i.test(l))
+    .filter((l) => l.split(/\s+/).length >= 3);
+  if (rows.length) return { state: 'authenticated', detail: `该 CLI 列出了 ${rows.length} 个可用模型` };
+  if (/no models available/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 报告没有可用模型（未登录）' };
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的模型列表' };
+}
+
+export default defineDriver('pi', {
   auth: {
-    login: 'pi auth login <provider>',
-    envKeys: [],
-    dir: { env: ['PI_CODING_AGENT_DIR'], home: '.pi/agent' },
-    credentials: ['auth.json'],
     // pi reads a key per provider from the environment, so no fixed env list can answer "logged in?";
     // asking pi itself for its model list does, and it costs no model call.
-    status: { cli: true, args: ['--list-models'], parse: 'models', timeoutMs: 15_000 },
+    status: { parse: parsePiModelsStatus },
   },
-
-  packages: [{ name: PKG, version: '1.8.0' }],
-  verified: { on: '2026-12-07', note: 'rpc mode, rules, /compact and project dispatcher checked on 1.8.0 (earlier 1.5.2)' },
-  capabilities: { compact: '/compact', rules: 'env' },
 
   launch(install, ctx) {
     const missing = [];
@@ -41,6 +41,10 @@ export default {
     return { cli: `${dir}/dist/bundle/cli.js`, missing };
   },
 
+  providerEnv(install, env = {}) {
+    return env?.PI_CLI ? {} : { PI_CLI: this.paths(install).cli };
+  },
+
   instanceEnv({ sessionsDir }) {
     return { PI_SESSION_DIR: sessionsDir };
   },
@@ -50,8 +54,6 @@ export default {
   },
 
   provider: {
-    protocol: 'openai',
-    scope: 'process',
     apply({ provider, endpoint, model, dir, env = {} }) {
       const modelIds = providerModels(provider, model);
       const models = modelIds.map((id) => {
@@ -100,4 +102,4 @@ export default {
   rules({ file }) {
     return file ? { ...NO_RULES, env: { AGENTD_APPEND_SYSTEM_PROMPT_FILE: file } } : RULES_IN_PROMPT;
   },
-};
+});

@@ -7,7 +7,8 @@
 ## 1. 模块分层与边界红线（由 `oxlint` 与 `layers-test.mjs` / `ops-test.mjs` / `static-guards-test.mjs` / `boot-purity-test.mjs` 静态与单测守卫）
 
 - **全仓子目录单入口 + 零循环**：每个功能子目录必配唯一 `index.mjs`/`index.ts` 出口，外部禁绕过出口直引内部文件；全仓导入图严禁静态循环。
-- **`packages/drivers`**：按厂商一工具一子目录（`<cli>/index.mjs` 唯一出口，持续扩展），共享跨平台二进制探测与公共辅助函数收口在 `shared/index.mjs`，对外仅经根 `index.mjs` 导出；零内部依赖，适配器路径由上层注入。池与守护进程只查驱动 `capabilities` 与钩子，严禁硬编码 CLI 名称判断；驱动第三方渠道仅允许进程级无痕隔离（`scope: 'process'`），严禁改写用户宿主全局配置。
+- **`packages/catalog`（Layer 0 零依赖上游清单）**：收口全部原生 CLI 的静态声明（包名/二进制与已验证版本、目录与环境变量、凭据与提示规则、技能分发目标、模型族正则、能力分组、协议与仪表盘主题色），仅允许导入 `node:path` 与自身相对模块，严禁文件/进程 I/O 或任何上层依赖。
+- **`packages/drivers`**：按厂商一工具一子目录（`<cli>/index.mjs` 唯一出口，持续扩展），通过 `defineDriver()` 组合 `@harness-bus/catalog` 静态元信息与驱动自身运行时钩子（启动、规则、渠道配置、状态解析、告警解析等），共享跨平台二进制探测与公共辅助函数收口在 `shared/index.mjs`，对外仅经根 `index.mjs` 导出；仅允许依赖 Layer 0 `@harness-bus/catalog`，适配器路径由上层注入。`core/`、`daemon/` 与 `preflight/src/` 只查清单与驱动 `capabilities`/钩子，严禁硬编码 CLI 名称判断；驱动第三方渠道仅允许进程级无痕隔离（`scope: 'process'`），严禁改写用户宿主全局配置。
 - **`packages/agentd/core`**：严格单向依赖——`base`；`records`、`prompts`、`pi`、`env`；`providers`；`pool`（内部三级单向 `support -> acp -> 顶层池管`）；`threads`（工作目录与按需自建命名会话）。严禁反向依赖 `daemon/`、`client/`、`cli/`、`pi-adapter/`。
 - **单一写入者与外围隔离**：`daemon/` 禁直接读写业务数据（落盘、审计、日志读取与清理、指标与 3000 字回复截断统一收口在 `core/records`），`ops/`（`threads`、`run`、`providers`、`system`）互不导入；`cli/` 严禁导入任何 `core/` 模块，仅通过 `client/index.mjs` 通信；默认数据目录为 `~/.harness-bus`（`AGENTD_DATA_DIR` 覆盖）。
 - **零导入期副作用**：模块导入不得隐式读盘、填池或挂进程退出钩子，统一由 `daemon/agentd.mjs` 显式 `boot()` 按序装配。

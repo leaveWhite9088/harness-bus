@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, contextWindowOf, packageDir, parseToml, unquoteToml } from '../shared/index.mjs';
+import { NO_RULES, contextWindowOf, defineDriver, packageDir, parseToml, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@agentclientprotocol/codex-acp';
 const FULL_ACCESS_MODE = 'agent-full-access';
@@ -63,30 +63,28 @@ function parsePriorCodexConfig(env) {
   }
 }
 
-export default {
-  type: 'codex',
-  label: 'Codex',
-  description: 'OpenAI Codex through the ACP adapter. Uses the ChatGPT login of the Codex app.',
-  authHint: '运行 "codex login" 完成登录，或运行 "hbus ui" 配置第三方兼容渠道',
+function parseCodexStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const loggedLine = lines.find((l) => /\blogged in\b/i.test(l) && !/\bnot logged in\b/i.test(l));
+  if (loggedLine) return { state: 'authenticated', detail: `该 CLI 自报已登录（${loggedLine}）` };
+  if (/\bnot logged in\b/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
+  if (/CODEX_HOME points to .* does not exist/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 配置目录尚未初始化（未登录）' };
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
+}
+
+function parseCodexSessionWarning(meta) {
+  const codexErr = meta?.codex?.error;
+  if (!codexErr || typeof codexErr !== 'object' || !codexErr.willRetry) return null;
+  const raw = [codexErr.message, codexErr.additionalDetails].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
+  return { message: (raw || 'upstream reconnecting').slice(0, 240), willRetry: true };
+}
+
+export default defineDriver('codex', {
   auth: {
-    login: 'codex login',
-    envKeys: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
-    dir: { env: ['CODEX_HOME'], home: '.codex' },
-    credentials: ['auth.json'],
-    status: { optionalBin: 'codex', args: ['login', 'status'], parse: 'codex', envFallback: true, timeoutMs: 8_000 },
-    deviceLogin: {
-      optionalBin: 'codex',
-      args: ['login', '--device-auth'],
-      env: { NO_BROWSER: '1' },
-      requiresCode: true,
-      missingHint: '未检测到 codex 命令，请先安装 @openai/codex（npm install -g @openai/codex）',
-    },
+    status: { parse: parseCodexStatus },
   },
 
-  packages: [{ name: PKG, version: '2.13.0' }],
-  install: { note: '官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp' },
-  verified: { on: '2026-12-07', note: 'rules, MCP servers, /compact, CODEX_CONFIG and full-access headless mode checked on 2.13.0 (earlier 2.12.1)' },
-  capabilities: { compact: '/compact', rules: 'meta' },
+  parseSessionWarning: parseCodexSessionWarning,
 
   launch(install) {
     const missing = [];
@@ -117,8 +115,6 @@ export default {
   endpointInfo: readCodexEndpointInfo,
 
   provider: {
-    protocol: 'openai',
-    scope: 'process',
     apply({ provider, endpoint, model, env = {} }) {
       const ctx = contextWindowOf(provider, model, null);
       const prior = parsePriorCodexConfig(env) ?? {};
@@ -139,4 +135,4 @@ export default {
   rules({ text }) {
     return { ...NO_RULES, meta: { jetbrains: { air: { customInstructions: text } } } };
   },
-};
+});

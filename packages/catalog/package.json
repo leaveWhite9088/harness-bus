@@ -1,0 +1,12 @@
+{
+  "name": "@harness-bus/catalog",
+  "version": "0.2.6",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs"
+  },
+  "scripts": {
+    "test": "node test/catalog-test.mjs"
+  }
+}

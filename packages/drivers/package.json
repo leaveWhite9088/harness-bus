@@ -10,5 +10,8 @@
   },
   "scripts": {
     "test": "node test/drivers-test.mjs"
+  },
+  "dependencies": {
+    "@harness-bus/catalog": "*"
   }
 }

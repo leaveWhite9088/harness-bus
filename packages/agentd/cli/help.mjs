@@ -1,4 +1,9 @@
+import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { providerHelpText } from './provider.mjs';
+
+const CLI_GROUPS = cliCapabilityGroups();
+const STATUS_CLI_TEXT = CLI_GROUPS.statusCommandTypes.join('/');
+const DEVICE_LOGIN_CLI_TEXT = CLI_GROUPS.deviceLoginTypes.join('/');
 
 export function helpText() {
   return [
@@ -59,9 +64,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
 
 说明:
   - 逐个 CLI 判断可用状态（先看能不能用，再谈登没登官方）：原生已登录或已绑定 hbus 第三方渠道均视为可用（渠道可用不催登官方）；
-    原生探测优先问 CLI 自己（claude/codex/stepcode/pi/opencode/kimi/grok 等零模型消耗状态命令），其次看凭证环境变量与真实凭证文件。
+    原生探测优先问 CLI 自己（${STATUS_CLI_TEXT} 等零模型消耗状态命令），其次看凭证环境变量与真实凭证文件。
   - 派活用的是守护进程的环境，它在启动时继承；因此会额外提示“当前终端有、守护进程没有”的凭证变量。
-  - hbus 不会替你登录，也不会在派活或体检时自动触发登录；支持设备码的 CLI（codex/grok/kimi/mcode/qoder/opencode）可显式运行
+  - hbus 不会替你登录，也不会在派活或体检时自动触发登录；支持设备码的 CLI（${DEVICE_LOGIN_CLI_TEXT}）可显式运行
     "hbus auth login <cli>" 启动后台等待并获取官方授权链接与一次性设备码，由你本人在任意浏览器自行完成确认（链接与设备码仅留内存，绝不写盘或日志）。
   - --strict  有已安装的 CLI 既未原生登录也未绑定第三方渠道（未就绪）时以退出码 1 结束，便于脚本判断。`,
 
@@ -205,7 +210,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]
 
 说明:
-  体检 11 款原生 CLI，并向本机已存在的客户端与共享技能目录分发技能。
+  体检 ${CLI_GROUPS.total} 款原生 CLI，并向本机已存在的客户端与共享技能目录分发技能。
   --reset-custom（或 --reset-routing）会重置个人 custom.md，默认保留。
   不接受位置参数。`,
 

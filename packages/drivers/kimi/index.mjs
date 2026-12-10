@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { RULES_IN_PROMPT, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, defineDriver, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.(?:com|ai))(?:\/|$)/i;
@@ -80,32 +80,24 @@ function readMaxContextSize(home) {
   return topMax ?? firstModelMax ?? 262144;
 }
 
-export default {
-  type: 'kimi',
-  label: 'Kimi Code',
-  description: 'Moonshot AI coding agent; native ACP.',
-  authHint: '运行 "kimi" 登录 Kimi 账号，或运行 "hbus ui" 配置第三方兼容渠道',
-  auth: {
-    login: 'kimi login',
-    envKeys: ['KIMI_API_KEY', 'MOONSHOT_API_KEY'],
-    dir: { env: ['KIMI_CODE_HOME'], home: '.kimi-code' },
-    credentials: ['credentials/kimi-code.json'],
-    status: { pkg: PKG, bin: 'kimi', fallback: 'dist/main.mjs', args: ['provider', 'list'], parse: 'kimi', envFallback: true, timeoutMs: 10_000 },
-    deviceLogin: {
-      pkg: PKG,
-      entry: 'dist/main.mjs',
-      args: ['login'],
-      env: { KIMI_CODE_NO_AUTO_UPDATE: '1' },
-      suppressBrowserPath: true,
-      requiresCode: true,
-      regions: ['mainland-cn', 'global'],
-      regionFlag: '--region',
-    },
-  },
+function parseKimiStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
+  if (/no providers configured/i.test(text)) {
+    return { state: 'unauthenticated', detail: '该 CLI 未配置任何模型渠道（未登录）' };
+  }
+  const providers = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /\btype=/.test(l) || /\bsource=/.test(l));
+  if (providers.length) {
+    return { state: 'authenticated', detail: `该 CLI 已配置 ${providers.length} 个可用渠道` };
+  }
+  return { state: 'unknown', detail: '该 CLI 没有给出可判读的渠道列表' };
+}
 
-  packages: [{ name: PKG, version: '2.9.1' }],
-  verified: { on: '2026-12-08', note: 'ACP v1 over stdio, rules in first prompt, MCP servers, /compact and custom provider checked on 2.9.1 (earlier 2.6.3)' },
-  capabilities: { compact: '/compact', rules: 'prompt' },
+export default defineDriver('kimi', {
+  auth: {
+    status: { parse: parseKimiStatus },
+  },
 
   launch(install) {
     const missing = [];
@@ -121,8 +113,6 @@ export default {
   endpointInfo: readKimiEndpointInfo,
 
   provider: {
-    protocol: 'openai',
-    scope: 'process',
     apply({ provider, endpoint, model, dir }) {
       const models = providerModels(provider, model);
       const exact = model || models[0] || null;
@@ -214,4 +204,4 @@ export default {
   rules() {
     return RULES_IN_PROMPT;
   },
-};
+});

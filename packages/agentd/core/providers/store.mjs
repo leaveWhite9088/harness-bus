@@ -12,7 +12,7 @@ import {
   testProvider,
 } from '@harness-bus/drivers';
 import { GLOBAL_DIR, atomicWriteJson, instanceIdOf, workspacePath } from '../base/index.mjs';
-import { PI_ADAPTER_PATH, currentInstall, piPaths } from '../env/index.mjs';
+import { PI_ADAPTER_PATH, currentInstall } from '../env/index.mjs';
 
 export { checkEndpoint };
 
@@ -202,7 +202,8 @@ const safeInstOf = (name) => String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-
 
 export function providerForSpawn({ driver, name, choice, env, probe = false, ephemeral = false }) {
   const p = getProvider(choice.id);
-  if (!env?.PI_CLI && driver.type === 'pi') env = { ...env, PI_CLI: piPaths().cli };
+  const extraEnv = driver.providerEnv?.(currentInstall(), env);
+  if (extraEnv && Object.keys(extraEnv).length) env = { ...env, ...extraEnv };
   const safeInst = safeInstOf(name);
   const dir = probe || ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
   const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });

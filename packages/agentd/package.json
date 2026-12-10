@@ -26,6 +26,7 @@
     "test:cli": "node test/unit/cli-test.mjs"
   },
   "dependencies": {
+    "@harness-bus/catalog": "*",
     "@harness-bus/drivers": "*"
   }
 }

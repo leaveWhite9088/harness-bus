@@ -92,9 +92,12 @@ try {
   check('verifyReleaseBundle fails when dist-pkg artifacts are missing', !missingBundle.ok && missingBundle.errors.length > 0);
 
   mkdirSync(join(tmp, 'dist-pkg', 'bin'), { recursive: true });
+  mkdirSync(join(tmp, 'dist-pkg', 'packages', 'catalog'), { recursive: true });
   mkdirSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'cli', 'skill', 'references'), { recursive: true });
   mkdirSync(join(tmp, 'dist-pkg', 'packages', 'web', 'dist'), { recursive: true });
   writeFileSync(join(tmp, 'dist-pkg', 'package.json'), JSON.stringify({ name: PACKAGE_NAME, version: '0.2.2' }), 'utf8');
+  writeFileSync(join(tmp, 'dist-pkg', 'packages', 'catalog', 'clis.json'), '{"clis":[]}\n', 'utf8');
+  writeFileSync(join(tmp, 'dist-pkg', 'packages', 'catalog', 'index.mjs'), 'export {};\n', 'utf8');
   writeFileSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'package.json'), JSON.stringify({ name: '@harness-bus/agentd', version: '0.2.2' }), 'utf8');
   writeFileSync(join(tmp, 'dist-pkg', 'bin', 'hbus.mjs'), '#!/usr/bin/env node\n', 'utf8');
   writeFileSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'cli', 'skill', 'SKILL.md'), '# skill\n', 'utf8');
@@ -119,10 +122,46 @@ try {
   // Batch 3 #8: driver CLI version discovery, freshness check, and update sync
   const liveDrivers = collectDriverPackages(REPO_ROOT);
   check(
-    'collectDriverPackages finds all 9 npm packages and 3 standalone binaries in live repo',
-    liveDrivers.filter((d) => d.kind === 'npm').length === 9 && liveDrivers.filter((d) => d.kind === 'binary').length === 3,
+    'collectDriverPackages reads packages/catalog/clis.json and finds all 9 npm packages and 3 standalone binaries in live repo',
+    liveDrivers.every((d) => d.file === 'packages/catalog/clis.json') &&
+      liveDrivers.filter((d) => d.kind === 'npm').length === 9 &&
+      liveDrivers.filter((d) => d.kind === 'binary').length === 3,
     JSON.stringify(liveDrivers),
   );
+  const catTmp = mkdtempSync(join(tmpdir(), 'hbus-cat-sync-'));
+  try {
+    mkdirSync(join(catTmp, 'packages', 'catalog'), { recursive: true });
+    writeFileSync(
+      join(catTmp, 'packages', 'catalog', 'clis.json'),
+      JSON.stringify(
+        {
+          clis: [
+            {
+              type: 'demo',
+              packages: [{ name: '@demo/cli', version: '1.0.0' }],
+              verified: { on: '2026-11-01', note: 'checked on 1.0.0' },
+            },
+          ],
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+    const catCheck = await checkDriverVersions(catTmp, { fetchLatest: async () => '1.3.0' });
+    const catSync = syncDriverVersions(catTmp, catCheck.outdated, { dryRun: false, date: '2026-12-10' });
+    const catAfter = JSON.parse(readFileSync(join(catTmp, 'packages', 'catalog', 'clis.json'), 'utf8'));
+    check(
+      'syncDriverVersions updates packages/catalog/clis.json versions cleanly without faking verified.on/note',
+      catSync.changedFiles.join() === 'packages/catalog/clis.json' &&
+        catAfter.clis[0].packages[0].version === '1.3.0' &&
+        catAfter.clis[0].verified.on === '2026-11-01' &&
+        catAfter.clis[0].verified.note === 'checked on 1.0.0',
+      JSON.stringify(catAfter),
+    );
+  } finally {
+    rmSync(catTmp, { recursive: true, force: true });
+  }
   mkdirSync(join(tmp, 'packages', 'drivers', 'demo'), { recursive: true });
   const demoDrvFile = join(tmp, 'packages', 'drivers', 'demo', 'index.mjs');
   writeFileSync(

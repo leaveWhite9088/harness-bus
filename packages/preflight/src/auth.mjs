@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { resolveDirSpec } from '@harness-bus/catalog';
 import { defaultBinDirs, describeDriverInstall, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
@@ -56,20 +57,7 @@ const nodeFs = {
 };
 
 export function authDirOf(spec, env = process.env, home = homedir()) {
-  const dir = spec?.dir;
-  if (!dir) return null;
-  for (const key of dir.env ?? []) {
-    const raw = String(env?.[key] ?? '').trim();
-    if (!raw) continue;
-    const abs = resolve(raw);
-    if (dir.fromEnv === 'parent') {
-      const parent = dirname(abs);
-      return parent === abs ? abs : parent;
-    }
-    if (dir.subdir) return join(abs, dir.subdir);
-    return abs;
-  }
-  return dir.home ? join(home, dir.home) : null;
+  return resolveDirSpec(spec?.dir, env, home, { resolveEnv: true });
 }
 
 function entryPath(dir, entry, home) {
@@ -240,20 +228,6 @@ function lastJsonObject(text) {
   return null;
 }
 
-const isPathLine = (l) => /^[/\\]/.test(l) || /^[A-Za-z]:[\\/]/.test(l);
-
-function parseModels(stdout, stderr) {
-  const text = stripAnsi(`${stdout}\n${stderr}`);
-  const rows = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !/^warning\b/i.test(l) && !/^no models available/i.test(l) && !isPathLine(l) && !/^provider\s+model\b/i.test(l))
-    .filter((l) => l.split(/\s+/).length >= 3);
-  if (rows.length) return { state: 'authenticated', detail: `该 CLI 列出了 ${rows.length} 个可用模型` };
-  if (/no models available/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 报告没有可用模型（未登录）' };
-  return { state: 'unknown', detail: '该 CLI 没有给出可判读的模型列表' };
-}
-
 function parseJsonStatus(stdout, stderr) {
   const data = lastJsonObject(stdout) ?? lastJsonObject(stderr);
   if (!data) return { state: 'unknown', detail: '该 CLI 的状态输出不是可判读的 JSON' };
@@ -272,63 +246,10 @@ function parseJsonStatus(stdout, stderr) {
   return { state: 'unknown', detail: '该 CLI 的状态输出里没有可判读的登录字段' };
 }
 
-function parseCodexStatus(stdout, stderr) {
-  const text = stripAnsi(`${stdout}\n${stderr}`);
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const loggedLine = lines.find((l) => /\blogged in\b/i.test(l) && !/\bnot logged in\b/i.test(l));
-  if (loggedLine) return { state: 'authenticated', detail: `该 CLI 自报已登录（${loggedLine}）` };
-  if (/\bnot logged in\b/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
-  if (/CODEX_HOME points to .* does not exist/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 配置目录尚未初始化（未登录）' };
-  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
+function parseStatusOutput(parser, stdout, stderr) {
+  if (typeof parser === 'function') return parser(stdout, stderr, stripAnsi(`${stdout}\n${stderr}`));
+  return parseJsonStatus(stdout, stderr);
 }
-
-function parseOpencodeStatus(stdout, stderr) {
-  const text = stripAnsi(`${stdout}\n${stderr}`);
-  const m = /(\d+)\s+credentials?\b/i.exec(text);
-  if (m) {
-    const n = Number(m[1]);
-    if (n > 0) return { state: 'authenticated', detail: `该 CLI 已配置 ${n} 项凭证` };
-    return { state: 'unauthenticated', detail: '该 CLI 报告 0 项凭证（未登录）' };
-  }
-  return { state: 'unknown', detail: '该 CLI 没有给出可判读的凭证列表' };
-}
-
-function parseKimiStatus(stdout, stderr) {
-  const text = stripAnsi(`${stdout}\n${stderr}`);
-  if (/no providers configured/i.test(text)) {
-    return { state: 'unauthenticated', detail: '该 CLI 未配置任何模型渠道（未登录）' };
-  }
-  const providers = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => /\btype=/.test(l) || /\bsource=/.test(l));
-  if (providers.length) {
-    return { state: 'authenticated', detail: `该 CLI 已配置 ${providers.length} 个可用渠道` };
-  }
-  return { state: 'unknown', detail: '该 CLI 没有给出可判读的渠道列表' };
-}
-
-function parseGrokStatus(stdout, stderr) {
-  const text = stripAnsi(`${stdout}\n${stderr}`);
-  if (/\bnot authenticated\b/i.test(text)) {
-    return { state: 'unauthenticated', detail: '该 CLI 自报未登录' };
-  }
-  const usingMatch = /you are using\s+([^\r\n.]+)/i.exec(text) || /authenticated as\s+([^\r\n.]+)/i.exec(text);
-  if (usingMatch) {
-    return { state: 'authenticated', detail: `该 CLI 自报已登录（${usingMatch[1].trim()}）` };
-  }
-  return { state: 'unknown', detail: '该 CLI 没有给出可判读的登录状态' };
-}
-
-const STATUS_PARSERS = {
-  models: parseModels,
-  codex: parseCodexStatus,
-  opencode: parseOpencodeStatus,
-  kimi: parseKimiStatus,
-  grok: parseGrokStatus,
-};
-
-const parseStatusOutput = (mode, stdout, stderr) => (STATUS_PARSERS[mode] ?? parseJsonStatus)(stdout, stderr);
 
 function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);

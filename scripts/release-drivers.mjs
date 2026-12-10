@@ -57,7 +57,23 @@ function extractStringConsts(code) {
   return consts;
 }
 
+const CATALOG_REL_PATH = 'packages/catalog/clis.json';
+
 export function collectDriverPackages(root = DEFAULT_ROOT) {
+  const catalogFile = join(root, CATALOG_REL_PATH);
+  if (existsSync(catalogFile)) {
+    const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
+    const entries = [];
+    for (const cli of data.clis ?? []) {
+      for (const pkg of cli.packages ?? []) {
+        entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'npm', name: pkg.name, version: pkg.version });
+      }
+      for (const bin of cli.binaries ?? []) {
+        entries.push({ driver: cli.type, file: CATALOG_REL_PATH, kind: 'binary', name: bin.name, version: bin.version });
+      }
+    }
+    return entries;
+  }
   const driversDir = join(root, 'packages', 'drivers');
   if (!existsSync(driversDir)) return [];
   const entries = [];
@@ -126,6 +142,29 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   for (const [relFile, list] of byFile) {
     const abs = join(root, relFile);
     const prev = readFileSync(abs, 'utf8');
+    if (relFile === CATALOG_REL_PATH) {
+      const eol = prev.includes('\r\n') ? '\r\n' : '\n';
+      const trailing = /\r?\n$/.test(prev) ? eol : '';
+      const data = JSON.parse(prev);
+      for (const u of list) {
+        const targetClis = u.driver ? (data.clis ?? []).filter((c) => c.type === u.driver) : (data.clis ?? []);
+        for (const cli of targetClis) {
+          for (const field of ['packages', 'binaries']) {
+            for (const item of cli[field] ?? []) {
+              if ((!u.name || item.name === u.name) && item.version === u.version) {
+                item.version = u.latest;
+              }
+            }
+          }
+        }
+      }
+      const next = `${JSON.stringify(data, null, 2).replace(/\n/g, eol)}${trailing}`;
+      if (next !== prev) {
+        changedFiles.push(relFile);
+        if (!dryRun) writeFileSync(abs, next, 'utf8');
+      }
+      continue;
+    }
     const consts = extractStringConsts(prev);
     let next = prev;
     for (const u of list) {

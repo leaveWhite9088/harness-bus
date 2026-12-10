@@ -352,19 +352,37 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   const claudeEnvDir = join(base, 'claude-with-dotfile');
   mkdirSync(claudeEnvDir, { recursive: true });
   writeFileSync(join(claudeEnvDir, '.claude.json'), '{}');
+  const claudeCredDir = join(base, 'claude-with-creds');
+  mkdirSync(claudeCredDir, { recursive: true });
+  writeFileSync(join(claudeCredDir, '.credentials.json'), '{}');
   check(
-    'hintsFor(claude) recognizes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, and .claude.json',
+    'hintsFor(claude) recognizes ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, .claude.json, and .credentials.json',
     hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_API_KEY: 'sk-test-1' }).length === 0 &&
       hintsFor('claude', { CLAUDE_CONFIG_DIR: join(base, 'no-claude'), ANTHROPIC_AUTH_TOKEN: 'sk-test-2' }).length === 0 &&
-      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0,
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeEnvDir }).length === 0 &&
+      hintsFor('claude', { CLAUDE_CONFIG_DIR: claudeCredDir }).length === 0,
   );
   const qoderCfgDir = join(base, 'qoder-cfg-dir');
   mkdirSync(join(qoderCfgDir, '.auth'), { recursive: true });
   writeFileSync(join(qoderCfgDir, '.auth', 'user'), 'encrypted');
+  const qoderMachineOnlyDir = join(base, 'qoder-machine-only');
+  mkdirSync(join(qoderMachineOnlyDir, '.auth'), { recursive: true });
+  writeFileSync(join(qoderMachineOnlyDir, '.auth', 'machine_id'), 'id-only');
+  const stepLoginDir = join(base, 'step-with-login');
+  mkdirSync(stepLoginDir, { recursive: true });
+  writeFileSync(join(stepLoginDir, 'step-login.json'), '{}');
   check(
-    'hintsFor(qoder) follows QODER_CONFIG_DIR and ignores QODER_HOME',
+    'hintsFor(qoder) checks .auth/user (never machine_id alone), follows QODER_CONFIG_DIR, and honors QODER_SDK_ACCESS_TOKEN',
     hintsFor('qoder', { QODER_CONFIG_DIR: qoderCfgDir, QODER_HOME: join(base, 'no-qoder') }).length === 0 &&
-      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_HOME: qoderCfgDir }).length === 1,
+      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_HOME: qoderCfgDir }).length === 1 &&
+      hintsFor('qoder', { QODER_CONFIG_DIR: qoderMachineOnlyDir }).length === 1 &&
+      hintsFor('qoder', { QODER_CONFIG_DIR: join(base, 'no-qoder'), QODER_SDK_ACCESS_TOKEN: 'tok' }).length === 0,
+  );
+  check(
+    'hintsFor(stepcode/grok/agy) honors step-login.json, GROK_CODE_XAI_API_KEY, and truthful agy desktop/keychain note',
+    hintsFor('stepcode', { STEP_CODING_AGENT_DIR: join(stepLoginDir, 'agent') }).length === 0 &&
+      hintsFor('grok', { GROK_HOME: join(base, 'no-grok'), GROK_CODE_XAI_API_KEY: 'sk-test-grok' }).length === 0 &&
+      /desktop app \/ system keychain/.test(hintsFor('agy', { AGY_CONFIG_DIR: join(base, 'no-agy') })[0] ?? ''),
   );
   const partialRows = summarize({ codex: drivers.codex }, {}, {}, null, {});
   check('summarize tolerates partial detected map without crashing', partialRows[0]?.status === 'missing');

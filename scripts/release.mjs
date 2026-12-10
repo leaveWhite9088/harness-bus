@@ -25,6 +25,8 @@ const FALLBACK_RE = /(const FALLBACK_VERSION\s*=\s*['"])([^'"]+)(['"];)/;
 const BUNDLE_REQUIRED_FILES = [
   'package.json',
   'bin/hbus.mjs',
+  'packages/catalog/clis.json',
+  'packages/catalog/index.mjs',
   'packages/agentd/package.json',
   'packages/agentd/cli/skill/SKILL.md',
   'packages/agentd/cli/skill/references/routing.md',
