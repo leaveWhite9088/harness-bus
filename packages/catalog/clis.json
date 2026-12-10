@@ -411,6 +411,7 @@
         "status": {
           "pkg": "@anthropic-ai/claude-code",
           "bin": "claude",
+          "optionalBin": "claude",
           "fallback": "bin/claude.exe",
           "args": [
             "auth",

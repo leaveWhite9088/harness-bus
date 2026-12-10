@@ -186,13 +186,20 @@ function resolveStatusCommand(driver, status, install, env = process.env) {
   if (!status || !install) return null;
   if (status.pkg) {
     const dir = install.dir?.(status.pkg) ?? null;
-    if (!dir) return null;
-    const target = packageBin(dir, status.bin, status.fallback);
-    if (!target) return null;
-    if (/\.(?:m?js|cjs)$/i.test(target)) {
-      return { cmd: install.node, args: [target, ...(status.args ?? [])] };
+    if (dir) {
+      const target = packageBin(dir, status.bin, status.fallback);
+      if (target) {
+        if (/\.(?:m?js|cjs)$/i.test(target)) {
+          return { cmd: install.node, args: [target, ...(status.args ?? [])] };
+        }
+        return { cmd: target, args: [...(status.args ?? [])] };
+      }
     }
-    return { cmd: target, args: [...(status.args ?? [])] };
+    if (status.optionalBin) {
+      const bin = install.bin?.(status.optionalBin) ?? findBinaryInDirs(status.optionalBin, defaultBinDirs(env));
+      return bin ? { cmd: bin, args: [...(status.args ?? [])] } : null;
+    }
+    return null;
   }
   if (status.bin) {
     const bin = install.bin?.(status.bin) ?? null;
@@ -254,7 +261,7 @@ function parseStatusOutput(parser, stdout, stderr) {
 
 function runStatusCommand(driver, spec, { install = null, env = process.env, run = spawnSync } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
-  if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) };
+  if (!cmd) return { state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(!spec.status?.pkg && spec.status?.optionalBin) };
   let r;
   try {
     const s = spawnCommandSpec(cmd.cmd, cmd.args);
@@ -275,7 +282,7 @@ function runStatusCommand(driver, spec, { install = null, env = process.env, run
 
 function runStatusCommandAsync(driver, spec, { install = null, env = process.env } = {}) {
   const cmd = resolveStatusCommand(driver, spec.status, install, env);
-  if (!cmd) return Promise.resolve({ state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(spec.status?.optionalBin) });
+  if (!cmd) return Promise.resolve({ state: 'unknown', detail: '找不到该 CLI 的可执行文件', command: null, skipped: Boolean(!spec.status?.pkg && spec.status?.optionalBin) });
   return new Promise((resolveDone) => {
     let s;
     try {

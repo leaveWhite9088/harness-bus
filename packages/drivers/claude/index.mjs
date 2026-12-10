@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, defineDriver, normalizeAnthropicBase, packageBin, packageDir } from '../shared/index.mjs';
+import { NO_RULES, defineDriver, normalizeAnthropicBase, packageBin, packageDir, slash } from '../shared/index.mjs';
 
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';
@@ -39,11 +39,17 @@ export default defineDriver('claude', {
   launch(install) {
     const missing = [];
     const adapter = packageDir(install, ADAPTER, missing);
-    const cli = packageDir(install, CLI, missing);
+    const cliDir = install.dir(CLI);
+    const nativeBin = !cliDir ? (install.bin?.('claude') ?? null) : null;
+    const executable = cliDir
+      ? packageBin(cliDir, 'claude', 'bin/claude.exe')
+      : nativeBin
+        ? slash(nativeBin)
+        : packageBin(packageDir(install, CLI, missing), 'claude', 'bin/claude.exe');
     return {
       cmd: install.node,
       args: [`${adapter}/dist/index.js`],
-      env: { CLAUDE_CODE_EXECUTABLE: packageBin(cli, 'claude', 'bin/claude.exe') },
+      env: { CLAUDE_CODE_EXECUTABLE: executable },
       missing,
     };
   },
