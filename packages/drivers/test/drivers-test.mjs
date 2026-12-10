@@ -265,11 +265,11 @@ await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-
     codexProvCfg.sandbox_mode === 'danger-full-access' && codexProvCfg.approval_policy === 'never' && codexProvCfg['shell_environment_policy.set.PLAYWRIGHT_BROWSERS_PATH'] === 'C:/pw-browsers' && codexProvCfg.model_providers.mm.wire_api === 'responses',
   );
 });
-await withEnv({ INITIAL_AGENT_MODE: 'workspace-write' }, () => {
+await withEnv({ INITIAL_AGENT_MODE: 'workspace-write', CODEX_CONFIG: undefined }, () => {
   const codexRestricted = getDriver('codex').launch(full);
-  check('codex: launch respects explicit INITIAL_AGENT_MODE override', codexRestricted.env.INITIAL_AGENT_MODE === 'workspace-write' && JSON.parse(codexRestricted.env.CODEX_CONFIG).sandbox_mode === undefined);
+  check('codex: launch respects explicit INITIAL_AGENT_MODE override', codexRestricted.env.INITIAL_AGENT_MODE === 'workspace-write' && JSON.parse(codexRestricted.env.CODEX_CONFIG || '{}').sandbox_mode === undefined);
 });
-await withEnv({ CODEX_CONFIG: JSON.stringify({ custom_flag: 'keep-me', sandbox_mode: 'read-only' }) }, () => {
+await withEnv({ INITIAL_AGENT_MODE: undefined, CODEX_CONFIG: JSON.stringify({ custom_flag: 'keep-me', sandbox_mode: 'read-only' }) }, () => {
   const codexLaunchCfg = JSON.parse(L('codex').env.CODEX_CONFIG);
   const codexSpawnCfg = JSON.parse(getDriver('codex').spawnEnv({ model: 'gpt-6-sol' }).CODEX_CONFIG);
   check('codex: launch and spawnEnv merge user CODEX_CONFIG fields while preserving headless full-access baseline',
