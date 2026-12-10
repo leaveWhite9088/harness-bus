@@ -305,7 +305,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
   if (cmd === 'check') {
     const res = checkVersions(root);
-    const docsNote = res.driverDocsChecked ? ' + SETUP_FOR_AI.md CLI table' : '';
+    const docsNote = res.driverDocsChecked ? ' + catalog-derived docs/badges/skills/theme' : '';
     console.log(`Root version: ${res.expected} (${res.entries.length} locations checked${docsNote})`);
     if (res.ok) {
       console.log('✓ All repository versions are synchronized.');

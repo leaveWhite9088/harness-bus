@@ -1,14 +1,21 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeCliInstall } from '../packages/catalog/index.mjs';
+import {
+  CATALOG_REL_PATH,
+  CLI_MATRIX_BEGIN,
+  CLI_MATRIX_END,
+  DEFAULT_ROOT,
+  checkCatalogDerived,
+  loadCliCatalog,
+  readRawCatalog,
+  renderCliMatrixMarkdown,
+  syncCatalogDerived,
+} from './catalog-sync.mjs';
 
-export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-export const CLI_MATRIX_BEGIN = '<!-- BEGIN:CLI_VERSIONS_TABLE -->';
-export const CLI_MATRIX_END = '<!-- END:CLI_VERSIONS_TABLE -->';
+export { CLI_MATRIX_BEGIN, CLI_MATRIX_END, DEFAULT_ROOT, loadCliCatalog, renderCliMatrixMarkdown };
 
 export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
-const CATALOG_REL_PATH = 'packages/catalog/clis.json';
 
 export const isValidSemver = (v) => typeof v === 'string' && SEMVER_RE.test(v.trim());
 
@@ -48,9 +55,8 @@ export function isMainScript(metaUrl) {
 }
 
 export function collectDriverPackages(root = DEFAULT_ROOT) {
-  const catalogFile = join(root, CATALOG_REL_PATH);
-  if (!existsSync(catalogFile)) return [];
-  const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
+  const data = readRawCatalog(root);
+  if (!data) return [];
   const entries = [];
   for (const cli of data.clis ?? []) {
     for (const pkg of cli.packages ?? []) {
@@ -61,6 +67,34 @@ export function collectDriverPackages(root = DEFAULT_ROOT) {
     }
   }
   return entries;
+}
+
+export function collectCompanionPackages(root = DEFAULT_ROOT) {
+  const data = readRawCatalog(root);
+  if (!data) return [];
+  const entries = [];
+  for (const cli of data.clis ?? []) {
+    for (const comp of cli.companionPackages ?? []) {
+      entries.push({ driver: cli.type, name: comp.name, purpose: comp.purpose ?? null });
+    }
+  }
+  return entries;
+}
+
+export function findStaleVerifications(root = DEFAULT_ROOT, { now = new Date(), maxAgeDays = 30 } = {}) {
+  const data = readRawCatalog(root);
+  if (!data) return [];
+  const nowMs = now instanceof Date ? now.getTime() : Date.parse(String(now));
+  const out = [];
+  for (const cli of data.clis ?? []) {
+    const on = cli.verified?.on;
+    if (!on) continue;
+    const verifiedMs = Date.parse(`${on}T00:00:00Z`);
+    if (!Number.isFinite(verifiedMs)) continue;
+    const ageDays = Math.floor((nowMs - verifiedMs) / 86_400_000);
+    if (ageDays > maxAgeDays) out.push({ driver: cli.type, on, ageDays, note: cli.verified?.note ?? '' });
+  }
+  return out;
 }
 
 export async function fetchNpmLatestVersion(pkgName, { fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
@@ -74,12 +108,30 @@ export async function fetchNpmLatestVersion(pkgName, { fetchImpl = fetch, timeou
   return String(data.version).trim();
 }
 
-export async function checkDriverVersions(root = DEFAULT_ROOT, { fetchLatest = fetchNpmLatestVersion } = {}) {
+async function detectLocalBinaryVersions() {
+  try {
+    const [{ wantedBinaries, defaultBinDirs }, { detectBinaries }] = await Promise.all([
+      import('../packages/drivers/index.mjs'),
+      import('../packages/preflight/src/detect.mjs'),
+    ]);
+    const detected = detectBinaries(wantedBinaries(), defaultBinDirs());
+    return Object.fromEntries(Object.entries(detected).map(([k, v]) => [k, v?.version ?? null]));
+  } catch {
+    return {};
+  }
+}
+
+export async function checkDriverVersions(
+  root = DEFAULT_ROOT,
+  { fetchLatest = fetchNpmLatestVersion, inspectLocalBinaries = false, now = new Date(), maxAgeDays = 30 } = {},
+) {
   const all = collectDriverPackages(root);
+  const localBins = inspectLocalBinaries ? await detectLocalBinaryVersions() : {};
   const entries = await Promise.all(
     all.map(async (item) => {
       if (item.kind !== 'npm') {
-        return { ...item, latest: null, outdated: false, error: null };
+        const localVersion = localBins[item.name] ?? null;
+        return { ...item, latest: null, localVersion, outdated: false, error: null };
       }
       try {
         const latest = await fetchLatest(item.name);
@@ -90,8 +142,21 @@ export async function checkDriverVersions(root = DEFAULT_ROOT, { fetchLatest = f
       }
     }),
   );
+  const companions = await Promise.all(
+    collectCompanionPackages(root).map(async (item) => {
+      try {
+        const latest = await fetchLatest(item.name);
+        return { ...item, latest, error: null };
+      } catch (err) {
+        return { ...item, latest: null, error: err?.message ?? String(err) };
+      }
+    }),
+  );
+  const staleVerified = findStaleVerifications(root, { now, maxAgeDays });
   return {
     entries,
+    companions,
+    staleVerified,
     outdated: entries.filter((e) => e.outdated),
     failed: entries.filter((e) => e.error),
   };
@@ -132,42 +197,6 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   return { changedFiles, dryRun };
 }
 
-function escapeMdCell(value) {
-  return String(value ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
-}
-
-export function loadCliCatalog(root = DEFAULT_ROOT) {
-  const catalogFile = join(root, CATALOG_REL_PATH);
-  if (!existsSync(catalogFile)) return null;
-  const data = JSON.parse(readFileSync(catalogFile, 'utf8'));
-  return (data.clis ?? []).map((cli) => describeCliInstall(cli));
-}
-
-export function renderCliMatrixMarkdown(catalog = []) {
-  const header = [
-    '| CLI | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |',
-    '| --- | --- | --- | --- | --- |',
-  ];
-  const rows = catalog.map((entry) => {
-    const pkgs = Array.isArray(entry.packages) ? entry.packages : [];
-    const bins = Array.isArray(entry.binaries) ? entry.binaries : [];
-    const versionCell =
-      pkgs.length === 1
-        ? `\`${pkgs[0].version}\``
-        : pkgs.length > 1
-          ? pkgs.map((p) => `\`${p.name}@${p.version}\``).join(' + ')
-          : bins.map((b) => `\`${b.name} ${b.version}\``).join(' + ') || '-';
-    const installCell = entry.installCommand
-      ? entry.installNote
-        ? `\`${entry.installCommand}\`（${escapeMdCell(entry.installNote)}）`
-        : `\`${entry.installCommand}\``
-      : escapeMdCell(entry.installHint || '-');
-    const loginCell = entry.login ? `\`${entry.login}\`` : '-';
-    return `| \`${entry.type}\` | ${escapeMdCell(entry.label || entry.type)} | ${versionCell} | ${installCell} | ${loginCell} |`;
-  });
-  return [...header, ...rows].join('\n');
-}
-
 export function renderCliNotesSummary(catalog = []) {
   if (!Array.isArray(catalog) || catalog.length === 0) return '';
   const items = catalog.map((entry) => {
@@ -179,59 +208,12 @@ export function renderCliNotesSummary(catalog = []) {
   return `已验证 CLI 版本基线：${items.join(' · ')}`;
 }
 
-function replaceMatrixBlock(raw, rendered) {
-  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-  const beginIdx = raw.indexOf(CLI_MATRIX_BEGIN);
-  const endIdx = raw.indexOf(CLI_MATRIX_END);
-  if (beginIdx === -1 || endIdx === -1 || endIdx < beginIdx) {
-    return { found: false, content: raw };
-  }
-  const before = raw.slice(0, beginIdx + CLI_MATRIX_BEGIN.length);
-  const after = raw.slice(endIdx);
-  const body = rendered.replace(/\r?\n/g, eol);
-  return { found: true, content: `${before}${eol}${body}${eol}${after}` };
+export function checkDriverDocs(root = DEFAULT_ROOT) {
+  return checkCatalogDerived(root);
 }
 
-function prepareDriverDocs(root, catalog) {
-  const docPath = join(root, 'SETUP_FOR_AI.md');
-  if (!existsSync(docPath)) return null;
-  const resolvedCatalog = catalog ?? loadCliCatalog(root);
-  if (!resolvedCatalog) return null;
-  const raw = readFileSync(docPath, 'utf8');
-  return { docPath, raw, replaced: replaceMatrixBlock(raw, renderCliMatrixMarkdown(resolvedCatalog)) };
-}
-
-export function checkDriverDocs(root = DEFAULT_ROOT, { catalog = null } = {}) {
-  const prep = prepareDriverDocs(root, catalog);
-  if (!prep) return { ok: true, checked: false, mismatches: [] };
-  if (!prep.replaced.found) {
-    return {
-      ok: false,
-      checked: true,
-      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: `${CLI_MATRIX_BEGIN} ... ${CLI_MATRIX_END}`, actual: 'missing auto-sync markers' }],
-    };
-  }
-  const norm = (s) => s.replace(/\r\n/g, '\n');
-  if (norm(prep.raw) !== norm(prep.replaced.content)) {
-    return {
-      ok: false,
-      checked: true,
-      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: 'synced with packages/catalog/clis.json', actual: 'out of date (run: npm run release:drivers -- --sync-docs)' }],
-    };
-  }
-  return { ok: true, checked: true, mismatches: [] };
-}
-
-export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false, catalog = null } = {}) {
-  const prep = prepareDriverDocs(root, catalog);
-  if (!prep) return { changedFiles: [], dryRun, skipped: true };
-  if (!prep.replaced.found) throw new Error(`Missing ${CLI_MATRIX_BEGIN} / ${CLI_MATRIX_END} markers in SETUP_FOR_AI.md`);
-  const changedFiles = [];
-  if (prep.replaced.content !== prep.raw) {
-    changedFiles.push('SETUP_FOR_AI.md');
-    if (!dryRun) writeFileSync(prep.docPath, prep.replaced.content, 'utf8');
-  }
-  return { changedFiles, dryRun, skipped: false };
+export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false } = {}) {
+  return syncCatalogDerived(root, { dryRun });
 }
 
 function printUsage() {
@@ -239,9 +221,11 @@ function printUsage() {
 
 Usage:
   node scripts/release-drivers.mjs [--update] [--sync-docs] [--dry-run] [--json]
-      Check pinned CLI npm package versions in packages/catalog/clis.json against npm registry;
-      with --update, bump outdated entries to latest and refresh SETUP_FOR_AI.md;
-      with --sync-docs, refresh SETUP_FOR_AI.md from packages/catalog/clis.json offline.
+      Check pinned CLI npm package versions in packages/catalog/clis.json against npm registry,
+      inspect companion packages & local standalone binary versions, and surface stale verification dates;
+      with --update, bump outdated entries in packages/catalog/clis.json (without faking verified.on/note)
+      and refresh all derived docs, badges, skill manuals, and theme rules;
+      with --sync-docs, refresh all derived artifacts from packages/catalog/clis.json offline.
 `);
 }
 
@@ -262,14 +246,14 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       return;
     }
     if (docRes.changedFiles.length > 0) {
-      console.log(`${dryRun ? '[dry-run] ' : ''}Synced CLI version table in: ${docRes.changedFiles.join(', ')}`);
+      console.log(`${dryRun ? '[dry-run] ' : ''}Synced catalog-derived artifacts (${docRes.changedFiles.length}): ${docRes.changedFiles.join(', ')}`);
     } else {
-      console.log('✓ SETUP_FOR_AI.md CLI version table is already up to date.');
+      console.log('✓ All catalog-derived docs, badges, skill manuals, and theme rules are already up to date.');
     }
     return;
   }
 
-  const report = await checkDriverVersions(root);
+  const report = await checkDriverVersions(root, { inspectLocalBinaries: true });
   const syncRes = wantUpdate && report.outdated.length > 0 ? syncDriverVersions(root, report.outdated, { dryRun }) : null;
   const docRes = wantUpdate ? syncDriverDocs(root, { dryRun }) : null;
 
@@ -279,7 +263,9 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   }
   for (const e of report.entries) {
     if (e.kind === 'binary') {
-      console.log(`· ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (standalone binary)`);
+      const localNote = e.localVersion ? `local ${e.localVersion}` : 'not detected locally';
+      const diffMark = e.localVersion && isValidSemver(e.localVersion) && isValidSemver(e.version) && compareSemver(e.localVersion, e.version) > 0 ? '↑' : '·';
+      console.log(`${diffMark} ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (standalone binary; ${localNote})`);
     } else if (e.error) {
       console.log(`? ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} lookup failed: ${e.error}`);
     } else if (e.outdated) {
@@ -288,9 +274,25 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       console.log(`✓ ${e.driver.padEnd(9)} ${e.name.padEnd(40)} ${e.version.padEnd(12)} (latest)`);
     }
   }
+  if (report.companions.length) {
+    console.log('\nCompanion packages (informational):');
+    for (const c of report.companions) {
+      const status = c.error ? `lookup failed: ${c.error}` : `latest ${c.latest}`;
+      console.log(`  · ${c.driver.padEnd(9)} ${c.name.padEnd(38)} ${status}${c.purpose ? ` (${c.purpose})` : ''}`);
+    }
+  }
+  if (report.staleVerified.length) {
+    console.log(`\n! Verification freshness (>30d, re-verify before bumping verified.on):`);
+    for (const s of report.staleVerified) {
+      console.log(`  ! ${s.driver.padEnd(9)} last verified ${s.on} (${s.ageDays}d ago)`);
+    }
+  }
   if (syncRes || docRes?.changedFiles?.length) {
     const files = [...new Set([...(syncRes?.changedFiles ?? []), ...(docRes?.changedFiles ?? [])])];
     console.log(`\n${dryRun ? '[dry-run] ' : ''}Updated ${files.length} file(s): ${files.join(', ')}`);
+    if (syncRes?.changedFiles?.length) {
+      console.log('Note: verified.on / verified.note were intentionally left unchanged until verified on a real machine.');
+    }
   } else if (report.outdated.length > 0) {
     console.log(`\n${report.outdated.length} CLI package(s) have newer npm releases. Run: npm run release:drivers -- --update`);
   } else if (report.failed.length === 0) {

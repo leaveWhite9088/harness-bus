@@ -12,6 +12,30 @@
     "grok",
     "stepcode"
   ],
+  "showcaseOrder": [
+    "claude",
+    "codex",
+    "dsh",
+    "agy",
+    "kimi",
+    "mcode",
+    "grok",
+    "stepcode",
+    "qoder",
+    "opencode",
+    "pi"
+  ],
+  "routingOrder": [
+    "claude",
+    "codex",
+    "agy",
+    "dsh",
+    "kimi",
+    "mcode",
+    "grok",
+    "stepcode",
+    "qoder"
+  ],
   "skillTargetOrder": [
     "shared",
     "agy",
@@ -131,6 +155,7 @@
         "wireApi": "chat-completions"
       },
       "routing": {
+        "shortFamily": "MiniMax",
         "family": "MiniMax 系列（含 `MiniMax-M*`）",
         "note": "支持官方登录与 Anthropic/OpenAI 兼容渠道"
       },
@@ -148,6 +173,7 @@
     {
       "type": "dsh",
       "label": "DeepSeek Harness",
+      "badgeLabel": "DeepSeek",
       "description": "DeepSeek Harness agent. Fast startup and short answers.",
       "authHint": "运行 \"dsh\" 完成登录授权，或运行 \"hbus ui\" 配置第三方兼容渠道",
       "packages": [
@@ -197,6 +223,7 @@
         "wireApi": "chat-completions"
       },
       "routing": {
+        "shortFamily": "DeepSeek",
         "family": "DeepSeek 系列",
         "note": "支持官方登录与 OpenAI 兼容渠道"
       },
@@ -324,7 +351,8 @@
       "packages": [
         {
           "name": "@agentclientprotocol/claude-agent-acp",
-          "version": "0.116.0"
+          "version": "0.116.0",
+          "role": "adapter"
         },
         {
           "name": "@anthropic-ai/claude-code",
@@ -393,6 +421,7 @@
         "scope": "process"
       },
       "routing": {
+        "shortFamily": "Claude",
         "family": "Claude 系列",
         "note": "支持官方登录与 Anthropic 兼容渠道"
       },
@@ -435,7 +464,9 @@
         }
       ],
       "install": {
-        "note": "官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp"
+        "note": "官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp",
+        "noteShort": "官方登录建议同装 `@openai/codex`",
+        "noteEn": "add `@openai/codex` for official login"
       },
       "verified": {
         "on": "2026-12-07",
@@ -501,6 +532,7 @@
         "wireApi": "responses"
       },
       "routing": {
+        "shortFamily": "GPT/Codex",
         "family": "GPT / Codex 系列",
         "note": "支持官方登录与 OpenAI 兼容渠道（需兼容 Responses API `/responses`）"
       },
@@ -688,6 +720,7 @@
         "wireApi": "chat-completions"
       },
       "routing": {
+        "shortFamily": "Kimi",
         "family": "Kimi 系列（含 `kimi-k*`）",
         "note": "支持官方登录与 OpenAI 兼容渠道"
       },
@@ -731,7 +764,9 @@
         }
       ],
       "install": {
-        "note": "通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径）"
+        "note": "通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径）",
+        "noteShort": "通过 Google Antigravity 官方客户端安装（可用 `AGY_BIN` 指定路径）",
+        "noteEn": "Install via official Google Antigravity client (override path via `AGY_BIN`)"
       },
       "verified": {
         "on": "2026-11-14",
@@ -774,6 +809,7 @@
         }
       },
       "routing": {
+        "shortFamily": "Gemini",
         "family": "Gemini 系列",
         "note": "走 Antigravity 官方登录"
       },
@@ -850,6 +886,7 @@
         }
       },
       "routing": {
+        "shortFamily": "Qoder",
         "family": "Qoder 系列",
         "note": "走 Qoder 官方登录"
       },
@@ -885,7 +922,9 @@
         }
       ],
       "install": {
-        "note": "按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径）"
+        "note": "按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径）",
+        "noteShort": "按 xAI Grok Build 官方指引获取独立二进制（可用 `GROK_BIN` 指定路径）",
+        "noteEn": "Install standalone binary from xAI Grok Build (override path via `GROK_BIN`)"
       },
       "verified": {
         "on": "2026-12-04",
@@ -960,6 +999,7 @@
         "wireApi": "chat-completions"
       },
       "routing": {
+        "shortFamily": "Grok",
         "family": "Grok 系列",
         "note": "支持官方登录与 OpenAI/Anthropic 兼容渠道"
       },
@@ -1002,7 +1042,9 @@
         "rejectVersionFlags": "i"
       },
       "install": {
-        "note": "按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep）"
+        "note": "按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep）",
+        "noteShort": "按阶跃星辰 Step Code 官方指引获取 `step` 二进制（可用 `STEP_BIN` 指定路径）",
+        "noteEn": "Install standalone `step` binary from StepFun (override path via `STEP_BIN`)"
       },
       "verified": {
         "on": "2026-12-07",
@@ -1069,6 +1111,7 @@
         "wireApi": "chat-completions"
       },
       "routing": {
+        "shortFamily": "Step",
         "family": "Step 系列（阶跃星辰）",
         "note": "支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道"
       },

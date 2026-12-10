@@ -4,9 +4,11 @@ import {
   CLI_TYPES,
   DEFAULT_CLI_ORDER,
   PLATFORM_DEPS_BYPASS_ENV_KEYS,
+  SHOWCASE_ORDER,
   buildSkillTargetSpecs,
   cliBinaryDirs,
   cliCapabilityGroups,
+  cliHeadlineVersion,
   describeCliInstall,
   detectModelFamily,
   getCliSpec,
@@ -153,6 +155,17 @@ check(
     groups.openaiChatTypes.includes('dsh') &&
     !groups.openaiChatTypes.includes('codex'),
   JSON.stringify(groups),
+);
+
+check(
+  'SHOWCASE_ORDER covers CLI_TYPES exactly and cliHeadlineVersion distinguishes primary vs adapter packages',
+  SHOWCASE_ORDER.length === CLI_TYPES.length &&
+    CLI_TYPES.every((t) => SHOWCASE_ORDER.includes(t)) &&
+    cliHeadlineVersion(getCliSpec('claude')).version === getCliSpec('claude').packages[1].version &&
+    cliHeadlineVersion(getCliSpec('claude')).adapterVersion === getCliSpec('claude').packages[0].version &&
+    cliHeadlineVersion(getCliSpec('codex')).version === getCliSpec('codex').packages[0].version &&
+    cliHeadlineVersion(getCliSpec('codex')).adapterVersion === null &&
+    cliHeadlineVersion(getCliSpec('agy')).version === getCliSpec('agy').binaries[0].version,
 );
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ CATALOG OK');

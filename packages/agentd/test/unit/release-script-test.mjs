@@ -17,13 +17,16 @@ import {
   CLI_MATRIX_END,
   checkDriverDocs,
   checkDriverVersions,
+  collectCompanionPackages,
   collectDriverPackages,
+  findStaleVerifications,
   loadCliCatalog,
   renderCliMatrixMarkdown,
   renderCliNotesSummary,
   syncDriverDocs,
   syncDriverVersions,
 } from '../../../../scripts/release-drivers.mjs';
+import { checkCatalogDerived, renderBadgeSvg, syncCatalogDerived } from '../../../../scripts/catalog-sync.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
@@ -194,32 +197,65 @@ try {
       draft.includes('stepcode '),
   );
 
-  // Catalog-derived SETUP_FOR_AI.md CLI matrix sync & drift gate (works cleanly without node_modules!)
+  // Catalog-derived full artifact sync & drift gate (READMEs, badges, skill manuals, theme.css, companions, staleness)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live SETUP_FOR_AI.md CLI version matrix matches packages/catalog/clis.json', liveDocs.ok && liveDocs.checked, JSON.stringify(liveDocs.mismatches));
+  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 22 badges, skill manuals, theme.css, ARCHITECTURE) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets >= 9, JSON.stringify(liveDocs.mismatches));
+
+  const liveCompanions = collectCompanionPackages(REPO_ROOT);
+  check('collectCompanionPackages surfaces codex companion @openai/codex', liveCompanions.some((c) => c.driver === 'codex' && c.name === '@openai/codex'), JSON.stringify(liveCompanions));
+  const staleSample = findStaleVerifications(REPO_ROOT, { now: new Date('2027-02-01T00:00:00Z'), maxAgeDays: 30 });
+  const freshSample = findStaleVerifications(REPO_ROOT, { now: new Date('2026-12-10T00:00:00Z'), maxAgeDays: 365 });
+  check('findStaleVerifications flags verifications older than maxAgeDays and stays clean within window', staleSample.length === 11 && freshSample.length === 0);
+
+  const badgeSample = readFileSync(join(REPO_ROOT, 'assets', 'badges', 'mcode-light.svg'), 'utf8');
+  const wideBadge = renderBadgeSvg(badgeSample, { type: 'mcode', label: 'MiniMax Code', packages: [{ name: '@minimax-ai/code', version: '10.12.345' }], binaries: [] });
+  check(
+    'renderBadgeSvg dynamically widens badge when version string grows while preserving original brand SVG glyph',
+    wideBadge.includes('width="198"') &&
+      wideBadge.includes('viewBox="0 0 198 31"') &&
+      wideBadge.includes('aria-label="MiniMax Code v10.12.345"') &&
+      wideBadge.includes('>v10.12.345</text>') &&
+      wideBadge.includes('mcode-light-lobe-icons-minimax-_R_0_'),
+    wideBadge.slice(0, 260),
+  );
 
   const docTmp = mkdtempSync(join(tmpdir(), 'hbus-drv-docs-'));
   try {
     mkdirSync(join(docTmp, 'packages', 'catalog'), { recursive: true });
+    mkdirSync(join(docTmp, 'assets', 'badges'), { recursive: true });
+    mkdirSync(join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references'), { recursive: true });
+    mkdirSync(join(docTmp, 'packages', 'web', 'src'), { recursive: true });
     writeFileSync(
       join(docTmp, 'packages', 'catalog', 'clis.json'),
       JSON.stringify(
         {
+          showcaseOrder: ['demo', 'binx'],
+          routingOrder: ['demo'],
+          skillTargetOrder: ['shared', 'demo', 'binx'],
           clis: [
             {
               type: 'demo',
               label: 'Demo CLI',
               packages: [{ name: '@demo/cli', version: '1.2.3' }],
               binaries: [],
-              auth: { login: 'demo login' },
+              auth: { login: 'demo login', deviceLogin: { args: ['login'] } },
+              skill: { dir: { env: ['DEMO_HOME'], home: '.demo' } },
+              provider: { protocol: 'openai', scope: 'process' },
+              routing: { shortFamily: 'Demo', family: 'Demo 系列', note: '支持官方登录与 OpenAI 兼容渠道' },
+              theme: { light: { bg: '#eeeeee', ink: '#111111' }, dark: { bg: '#222222', ink: '#dddddd' } },
+              capabilities: { compact: '/compact', rules: 'arg' },
             },
             {
               type: 'binx',
               label: 'BinX',
               packages: [],
               binaries: [{ name: 'binx', version: '0.5.0' }],
-              install: { note: '官方安装包（支持 BINX_BIN）' },
+              install: { note: '官方安装包（支持 BINX_BIN）', noteEn: 'Install standalone binx binary (`BINX_BIN`)' },
               auth: { login: 'binx auth' },
+              skill: { dir: { env: [], home: '.binx' } },
+              routing: { genericFallback: true },
+              theme: { light: { bg: '#f0f0f0', ink: '#333333' }, dark: { bg: '#111111', ink: '#cccccc' } },
+              capabilities: { compact: null, rules: 'prompt' },
             },
           ],
         },
@@ -229,30 +265,66 @@ try {
       'utf8',
     );
     writeFileSync(join(docTmp, 'package.json'), '{\n  "name": "demo",\n  "version": "1.0.0"\n}\n', 'utf8');
+    writeFileSync(join(docTmp, 'SETUP_FOR_AI.md'), `# Setup\r\n\r\n${CLI_MATRIX_BEGIN}\r\nstale table\r\n${CLI_MATRIX_END}\r\n`, 'utf8');
+    writeFileSync(join(docTmp, 'README.md'), '<!-- BEGIN:CLI_BADGES -->\nstale\n<!-- END:CLI_BADGES -->\n<!-- BEGIN:CLI_MATRIX -->\nstale\n<!-- END:CLI_MATRIX -->\n', 'utf8');
+    writeFileSync(join(docTmp, 'README.en.md'), '<!-- BEGIN:CLI_BADGES -->\nstale\n<!-- END:CLI_BADGES -->\n<!-- BEGIN:CLI_MATRIX -->\nstale\n<!-- END:CLI_MATRIX -->\n', 'utf8');
+    const stubBadge = (id, label, ver) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="31" viewBox="0 0 120 31" role="img" aria-label="${label} ${ver}">\n  <title>${label} · verified ${ver}</title>\n  <rect x="0.5" y="0.5" width="119" height="29" rx="7.5"/>\n  <rect x="0" y="0" width="120" height="30" fill="#fffefb"/>\n  <rect x="65" y="0" width="55" height="30" fill="#eee"/>\n  <line x1="65" y1="0" x2="65" y2="30" stroke="#ddd" stroke-width="1"/>\n  <line x1="1" y1="1.2" x2="119" y2="1.2" stroke="#fff" stroke-width="1"/>\n  <svg x="8.5" y="7.25" width="15.5" height="15.5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" data-brand="${id}"/></svg>\n  <text x="92.5" y="15.5" text-anchor="middle">${ver}</text>\n</svg>\n`;
+    for (const [id, label, oldVer] of [['demo', 'Demo CLI', 'v1.0.0'], ['binx', 'BinX', 'v0.1.0']]) {
+      writeFileSync(join(docTmp, 'assets', 'badges', `${id}-light.svg`), stubBadge(id, label, oldVer), 'utf8');
+      writeFileSync(join(docTmp, 'assets', 'badges', `${id}-dark.svg`), stubBadge(id, label, oldVer), 'utf8');
+    }
     writeFileSync(
-      join(docTmp, 'SETUP_FOR_AI.md'),
-      `# Setup\r\n\r\n${CLI_MATRIX_BEGIN}\r\nstale table\r\n${CLI_MATRIX_END}\r\n`,
+      join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'SKILL.md'),
+      '---\ndescription: 调度 Harness（OLD）协同作业。\n---\nBinX 自动压缩。\n<!-- BEGIN:SKILL_ORIGIN_RULE -->\nstale\n<!-- END:SKILL_ORIGIN_RULE -->\n<!-- BEGIN:SKILL_OPS_SUMMARY -->\nstale\n<!-- END:SKILL_OPS_SUMMARY -->\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references', 'routing.md'),
+      '<!-- BEGIN:ROUTING_ORIGINS_TABLE -->\nstale\n<!-- END:ROUTING_ORIGINS_TABLE -->\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'),
+      '全部 2 款工具，排除 `binx`。\n<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->\nstale\n<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\nstale\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(docTmp, 'packages', 'web', 'src', 'theme.css'),
+      '@layer components {\n  /* BEGIN:CLI_CHIP_THEMES */\n  stale\n  /* END:CLI_CHIP_THEMES */\n  /* BEGIN:CLI_CHIP_THEMES_DARK */\n  stale\n  /* END:CLI_CHIP_THEMES_DARK */\n}\n',
       'utf8',
     );
 
     const drifted = checkVersions(docTmp);
-    const dryDoc = syncDriverDocs(docTmp, { dryRun: true });
+    const dryDoc = syncCatalogDerived(docTmp, { dryRun: true });
     const syncedDoc = syncDriverDocs(docTmp, { dryRun: false });
     const fixed = checkVersions(docTmp);
+    const fixedDerived = checkCatalogDerived(docTmp);
     const updatedDocText = readFileSync(join(docTmp, 'SETUP_FOR_AI.md'), 'utf8');
+    const updatedEnText = readFileSync(join(docTmp, 'README.en.md'), 'utf8');
+    const updatedBadge = readFileSync(join(docTmp, 'assets', 'badges', 'demo-light.svg'), 'utf8');
+    const updatedSkill = readFileSync(join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'SKILL.md'), 'utf8');
+    const updatedTheme = readFileSync(join(docTmp, 'packages', 'web', 'src', 'theme.css'), 'utf8');
     const renderedSample = renderCliMatrixMarkdown(loadCliCatalog(docTmp));
     check(
-      'checkVersions detects stale SETUP_FOR_AI.md CLI table without node_modules and syncDriverDocs repairs it while preserving CRLF',
+      'checkVersions detects drift across docs, badges, skill manuals, and theme.css without node_modules and sync repairs all cleanly',
       !drifted.ok &&
-        drifted.mismatches.some((m) => m.location.includes('SETUP_FOR_AI.md')) &&
-        dryDoc.changedFiles.join() === 'SETUP_FOR_AI.md' &&
-        syncedDoc.changedFiles.join() === 'SETUP_FOR_AI.md' &&
+        drifted.mismatches.length >= 10 &&
+        dryDoc.changedFiles.length === 11 &&
+        syncedDoc.changedFiles.length === 11 &&
         fixed.ok &&
+        fixedDerived.ok &&
         updatedDocText.includes('\r\n') &&
         updatedDocText.includes('npm install -g @demo/cli@1.2.3') &&
-        updatedDocText.includes('官方安装包（支持 BINX_BIN）') &&
+        updatedEnText.includes('Install standalone binx binary') &&
+        updatedBadge.includes('v1.2.3') &&
+        updatedBadge.includes('data-brand="demo"') &&
+        updatedSkill.includes('Harness（Demo CLI、BinX）协同作业') &&
+        updatedSkill.includes('Demo → `demo`') &&
+        updatedTheme.includes("  .cli-chip[data-cli='demo'] { background: #eeeeee; color: #111111; }") &&
+        updatedTheme.includes('  /* END:CLI_CHIP_THEMES */') &&
         renderedSample.includes('| `demo` | Demo CLI | `1.2.3` |'),
-      JSON.stringify({ drifted: drifted.mismatches, fixed: fixed.mismatches }),
+      JSON.stringify({ drifted: drifted.mismatches.length, fixed: fixed.mismatches }),
     );
   } finally {
     rmSync(docTmp, { recursive: true, force: true });

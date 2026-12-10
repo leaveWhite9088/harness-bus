@@ -1,6 +1,6 @@
 ---
 name: harness-bus
-description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Kimi、MiniMax、Antigravity、Qoder、Grok Build、Step Code、OpenCode、Pi）协同作业、并行评审与持续跟进子代理会话。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
+description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Antigravity、Kimi Code、MiniMax Code、Grok Build、Step Code、Qoder、OpenCode、Pi）协同作业、并行评审与持续跟进子代理会话。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
 ---
 
 # Harness Bus（`hbus`）协作指南
@@ -58,7 +58,9 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 四、六条协作底线
 
+<!-- BEGIN:SKILL_ORIGIN_RULE -->
 1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（Claude → `claude`、GPT/Codex → `codex`、Gemini → `agy`、DeepSeek → `dsh`、Kimi → `kimi`、MiniMax → `mcode`、Grok → `grok`、Step → `stepcode`、Qoder → `qoder`），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 GLM 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 `opencode` / `pi` 等通用底座，并在汇报时顺口说明回退原因。
+<!-- END:SKILL_ORIGIN_RULE -->
 2. **任务书说清楚，别硬贴整份源码**：派活交代清目标、关键路径、只读/改码边界与验收标准；子代理自己能读文件。
 3. **同模块续聊复同名，独立审查开新会话**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发会话，避免写作偏见。
 4. **同一大目录只留一位写码者**：并发多路时仅一位负责写码，其余仅做只读审查、调研或分属不同子目录。
@@ -69,6 +71,8 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 - `hbus ps`（默认折叠已结束临时会话，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
-- `hbus init`（自动体检 11 款原生 CLI 并向本机已存在的 **12 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 11 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`grok`/`kimi`/`mcode`/`qoder`/`opencode` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
+<!-- BEGIN:SKILL_OPS_SUMMARY -->
+- `hbus init`（自动体检 11 款原生 CLI 并向本机已存在的 **12 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 11 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`grok`/`kimi`/`mcode`/`opencode`/`qoder` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
+<!-- END:SKILL_OPS_SUMMARY -->
 - **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save [id] --file <角色.md> | remove <id>`（用户写出角色 `.md` 文件后直接由你执行 `hbus role add --file <路径.md>` 一键导入，自动解析 frontmatter 与标题；运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方 `SKILL.md` / `references/routing.md` / `references/playbooks.md`，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。
