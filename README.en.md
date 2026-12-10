@@ -203,6 +203,11 @@ hbus uninstall                                                      # Cleanly re
 
 ## Contributors
 
+**Maintainers & Collaborators**:
+
+- [@leaveWhite9088](https://github.com/leaveWhite9088) (Creator & Lead Maintainer)
+- [@mumuxsy](https://github.com/mumuxsy) (Core Collaborator)
+
 Thanks to everyone who contributed code, issues, and feedback:
 
 <a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">

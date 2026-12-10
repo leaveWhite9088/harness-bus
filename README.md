@@ -203,6 +203,11 @@ hbus uninstall                                                    # 无痕卸载
 
 ## 贡献者
 
+**核心维护与协作**：
+
+- [@leaveWhite9088](https://github.com/leaveWhite9088)（项目发起人 / 主导开发）
+- [@mumuxsy](https://github.com/mumuxsy)（核心协作者）
+
 感谢每一位参与贡献与实战反馈的开发者：
 
 <a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
