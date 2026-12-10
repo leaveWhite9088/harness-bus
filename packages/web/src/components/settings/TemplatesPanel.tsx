@@ -1,15 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
-import { DialogActions } from '@/components/ui/dialog';
-import { Empty } from '@/components/ui/empty';
-import { Field } from '@/components/ui/field';
-import { IconButton } from '@/components/ui/icon-button';
-import { Input } from '@/components/ui/input';
+import { Button, DialogActions, Empty, Field, IconButton, Input, RetryNotice, Textarea } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
-import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui/toast';
 import { useCliTypes, useRoles, useSelectedThread } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
@@ -126,14 +120,7 @@ export function TemplatesPanel() {
       {isPending ? (
         <Empty>加载中…</Empty>
       ) : isError ? (
-        <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
-          <div className="text-danger">加载角色模板失败：{(error as Error)?.message || '请检查后台连接'}</div>
-          <div>
-            <Button size="sm" onClick={() => void refetch()}>
-              重试
-            </Button>
-          </div>
-        </div>
+        <RetryNotice message={`加载角色模板失败：${(error as Error)?.message || '请检查后台连接'}`} onRetry={() => void refetch()} />
       ) : roles.length === 0 ? (
         <Empty>暂无角色模板</Empty>
       ) : (

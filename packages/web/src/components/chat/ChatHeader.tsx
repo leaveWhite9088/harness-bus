@@ -1,11 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { ContextRing } from '@/components/ui/context-ring';
-import { IconButton } from '@/components/ui/icon-button';
-import { Spinner } from '@/components/ui/spinner';
-import { Tag } from '@/components/ui/tag';
+import { Button, IconButton, Spinner, Tag } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
@@ -60,41 +57,23 @@ export function ChatHeader() {
                 ? `启动失败：${thread.lastError.slice(0, 80)}`
                 : '未启动，发消息时自动拉起';
 
-  const clearQueue = async () => {
+  const runAction = async (fn: () => Promise<void>, setPending?: (updater: (cur: string | null) => string | null) => void, okMsg?: string) => {
     const key = thread.key;
-    setClearingKey(key);
+    setPending?.(() => key);
     try {
-      await api('POST', `/api/threads/${enc(key)}/queue/clear`);
-      toast('已清空排队任务');
+      await fn();
+      if (okMsg) toast(okMsg);
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setClearingKey((cur) => (cur === key ? null : cur));
+      setPending?.((cur) => (cur === key ? null : cur));
       await qc.invalidateQueries({ queryKey: ['threads'] });
     }
   };
 
-  const retry = async () => {
-    const key = thread.key;
-    setStartingKey(key);
-    try {
-      await api('POST', `/api/threads/${enc(key)}/start`);
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setStartingKey((cur) => (cur === key ? null : cur));
-      await qc.invalidateQueries({ queryKey: ['threads'] });
-    }
-  };
-
-  const recover = async () => {
-    try {
-      await api('POST', `/api/threads/${enc(thread.key)}/recover`);
-    } catch (e) {
-      toast((e as Error).message);
-    }
-    await qc.invalidateQueries({ queryKey: ['threads'] });
-  };
+  const clearQueue = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/queue/clear`).then(() => undefined), setClearingKey, '已清空排队任务');
+  const retry = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/start`).then(() => undefined), setStartingKey);
+  const recover = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/recover`).then(() => undefined));
 
   return (
     <header className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-line bg-bg/92 px-6 py-2.5 backdrop-blur-[2px] max-[620px]:px-3.5">

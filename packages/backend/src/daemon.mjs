@@ -1,17 +1,9 @@
 import { connect } from '@harness-bus/agentd/client';
 
 const LIVE_EVENTS = [
-  'threads.changed',
-  'queue.changed',
-  'progress',
-  'job.done',
-  'job.started',
-  'job.running',
-  'job.interrupted',
-  'agent.exit',
-  'agent.forced-stop',
-  'agent.recovered',
-  'agent.compacted',
+  'threads.changed', 'queue.changed', 'progress',
+  'job.done', 'job.started', 'job.running', 'job.interrupted',
+  'agent.exit', 'agent.forced-stop', 'agent.recovered', 'agent.compacted',
 ];
 
 const ALLOW_SPAWN_DAEMON = process.env.BACKEND_SPAWN_DAEMON !== '0' && process.env.AGENTD_NO_SPAWN !== '1';

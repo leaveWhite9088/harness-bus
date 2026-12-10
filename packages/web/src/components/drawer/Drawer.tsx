@@ -1,6 +1,6 @@
 import { SlidersHorizontal, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@/components/ui/primitives';
 import { Resizer } from '@/components/ui/resizer';
 import { useSelectedThread } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';

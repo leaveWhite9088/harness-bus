@@ -1,8 +1,7 @@
 import { Moon, Settings, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
-import { Dot } from '@/components/ui/dot';
-import { IconButton } from '@/components/ui/icon-button';
+import { Dot, IconButton } from '@/components/ui/primitives';
 import { Resizer } from '@/components/ui/resizer';
 import { useThreadsQuery } from '@/hooks/queries';
 import { WIDTH_LIMITS, useUi } from '@/store';

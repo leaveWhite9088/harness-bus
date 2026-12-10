@@ -100,35 +100,12 @@ const routes = [
   ['GET', '/api/receipts', ({ query }) => call('receipts', { limit: num(query.limit), workspace: query.workspace || undefined })],
   ['GET', '/api/audits', ({ query }) => call('audits', { limit: num(query.limit), workspace: query.workspace || undefined })],
   ['GET', '/api/models', ({ query }) => call('cli.models', { type: query.type, refresh: query.refresh === '1' })],
-  [
-    'GET',
-    '/api/effort',
-    ({ query }) =>
-      call('cli.effort', {
-        type: query.type,
-        model: query.model || undefined,
-        refresh: query.refresh === '1',
-        provider: query.provider ? { id: query.provider, model: query.providerModel || '' } : undefined,
-      }),
-  ],
+  ['GET', '/api/effort', ({ query }) => call('cli.effort', { type: query.type, model: query.model || undefined, refresh: query.refresh === '1', provider: query.provider ? { id: query.provider, model: query.providerModel || '' } : undefined })],
 
   ['GET', '/api/threads', ({ query }) => call('thread.list', { cwd: query.cwd || undefined, onlyBusy: query.onlyBusy === '1' })],
   ['POST', '/api/threads', ({ body }) => call('thread.resolve', body)],
   ['GET', '/api/threads/:key', ({ params }) => call('thread.get', { thread: params.key })],
-  [
-    'PATCH',
-    '/api/threads/:key',
-    ({ params, body }) =>
-      call('thread.update', {
-        thread: params.key,
-        type: body.type,
-        role: body.role,
-        model: body.model,
-        effort: body.effort,
-        provider: body.provider,
-        native: body.native,
-      }),
-  ],
+  ['PATCH', '/api/threads/:key', ({ params, body }) => call('thread.update', { thread: params.key, type: body.type, role: body.role, model: body.model, effort: body.effort, provider: body.provider, native: body.native })],
   ['DELETE', '/api/threads/:key', ({ params }) => call('thread.remove', { thread: params.key })],
   ['POST', '/api/threads/:key/run', ({ params, body }) => startRun(params.key, body)],
   ['GET', '/api/threads/:key/tail', ({ params, query }) => call('tail', { thread: params.key, mode: query.mode || 'full' })],
@@ -139,17 +116,7 @@ const routes = [
   ['POST', '/api/threads/:key/promote', ({ params, body }) => call('thread.promote', { thread: params.key, jobId: body.jobId })],
   ['POST', '/api/threads/:key/queue/clear', ({ params }) => call('thread.queue.clear', { thread: params.key })],
   ['POST', '/api/threads/:key/reset', ({ params, body }) => call('thread.new', { thread: params.key, cwd: body?.cwd })],
-  [
-    'GET',
-    '/api/threads/:key/transcript',
-    ({ params, query }) =>
-      call('thread.transcript', {
-        thread: params.key,
-        afterSeq: num(query.afterSeq),
-        limit: num(query.limit),
-        tail: query.tail === '1',
-      }),
-  ],
+  ['GET', '/api/threads/:key/transcript', ({ params, query }) => call('thread.transcript', { thread: params.key, afterSeq: num(query.afterSeq), limit: num(query.limit), tail: query.tail === '1' })],
 
   ['GET', '/api/providers', () => call('provider.list')],
   ['POST', '/api/providers', ({ body }) => call('provider.save', body)],
@@ -266,44 +233,45 @@ function isInsideDist(target) {
   return !realRel.startsWith('..') && !isAbsolute(realRel);
 }
 
+const sendNotFound = (res, headOnly) => {
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(headOnly ? undefined : 'Not Found');
+  return true;
+};
+
+function isMissingOrDir(target) {
+  try {
+    return !existsSync(target) || statSync(target).isDirectory();
+  } catch {
+    return true;
+  }
+}
+
 function tryServeStatic(pathname, res, headOnly = false) {
   if (!WEB_DIST || pathname.startsWith('/api/') || pathname === '/api') return false;
   const indexPath = join(WEB_DIST, 'index.html');
   if (!existsSync(indexPath)) {
-    if (pathname === '/' || pathname === '/index.html') {
-      res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(
-        headOnly
-          ? undefined
-          : '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Harness Bus 前端未构建</title>' +
-              '<body style="font-family:system-ui,sans-serif;max-width:560px;margin:64px auto;padding:0 20px;line-height:1.7">' +
-              '<h2>Harness Bus 本地仪表盘静态资源尚未构建</h2>' +
-              '<p>源码环境下请先执行前端构建命令，然后刷新本页面：</p>' +
-              '<pre style="background:#f4f4f5;padding:12px;border-radius:8px">npm run build -w @harness-bus/web</pre>' +
-              '</body></html>',
-      );
-      return true;
-    }
-    return false;
+    if (pathname !== '/' && pathname !== '/index.html') return false;
+    res.writeHead(503, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(
+      headOnly
+        ? undefined
+        : '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Harness Bus 前端未构建</title>' +
+            '<body style="font-family:system-ui,sans-serif;max-width:560px;margin:64px auto;padding:0 20px;line-height:1.7">' +
+            '<h2>Harness Bus 本地仪表盘静态资源尚未构建</h2>' +
+            '<p>源码环境下请先执行前端构建命令，然后刷新本页面：</p>' +
+            '<pre style="background:#f4f4f5;padding:12px;border-radius:8px">npm run build -w @harness-bus/web</pre>' +
+            '</body></html>',
+    );
+    return true;
   }
   const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   let target = resolve(WEB_DIST, rel);
   if (!isInsideDist(target)) return false;
   const isAssetPath = /^\/assets(?:\/|$)/i.test(pathname);
   const pathExt = extname(pathname).toLowerCase();
-  const missingOrDir = (() => {
-    try {
-      return !existsSync(target) || statSync(target).isDirectory();
-    } catch {
-      return true;
-    }
-  })();
-  if (missingOrDir) {
-    if (isAssetPath || (pathExt && pathExt !== '.html')) {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(headOnly ? undefined : 'Not Found');
-      return true;
-    }
+  if (isMissingOrDir(target)) {
+    if (isAssetPath || (pathExt && pathExt !== '.html')) return sendNotFound(res, headOnly);
     target = indexPath;
   }
   if (!existsSync(target) || !isInsideDist(target)) return false;
@@ -311,17 +279,12 @@ function tryServeStatic(pathname, res, headOnly = false) {
   try {
     content = readFileSync(target);
   } catch (err) {
-    if (err?.code === 'ENOENT') {
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
-      res.end(headOnly ? undefined : 'Not Found');
-      return true;
-    }
+    if (err?.code === 'ENOENT') return sendNotFound(res, headOnly);
     throw err;
   }
-  const isHashedAsset = isAssetPath && target !== indexPath;
   res.writeHead(200, {
     'content-type': MIME[extname(target)] || 'application/octet-stream',
-    'cache-control': isHashedAsset ? 'public, max-age=31536000, immutable' : 'no-store',
+    'cache-control': isAssetPath && target !== indexPath ? 'public, max-age=31536000, immutable' : 'no-store',
   });
   res.end(headOnly ? undefined : content);
   return true;

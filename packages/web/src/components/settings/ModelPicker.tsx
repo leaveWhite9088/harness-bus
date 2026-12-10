@@ -1,11 +1,6 @@
 import { Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Field } from '@/components/ui/field';
-import { IconButton } from '@/components/ui/icon-button';
-import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, Checkbox, Field, IconButton, Input, Spinner } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import { sizeText } from '@/lib/format';
 

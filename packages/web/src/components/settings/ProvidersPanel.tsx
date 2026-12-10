@@ -1,15 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, Pencil, Trash2 } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Spinner } from '@/components/ui/spinner';
 import { useConfirm } from '@/components/ui/confirm';
-import { DialogActions } from '@/components/ui/dialog';
-import { Empty } from '@/components/ui/empty';
-import { IconButton } from '@/components/ui/icon-button';
-import { Field } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
+import { Button, Checkbox, DialogActions, Empty, Field, IconButton, Input, RetryNotice, Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { ModelPicker } from './ModelPicker';
 import { useProviders } from '@/hooks/queries';
@@ -61,6 +54,18 @@ export function ProvidersPanel() {
       return n;
     });
 
+  const clearProviderResult = async (id: string) => {
+    if (id) {
+      bumpRev(id);
+      setResults((r) => {
+        const { [id]: _old, ...rest } = r;
+        return rest;
+      });
+    }
+    await qc.invalidateQueries({ queryKey: ['providers'] });
+    await qc.invalidateQueries({ queryKey: ['threads'] });
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!edit || saving) return;
@@ -77,18 +82,12 @@ export function ProvidersPanel() {
         types: d.types,
       });
       setEdit(null);
-      if (d.id) bumpRev(d.id);
-      setResults((r) => {
-        const { [d.id]: _old, ...rest } = r;
-        return rest;
-      });
       toast(
         saved?.detachedThreads?.length
           ? `已保存供应商（${saved.detachedThreads.length} 个不再适配的会话已解绑，下次启用将提示重选）`
           : '已保存供应商',
       );
-      await qc.invalidateQueries({ queryKey: ['providers'] });
-      await qc.invalidateQueries({ queryKey: ['threads'] });
+      await clearProviderResult(d.id);
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -103,18 +102,8 @@ export function ProvidersPanel() {
     if (!(await confirm({ title: `删除供应商「${p.name}」？`, description: desc, confirmText: '删除', danger: true }))) return;
     try {
       const res = await api<{ detachedThreads?: string[] }>('DELETE', `/api/providers/${enc(p.id)}`);
-      bumpRev(p.id);
-      setResults((r) => {
-        const { [p.id]: _old, ...rest } = r;
-        return rest;
-      });
-      toast(
-        res?.detachedThreads?.length
-          ? `已删除供应商，${res.detachedThreads.length} 个会话已自动解绑`
-          : '已删除供应商',
-      );
-      await qc.invalidateQueries({ queryKey: ['providers'] });
-      await qc.invalidateQueries({ queryKey: ['threads'] });
+      toast(res?.detachedThreads?.length ? `已删除供应商，${res.detachedThreads.length} 个会话已自动解绑` : '已删除供应商');
+      await clearProviderResult(p.id);
     } catch (err) {
       toast((err as Error).message);
     }
@@ -201,14 +190,7 @@ export function ProvidersPanel() {
           ))}
         </ul>
       ) : isError ? (
-        <div className="grid gap-2 py-6 text-center text-[13px] text-muted">
-          <div className="text-danger">加载供应商失败：{(error as Error)?.message || '请检查后台连接'}</div>
-          <div>
-            <Button size="sm" onClick={() => void refetch()}>
-              重试
-            </Button>
-          </div>
-        </div>
+        <RetryNotice message={`加载供应商失败：${(error as Error)?.message || '请检查后台连接'}`} onRetry={() => void refetch()} />
       ) : (
         <Empty>{isPending ? '读取中…' : '还没有供应商'}</Empty>
       )}

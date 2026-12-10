@@ -1,8 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Dot, type DotState } from '@/components/ui/dot';
-import { Empty } from '@/components/ui/empty';
+import { Button, Dot, Empty, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
 import { shortAgo } from '@/lib/format';
