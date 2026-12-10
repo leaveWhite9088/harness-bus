@@ -1,6 +1,6 @@
 ---
 name: harness-bus
-description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Kimi、MiniMax、Antigravity、Qoder、Grok Build、Step Code、OpenCode、Pi）协同作业、并行评审与持续跟进工作线。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
+description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Kimi、MiniMax、Antigravity、Qoder、Grok Build、Step Code、OpenCode、Pi）协同作业、并行评审与持续跟进子代理会话。用户要求跨工具派活、交叉评审、查子代理状态或管理本地协作总线时加载本技能。
 ---
 
 # Harness Bus（`hbus`）协作指南
@@ -17,18 +17,18 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 二、高频协作命令
 
-1. **查看已就绪工具、模型与工作线**
+1. **查看已就绪工具、模型与会话**
    ```bash
-   hbus list [-C <目录>]                          # 已就绪/未安装 CLI、角色与该目录工作线
+   hbus list [-C <目录>]                          # 已就绪/未安装 CLI、角色与该目录会话
    hbus models <cli> [--refresh] [--model <id>]   # 探测某工具实际可用模型（含 [默认] 标记）、推理强度与适配渠道
    ```
    - 派活前先核对 `hbus list` 中的**已就绪工具**，不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
-2. **单路派活（支持命名工作线续聊）**
+2. **单路派活（支持命名会话续聊）**
    ```bash
    hbus run [-C <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--provider <id>|--native] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"
    ```
    - **长任务书首选 `--stdin <<'EOF'`（免临时文件、免引号转义）**：多行提示词、含代码块或特殊引号时，直接用 `--stdin <<'EOF' ... EOF` 传入标准输入，**不要每次先落临时文件再传 `--file`**（仅当任务书本身已是现成文件时才用 `--file <路径>`）。
-   - **工作线分工与压缩**：同一模块持续开发/修补传固定 `--topic <名称>` 复用上下文（每个目录自动按最近使用滚动保留 **15 条**命名工作线，无需人工清理）；一次性问答、独立评审或临时评测直接**省略 `--topic`** 走临时任务，结束后在 `hbus ps` 自动折叠并过期回收。阶段收口且列表/回执显示上下文占用偏高（如超过 75%）时，可直接向该工作线发送 `/compact` 穿透触发原生压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；若方向跑偏或切全新任务，待工作线**空闲**后用 `hbus thread reset <topic>` 或 `hbus run --reset` 重置上下文（忙碌或排队时拒绝改配与重置）。
+   - **会话分工与压缩**：同一模块持续开发/修补传固定 `--topic <名称>` 复用上下文（每个目录自动按最近使用滚动保留 **15 个**命名会话，无需人工清理）；一次性问答、独立评审或临时评测直接**省略 `--topic`** 走临时会话，结束后在 `hbus ps` 自动折叠并过期回收。阶段收口且列表/回执显示上下文占用偏高（如超过 75%）时，可直接向该会话发送 `/compact` 穿透触发原生压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；若方向跑偏或切全新任务，待会话**空闲**后用 `hbus thread reset <topic>` 或 `hbus run --reset` 重置上下文（忙碌或排队时拒绝改配与重置）。
    - **自然语言定根与省参技巧**：当用户口头指定某个子目录作为本次项目根目录时，统一使用短参数 `-C <该目录>`（等价 `--cwd`），或提前设置环境变量 `HBUS_CWD=<该目录>` 避免每条命令重复传长路径；只传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录参数。
    - **同步等待上限 vs 后台静默超时**：`hbus run` 默认**硬同步等待 90 秒**（可用 `--sync-wait <秒>` 或 `--wait <秒>` 覆盖，设 `0` 或 `--async` 立即转后台；超时**不会取消任务**，仅返回 `jobId` 交回主控）；`--timeout <秒>` 控制的是**后台任务单步静默超时**（默认 8 分钟，高推理档 10 分钟）。
 3. **多路并行扇出（交叉评审 / 赛马对照）**
@@ -40,15 +40,15 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    ```bash
    hbus tail <jobId|topic> [-C <目录>] --mode tools      # 只拉单行截断的工具轨迹、上游重连状态、思考活跃度与报错（加 --full 看完整命令）
    hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
-   hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属工作线
+   hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属会话
    ```
-5. **工作线管理（统一收口至 `hbus thread`）**
+5. **会话管理（统一收口至 `hbus thread`）**
    ```bash
    hbus thread <show|update|reset|probe|recover> <topic|key> [-C <目录>]     # 详情、空闲改配（--cli/--provider/--native/--model/--effort/--role）、重置上下文、探活或解除熔断
-   hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看工作线持久化完整对话历史
-   hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该工作线的排队任务
+   hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看会话持久化完整对话历史
+   hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该会话的排队任务
    ```
-   - 若某工作线原绑定的第三方渠道被移除或不再支持当前 CLI，状态会标为 `reconfig`（需重选）：待空闲态运行 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或加 `--native` 切回自带登录后即可恢复派活。
+   - 若某会话原绑定的第三方渠道被移除或不再支持当前 CLI，状态会标为 `reconfig`（需重选）：待空闲态运行 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或加 `--native` 切回自带登录后即可恢复派活。
 
 ## 三、官方内置角色（`--role <id>`，不传亦可）
 
@@ -60,14 +60,14 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（Claude → `claude`、GPT/Codex → `codex`、Gemini → `agy`、DeepSeek → `dsh`、Kimi → `kimi`、MiniMax → `mcode`、Grok → `grok`、Step → `stepcode`、Qoder → `qoder`），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 GLM 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 `opencode` / `pi` 等通用底座，并在汇报时顺口说明回退原因。
 2. **任务书说清楚，别硬贴整份源码**：派活交代清目标、关键路径、只读/改码边界与验收标准；子代理自己能读文件。
-3. **同模块续聊复同名，独立审查开新线**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发工作线，避免写作偏见。
+3. **同模块续聊复同名，独立审查开新会话**：连续改同一模块复用同一个 `--topic` 命中缓存；审查与验收不复用开发会话，避免写作偏见。
 4. **同一大目录只留一位写码者**：并发多路时仅一位负责写码，其余仅做只读审查、调研或分属不同子目录。
 5. **禁止死循环轮询与盲等登录**：拿到后台 `jobId` 后用 `hbus wait` 收结果、用 `hbus tail --mode tools` 查进展；遇未登录或凭证失效报错时，按报错区分渠道鉴权还是原生登录，**直接把具体指引转告用户**（或改用其他已就绪工具/渠道），绝不擅自自动触发登录或原地重试；若用户明确要求发起设备码登录，先用 `hbus auth login <cli>` 拿到链接与设备码**立即转告用户**（Windows 短命令沙盒下先确保守护进程常驻并用 `hbus auth status <cli>` 复核后台存活），等用户确认后再查状态，绝不紧接着阻塞死等。`hbus auth` 的「无法判断」只代表没扫到已知凭证线索、**不等于未登录**：若用户刚完成设备码登录或已确认登录，不要反复催其重登，也**严禁翻读用户本地明文凭证文件**，可直接发起一次极简原生试跑（如 `hbus run --cli <cli> --native "只回复 OK"`）验证实际可用性。
 6. **交卷必复核**：子代理回复“已完成”后，主控必须复核关键改动或亲自跑一遍验收再向用户汇报。
 
 ## 五、观测、运维与无痛更新
 
-- `hbus ps`（默认折叠已结束临时线，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
+- `hbus ps`（默认折叠已结束临时会话，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
 - `hbus init`（自动体检 11 款原生 CLI 并向本机已存在的 **12 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 11 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`grok`/`kimi`/`mcode`/`qoder`/`opencode` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
 - **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save [id] --file <角色.md> | remove <id>`（用户写出角色 `.md` 文件后直接由你执行 `hbus role add --file <路径.md>` 一键导入，自动解析 frontmatter 与标题；运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；

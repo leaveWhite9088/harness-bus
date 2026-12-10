@@ -509,7 +509,7 @@ export function assertThreadConfigured(key) {
   const label = found.th.topic || found.th.id;
   const why = det.reason === 'provider_unsupported' ? '不再支持当前 CLI 或协议端点' : '已移除';
   throw new Error(
-    `工作线 "${label}" 原绑定的第三方渠道 "${det.providerId}" ${why}，请先重新选择供应商和模型（或运行 hbus thread update ${key} --native 切回自带登录）后再启用`,
+    `会话 "${label}" 原绑定的第三方渠道 "${det.providerId}" ${why}，请先重新选择供应商和模型（或运行 hbus thread update ${key} --native 切回自带登录）后再启用`,
   );
 }
 

@@ -4,14 +4,14 @@
 
 ![Harness Bus 架构一览](assets/architecture.png)
 
-一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名工作线与运行记录，向上服务**统一命令行主入口（`hbus` + 一主三辅分层技能，自动分发至 12 类客户端及共享技能目录）**与**按需随开随关的轻量仪表盘（Web）**，向下通过可插拔原生协议驱动层（ACP / RPC）直连 **11 款原生编码 Harness**（8 款 npm 分发 + 3 款独立二进制 `agy`/`grok`/`stepcode`，按厂商独立子目录持续扩展）。
+一个本地单例常驻守护进程（`agentd`）统一托管全部原生编码代理的协议连接池、命名会话与运行记录，向上服务**统一命令行主入口（`hbus` + 一主三辅分层技能，自动分发至 12 类客户端及共享技能目录）**与**按需随开随关的轻量仪表盘（Web）**，向下通过可插拔原生协议驱动层（ACP / RPC）直连 **11 款原生编码 Harness**（8 款 npm 分发 + 3 款独立二进制 `agy`/`grok`/`stepcode`，按厂商独立子目录持续扩展）。
 
 ```
 ┌───────────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
 │ 唯一主入口：hbus 统一命令行 + 一主三辅分层技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
 │ · 高频协作：list / models / run / fanout           │    │   ── /api (30) + SSE ──► backend（单进程）  │
 │             tail / wait / cancel                   │    │ · 全局活跃透视 · 人工接管 · 渠道/角色配置  │
-│ · 工作线管理：thread（含 recover/transcript/queue）│    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
+│ · 会话管理：thread（含 recover/transcript/queue）  │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
 │ · 运维升级：role / init / ps / ui / provider       │    │                                           │
 │             doctor / logs(离线) / restart / stop   │    │                                           │
 │             upgrade / uninstall                    │    │                                           │
@@ -23,7 +23,7 @@
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │ agentd（单例常驻守护进程，按需后台自启，空闲回收，有在途任务拒绝停机）                                │
 │                                                                                                 │
-│  · core/threads    工作目录防逃逸、按需自建命名工作线（15/20 双 LRU）、1:1 会话、providerDetached │
+│  · core/threads    工作目录防逃逸、按需自建命名会话（15/20 双 LRU）、1:1 上下文、providerDetached │
 │  · core/pool       AcpClient 常驻进程池（串行排队、进程级渠道隔离、上游重连可见性与有界熔断自愈）    │
 │  · core/prompts    精简执行者基础守则 + 6 套官方内置角色 + 工作区/全局多级覆盖                      │
 │  · core/providers  9 款 CLI 进程级第三方渠道透明注入、模型族思考格式推导与明文脱敏                 │
@@ -51,7 +51,7 @@
 | `@harness-bus/preflight` | `packages/preflight/bin/preflight.mjs` | 只读离线体检与清单落盘，探测本机 Node 包、平台可选依赖（支持 `CODEX_PATH` / `CODEX_BINARY_PATH` 覆盖）与独立二进制版本（含 Step Code 与 Smallstep 重名区分），支持 `--probe` 零消耗握手校验 |
 | `@harness-bus/agentd` | `daemon/agentd.mjs`、`client/index.mjs`、`cli/hbus.mjs` | 核心常驻守护进程（**39 项**操作）、管道客户端（含离线 `agentd.log` 512 KB 尾读与启动 5 MB 轮转）、`hbus` 统一命令行、12 端分层技能分发器与平滑升级器 |
 | `@harness-bus/backend` | `packages/backend/src/server.mjs` | 仅监听本地回环的 HTTP + SSE 薄网关（**30 条** `/api` 端点：29 条 REST + `GET /api/events` SSE），执行 `Host`/`Origin`/`Sec-Fetch-Site`/`X-Harness-Bus` 校验、守护进程断线自动重连，并支持单进程静态托管 `web/dist`（缺产物返回带构建命令提示的 `503`） |
-| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，`#2c5896` / 深色 `#6da0e0`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃工作线与上游重连状态、人工插话接管与强停、Markdown 本地路径一键复制、静态合并面板防旧块缓存失效、第三方渠道与角色管理 |
+| `@harness-bus/web` | `packages/web/src/main.tsx` | 采用工程方格纸笔记本与钢笔靛蓝统一主题配置（`theme.css`，`#2c5896` / 深色 `#6da0e0`，支持浅色 / 深色 / 自动切换）的左树全展开极简实时仪表盘：全局透视各目录活跃会话与上游重连状态、人工插话接管与强停、Markdown 本地路径一键复制、静态合并面板防旧块缓存失效、第三方渠道与角色管理 |
 
 ### `packages/agentd/core` 单向有向无环依赖（由 `layers-test.mjs` 静态守卫）
 
@@ -69,34 +69,34 @@ core/base + prompts + records + env + providers + pool ◄── threads
   - `run.mjs`（4）：`run`、`fanout`、`tail`、`wait`
   - `providers.mjs`（5）：`provider.list`、`provider.discover`、`provider.save`、`provider.remove`、`provider.test`
   - `system.mjs`（16）：`hello`、`events.since`、`receipts`、`audits`、`metrics`、`health`、`logs`、`cli.models`、`cli.effort`、`role.list`、`role.get`、`role.save`、`role.remove`、`subscribe`、`unsubscribe`、`daemon.shutdown`
-- **`packages/backend/src/server.mjs`（共 30 条，与前端 26 处调用 100% 匹配）**：
+- **`packages/backend/src/server.mjs`（共 30 条，前端调用与后端路由 100% 匹配）**：
   - 系统与元数据（6）：`GET /api/health`、`GET /api/metrics`（支持 `?format=prom`）、`GET /api/receipts`、`GET /api/audits`、`GET /api/models`、`GET /api/effort`
-  - 工作线与调度（15）：`GET/POST /api/threads`、`GET/PATCH/DELETE /api/threads/:key`、`POST /api/threads/:key/{run,start,probe,recover,cancel,promote,queue/clear,reset}`、`GET /api/threads/:key/{tail,transcript}`
+  - 会话与调度（15）：`GET/POST /api/threads`、`GET/PATCH/DELETE /api/threads/:key`、`POST /api/threads/:key/{run,start,probe,recover,cancel,promote,queue/clear,reset}`、`GET /api/threads/:key/{tail,transcript}`
   - 第三方渠道（5）：`GET/POST /api/providers`、`POST /api/providers/discover`、`DELETE /api/providers/:id`、`POST /api/providers/:id/test`
   - 角色模板（3）：`GET /api/roles`、`PUT/DELETE /api/roles/:id`
   - 实时事件流（1）：`GET /api/events`（SSE，20s 心跳、8 MB 背压断连与断线自动重连同步）
 
 ---
 
-## 三、命名工作线与会话连续性模型（`core/threads`）
+## 三、命名会话与上下文连续性模型（`core/threads`）
 
 - **按需自建、去固定席位**：派活时以当前工作目录 `cwd` 自动归一化归属 `workspaceId`；
-- **命名工作线（`--topic`）与双 LRU 生命周期**：同目录首次提及主题名（支持中英文）自动建线并落盘 `workspaces/<wsId>/threads.json`，每个目录滚动保留最多 **15 条**活跃命名工作线；后续同模块连续问题点名同一主题自动命中原生会话续聊与上游提示词缓存，忙碌时自动排队；
-- **一次性临时工作线**：不传 `--topic` 自动创建临时工作线支持同目录并发扇出，近期最多保留 **20 条**（24 小时）供复盘，超出上限或空闲超时自动停机并从进程池与内存转录缓存同步回收；
-- **工作线与会话严格一对一 + 唯一改配通路（单一真相 + 仅限空闲）**：
-  - **严格一对一**：一条工作线永远只绑定唯一一个当前会话（记录在 `threads.json`），不存在工作线内跨历史会话切换、列会话、重命名或删除单个历史会话，也不允许在派活请求中指定任意会话编号；需要新话题直接新建命名工作线，需要在原工作线上清空记忆则仅在空闲态执行「重置上下文」（`hbus thread reset` 或 `hbus run --reset`）；
-  - **唯一配置真相与唯一改配通路**：工作线落盘配置（`threads.json`）是工具、角色、模型、推理强度与供应商的唯一真相，全仓彻底禁用在线热切换；无论来自仪表盘设置、`hbus thread update` 还是带配置参数的 `hbus run`，统一走 `updateThread` 单一通路——忙碌或有排队任务时一律拒绝修改配置与重置上下文，空闲态修改后安静停掉旧进程、下一轮按新配置干净重拉并续接原对话；
-  - **渠道解绑重选保护（`providerDetached`）**：当用户删除某第三方渠道，或修改渠道导致其不再支持某 CLI/协议时，若绑定工作线正处于忙碌或排队中则拒绝变更；若全部空闲则自动停旧进程、清理隔离配置目录并在工作线落盘 `providerDetached` 标记（`hbus ps` 显示 `reconfig`，Web 界面与 CLI 显式提示）；在用户通过 `hbus thread update <topic|key> --provider <id> --model <m>` / `--native` 或仪表盘重新选定供应商和模型前，`assertThreadConfigured()` 会阻止该工作线误以错误配置启动；
-  - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息（支持 `hbus thread queue list|clear|promote` 管理），插队只调先后顺序；连通性预检在独立临时进程内完成，绝不污染工作线真实会话。
-- **换工具简洁策略**：工作线原地切换 CLI 时（仅限空闲态）停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净会话，旧转录日志保留在磁盘供查；
+- **命名会话（`--topic`）与双 LRU 生命周期**：同目录首次提及主题名（支持中英文）自动创建会话并落盘 `workspaces/<wsId>/threads.json`，每个目录滚动保留最多 **15 个**活跃命名会话；后续同模块连续问题点名同一主题自动命中原生上下文续聊与上游提示词缓存，忙碌时自动排队；
+- **一次性临时会话**：不传 `--topic` 自动创建临时会话支持同目录并发扇出，近期最多保留 **20 个**（24 小时）供复盘，超出上限或空闲超时自动停机并从进程池与内存转录缓存同步回收；
+- **会话与底层上下文严格一对一 + 唯一改配通路（单一真相 + 仅限空闲）**：
+  - **严格一对一**：每个会话永远只绑定唯一一个底层上下文编号（记录在 `threads.json`），不存在会话内跨历史上下文切换、列表、重命名或删除单个历史上下文，也不允许在派活请求中指定任意 `sessionId`；需要新话题直接新建命名会话，需要在原会话上清空记忆则仅在空闲态执行「重置上下文」（`hbus thread reset` 或 `hbus run --reset`）；
+  - **唯一配置真相与唯一改配通路**：会话落盘配置（`threads.json`）是工具、角色、模型、推理强度与供应商的唯一真相，全仓彻底禁用在线热切换；无论来自仪表盘设置、`hbus thread update` 还是带配置参数的 `hbus run`，统一走 `updateThread` 单一通路——忙碌或有排队任务时一律拒绝修改配置与重置上下文，空闲态修改后安静停掉旧进程、下一轮按新配置干净重拉并续接原对话；
+  - **渠道解绑重选保护（`providerDetached`）**：当用户删除某第三方渠道，或修改渠道导致其不再支持某 CLI/协议时，若绑定会话正处于忙碌或排队中则拒绝变更；若全部空闲则自动停旧进程、清理隔离配置目录并在会话落盘 `providerDetached` 标记（`hbus ps` 显示 `reconfig`，Web 界面与 CLI 显式提示）；在用户通过 `hbus thread update <topic|key> --provider <id> --model <m>` / `--native` 或仪表盘重新选定供应商和模型前，`assertThreadConfigured()` 会阻止该会话误以错误配置启动；
+  - **同会话纯队列**：队列仅串行排布当前唯一会话的待发消息（支持 `hbus thread queue list|clear|promote` 管理），插队只调先后顺序；连通性预检在独立临时进程内完成，绝不污染真实会话。
+- **换工具简洁策略**：会话原地切换 CLI 时（仅限空闲态）停旧进程、清空旧 `sessionId`、兼容清理不匹配渠道并由新工具开干净上下文，旧转录日志保留在磁盘供查；
 - **多级角色覆写**：读取优先级为工作区 `.harness-bus/roles/<id>.md` → 全局 `~/.harness-bus/global/roles/<id>.md` → 历史 `~/.harness-bus/global/templates/<id>.md`（只读兜底）→ 官方 6 套内置角色；通过接口、CLI（`hbus role add|save [id] --file <角色.md>`，自动解析 Markdown frontmatter 与标题）或网页保存角色时原子写入 `global/roles/` 并自动清理 `global/templates/` 同名历史副本；
-- **两棵顶层数据目录与有界日志**：本地数据目录（默认 `~/.harness-bus`，支持 `AGENTD_DATA_DIR` 覆盖）顶层仅保留 `global/`（全局渠道、角色、体检清单、更新缓存与 `agentd.log`）与 `workspaces/<wsId>/`（工作线清单、转录、运行日志、预写日志、回执与长回复附件），旧版 `projects/` 目录在守护进程启动时自动无损迁移合入 `workspaces/`；`agentd.log` 在后台拉起守护进程前自动检测 **5 MB** 上限（`DAEMON_LOG_MAX_BYTES`）并轮转为单份 `agentd.log.1` 备份，线上 `logs` 操作与离线 `hbus logs` 共享 `readTailLines`（单次最多读取末尾 **512 KB**，`LOG_TAIL_MAX_BYTES`），守护进程未启动时也可离线查日志而不拉起守护进程。
+- **两棵顶层数据目录与有界日志**：本地数据目录（默认 `~/.harness-bus`，支持 `AGENTD_DATA_DIR` 覆盖）顶层仅保留 `global/`（全局渠道、角色、体检清单、更新缓存与 `agentd.log`）与 `workspaces/<wsId>/`（会话清单、转录、运行日志、预写日志、回执与长回复附件），旧版 `projects/` 目录在守护进程启动时自动无损迁移合入 `workspaces/`；`agentd.log` 在后台拉起守护进程前自动检测 **5 MB** 上限（`DAEMON_LOG_MAX_BYTES`）并轮转为单份 `agentd.log.1` 备份，线上 `logs` 操作与离线 `hbus logs` 共享 `readTailLines`（单次最多读取末尾 **512 KB**，`LOG_TAIL_MAX_BYTES`），守护进程未启动时也可离线查日志而不拉起守护进程。
 
 ---
 
 ## 四、产品边界与零侵入原则（只做外围，不改宿主）
 
-- **外围编排定位**：Harness Bus 是多款原生编码代理的轻量协同总线，所有工作线、转录、审计与渠道凭据均独立保存在 `~/.harness-bus`（可用 `AGENTD_DATA_DIR` 覆盖），支持随时无痕卸载（默认 `hbus uninstall` 会保留用户修改过的 `references/custom.md`，加 `--force` 彻底清理）；
+- **外围编排定位**：Harness Bus 是多款原生编码代理的轻量协同总线，所有会话、转录、审计与渠道凭据均独立保存在 `~/.harness-bus`（可用 `AGENTD_DATA_DIR` 覆盖），支持随时无痕卸载（默认 `hbus uninstall` 会保留用户修改过的 `references/custom.md`，加 `--force` 彻底清理）；
 - **第三方渠道严格限定进程级无痕隔离（`scope: 'process'`）**：当前 **9 款 CLI** 支持进程级第三方渠道注入（`claude` 走 Anthropic；`codex`/`dsh`/`kimi`/`opencode`/`pi` 走 OpenAI；`mcode`/`grok`/`stepcode` 双协议均支持），仅允许通过当前子进程环境变量或 `~/.harness-bus` 下的独立临时配置目录生效，**严禁注册、改写或清理任何 CLI 在用户主目录下的真实全局配置文件**，且严禁在配置或日志中回显明文 API Key；
 - **不支持进程隔离的工具一律走自带配置**：`agy` 与 `qoder`（以及后续暂不支持进程隔离的新增工具）在 Harness Bus 中保持原生自带登录，由用户在对应 CLI 自身完成授权后即可原样自由调用其全部模型。
 

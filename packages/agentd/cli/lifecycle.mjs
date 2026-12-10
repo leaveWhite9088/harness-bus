@@ -317,11 +317,11 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         const busy = (list.threads ?? []).filter((t) => t.busy || (t.waiting ?? 0) > 0);
         if (busy.length) {
           const names = busy.map((t) => `${t.topic || t.id}(${t.type})`).join(', ');
-          io.err(`当前仍有 ${busy.length} 条工作线正在运行或排队: ${names}\n为避免中断任务已暂停升级，请等待完成后重试，或加 --force 强制升级。`);
+          io.err(`当前仍有 ${busy.length} 个会话正在运行或排队: ${names}\n为避免中断任务已暂停升级，请等待完成后重试，或加 --force 强制升级。`);
           return 1;
         }
       } catch (err) {
-        io.err(`[upgrade] 查询活跃工作线状态失败 (${err?.message ?? err})，继续升级；如遇中断可加 --force 重试。`);
+        io.err(`[upgrade] 查询活跃会话状态失败 (${err?.message ?? err})，继续升级；如遇中断可加 --force 重试。`);
       }
     }
 

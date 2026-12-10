@@ -59,7 +59,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 ### 轻量仪表盘，随时透视与插话接管
 
-平时隐身后台零打扰；遇到耗时重活、想看清每条工作线的思考过程与工具调用，或发现子代理跑偏时，运行 `hbus ui` 一键弹开工程方格纸仪表盘。
+平时隐身后台零打扰；遇到耗时重活、想看清每个子代理会话的思考过程与工具调用，或发现子代理跑偏时，运行 `hbus ui` 一键弹开工程方格纸仪表盘。
 
 左树全展开全局盯盘、可视化填写中转密钥，底部输入框随时亲自插话救场。
 
@@ -77,7 +77,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 **更多内置硬实力：**
 
-- **按需命名工作线，同主题不失忆**：同一主题跨轮无缝续聊并稳稳命中上游提示词缓存；临时任务自动开干净线并发，互不串扰。
+- **按需命名会话，同主题不失忆**：同一主题跨轮无缝续聊并稳稳命中上游提示词缓存；临时任务自动开干净临时会话并发，互不串扰。
 - **中转渠道一次配置，跨多端无痕注入**：进程级环境变量与隔离目录注入，**绝不改写你的宿主全局配置**，API Key 私有权限落盘且接口绝不回显明文。
 - **内置专业角色按需加载**：审查、排障、架构、写码等 6 套内置角色由后台直接喂给执行者，不占总控上下文；也支持用个人 Markdown 文件一键导入自定义角色。
 - **原生协议直连与异常自愈**：ACP / RPC 直连并自动对齐无头权限与思考格式，内置上游重连透视、有界熔断自愈与子进程整树回收，告别卡死与孤儿进程。
@@ -158,13 +158,13 @@ hbus init                                    # 2. 体检本机 CLI、分发渐�
 <br />
 
 ```bash
-hbus list                                                         # 查看本机工具就绪状态、内置角色与当前工作线
-hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在命名工作线上持续派活（长内容支持 --stdin / --file）
+hbus list                                                         # 查看本机工具就绪状态、内置角色与当前会话
+hbus run --cli codex --role reviewer --topic auth "审查鉴权逻辑"    # 在命名会话中持续派活（长内容支持 --stdin / --file）
 hbus fanout --targets claude,codex,dsh --role reviewer "并行会审"  # 一条指令召唤多家原生工具并行会审并汇总对比
 hbus ps --watch                                                   # 实时盯盘全部活跃任务、阶段耗时与上游重连状态
 hbus ui                                                           # 按需弹开轻量浏览器仪表盘（左树 · 渠道密钥 · 人工接管）
 hbus models codex                                                 # 探测可用模型、推理强度与已适配渠道
-hbus thread show auth                                             # 工作线管理（show / update / reset / probe / recover / transcript / queue）
+hbus thread show auth                                             # 会话管理（show / update / reset / probe / recover / transcript / queue）
 hbus role add --file ./audit.md                                   # 从 Markdown 文件一键导入自定义角色
 hbus doctor --probe                                               # 体检本机 CLI 与技能状态（加 --probe 做零消耗握手实测）
 hbus auth                                                         # 探测各原生 CLI 登录状态并给出官方登录指引
@@ -182,7 +182,7 @@ hbus uninstall                                                    # 无痕卸载
 ![Harness Bus 架构一览](assets/architecture.png)
 
 - **协作入口（零侵入）**：留在任意原生客户端里直接对话，一主三辅分层技能自动覆盖各原生客户端与共享技能目录（`SKILL.md` + `routing.md` + `playbooks.md` + 永不覆盖的个人 `custom.md`）。
-- **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名工作线、常驻协议进程池、内置角色、进程级渠道注入、权限防套娃门禁、上游重连透视与预写日志账本。
+- **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名会话、常驻协议进程池、内置角色、进程级渠道注入、权限防套娃门禁、上游重连透视与预写日志账本。
 - **原生驱动层（可插拔）**：零内部依赖、按厂商独立子目录演进，以原生 ACP / RPC 协议直连多款主流工具，自动对齐无头权限与思考格式，持续扩展中。
 
 <details>

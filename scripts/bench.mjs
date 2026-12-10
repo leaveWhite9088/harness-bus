@@ -117,7 +117,7 @@ try {
 
   console.log(`\n=== Load Benchmark (VUS=${VUS}, duration=${DURATION_MS / 1000}s/endpoint, seededReceipts=${SEED_COUNT}) ===\n`);
 
-  const r1 = await runStage('POST /api/threads (工作线解析)', async () => {
+  const r1 = await runStage('POST /api/threads (会话解析)', async () => {
     const res = await fetch(`${base}/api/threads`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-harness-bus': '1' },
@@ -127,7 +127,7 @@ try {
     return res.status === 200;
   });
 
-  const r2 = await runStage('GET /api/threads (工作线池查询)', async () => {
+  const r2 = await runStage('GET /api/threads (会话池查询)', async () => {
     const res = await fetch(`${base}/api/threads`);
     await res.arrayBuffer();
     return res.status === 200;

@@ -33,7 +33,7 @@ export function Drawer() {
         className="hidden max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-10 max-[900px]:block max-[900px]:bg-backdrop-soft"
       />
       <aside
-        aria-label="工作线设置"
+        aria-label="会话设置"
         style={{ width }}
         className="surface relative m-2 ml-0 flex min-h-0 max-w-[calc(100vw-240px)] flex-col max-[900px]:fixed max-[900px]:inset-y-0 max-[900px]:right-0 max-[900px]:z-20 max-[900px]:ml-2 max-[900px]:max-w-[92vw]"
       >

@@ -270,7 +270,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
     const target = rest[0] || flags.job || explicitTopic || flags.thread;
     if (!target) {
-      io.err('请指定 jobId、工作线主题名或 thread key。');
+      io.err('请指定 jobId、会话主题名或 thread key。');
       return 2;
     }
     const mode = String(flags.mode || (flags.full ? 'full' : 'summary'));
@@ -322,7 +322,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
     const target = rest[0] || explicitTopic || flags.thread;
     if (!target) {
-      io.err('请指定要取消的任务或工作线名称。');
+      io.err('请指定要取消的任务或会话名称。');
       return 2;
     }
     const cwd = resolveCwd(flags);
@@ -357,11 +357,11 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       const found = (byTopic.threads ?? []).find(
         (t) => t.topic === target || t.id === target || t.activity?.jobId === target || (t.waitingJobs ?? []).some((w) => w.jobId === target),
       );
-      if (!found) throw new Error(`未找到匹配的工作线或任务: ${target}`);
+      if (!found) throw new Error(`未找到匹配的会话或任务: ${target}`);
       const isJob = found.activity?.jobId === target || (found.waitingJobs ?? []).some((w) => w.jobId === target);
       return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
     });
-    print(res, flags.remove ? `已移除工作线: ${res?.removed || target}` : `已发送取消信号: ${target}`);
+    print(res, flags.remove ? `已移除会话: ${res?.removed || target}` : `已发送取消信号: ${target}`);
     return 0;
   }
 

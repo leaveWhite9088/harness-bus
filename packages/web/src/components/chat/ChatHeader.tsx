@@ -133,7 +133,7 @@ export function ChatHeader() {
             重试启动
           </Button>
         ) : null}
-        <IconButton label="工作线配置" size="icon" aria-pressed={drawer} className={drawer ? 'bg-hover text-ink' : undefined} onClick={() => setDrawer(!drawer)}>
+        <IconButton label="会话配置" size="icon" aria-pressed={drawer} className={drawer ? 'bg-hover text-ink' : undefined} onClick={() => setDrawer(!drawer)}>
           <SlidersHorizontal className="size-4" />
         </IconButton>
       </div>

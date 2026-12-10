@@ -68,7 +68,7 @@ export function WorkspaceTree() {
           </div>
           <span className="shrink-0 rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums">
             {activeCount > 0 ? `${activeCount} 运行中 · ` : ''}
-            {totalThreads} 工作线
+            {totalThreads} 会话
           </span>
         </div>
         <div className="relative">
@@ -77,7 +77,7 @@ export function WorkspaceTree() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索目录、工作线或 CLI…"
+            placeholder="搜索目录、会话或 CLI…"
             className="field h-7.5 w-full pr-2 pl-7.5 text-[12px] text-ink"
           />
         </div>
@@ -88,7 +88,7 @@ export function WorkspaceTree() {
           <Empty>连接中…</Empty>
         ) : isError && !data ? (
           <div className="grid gap-2 px-2.5 py-6 text-[12px] leading-relaxed text-muted">
-            <div className="font-medium text-danger">加载工作线失败</div>
+            <div className="font-medium text-danger">加载会话失败</div>
             <div className="wrap-anywhere">{(error as Error)?.message || '无法连接到本地守护进程'}</div>
             <div>
               <Button size="sm" onClick={() => void refetch()}>
@@ -100,13 +100,13 @@ export function WorkspaceTree() {
           <div className="px-2.5 py-6 text-[12px] leading-relaxed text-muted">
             {totalThreads === 0 ? (
               <>
-                <div className="mb-1 font-medium text-ink-2">暂无活跃工作线</div>
+                <div className="mb-1 font-medium text-ink-2">暂无活跃会话</div>
                 <div>
-                  在任意原生客户端通过 <code className="font-mono">hbus run</code> 或 <code className="font-mono">hbus fanout</code> 派活后，各目录工作线会自动展开在此处。
+                  在任意原生客户端通过 <code className="font-mono">hbus run</code> 或 <code className="font-mono">hbus fanout</code> 派活后，各目录会话会自动展开在此处。
                 </div>
               </>
             ) : (
-              <div>未匹配到相关目录或工作线</div>
+              <div>未匹配到相关目录或会话</div>
             )}
           </div>
         ) : (
@@ -132,12 +132,12 @@ export function WorkspaceTree() {
                     {wsActive > 0 ? (
                       <span
                         className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent tabular-nums"
-                        title={`${wsActive} 条运行/排队中，共 ${ws.threads.length} 条工作线`}
+                        title={`${wsActive} 个运行/排队中，共 ${ws.threads.length} 个会话`}
                       >
                         {wsActive}/{ws.threads.length}
                       </span>
                     ) : (
-                      <span className="shrink-0 text-[11px] text-muted tabular-nums" title={`共 ${ws.threads.length} 条工作线`}>
+                      <span className="shrink-0 text-[11px] text-muted tabular-nums" title={`共 ${ws.threads.length} 个会话`}>
                         {ws.threads.length}
                       </span>
                     )}

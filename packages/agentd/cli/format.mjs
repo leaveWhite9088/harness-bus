@@ -151,9 +151,9 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   lines.push('');
   const threads = workspaces.flatMap((w) => w.threads ?? []);
   if (!threads.length) {
-    lines.push('当前目录活跃工作线: (暂无，派活时传 --topic <主题名> 自动创建)');
+    lines.push('当前目录活跃会话: (暂无，派活时传 --topic <主题名> 自动创建)');
   } else {
-    lines.push(`工作线 (${threads.length}):`);
+    lines.push(`会话 (${threads.length}):`);
     for (const t of threads) {
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
       const label = t.topic ? `${t.topic}` : `(临时 ${t.id})`;
@@ -188,13 +188,13 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
   const folded = rows.length - visible.length;
   const lines = [];
   lines.push(
-    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 条工作线${folded > 0 ? `（已折叠 ${folded} 条已结束临时线）` : ''}`,
+    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 个会话${folded > 0 ? `（已折叠 ${folded} 个已结束临时会话）` : ''}`,
   );
   if (!visible.length) {
     lines.push(
       folded > 0
-        ? `  (当前无运行中任务或命名工作线；已折叠 ${folded} 条已结束的一次性临时线，加 --all 查看全部)`
-        : '  (当前无活跃或已登记工作线)',
+        ? `  (当前无运行中任务或命名会话；已折叠 ${folded} 个已结束的一次性临时会话，加 --all 查看全部)`
+        : '  (当前无活跃或已登记会话)',
     );
     return lines.join('\n');
   }
@@ -234,7 +234,7 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
   }
   if (folded > 0) {
     lines.push('');
-    lines.push(`(已折叠 ${folded} 条已结束的一次性临时线，加 --all 查看全部)`);
+    lines.push(`(已折叠 ${folded} 个已结束的一次性临时会话，加 --all 查看全部)`);
   }
   return lines.join('\n');
 }
@@ -297,7 +297,7 @@ export function formatFanoutResult(res) {
 }
 
 export function formatTail(snap, mode = 'summary', { full = false } = {}) {
-  if (!snap) return '未找到对应任务或工作线运行记录。';
+  if (!snap) return '未找到对应任务或会话运行记录。';
   const lines = [];
   const keepFullTools = full || mode === 'full';
   const mTag = formatModelTag(snap.model ?? snap.metrics?.model, snap.effort ?? snap.metrics?.effort);
@@ -424,7 +424,7 @@ export function formatProviderList({ providers = [], clis = [] } = {}) {
     for (const p of providers) {
       const models = (p.models ?? []).map((m) => formatModelWithCtx(m, p.contexts));
       const modelPreview = models.length <= 6 ? models.join(', ') : `${models.slice(0, 6).join(', ')} …(共${models.length}个)`;
-      const usedTag = p.usedBy?.length ? ` | 使用中: ${p.usedBy.length} 条工作线` : '';
+      const usedTag = p.usedBy?.length ? ` | 使用中: ${p.usedBy.length} 个会话` : '';
       lines.push(`  - ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ''} | key=${p.keyHint || '(未设)'}${usedTag}`);
       lines.push(`    地址: ${formatEndpointSummary(p.endpoints)}`);
       lines.push(`    模型: ${modelPreview || '(未配置)'}`);
@@ -472,7 +472,7 @@ export function formatProviderShow(p) {
     lines.push(`启用 CLI: ${(p.types ?? []).join(', ') || '(无)'}`);
   }
   if (p.usedBy?.length) {
-    lines.push(`占用中的工作线 (${p.usedBy.length}): ${p.usedBy.join(', ')}`);
+    lines.push(`占用中的会话 (${p.usedBy.length}): ${p.usedBy.join(', ')}`);
   }
   if (p.updatedAt) {
     lines.push(`更新时间: ${p.updatedAt}`);
@@ -543,16 +543,16 @@ export function formatProviderTest(res) {
 }
 
 export function formatThreadDetail(t) {
-  if (!t) return '未找到对应工作线。';
+  if (!t) return '未找到对应会话。';
   const lines = [
-    `=== 工作线详情: ${t.topic || t.id} ===`,
+    `=== 会话详情: ${t.topic || t.id} ===`,
     `Key: ${t.key}`,
     `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
     `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
     `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
     `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
-    `会话: ${t.sessionId || '(尚未建立)'}`,
+    `底层上下文编号: ${t.sessionId || '(尚未建立)'}`,
   ];
   if (t.context?.percent != null) {
     lines.push(`上下文: ${Math.round(t.context.percent)}% (${t.context.used ?? 0}/${t.context.size ?? 0})`);

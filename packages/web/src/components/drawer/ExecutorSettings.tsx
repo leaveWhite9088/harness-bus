@@ -31,7 +31,6 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const { data: roles = [] } = useRoles(t.cwd);
   const providers = useProviders().data?.providers ?? [];
 
-  const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
   const busy = Boolean(t.busy || (t.waiting ?? 0) > 0);
 
@@ -98,7 +97,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     try {
       await api('PATCH', `/api/threads/${enc(t.key)}`, patch);
       draft.clear();
-      toast('已更新工作线配置');
+      toast('已更新会话配置');
       await qc.invalidateQueries({ queryKey: ['threads'] });
       if (patch.type !== undefined && useUi.getState().sel === t.key) reloadConversation();
     } catch (err) {
@@ -110,26 +109,12 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
   const base = `/api/threads/${enc(t.key)}`;
 
-  const runProbe = async () => {
-    setProbing(true);
-    try {
-      const r = await api<{ ok: boolean; ms: number; reply?: string; error?: string }>('POST', `${base}/probe`, {});
-      if (r.ok) toast(`预检通过（${(r.ms / 1000).toFixed(1)} 秒）：${r.reply || 'OK'}`);
-      else toast(`预检未通过：${r.error || '未知错误'}`);
-    } catch (err) {
-      toast((err as Error).message);
-    } finally {
-      setProbing(false);
-      await qc.invalidateQueries({ queryKey: ['threads'] });
-    }
-  };
-
   const resetContext = async () => {
     if (resetting || busy) return;
     if (
       !(await confirm({
         title: `重置「${t.topic || t.id}」的上下文？`,
-        description: '将清空这条工作线的模型记忆并以全新上下文继续；历史对话流水保留在本地磁盘，不新增工作线。',
+        description: '将清空这个会话的模型记忆并以全新上下文继续；历史对话流水保留在本地磁盘，不新增会话。',
         confirmText: '重置上下文',
       }))
     ) {
@@ -158,9 +143,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const remove = async () => {
     if (
       !(await confirm({
-        title: `清理工作线「${t.topic || t.id}」？`,
-        description: '将停止其进程并从左侧目录树移除，历史转录日志保留在本地磁盘。',
-        confirmText: '清理',
+        title: `删除会话「${t.topic || t.id}」？`,
+        description: '将停止其进程并从左侧目录树移除，历史对话记录保留在本地磁盘。',
+        confirmText: '删除',
         danger: true,
       }))
     ) {
@@ -259,20 +244,16 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
       <div className="grid gap-3 border-t border-line pt-4">
         <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy || draft.dirty || Boolean(t.providerDetached) || probing || resetting || saving} onClick={() => void runProbe()}>
-            {probing ? <Spinner /> : null}
-            {probing ? '预检中…' : '快速预检'}
-          </Button>
-          <Button size="sm" disabled={busy || draft.dirty || Boolean(t.providerDetached) || probing || resetting || saving} onClick={() => void resetContext()}>
+          <Button size="sm" disabled={busy || draft.dirty || Boolean(t.providerDetached) || resetting || saving} onClick={() => void resetContext()}>
             {resetting ? <Spinner /> : null}
             {resetting ? '重置中…' : '重置上下文'}
           </Button>
           <Button variant="linkDanger" className="ml-auto" onClick={() => void remove()}>
-            清理此工作线
+            删除会话
           </Button>
         </div>
         <p className="m-0 text-[11.5px] leading-relaxed text-muted">
-          重置上下文会在当前工作线内开启全新记忆，不增加新工作线；历史流水保留在本地磁盘。
+          重置上下文会在当前会话内开启全新记忆，不增加新会话；历史记录保留在本地磁盘。
         </p>
       </div>
     </>

@@ -35,10 +35,10 @@ EOF
 1. 选架构强项工具戴上 `--role architect` 产出边界与接口方案；
 2. 选单一主力写码工具绑定固定 `--topic <模块名>` 和 `--role coder` 落地实现与自测（后续修补继续复用同一 `--topic`）；
 3. 用 `hbus fanout --targets claude,codex --role reviewer` 开干净新会话并行挑刺；
-4. 主控过滤误报，把确认要修的问题发回原 `--topic` 工作线定点修复并复测。
+4. 主控过滤误报，把确认要修的问题发回原 `--topic` 会话定点修复并复测。
 
 ### 2. 卡壳急诊流（Fresh Eyes 排障）
-当主力工具在同一个 Bug 上连续两轮未定位根因时，立刻换另一家完全不同的原生工具，**不复用旧工作线**，戴上 `--role debugger`，只给复现步骤、报错现象和已排除的假设，让它从干净视角独立查因。
+当主力工具在同一个 Bug 上连续两轮未定位根因时，立刻换另一家完全不同的原生工具，**不复用旧会话**，戴上 `--role debugger`，只给复现步骤、报错现象和已排除的假设，让它从干净视角独立查因。
 
 ### 3. 异构多路交叉会审（高危改动必用）
 涉及权限、资金、并发、数据迁移或公共契约变更时，用 `hbus fanout` 并发拉起 2–3 个不同模型族的原生工具做 `--role reviewer` 独立审查，主控合并去重后给出统一清单。
@@ -65,7 +65,7 @@ hbus fanout --spec-file tasks.json
 1. **禁止写死循环反复轮询状态**：浪费回合和上下文。
 2. **用 `hbus wait` 零延迟收结果**：传入一个或多个 `jobId`，任一任务完成、报错或触发静默预警会立刻返回。
 3. **中途想看进展只看轨迹**：执行 `hbus tail <jobId> --mode tools`，默认将多行命令折叠截断为单行并展示思考活跃度（近 60 秒思考增量与末尾摘要）及上游重连提示，极省上下文；确需看完整多行命令再加 `--full`。
-4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名工作线的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时线默认折叠，加 `--all` 查看全部）；调整同一工作线的排队顺序用 `hbus thread queue list|promote|clear <topic>`，回顾完整持久化对话用 `hbus thread transcript <topic> --tail`。
+4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时会话默认折叠，加 `--all` 查看全部）；调整同一会话的排队顺序用 `hbus thread queue list|promote|clear <topic>`，回顾完整持久化对话用 `hbus thread transcript <topic> --tail`。
 
 ---
 
@@ -73,16 +73,16 @@ hbus fanout --spec-file tasks.json
 
 | 异常现象 | 排查动作 | 推荐处理 |
 | --- | --- | --- |
-| 触发静默预警 / 长时间无输出 | 查看静默预警或 `hbus tail <jobId> --mode tools` 中的「思考活跃度」与「进行中工具」 | 若近 60 秒思考字数仍在持续增长或正在跑合法慢测试，可继续 `hbus wait`；若近 60 秒无新增且卡在常驻服务或假死，直接 `hbus cancel <jobId>`（或加 `--remove` 一并清理临时线）并补强提示词重跑 |
+| 触发静默预警 / 长时间无输出 | 查看静默预警或 `hbus tail <jobId> --mode tools` 中的「思考活跃度」与「进行中工具」 | 若近 60 秒思考字数仍在持续增长或正在跑合法慢测试，可继续 `hbus wait`；若近 60 秒无新增且卡在常驻服务或假死，直接 `hbus cancel <jobId>`（或加 `--remove` 一并移除临时会话）并补强提示词重跑 |
 | `hbus ps` / `tail` 显示 `reconnecting`（上游重连中） | 观察重连次数与原因提示（来自 ACP `session_info_update`） | 守护进程在连续重连达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次）且无进展时会自动熔断取消并重启重挂会话自愈；若自愈后仍失败，检查网络/中转站状态或改用替代渠道与其他已就绪工具 |
-| 工作线提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲工作线并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
+| 会话提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲会话并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
 | 报错未登录 / Authentication required / 401 | 核对命令行返回的「渠道鉴权提示」或「登录提示」与 `hbus provider list` | 走第三方渠道报错只排查渠道密钥/端点（`hbus provider test <id>`），不催登官方；走原生登录报错时，**直接把登录指引转告用户**或改用已配渠道（用户明确要求官方登录且工具支持设备码时，按下方「六、设备码官方登录两步交接」执行）；**不要擅自自动发起登录或反复重试** |
 | 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 11 款工具的本机版本、官方已验证版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
-| 子项目目录没独立成组 / 找不到刚建的工作线 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
+| 子项目目录没独立成组 / 找不到刚建的会话 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
 | Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
-| 长期工作线上下文占用偏高（如 >75%） | 查看 `hbus list` 或任务完成回执中的 `ctx` 比例 | 在阶段验收收口时向原工作线直接发送 `/compact` 穿透触发原生压缩（`dsh` 依赖自身自动压缩）；若上下文已跑偏待空闲后加 `--reset` |
+| 长期会话上下文占用偏高（如 >75%） | 查看 `hbus list` 或任务完成回执中的 `ctx` 比例 | 在阶段验收收口时向原会话直接发送 `/compact` 穿透触发原生压缩（`dsh` 依赖自身自动压缩）；若上下文已跑偏待空闲后加 `--reset` |
 | 限流 / 配额不足 / 上游超时 | 查 `hbus models <cli>` 或 `references/routing.md` | 切换同档位替代模型、第三方渠道或另一款原生工具接力，保留已产出成果 |
-| 多次修改同一目录担心冲突 | 查 `hbus ps` 确认该目录活跃工作线 | 确保同一大目录同时只有一个写码工作线；其余并发工具仅做只读审查或不同子目录任务 |
+| 多次修改同一目录担心冲突 | 查 `hbus ps` 确认该目录活跃会话 | 确保同一大目录同时只有一个写码会话；其余并发工具仅做只读审查或不同子目录任务 |
 
 ---
 
@@ -109,7 +109,7 @@ hbus fanout --spec-file tasks.json
    hbus provider update my-relay --add-models gpt-5,deepseek-r1 --contexts gpt-5=1m
    hbus provider test my-relay --types codex,dsh                               # 针对指定工具实测连通性
    ```
-4. **派活选用与解绑恢复**：`hbus run --cli codex --provider my-relay --model <id> "任务内容"`（详细参数随时运行 `hbus provider --help` 查询）。删除渠道或移出某 CLI 支持时，若存在忙碌/排队中的绑定工作线会被安全拒绝；空闲绑定工作线则自动解绑并标记 `reconfig`，下次启用前通过 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或 `--native` 重选即可。
+4. **派活选用与解绑恢复**：`hbus run --cli codex --provider my-relay --model <id> "任务内容"`（详细参数随时运行 `hbus provider --help` 查询）。删除渠道或移出某 CLI 支持时，若存在忙碌/排队中的绑定会话会被安全拒绝；空闲绑定会话则自动解绑并标记 `reconfig`，下次启用前通过 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或 `--native` 重选即可。
 5. **自定义角色由代理一键代配（免人工开网页）**：当用户写好一份角色 `.md` 文件（支持标准 YAML frontmatter 写 `name` / `role` / `cli` / `model` / `dir`，或普通 Markdown 带首行 `# 标题`）时，直接运行 `hbus role add --file <路径.md>`（自动按文件名或 frontmatter 提取角色 ID 并剥离 frontmatter 避免重复包装，也可用 `--name` / `--cli` / `--model` 覆盖），即可立即在 `hbus run --role <id>` 中使用。
 
 ---

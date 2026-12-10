@@ -24,13 +24,13 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
             <Logo state="on" className="size-5" />
           </span>
           <h2 className="m-0 text-[16px] font-semibold tracking-tight text-ink">
-            {hasThread ? '这条工作线还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
+            {hasThread ? '这个会话还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
           </h2>
         </div>
         <p className="mt-3 mb-0 text-[13px] leading-[1.65] text-muted">
           {hasThread
             ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
-            : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；工作线会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管会话。'}
+            : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；会话会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管对话。'}
         </p>
       </div>
     </div>

@@ -72,13 +72,13 @@ hbus init --json
 | --- | --- |
 | 探测某款原生工具实际可用模型与推理强度 | `hbus models` / `hbus models <cli> [--refresh]` |
 | 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
-| 查看/修改工作线配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
+| 查看/修改会话配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
 | 排查本机环境、11 款 CLI 已验证版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
-| 原绑定渠道被移除/不再支持，工作线提示 `reconfig` 需重选 | `hbus thread update <topic\|key> --provider <新渠道> --model <模型>`，或加 `--native` 切回自带登录 |
+| 原绑定渠道被移除/不再支持，会话提示 `reconfig` 需重选 | `hbus thread update <topic\|key> --provider <新渠道> --model <模型>`，或加 `--native` 切回自带登录 |
 | 某款原生工具派活报未登录 / 401 | 提示用户在独立终端运行该工具官方登录命令，或通过 `hbus ui` / `hbus provider add` 配置渠道 |
 | 一秒无痕卸载（移除官方技能并停机；默认保留改过的 `custom.md`，加 `--force` 彻底删除） | `hbus uninstall [--force]`（若全局装包可再执行 `npm uninstall -g @leavewhite9088/harness-bus`） |
 

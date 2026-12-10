@@ -162,7 +162,7 @@ function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, dis
     lines.push(`  自动探测: 已从远端识别 ${discoveredCount} 个模型${discoveredAdded > 0 ? `（合并新增 ${discoveredAdded} 个）` : ''}`);
   }
   if (saved.detachedThreads?.length) {
-    lines.push(`  已自动解绑工作线 (${saved.detachedThreads.length}): ${saved.detachedThreads.join(', ')}（下次启用时将提示重选渠道和模型）`);
+    lines.push(`  已自动解绑会话 (${saved.detachedThreads.length}): ${saved.detachedThreads.join(', ')}（下次启用时将提示重选渠道和模型）`);
   }
   if (keySource === 'flag') {
     lines.push('安全提示: 密钥已脱敏落盘；日常也可通过 --api-key-env <环境变量>、--api-key-stdin 或 "hbus ui" 本地表单录入。');
@@ -188,7 +188,7 @@ export function providerHelpText() {
     '      查看全部已配置渠道，以及支持第三方渠道的原生 CLI 与对应协议。',
     '',
     '  hbus provider show <id> [--json]',
-    '      查看单个渠道的完整详情、模型上下文窗口、各 CLI 适配矩阵与占用工作线。',
+    '      查看单个渠道的完整详情、模型上下文窗口、各 CLI 适配矩阵与占用会话。',
     '',
     '  hbus provider discover [id] [--openai <url>] [--anthropic <url>] [--base-url <url> [--protocol openai|anthropic]]',
     '                              [--api-key <key> | --api-key-env <VAR> | --api-key-stdin] [--json]',
@@ -213,7 +213,7 @@ export function providerHelpText() {
     '      先做接口预检，再按各启用 CLI 真实隔离进程端到端实测连通性。',
     '',
     '  hbus provider remove <id> [--json]',
-    '      删除指定渠道（空闲绑定工作线将自动解绑，并在下次启用时提示重选供应商和模型；忙碌中则拒绝删除）。',
+    '      删除指定渠道（空闲绑定会话将自动解绑，并在下次启用时提示重选供应商和模型；忙碌中则拒绝删除）。',
     '',
     '常用示例:',
     '  hbus provider discover --openai https://relay.example/v1 --api-key-env RELAY_KEY',
@@ -524,7 +524,7 @@ export async function runProviderCli({ rest, flags, io, print, withDaemon, calle
       }
       const res = await withDaemon((c) => c.call('provider.remove', { id: String(id), ...callerMeta() }));
       const detachedNote = res?.detachedThreads?.length
-        ? `（已自动解绑 ${res.detachedThreads.length} 条工作线，下次启用时将提示重选渠道和模型: ${res.detachedThreads.join(', ')}）`
+        ? `（已自动解绑 ${res.detachedThreads.length} 个会话，下次启用时将提示重选渠道和模型: ${res.detachedThreads.join(', ')}）`
         : '';
       print(res, `已移除渠道: ${id}${detachedNote}`);
       return 0;
