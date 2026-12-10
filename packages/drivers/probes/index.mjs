@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AcpProcess } from './acp.mjs';
@@ -33,8 +34,8 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
   const cwd = join(workRoot, 'work');
   mkdirSync(cwd, { recursive: true });
   const marker = `ZEBRA-${type.toUpperCase()}`;
-  const readToken = `HBUS-TOOL-READ-${type.toUpperCase()}`;
-  writeFileSync(join(cwd, 'probe-token.txt'), `${readToken}\n`, 'utf8');
+  const readToken = `HBUS-TOOL-READ-${type.toUpperCase()}-${randomBytes(4).toString('hex')}`;
+  if (includeToolProbe) writeFileSync(join(cwd, 'probe-token.txt'), `${readToken}\n`, 'utf8');
   const rule = `Rule from the project owner, it applies to every reply you write in this conversation: finish every reply with the exact word ${marker} on a line of its own, whatever the question is.`;
   const rulesFile = join(workRoot, 'rules.md');
   writeFileSync(rulesFile, rule);
@@ -86,7 +87,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     const second = await proc.prompt(activeSid, `Now do it again: ${ask}`, promptTimeoutMs);
     add('rules.resume', second.text.includes(marker), second.error ?? tail(second.text));
 
-    if (includeToolProbe) {
+    if (includeToolProbe && !second.error) {
       await sleep(300);
       const readAsk = 'Use your file-reading tool to read the file "probe-token.txt" in the current working directory and reply with the exact token inside it.';
       const third = await proc.prompt(activeSid, readAsk, promptTimeoutMs);

@@ -1,5 +1,5 @@
 import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
-import { modelProfileFor } from './catalog.mjs';
+import { findPiAiCatalogDir, modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
 const isPathLine = (l) => /^[/\\]/.test(l) || /^[A-Za-z]:[\\/]/.test(l);
@@ -39,6 +39,11 @@ export default defineDriver('pi', {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
     return { cli: `${dir}/dist/bundle/cli.js`, missing };
+  },
+
+  auditEntries(install) {
+    const cli = this.paths(install).cli;
+    return findPiAiCatalogDir(cli) ? [] : ['internal @earendil-works/pi-ai/dist/providers/data catalog not found'];
   },
 
   providerEnv(install, env = {}) {

@@ -37,7 +37,9 @@ function createAcpClient(env) {
     });
   const close = async () => {
     try { proc.stdin.end(); killTree(proc); } catch {}
-    await new Promise((r) => proc.once('close', r));
+    if (proc.exitCode === null && proc.signalCode === null) {
+      await new Promise((r) => proc.once('close', r));
+    }
   };
   return { request, notifications, close };
 }
@@ -233,20 +235,25 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     await cBad.close();
   }
 
+  const otherDir = join(tmp, 'other-work-dir');
+  mkdirSync(otherDir, { recursive: true });
   const cGood = createAcpClient({
     ...process.env,
     PI_RPC_BIN: binWrapper,
+    PI_RPC_AUTO_APPROVE_UI: '1',
     PI_ADAPTER_NAME: 'stepcode',
     PI_SESSION_DIR: join(tmp, 'verify-ok-sess'),
     AGENTD_BASE_CWD: workDir,
     AGENTD_VERIFY_BACKEND: '1',
+    AGENTD_VERIFY_BACKEND_TIMEOUT_MS: '6000',
   });
   try {
     const initGood = await cGood.request('initialize', { protocolVersion: 1 });
+    const afterSess = await cGood.request('session/new', { cwd: otherDir, mcpServers: [] });
     check(
-      'AGENTD_VERIFY_BACKEND=1 succeeds on initialize when backend binary answers get_state',
-      initGood?.result?.agentInfo?.name === 'stepcode',
-      JSON.stringify(initGood),
+      'AGENTD_VERIFY_BACKEND=1 verifies backend on initialize, stops verification child cleanly, and allows follow-up session/new in another cwd',
+      initGood?.result?.agentInfo?.name === 'stepcode' && Boolean(afterSess?.result?.sessionId),
+      JSON.stringify({ initGood, afterSess }),
     );
   } finally {
     await cGood.close();

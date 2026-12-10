@@ -1577,13 +1577,25 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   });
   const okProbe = await probeDriver({ driver: makeFakeDriver(false), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-ok'), promptTimeoutMs: 10_000 });
   const failProbe = await probeDriver({ driver: makeFakeDriver(true), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-fail'), promptTimeoutMs: 10_000 });
+  const noToolRoot = join(tmp, 'w-notool');
+  const noToolProbe = await probeDriver({
+    driver: makeFakeDriver(false),
+    install: full,
+    piAdapterPath: '',
+    workRoot: noToolRoot,
+    promptTimeoutMs: 10_000,
+    includeToolProbe: false,
+  });
   check(
-    'probeDriver verifies start, rules.new, rules.resume, and read-only headless tool.read (failing cleanly when read is blocked)',
+    'probeDriver verifies start, rules.new, rules.resume, and read-only headless tool.read (failing cleanly when read is blocked, and skipping when includeToolProbe=false)',
     okProbe.ok === true &&
       okProbe.checks.map((c) => c.id).join(',') === 'start,rules.new,rules.resume,tool.read' &&
       failProbe.ok === false &&
-      failProbe.checks.find((c) => c.id === 'tool.read')?.ok === false,
-    JSON.stringify({ okProbe: okProbe.checks, failProbe: failProbe.checks }),
+      failProbe.checks.find((c) => c.id === 'tool.read')?.ok === false &&
+      noToolProbe.ok === true &&
+      noToolProbe.checks.map((c) => c.id).join(',') === 'start,rules.new,rules.resume' &&
+      !existsSync(join(noToolRoot, 'work', 'probe-token.txt')),
+    JSON.stringify({ okProbe: okProbe.checks, failProbe: failProbe.checks, noToolProbe: noToolProbe.checks }),
   );
 });
 

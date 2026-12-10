@@ -24,26 +24,32 @@ function preferredProvidersFor(id) {
   return PREFERRED_PROVIDERS.find(([match]) => (typeof match === 'function' ? match(s) : match.test(s)))?.[1] ?? [];
 }
 
+export function findPiAiCatalogDir(cli) {
+  const pkg = String(cli ?? '').replace(/[\\/]dist[\\/]bundle[\\/]cli\.js$/, '');
+  if (!cli || pkg === cli) return null;
+  const dirs = [
+    join(pkg, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
+    join(dirname(pkg), 'pi-ai', 'dist', 'providers', 'data'),
+    join(dirname(pkg), 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
+    join(dirname(dirname(pkg)), '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
+  ];
+  for (const candidate of dirs) {
+    try {
+      const files = readdirSync(candidate).filter((f) => f.endsWith('.json') && !f.startsWith('.'));
+      if (files.length > 0) return candidate;
+    } catch {
+    }
+  }
+  return null;
+}
+
 function catalogOf(cli) {
   const pkg = String(cli ?? '').replace(/[\\/]dist[\\/]bundle[\\/]cli\.js$/, '');
   if (!cli || pkg === cli) return null;
   if (catalogs.has(pkg)) return catalogs.get(pkg);
   let list = null;
   try {
-    const dirs = [
-      join(pkg, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
-      join(dirname(pkg), 'pi-ai', 'dist', 'providers', 'data'),
-      join(dirname(pkg), 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
-      join(dirname(dirname(pkg)), '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'),
-    ];
-    const dir = dirs.find((candidate) => {
-      try {
-        readdirSync(candidate);
-        return true;
-      } catch {
-        return false;
-      }
-    });
+    const dir = findPiAiCatalogDir(cli);
     if (!dir) throw new Error('pi-ai catalog not found');
     list = [];
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.json') && !f.startsWith('.')).sort()) {

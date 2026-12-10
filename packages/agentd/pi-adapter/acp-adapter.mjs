@@ -340,20 +340,27 @@ async function handle(method, params, id) {
         return;
       }
       if (process.env.AGENTD_VERIFY_BACKEND === '1') {
+        const rawTimeout = Number(process.env.AGENTD_VERIFY_BACKEND_TIMEOUT_MS);
+        const verifyTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 2_000 ? Math.min(rawTimeout, 120_000) : 12_000;
+        let verifyErr = null;
         try {
           rpc.ensureStarted(DEFAULT_CWD);
-          await rpc.command('get_state', {}, 12_000);
+          await rpc.command('get_state', {}, verifyTimeoutMs);
         } catch (err) {
+          verifyErr = err;
+        } finally {
+          try {
+            await rpc.stopAndWait(2_000);
+          } catch {
+          }
+        }
+        if (verifyErr) {
           const tail = String(rpc.stderrTail || rpc.lastError || '')
             .trim()
             .split(/\r?\n/)
             .slice(-3)
             .join(' | ');
-          try {
-            rpc.stop();
-          } catch {
-          }
-          replyError(id, -32000, `${ADAPTER_NAME} backend startup failed: ${err?.message ?? String(err)}${tail ? ` (${tail})` : ''}`);
+          replyError(id, -32000, `${ADAPTER_NAME} backend startup failed: ${verifyErr?.message ?? String(verifyErr)}${tail ? ` (${tail})` : ''}`);
           return;
         }
       }
