@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { effortOptions, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, effortOptions, formatPercent, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -87,6 +87,12 @@ test('format helpers normalize durations, sizes, model labels, and effort option
   assert.equal(parseSize('1.5M'), 1_500_000);
   assert.equal(sizeText(1_000_000), '1M');
   assert.equal(sizeText(200_000), '200K');
+  assert.equal(compactNumber(0), '0');
+  assert.equal(compactNumber(850), '850');
+  assert.equal(compactNumber(1_250), '1.3K');
+  assert.equal(compactNumber(1_500_000), '1.50M');
+  assert.equal(formatPercent(0.952), '95.2%');
+  assert.equal(formatPercent(null), '0.0%');
   assert.equal(slug('My Relay', ['my-relay']), 'my-relay-2');
   assert.equal(modelLabel('openai/gpt-5', 'GPT-5'), 'openai · GPT-5');
 

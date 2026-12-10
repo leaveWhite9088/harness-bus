@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
-import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, ThreadItem, ThreadsResponse } from '@/lib/types';
+import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, StatsReport, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { useUi } from '@/store';
 
 export const useThreadsQuery = () =>
@@ -98,3 +98,16 @@ export const useModelEffort = (type: string | undefined, model: string, provider
     staleTime: (query) => ((query.state.data?.options?.length ?? 0) > 0 ? Infinity : 0),
     retry: 1,
   });
+
+export function useStats(params: { days?: number | null; workspace?: string; limit?: number }, enabled = true) {
+  const sp = new URLSearchParams();
+  if (params.days && params.days > 0) sp.set('days', String(params.days));
+  if (params.workspace) sp.set('workspace', params.workspace);
+  if (params.limit && params.limit > 0) sp.set('limit', String(params.limit));
+  const qs = sp.toString();
+  return useQuery({
+    queryKey: ['stats', params.days ?? 'all', params.workspace ?? '', params.limit ?? 30],
+    queryFn: () => api<StatsReport>('GET', `/api/stats${qs ? `?${qs}` : ''}`),
+    enabled,
+  });
+}

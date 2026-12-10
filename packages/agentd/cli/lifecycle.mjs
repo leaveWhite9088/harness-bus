@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, strVal, winCmdSpec, withDaemon } from './common.mjs';
+import { formatStats } from './format.mjs';
 import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
@@ -252,6 +253,25 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       process.off('SIGINT', onStopSignal);
       process.off('SIGTERM', onStopSignal);
     }
+  }
+
+  if (cmd === 'stats') {
+    const rawDays = strVal(flags.days);
+    const days = rawDays ? Number(rawDays) : null;
+    if (rawDays && (!Number.isFinite(days) || days <= 0)) {
+      io.err(`无效天数: "${rawDays}"，请指定正整数，例如: hbus stats --days 7`);
+      return 2;
+    }
+    const rawLimit = strVal(flags.limit || flags.n);
+    const limit = rawLimit ? Number(rawLimit) : 20;
+    if (rawLimit && (!Number.isFinite(limit) || limit <= 0)) {
+      io.err(`无效条数: "${rawLimit}"，请指定正整数，例如: hbus stats --limit 30`);
+      return 2;
+    }
+    const cwd = flags.all ? null : resolveCwd(flags, { fallbackNull: true });
+    const res = await withDaemon((c) => c.call('stats', { ...(days ? { days } : {}), ...(cwd ? { cwd } : {}), limit, ...callerMeta() }));
+    print(res, formatStats(res));
+    return 0;
   }
 
   if (cmd === 'logs') {

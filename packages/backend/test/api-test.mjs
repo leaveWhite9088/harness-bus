@@ -143,6 +143,19 @@ try {
     const key = created.body.key;
     const ek = encodeURIComponent(key);
 
+    const statsRes = await api('GET', '/api/stats?days=7&limit=10');
+    check(
+      'GET /api/stats returns structured receipt summary and breakdowns',
+      statsRes.status === 200 &&
+        statsRes.body?.summary &&
+        typeof statsRes.body.summary.total === 'number' &&
+        Array.isArray(statsRes.body.byCli) &&
+        Array.isArray(statsRes.body.byModel) &&
+        Array.isArray(statsRes.body.daily) &&
+        Array.isArray(statsRes.body.recent),
+      JSON.stringify(statsRes.body?.window ?? statsRes.status),
+    );
+
     const esc = await api('POST', '/api/threads', { cwd: wsRoot, topic: 'esc', dir: '..', cli: 'codex' });
     check('dir escaping workspace root is refused (4xx)', esc.status === 400 && /escapes/.test(esc.body.error));
 

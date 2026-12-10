@@ -1,6 +1,7 @@
-import { Moon, Settings, Sun } from 'lucide-react';
+import { BarChart3, Moon, Settings, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { SettingsDialog } from '@/components/settings/SettingsDialog';
+import { StatsDialog } from '@/components/stats/StatsDialog';
 import { Dot, IconButton } from '@/components/ui/primitives';
 import { Resizer } from '@/components/ui/resizer';
 import { useThreadsQuery } from '@/hooks/queries';
@@ -30,6 +31,8 @@ function StatusBar() {
 export function Sidebar() {
   const [settings, setSettings] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [statsMounted, setStatsMounted] = useState(false);
   const resolvedTheme = useUi((s) => s.resolvedTheme);
   const toggleTheme = useUi((s) => s.toggleTheme);
   const width = useUi((s) => s.widths.side);
@@ -38,6 +41,11 @@ export function Sidebar() {
   const openSettings = () => {
     setSettingsMounted(true);
     setSettings(true);
+  };
+
+  const openStats = () => {
+    setStatsMounted(true);
+    setStatsOpen(true);
   };
 
   return (
@@ -62,11 +70,15 @@ export function Sidebar() {
           >
             {resolvedTheme === 'dark' ? <Sun /> : <Moon />}
           </IconButton>
+          <IconButton label="运行统计与回执" className="shrink-0" onClick={openStats}>
+            <BarChart3 />
+          </IconButton>
           <IconButton label="渠道与角色设置" className="shrink-0" onClick={openSettings}>
             <Settings />
           </IconButton>
         </div>
       </div>
+      {statsMounted ? <StatsDialog open={statsOpen} onOpenChange={setStatsOpen} /> : null}
       {settingsMounted ? <SettingsDialog open={settings} onOpenChange={setSettings} /> : null}
     </aside>
   );

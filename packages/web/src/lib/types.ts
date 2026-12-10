@@ -193,3 +193,81 @@ export interface Turn {
   startedAt: number;
   phase: string;
 }
+
+export interface TokenTotals {
+  input: number;
+  output: number;
+  cached: number;
+  total: number;
+  measuredRuns?: number;
+}
+
+export interface StatsBucket {
+  total: number;
+  done: number;
+  failed: number;
+  cancelled: number;
+  timeout: number;
+  interrupted: number;
+  successRate: number;
+  avgDurationMs: number;
+  p50DurationMs: number;
+  p95DurationMs: number;
+  totalDurationMs: number;
+  toolCalls: number;
+  tokens: TokenTotals;
+}
+
+export interface CliStatsRow extends StatsBucket {
+  cli: string;
+}
+
+export interface ModelStatsRow extends StatsBucket {
+  model: string;
+  cli: string;
+}
+
+export interface WorkspaceStatsRow extends StatsBucket {
+  workspaceId: string;
+  label: string;
+}
+
+export interface DailyStatsRow {
+  date: string;
+  total: number;
+  done: number;
+  failed: number;
+  durationMs: number;
+  tokens: number;
+}
+
+export interface ReceiptStatsItem {
+  ts: string | null;
+  jobId: string | null;
+  workspaceId: string;
+  workspaceLabel: string;
+  agent: string;
+  topic: string;
+  cli: string;
+  model: string | null;
+  status: string;
+  durationMs: number | null;
+  toolCalls: number;
+  tokens: TokenTotals | null;
+  caller: string;
+  prompt: string | null;
+}
+
+export interface StatsReport {
+  window: {
+    days: number | null;
+    workspace: string | null;
+    generatedAt: string;
+  };
+  summary: StatsBucket;
+  byCli: CliStatsRow[];
+  byModel: ModelStatsRow[];
+  byWorkspace: WorkspaceStatsRow[];
+  daily: DailyStatsRow[];
+  recent: ReceiptStatsItem[];
+}
