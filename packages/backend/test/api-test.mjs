@@ -38,8 +38,10 @@ async function withServer(port, env, probePath, fn, stdioErr = 'ignore') {
     }
     return await fn();
   } finally {
-    proc.kill();
-    await new Promise((r) => proc.once('exit', r));
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill();
+      await new Promise((r) => proc.once('exit', r));
+    }
   }
 }
 

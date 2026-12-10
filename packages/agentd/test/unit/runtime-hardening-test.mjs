@@ -253,10 +253,13 @@ await withTmp('hardening-srv-', async (srvTmp) => {
     check(
       'Gate 3a: daemon/server handles null, [], constructor, __proto__ cleanly without uncaughtException and rejects mutating ops while draining',
       nullProtoOk && uncaught === 0 && replies.length === 7 &&
-        replies[0].error === 'invalid request' && replies[1].error === 'invalid request' &&
-        /unknown op/.test(replies[2].error) && /unknown op/.test(replies[3].error) &&
-        replies[4].ok && replies[4].result === 'pong' &&
-        replies[5].error === 'agentd is shutting down' && replies[6].ok,
+        replies[0].ok === false && replies[0].error === 'invalid request' &&
+        replies[1].ok === false && replies[1].error === 'invalid request' &&
+        replies[2].id === '1' && replies[2].ok === false && /unknown op/.test(replies[2].error) &&
+        replies[3].id === '2' && replies[3].ok === false && /unknown op/.test(replies[3].error) &&
+        replies[4].id === '3' && replies[4].ok === true && replies[4].result === 'pong' &&
+        replies[5].id === '4' && replies[5].ok === false && replies[5].error === 'agentd is shutting down' &&
+        replies[6].id === '5' && replies[6].ok === true,
       JSON.stringify({ nullProtoOk, uncaught, replies }),
     );
   } finally {

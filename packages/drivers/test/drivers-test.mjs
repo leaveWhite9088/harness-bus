@@ -392,19 +392,14 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
     rmSync(tmpPref, { recursive: true, force: true });
   }
 }
-const prevDshPerm = process.env.DSH_PERMISSION_MODE;
-delete process.env.DSH_PERMISSION_MODE;
-check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
-process.env.DSH_PERMISSION_MODE = 'workspace-write';
-check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'workspace-write');
-if (prevDshPerm === undefined) delete process.env.DSH_PERMISSION_MODE;
-else process.env.DSH_PERMISSION_MODE = prevDshPerm;
+await withEnv({ DSH_PERMISSION_MODE: undefined }, () => {
+  check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
+});
+await withEnv({ DSH_PERMISSION_MODE: 'workspace-write' }, () => {
+  check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'workspace-write');
+});
 
-const prevCodexMode = process.env.INITIAL_AGENT_MODE;
-const prevPwPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
-delete process.env.INITIAL_AGENT_MODE;
-process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:/pw-browsers';
-{
+await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-browsers' }, () => {
   const codexLaunch = getDriver('codex').launch(full);
   const codexCfg = JSON.parse(codexLaunch.env.CODEX_CONFIG);
   check(
@@ -449,11 +444,7 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:/pw-browsers';
       JSON.parse(codexRestricted.env.CODEX_CONFIG || '{}').sandbox_mode === undefined,
     JSON.stringify(codexRestricted.env),
   );
-}
-if (prevCodexMode === undefined) delete process.env.INITIAL_AGENT_MODE;
-else process.env.INITIAL_AGENT_MODE = prevCodexMode;
-if (prevPwPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-else process.env.PLAYWRIGHT_BROWSERS_PATH = prevPwPath;
+});
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
@@ -788,17 +779,12 @@ await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
       'default_model: "m:custom_provider%3Amyproxy:qwen3:32b:v:thinking"\ncustom_providers:\n  myproxy:\n    base_url: "https://legacy-colon.example.test/v1"\n',
       'utf8',
     );
-    const prevMcodeDataDir = process.env.MINIMAX_DATA_DIR;
-    const prevMcodeCfgDir = process.env.MINIMAX_CONFIG_DIR;
-    process.env.MINIMAX_DATA_DIR = mcodeModernDir;
-    process.env.MINIMAX_CONFIG_DIR = mcodeLegacyDir;
-    const mcodeModernEp = getDriver('mcode').endpointInfo();
-    delete process.env.MINIMAX_DATA_DIR;
-    const mcodeLegacyEp = getDriver('mcode').endpointInfo();
-    if (prevMcodeDataDir === undefined) delete process.env.MINIMAX_DATA_DIR;
-    else process.env.MINIMAX_DATA_DIR = prevMcodeDataDir;
-    if (prevMcodeCfgDir === undefined) delete process.env.MINIMAX_CONFIG_DIR;
-    else process.env.MINIMAX_CONFIG_DIR = prevMcodeCfgDir;
+    const [mcodeModernEp, mcodeLegacyEp] = await withEnv({ MINIMAX_DATA_DIR: mcodeModernDir, MINIMAX_CONFIG_DIR: mcodeLegacyDir }, () => {
+      const modern = getDriver('mcode').endpointInfo();
+      delete process.env.MINIMAX_DATA_DIR;
+      const legacy = getDriver('mcode').endpointInfo();
+      return [modern, legacy];
+    });
     const mcodeLegacyColonEp = getDriver('mcode').endpointInfo({ file: legacyColonFile });
     const mcodeOfficialFile = join(cfgTmp, 'mcode-official.yaml');
     writeFileSync(mcodeOfficialFile, 'defaultModel: minimax/MiniMax-M3.1-Flash\n', 'utf8');
@@ -909,8 +895,7 @@ await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
 }
 
 // Probe ACP bidirectional JSON-RPC method-first routing (prevents id=1 collision)
-{
-  const tmpProbe = mkdtempSync(join(tmpdir(), 'drivers-acp-probe-'));
+await withTmp('drivers-acp-probe-', async (tmpProbe) => {
   const fakeScript = join(tmpProbe, 'fake-acp.mjs');
   writeFileSync(
     fakeScript,
@@ -1021,8 +1006,7 @@ await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
     tpRes.ok === false && tpRes.detail === 'boom with ***',
     JSON.stringify(tpRes),
   );
-  rmSync(tmpProbe, { recursive: true, force: true });
-}
+});
 
 // Process-isolation boundary guard: applyProvider refuses global-scope drivers and global hooks, and global helpers are not exported
 {
@@ -1470,6 +1454,58 @@ await withTmp('drivers-regressions-', async (regTmp) => {
     'providers: pi keeps qwen vendor catalog priority over openai for vendor models containing "codex"',
     qwenCodexModel?.maxTokens === 32768 && qwenCodexModel?.compat?.thinkingFormat === 'qwen',
     JSON.stringify(qwenCodexModel),
+  );
+
+  // 4. kimi turnError scans wire.jsonl backwards, stops at latest turn.ended without parsing earlier history, and scrubs secrets
+  const kimiRevHome = join(regTmp, 'kimi-rev');
+  const kimiWireDir = join(kimiRevHome, 'sessions', 'wd-1', 'sid-rev', 'agents', 'main');
+  mkdirSync(kimiWireDir, { recursive: true });
+  const kimiWire = join(kimiWireDir, 'wire.jsonl');
+  const oldLines = [
+    JSON.stringify({ type: 'turn.ended', reason: 'failed', error: { message: 'stale earlier error' } }),
+    ...Array.from({ length: 150 }, (_, i) => JSON.stringify({ type: 'chunk', index: i, text: 'history' })),
+  ];
+  writeFileSync(kimiWire, [...oldLines, JSON.stringify({ type: 'turn.ended', reason: 'done' })].join('\n') + '\n', 'utf8');
+  const origJsonParse = JSON.parse;
+  let parseCallsDone = 0;
+  let errAfterDone;
+  try {
+    JSON.parse = (...args) => {
+      parseCallsDone += 1;
+      return origJsonParse(...args);
+    };
+    errAfterDone = getDriver('kimi').turnError({ sessionId: 'sid-rev', env: { KIMI_CODE_HOME: kimiRevHome } });
+  } finally {
+    JSON.parse = origJsonParse;
+  }
+
+  writeFileSync(
+    kimiWire,
+    [
+      ...oldLines,
+      JSON.stringify({ type: 'turn.ended', reason: 'failed', error: { message: 'upstream 401 sk-test-kimi-secret-9999' } }),
+      '{"truncated_tail',
+    ].join('\n'),
+    'utf8',
+  );
+  let parseCallsFail = 0;
+  let errAfterFail;
+  try {
+    JSON.parse = (...args) => {
+      parseCallsFail += 1;
+      return origJsonParse(...args);
+    };
+    errAfterFail = getDriver('kimi').turnError({
+      sessionId: 'sid-rev',
+      env: { KIMI_CODE_HOME: kimiRevHome, SCAFFOLD_PROVIDER_KEY: 'sk-test-kimi-secret-9999' },
+    });
+  } finally {
+    JSON.parse = origJsonParse;
+  }
+  check(
+    'kimi: turnError scans wire.jsonl in reverse, stops at latest turn.ended without parsing earlier lines, skips truncated tail, and scrubs key',
+    errAfterDone === null && parseCallsDone === 1 && errAfterFail === 'upstream 401 ***' && parseCallsFail === 2,
+    JSON.stringify({ errAfterDone, parseCallsDone, errAfterFail, parseCallsFail }),
   );
 });
 

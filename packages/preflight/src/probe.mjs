@@ -61,7 +61,12 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
     mkdirSync(cwd, { recursive: true });
     let proc = null;
     try {
-      proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args], cwd, env: buildProbeEnv(driver, launch, rootDir, cwd, 'health') });
+      proc = AcpProcess.start({
+        cmd: launch.cmd,
+        args: [...launch.args],
+        cwd,
+        env: buildProbeEnv(driver, launch, rootDir, cwd, 'health', { includeDriverEnv: true }),
+      });
       const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, timeoutMs);
       const ms = Date.now() - t0;
       if (init.error) {
