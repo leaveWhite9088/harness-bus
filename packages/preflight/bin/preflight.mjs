@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { existsSync } from 'node:fs';
 import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import {

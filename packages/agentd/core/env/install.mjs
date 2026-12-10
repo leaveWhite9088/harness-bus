@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { delimiter, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { PLATFORM_DEPS_BYPASS_ENV_KEYS } from '@harness-bus/catalog';
 import {
   binaryEnvKey,
@@ -83,7 +83,8 @@ export function candidateNodeModuleRoots({
   };
   if (ownToolsDir) add(join(ownToolsDir, 'node_modules'));
   if (env.AGENTD_NODE_MODULES !== undefined) {
-    for (const part of String(env.AGENTD_NODE_MODULES).split(delimiter)) add(part);
+    const sep = platform === 'win32' ? ';' : ':';
+    for (const part of String(env.AGENTD_NODE_MODULES).split(sep)) add(part);
     return roots;
   }
   for (const r of fallbackNodeModuleRoots(node, { env, platform })) add(r);

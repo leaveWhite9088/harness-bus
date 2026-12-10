@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLI_SPECS, SHOWCASE_ORDER } from '../packages/catalog/index.mjs';
@@ -30,7 +30,7 @@ const filterCopy = (src) => !SKIP.has(basename(src));
 for (const pkg of ['catalog', 'drivers', 'preflight', 'agentd', 'backend']) {
   cpSync(join(ROOT, 'packages', pkg), join(OUT, 'packages', pkg), { recursive: true, filter: filterCopy });
 }
-cpSync(webDist, join(OUT, 'packages', 'web', 'dist'), { recursive: true });
+cpSync(webDist, join(OUT, 'packages', 'web', 'dist'), { recursive: true, filter: filterCopy });
 
 for (const doc of ['SETUP_FOR_AI.md', 'LICENSE']) {
   const src = join(ROOT, doc);
@@ -93,11 +93,18 @@ if (existsSync(bundledAgentdPkgPath)) {
   writeFileSync(bundledAgentdPkgPath, `${JSON.stringify(apkg, null, 2)}\n`, 'utf8');
 }
 
+const binEntry = join(OUT, 'bin', 'hbus.mjs');
 writeFileSync(
-  join(OUT, 'bin', 'hbus.mjs'),
+  binEntry,
   "#!/usr/bin/env node\nimport '../packages/agentd/cli/hbus.mjs';\n",
-  'utf8',
+  { encoding: 'utf8', mode: 0o755 },
 );
+if (process.platform !== 'win32') {
+  try {
+    chmodSync(binEntry, 0o755);
+  } catch {
+  }
+}
 
 const specByType = new Map(CLI_SPECS.map((c) => [c.type, c]));
 const cliNamesList = SHOWCASE_ORDER.map((t) => specByType.get(t)).filter(Boolean).map((c) => c.badgeLabel || c.label).join(', ');

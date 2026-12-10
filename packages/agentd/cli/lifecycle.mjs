@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { cliCapabilityGroups } from '@harness-bus/catalog';
-import { isRunning, readOfflineDaemonLog } from '../client/index.mjs';
+import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, runPreflightAsync, winCmdSpec, withDaemon } from './common.mjs';
 import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
@@ -201,7 +201,9 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const url = `http://127.0.0.1:${port}`;
     if (await isHarnessBusDashboardListening(port)) {
       io.out(`Harness Bus 本地仪表盘已在运行: ${url}`);
-      if (!flags['no-open']) openBrowser(url);
+      if (!flags['no-open'] && !openBrowser(url)) {
+        io.out(`未检测到图形界面，已跳过自动打开浏览器，请手动访问: ${url}`);
+      }
       return 0;
     }
     const child = spawn(process.execPath, [serverScript], {
@@ -209,6 +211,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       stdio: 'inherit',
     });
     let exitedEarly = null;
+    let stopping = false;
     const exitPromise = new Promise((resolveCode) => {
       const finish = (code) => {
         if (exitedEarly === null) exitedEarly = code;
@@ -218,23 +221,37 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         io.err(`启动本地网关失败: ${err.message}`);
         finish(1);
       });
-      child.once('exit', (code) => finish(code ?? 1));
+      child.once('exit', (code, signal) => finish(stopping ? 0 : (code ?? (signal ? 0 : 1))));
     });
-    let ready = false;
-    const deadline = Date.now() + 5000;
-    while (exitedEarly === null && Date.now() < deadline) {
-      if (await isHarnessBusDashboardListening(port)) {
-        ready = true;
-        break;
+    const onStopSignal = () => {
+      if (stopping) return;
+      stopping = true;
+      terminateChild(child);
+    };
+    process.on('SIGINT', onStopSignal);
+    process.on('SIGTERM', onStopSignal);
+    try {
+      let ready = false;
+      const deadline = Date.now() + 5000;
+      while (exitedEarly === null && !stopping && Date.now() < deadline) {
+        if (await isHarnessBusDashboardListening(port)) {
+          ready = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 120));
       }
-      await new Promise((r) => setTimeout(r, 120));
+      if (exitedEarly !== null) return exitedEarly;
+      if (ready && !stopping) {
+        io.out(`Harness Bus 本地仪表盘已启动: ${url}  (按 Ctrl+C 停止)`);
+        if (!flags['no-open'] && !openBrowser(url)) {
+          io.out(`未检测到图形界面，已跳过自动打开浏览器，请手动访问: ${url}`);
+        }
+      }
+      return await exitPromise;
+    } finally {
+      process.off('SIGINT', onStopSignal);
+      process.off('SIGTERM', onStopSignal);
     }
-    if (exitedEarly !== null) return exitedEarly;
-    if (ready) {
-      io.out(`Harness Bus 本地仪表盘已启动: ${url}  (按 Ctrl+C 停止)`);
-      if (!flags['no-open']) openBrowser(url);
-    }
-    return exitPromise;
   }
 
   if (cmd === 'logs') {

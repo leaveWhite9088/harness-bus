@@ -256,8 +256,12 @@ export function createDeviceLoginManager() {
       spawnSpec = spawnCommandSpec(inv.cmd, inv.args);
       if (inv.suppressBrowserPath) {
         rec.emptyPathDir = mkdtempSync(join(tmpdir(), 'hbus-nobrowser-'));
-        for (const k of Object.keys(childEnv)) if (k.toLowerCase() === 'path') delete childEnv[k];
+        for (const k of Object.keys(childEnv)) {
+          const low = k.toLowerCase();
+          if (low === 'path' || low === 'browser') delete childEnv[k];
+        }
         childEnv.PATH = rec.emptyPathDir;
+        if (!childEnv.NO_BROWSER) childEnv.NO_BROWSER = '1';
       }
     } catch (err) {
       rmTemp(rec);

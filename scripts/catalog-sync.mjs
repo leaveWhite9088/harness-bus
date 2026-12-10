@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliHeadlineVersion, describeCliInstall } from '../packages/catalog/index.mjs';
@@ -35,10 +35,18 @@ const xmlEscape = (v) =>
     .replace(/"/g, '&quot;');
 const binaryEnvName = (binName) => `${String(binName).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
 
+const realEntryPath = (p) => {
+  try {
+    return (realpathSync.native ?? realpathSync)(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
 export function isMainScript(metaUrl) {
   if (!process.argv[1]) return false;
-  const a = resolve(process.argv[1]);
-  const b = resolve(fileURLToPath(metaUrl));
+  const a = realEntryPath(process.argv[1]);
+  const b = realEntryPath(fileURLToPath(metaUrl));
   return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 

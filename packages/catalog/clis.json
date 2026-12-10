@@ -92,6 +92,31 @@
           "version": "0.8.7"
         }
       ],
+      "nodeModuleDirs": [
+        {
+          "platform": "win32",
+          "homeSubdir": [
+            ".minimax-code",
+            "node_modules"
+          ]
+        },
+        {
+          "platform": "darwin",
+          "homeSubdir": [
+            ".minimax-code",
+            "lib",
+            "node_modules"
+          ]
+        },
+        {
+          "platform": "linux",
+          "homeSubdir": [
+            ".minimax-code",
+            "lib",
+            "node_modules"
+          ]
+        }
+      ],
       "verified": {
         "on": "2026-12-09",
         "note": "rules channel, MINIMAX_DATA_DIR config.yaml and the auth/<buildEnv>/<region>/<clientId>/auth.json login layout checked on 0.8.7 (earlier verified on 0.7.7)"

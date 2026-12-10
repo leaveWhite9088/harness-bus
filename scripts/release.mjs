@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -327,6 +327,14 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       process.exit(1);
     }
     const cliEntry = join(root, 'dist-pkg', 'bin', 'hbus.mjs');
+    if (process.platform !== 'win32') {
+      try {
+        accessSync(cliEntry, constants.X_OK);
+      } catch {
+        console.error(`✗ dist-pkg/bin/hbus.mjs 缺少可执行权限: ${cliEntry}`);
+        process.exit(1);
+      }
+    }
     const smoke = spawnSync(process.execPath, [cliEntry, '--version'], { cwd: root, encoding: 'utf8' });
     if (smoke.status !== 0 || !String(smoke.stdout ?? '').includes(expectedVersion)) {
       console.error(`✗ dist-pkg CLI 冒烟校验失败 (exit=${smoke.status ?? 1}): ${(smoke.stderr || smoke.stdout || '').trim()}`);

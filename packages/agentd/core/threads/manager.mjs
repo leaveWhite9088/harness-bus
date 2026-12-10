@@ -8,7 +8,7 @@ import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, poo
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
-import { canonicalDir, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
+import { canonicalDir, realAnchor, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import {
   EPHEMERAL_KEEP_MS,
   SEP,
@@ -252,7 +252,14 @@ export function listWorkspaces({ cwd = null } = {}) {
       targetRoot = resolve(cwd);
     }
   }
-  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const norm = (p) => {
+    let resolved = p;
+    try {
+      resolved = realAnchor(p);
+    } catch {
+    }
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
   return allWorkspaces()
     .filter((ws) => (!targetRoot ? true : norm(ws.root) === norm(targetRoot)))
     .map((ws) => ({

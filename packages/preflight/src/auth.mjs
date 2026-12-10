@@ -293,6 +293,7 @@ function runStatusCommandAsync(driver, spec, { install = null, env = process.env
     };
     const child = spawn(s.cmd, s.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
       windowsHide: true,
       windowsVerbatimArguments: s.windowsVerbatimArguments,
       env,

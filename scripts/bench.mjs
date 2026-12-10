@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
+import { defaultPosixPipe } from '../packages/agentd/core/base/index.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const VUS = Math.max(1, Number(process.env.VUS) || 20);
@@ -44,11 +45,16 @@ for (let i = 0; i < SEED_COUNT; i++) {
 }
 writeFileSync(join(wsDir, 'receipts.jsonl'), lines.join('\n') + '\n', 'utf8');
 
+const pipePath =
+  process.platform === 'win32'
+    ? `\\\\.\\pipe\\hbus-bench-${process.pid}-${daemonPort}`
+    : defaultPosixPipe(dataDir);
+
 const env = {
   ...process.env,
   AGENTD_DATA_DIR: dataDir,
   AGENTD_PORT: String(daemonPort),
-  AGENTD_PIPE: `\\\\.\\pipe\\hbus-bench-${process.pid}-${daemonPort}`,
+  AGENTD_PIPE: pipePath,
   BACKEND_PORT: String(gwPort),
 };
 
@@ -140,6 +146,7 @@ try {
   daemon.kill();
   await Promise.all([new Promise((r) => gw.once('exit', r)), new Promise((r) => daemon.once('exit', r))]);
   try {
+    if (process.platform !== 'win32') rmSync(pipePath, { force: true });
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(projRoot, { recursive: true, force: true });
   } catch {

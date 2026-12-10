@@ -8,6 +8,7 @@ export {
   cliBinaryDirs,
   cliCapabilityGroups,
   cliHeadlineVersion,
+  cliNodeModuleDirs,
   describeCliInstall,
   detectModelFamily,
   getCliSpec,

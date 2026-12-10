@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { cliBinaryDirs } from '@harness-bus/catalog';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { cliBinaryDirs, cliNodeModuleDirs } from '@harness-bus/catalog';
 
 export const binaryEnvKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
 
@@ -73,15 +73,46 @@ export function defaultBinDirs(env = process.env, platform = process.platform) {
     if (clean) add('PATH', clean);
   }
   const baseHome = platform === 'win32' ? env.USERPROFILE || home : env.HOME || home;
+  const voltaHome = String(env.VOLTA_HOME ?? '').trim() || join(baseHome, '.volta');
   for (const dir of cliBinaryDirs(env, baseHome, platform)) add('local', dir);
-  add('local', join(baseHome, '.local', 'bin'));
   if (platform === 'win32') {
+    add('local', join(baseHome, '.local', 'bin'));
     add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(baseHome, 'AppData', 'Roaming', 'npm'));
+    add('local', join(voltaHome, 'bin'));
   } else {
+    const xdgBin = String(env.XDG_BIN_HOME ?? '').trim();
+    const xdgData = String(env.XDG_DATA_HOME ?? '').trim();
+    const npmPrefix = String(env.NPM_CONFIG_PREFIX || env.npm_config_prefix || '').trim();
+    const pnpmHome = String(env.PNPM_HOME ?? '').trim();
+    const bunInstall = String(env.BUN_INSTALL ?? '').trim() || join(baseHome, '.bun');
+    const fnmMulti = String(env.FNM_MULTISHELL_PATH ?? '').trim();
+    const fnmDir = String(env.FNM_DIR ?? '').trim();
+    const miseData = String(env.MISE_DATA_DIR ?? '').trim() || (xdgData && isAbsolute(xdgData) ? join(xdgData, 'mise') : join(baseHome, '.local', 'share', 'mise'));
+    const nvmBin = String(env.NVM_BIN ?? '').trim();
+    const hbPrefix = String(env.HOMEBREW_PREFIX ?? '').trim();
+    const nodeBinDir = platform === process.platform && process.execPath ? dirname(process.execPath) : null;
+    if (xdgBin && isAbsolute(xdgBin)) add('local', xdgBin);
+    add('local', join(baseHome, '.local', 'bin'));
+    if (npmPrefix) add('local', join(npmPrefix, 'bin'));
+    add('local', join(baseHome, '.npm-global', 'bin'));
+    if (pnpmHome) add('local', pnpmHome);
+    if (platform === 'darwin') add('local', join(baseHome, 'Library', 'pnpm'));
+    add('local', join(baseHome, '.local', 'share', 'pnpm'));
+    add('local', join(voltaHome, 'bin'));
+    add('local', join(bunInstall, 'bin'));
+    if (fnmMulti) add('local', join(fnmMulti, 'bin'));
+    if (fnmDir) add('local', join(fnmDir, 'aliases', 'default', 'bin'));
+    if (platform === 'darwin') add('local', join(baseHome, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'bin'));
+    add('local', join(miseData, 'shims'));
+    if (nvmBin) add('local', nvmBin);
+    if (nodeBinDir && nodeBinDir !== '/usr/bin' && nodeBinDir !== '/usr/local/bin' && nodeBinDir !== '/opt/homebrew/bin') {
+      add('local', nodeBinDir);
+    }
+    if (platform === 'darwin' && hbPrefix) add('local', join(hbPrefix, 'bin'));
     add('local', '/opt/homebrew/bin');
     add('local', '/usr/local/bin');
+    add('local', '/usr/bin');
   }
-  add('local', join(baseHome, '.volta', 'bin'));
   return dirs;
 }
 
@@ -93,23 +124,56 @@ export function fallbackNodeModuleRoots(node = process.execPath, { env = process
     const profile = env.USERPROFILE || home;
     out.push(env.APPDATA ? join(env.APPDATA, 'npm', 'node_modules') : join(profile, 'AppData', 'Roaming', 'npm', 'node_modules'));
     if (node) out.push(join(dirname(node), 'node_modules'));
+    for (const dir of cliNodeModuleDirs(env, profile, platform)) out.push(dir);
   } else {
     const unixHome = env.HOME || home;
+    const nvmBin = String(env.NVM_BIN ?? '').trim();
+    const fnmMulti = String(env.FNM_MULTISHELL_PATH ?? '').trim();
+    const fnmDir = String(env.FNM_DIR ?? '').trim();
+    const pnpmHome = String(env.PNPM_HOME ?? '').trim();
+    const bunInstall = String(env.BUN_INSTALL ?? '').trim() || join(unixHome, '.bun');
+    const hbPrefix = String(env.HOMEBREW_PREFIX ?? '').trim();
     if (node) out.push(join(dirname(dirname(node)), 'lib', 'node_modules'), join(dirname(node), 'node_modules'));
-    if (platform === 'darwin') out.push('/opt/homebrew/lib/node_modules');
+    if (nvmBin) out.push(join(dirname(nvmBin), 'lib', 'node_modules'));
+    if (fnmMulti) out.push(join(fnmMulti, 'lib', 'node_modules'));
+    if (fnmDir) out.push(join(fnmDir, 'aliases', 'default', 'lib', 'node_modules'));
+    if (platform === 'darwin') {
+      if (hbPrefix) out.push(join(hbPrefix, 'lib', 'node_modules'));
+      out.push('/opt/homebrew/lib/node_modules');
+      out.push(join(unixHome, 'Library', 'pnpm', 'global', '5', 'node_modules'));
+      out.push(join(unixHome, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'lib', 'node_modules'));
+    }
+    if (pnpmHome) out.push(join(pnpmHome, 'global', '5', 'node_modules'));
+    out.push(join(bunInstall, 'install', 'global', 'node_modules'));
     out.push('/usr/local/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
+    for (const dir of cliNodeModuleDirs(env, unixHome, platform)) out.push(dir);
   }
   return out;
 }
 
 export function probeNpmGlobalRoot({ env = process.env, platform = process.platform, timeout = 20_000, spawn = spawnSync } = {}) {
+  const parse = (r) => {
+    const out = String(r?.stdout ?? '').trim().split(/\r?\n/).pop();
+    return r?.status === 0 && out && existsSync(out) ? out : null;
+  };
   try {
     const r =
       platform === 'win32'
         ? spawn('npm.cmd root -g', [], { encoding: 'utf8', timeout, shell: true, windowsHide: true, env })
         : spawn('npm', ['root', '-g'], { encoding: 'utf8', timeout, windowsHide: true, env });
-    const out = String(r.stdout ?? '').trim().split(/\r?\n/).pop();
-    if (r.status === 0 && out && existsSync(out)) return out;
+    const found = parse(r);
+    if (found) return found;
+    if (platform !== 'win32' && r?.error?.code === 'ENOENT') {
+      const candidates = [
+        ...(platform === process.platform && process.execPath ? [join(dirname(process.execPath), 'npm')] : []),
+        ...(platform === 'darwin' ? ['/opt/homebrew/bin/npm', '/usr/local/bin/npm'] : []),
+      ];
+      for (const bin of new Set(candidates)) {
+        if (!existsSync(bin)) continue;
+        const alt = parse(spawn(bin, ['root', '-g'], { encoding: 'utf8', timeout, windowsHide: true, env }));
+        if (alt) return alt;
+      }
+    }
   } catch {}
   return null;
 }

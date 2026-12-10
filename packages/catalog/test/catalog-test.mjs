@@ -9,6 +9,7 @@ import {
   cliBinaryDirs,
   cliCapabilityGroups,
   cliHeadlineVersion,
+  cliNodeModuleDirs,
   describeCliInstall,
   detectModelFamily,
   getCliSpec,
@@ -82,6 +83,18 @@ check(
       posix.length === 2 &&
       posix[0] === join('/home/me', '.grok', 'bin') &&
       posix[1] === join('/home/me', '.stepcode', 'bin')
+    );
+  })(),
+);
+
+check(
+  'cliNodeModuleDirs resolves per-platform CLI prefix node_modules directories',
+  (() => {
+    const mac = cliNodeModuleDirs({}, '/Users/me', 'darwin');
+    const win = cliNodeModuleDirs({}, 'C:/Users/me', 'win32');
+    return (
+      mac.includes(join('/Users/me', '.minimax-code', 'lib', 'node_modules')) &&
+      win.includes(join('C:/Users/me', '.minimax-code', 'node_modules'))
     );
   })(),
 );

@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const { defaultPosixPipe } = await import('../../core/base/index.mjs');
+
 const {
   CUSTOM_SOURCE,
   PLAYBOOKS_SOURCE,
@@ -875,7 +877,7 @@ try {
 
 // Offline logs & doctor metadata checks
 await withTmp('hbus-offlog-', (offlineDir) => {
-  const offlinePipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-offlog-${Date.now().toString(36)}` : join(offlineDir, 'dead.sock');
+  const offlinePipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-offlog-${Date.now().toString(36)}` : defaultPosixPipe(offlineDir);
   const offlineLogFile = join(offlineDir, 'global', 'agentd.log');
   mkdirSync(dirname(offlineLogFile), { recursive: true });
   writeFileSync(offlineLogFile, '[agentd] offline line alpha\n[agentd] offline line beta\n');
@@ -893,7 +895,7 @@ await withTmp('hbus-offlog-', (offlineDir) => {
 await withTmp('hbus-doc-meta-', (docDir) => {
   const emptyMods = join(docDir, 'empty-node-modules');
   mkdirSync(emptyMods, { recursive: true });
-  const docEnv = { AGENTD_DATA_DIR: docDir, AGENTD_PIPE: process.platform === 'win32' ? `\\\\.\\pipe\\hbus-doc-meta-${Date.now().toString(36)}` : join(docDir, 'dead.sock'), AGENTD_NODE_MODULES: emptyMods };
+  const docEnv = { AGENTD_DATA_DIR: docDir, AGENTD_PIPE: process.platform === 'win32' ? `\\\\.\\pipe\\hbus-doc-meta-${Date.now().toString(36)}` : defaultPosixPipe(docDir), AGENTD_NODE_MODULES: emptyMods };
   const docJsonRes = runHbus(['doctor', '--json'], docEnv);
   const rows = parseJson(docJsonRes.stdout)?.preflight?.rows ?? [];
   const claudeRow = rows.find((r) => r.type === 'claude');
