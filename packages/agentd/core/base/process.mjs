@@ -3,13 +3,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const realPath = (p) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-};
+const realPath = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
 
 export function isMainModule(metaUrl) {
   if (!process.argv[1]) return false;
@@ -29,16 +23,12 @@ function readPosixProcesses() {
           const rp = stat.lastIndexOf(')');
           if (rp === -1) continue;
           const fields = stat.slice(rp + 2).trim().split(/\s+/);
-          const pid = Number(entry);
-          const ppid = Number(fields[1]);
-          const pgid = Number(fields[2]);
+          const pid = Number(entry), ppid = Number(fields[1]), pgid = Number(fields[2]);
           if (pid > 0 && Number.isFinite(ppid)) rows.push({ pid, ppid, pgid });
-        } catch {
-        }
+        } catch {}
       }
       if (rows.length > 0) return rows;
-    } catch {
-    }
+    } catch {}
   }
   try {
     const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 2000 });
@@ -49,17 +39,14 @@ function readPosixProcesses() {
         .filter(([pid, ppid]) => pid > 0 && Number.isFinite(ppid))
         .map(([pid, ppid, pgid]) => ({ pid, ppid, pgid }));
     }
-  } catch {
-  }
+  } catch {}
   return [];
 }
 
 function killPosixTree(pid, child) {
   const self = process.pid;
-  try {
-    process.kill(pid, 'SIGSTOP');
-  } catch {
-  }
+  const sig = (target, s) => { try { process.kill(target, s); } catch {} };
+  sig(pid, 'SIGSTOP');
   const rows = readPosixProcesses();
   const selfPgid = rows.find((r) => r.pid === self)?.pgid ?? null;
   const targets = new Set([pid]);
@@ -67,9 +54,7 @@ function killPosixTree(pid, child) {
   for (const row of rows) {
     if (row.pid === pid && row.pgid === pid && pid > 1 && pid !== self) groups.add(pid);
   }
-  if (pid > 1 && pid !== self && pid !== selfPgid && rows.some((r) => r.pgid === pid)) {
-    groups.add(pid);
-  }
+  if (pid > 1 && pid !== self && pid !== selfPgid && rows.some((r) => r.pgid === pid)) groups.add(pid);
   let changed = true;
   while (changed) {
     changed = false;
@@ -78,30 +63,14 @@ function killPosixTree(pid, child) {
       if (targets.has(row.ppid) || (row.pgid > 1 && groups.has(row.pgid))) {
         targets.add(row.pid);
         if (row.pid === row.pgid) groups.add(row.pgid);
-        try {
-          process.kill(row.pid, 'SIGSTOP');
-        } catch {
-        }
+        sig(row.pid, 'SIGSTOP');
         changed = true;
       }
     }
   }
-  for (const g of groups) {
-    try {
-      process.kill(-g, 'SIGKILL');
-    } catch {
-    }
-  }
-  for (const p of [...targets].reverse()) {
-    try {
-      process.kill(p, 'SIGKILL');
-    } catch {
-    }
-  }
-  try {
-    child.kill('SIGKILL');
-  } catch {
-  }
+  for (const g of groups) sig(-g, 'SIGKILL');
+  for (const p of [...targets].reverse()) sig(p, 'SIGKILL');
+  try { child.kill('SIGKILL'); } catch {}
 }
 
 // /proc/<pid>/stat is "<pid> (<comm>) <state> <ppid> ..."; comm may itself contain spaces and parentheses.
@@ -115,24 +84,15 @@ function procState(pid) {
   }
 }
 
-// process.kill(pid, 0) also succeeds for a zombie: such a process has already exited and only
-// waits for its parent (or PID 1) to reap it. Where PID 1 is not an init that reaps orphans --
-// a Kubernetes pod, or `docker run` without `--init` -- a killed grandchild stays a zombie for
-// good, so a kill(pid, 0) probe would call a dead process alive forever. Read the state from
-// /proc on Linux and count Z (zombie) and X (dead) as gone; elsewhere fall back to kill(pid, 0).
+// Read /proc state on Linux to treat Z (zombie) and X (dead) as exited even without PID 1 reaping.
 export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   let exists = true;
-  try {
-    process.kill(pid, 0);
-  } catch (err) {
-    exists = err?.code === 'EPERM';
-  }
+  try { process.kill(pid, 0); } catch (err) { exists = err?.code === 'EPERM'; }
   if (!exists) return false;
   // probed per call: importing this module must not touch the disk
   if (!(process.platform === 'linux' && existsSync('/proc/self/stat'))) return true;
   const state = procState(pid);
-  // no /proc entry right after a successful probe means the process went away in between
   return state !== null && state !== 'Z' && state !== 'X' && state !== 'x';
 }
 
@@ -153,12 +113,8 @@ export function killTree(child) {
       const k = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
       k.on('error', () => child.kill());
       return;
-    } catch {
-    }
-    try {
-      child.kill('SIGKILL');
-    } catch {
-    }
+    } catch {}
+    try { child.kill('SIGKILL'); } catch {}
     return;
   }
   killPosixTree(pid, child);

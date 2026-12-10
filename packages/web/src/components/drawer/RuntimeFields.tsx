@@ -1,8 +1,6 @@
 import { RefreshCw } from 'lucide-react';
-import { Field } from '@/components/ui/field';
-import { IconButton } from '@/components/ui/icon-button';
+import { Field, IconButton, Spinner } from '@/components/ui/primitives';
 import { Select, type SelectOption } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { useProviders } from '@/hooks/queries';
 import { formatEndpointHint } from '@/lib/conversation';
 import type { EndpointInfo } from '@/lib/types';

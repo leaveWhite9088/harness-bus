@@ -1,5 +1,5 @@
 import { RotateCcw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button } from '@/components/ui/primitives';
 import { CopyButton } from '@/components/ui/copy-button';
 import { clock, took } from '@/lib/format';
 import type { Item } from '@/lib/types';

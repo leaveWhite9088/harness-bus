@@ -1,16 +1,23 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const slash = (p) => String(p).replace(/\\/g, '/');
 
+export function isFileSafe(p) {
+  if (!p) return false;
+  try { return statSync(p).isFile(); } catch { return false; }
+}
+
+export function readJsonSafe(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
 export function packageBin(dir, binName, fallbackRel = `bin/${binName}`) {
   const root = String(dir ?? '');
-  try {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-    const raw = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.[binName];
-    if (raw) return slash(join(root, raw));
-  } catch {}
+  const pkg = readJsonSafe(join(root, 'package.json'));
+  const raw = typeof pkg?.bin === 'string' ? pkg.bin : pkg?.bin?.[binName];
+  if (raw) return slash(join(root, raw));
   for (const rel of [`bin/${binName}.exe`, `bin/${binName}`, fallbackRel]) {
     const candidate = join(root, rel);
     if (existsSync(candidate)) return slash(candidate);
@@ -26,29 +33,85 @@ export const RULES_IN_PROMPT = Object.freeze({ ...NO_RULES, prefix: true });
 
 export function packageDir(install, name, missing) {
   const dir = install.dir(name);
-  if (!dir) {
-    missing.push(name);
-    return `<${name}: not installed>`;
-  }
-  return slash(dir);
+  if (dir) return slash(dir);
+  missing.push(name);
+  return `<${name}: not installed>`;
 }
 
 export function binaryPath(install, name, missing) {
   const file = install.bin?.(name) ?? null;
-  if (!file) {
-    missing.push(name);
-    return `<${name}: not installed>`;
+  if (file) return slash(file);
+  missing.push(name);
+  return `<${name}: not installed>`;
+}
+
+export const providerModels = (provider, model) =>
+  [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+
+export function contextWindowOf(provider, model, fallback = 200000) {
+  const ctx = model ? Number(provider.contexts?.[model]) : NaN;
+  return Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : fallback;
+}
+
+export function detectModelFamily(model) {
+  const s = String(model ?? '');
+  if (/deepseek/i.test(s)) return 'deepseek';
+  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return 'zai';
+  if (/qwen|qwq/i.test(s)) return 'qwen';
+  return null;
+}
+
+function stripTomlComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < line.length) i += 1;
+      else if (ch === '"') quote = null;
+    } else if (quote === "'") {
+      if (ch === "'") quote = null;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '#') return line.slice(0, i);
   }
-  return slash(file);
+  return line;
+}
+
+export function unquoteToml(raw) {
+  const s = String(raw ?? '').trim();
+  return (s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")) ? s.slice(1, -1).trim() : s;
+}
+
+export function parseToml(file) {
+  if (!existsSync(file)) return null;
+  try {
+    let section = '';
+    const root = {};
+    const sections = new Map();
+    for (const rawLine of readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const line = stripTomlComment(rawLine).trim();
+      if (!line) continue;
+      const sec = /^\[([^\]]+)\]$/.exec(line);
+      if (sec) {
+        section = sec[1].trim();
+        if (!sections.has(section)) sections.set(section, {});
+        continue;
+      }
+      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
+      if (!kv) continue;
+      const target = section ? sections.get(section) : root;
+      target[kv[1]] = unquoteToml(kv[2]);
+    }
+    return { root, sections };
+  } catch {
+    return null;
+  }
 }
 
 export function openCodeHeaders(endpoint, seed = 'default') {
   try {
-    const host = new URL(String(endpoint)).hostname;
-    if (!/(?:^|\.)opencode\.ai$/i.test(host)) return {};
+    if (!/(?:^|\.)opencode\.ai$/i.test(new URL(String(endpoint)).hostname)) return {};
   } catch {
     return {};
   }
-  const id = createHash('sha256').update(String(seed)).digest('hex').slice(0, 24);
-  return { 'x-opencode-session': `ses_${id}` };
+  return { 'x-opencode-session': `ses_${createHash('sha256').update(String(seed)).digest('hex').slice(0, 24)}` };
 }

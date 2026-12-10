@@ -161,40 +161,8 @@ export class RunTracker {
     }
     const isTool = u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update';
     if (run && isTool) {
-      const done = finished(u.status);
-      const shortIn = inputText(u.rawInput);
-      const clippedIn = shortIn ? String(shortIn).replace(/\s+/g, ' ').trim().slice(0, 160) : null;
-      if (u.toolCallId) {
-        let rec = run.tools.get(u.toolCallId);
-        if (!rec) {
-          const now = Date.now();
-          rec = { id: u.toolCallId, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'in_progress', input: clippedIn, startedAt: now, endedAt: done ? now : null };
-          run.tools.set(u.toolCallId, rec);
-          run.toolTrace ??= [];
-          run.toolTrace.push(rec);
-          if (run.toolTrace.length > 40) run.toolTrace.shift();
-        } else {
-          if (u.title && !done && !u.title.endsWith('…')) rec.title = u.title;
-          else if (!rec.title && u.title) rec.title = u.title;
-          if (u.kind && !rec.kind) rec.kind = u.kind;
-          if (clippedIn && !rec.input) rec.input = clippedIn;
-          if (u.status) rec.status = u.status;
-          if (done && !rec.endedAt) rec.endedAt = Date.now();
-        }
-        if (rec.input) run.lastToolInput = rec.input;
-      } else if (u.sessionUpdate === 'tool_call') {
-        run.anonToolCalls = (run.anonToolCalls ?? 0) + 1;
-        const rec = { id: `anon-${run.anonToolCalls}`, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'started', input: clippedIn, startedAt: Date.now(), endedAt: done ? Date.now() : null };
-        run.toolTrace ??= [];
-        run.toolTrace.push(rec);
-        if (run.toolTrace.length > 40) run.toolTrace.shift();
-        if (clippedIn) run.lastToolInput = clippedIn;
-      }
-      run.toolCalls = run.tools.size + (run.anonToolCalls ?? 0);
-      if (u.sessionUpdate === 'tool_call' || (!run.lastTool && (u.title || u.kind))) {
-        run.lastTool = u.title ?? u.kind ?? null;
-      }
-      this.progress(run, u.sessionUpdate === 'tool_call');
+      this._recordTool(run, u);
+      return;
     }
 
     if (u.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
@@ -220,26 +188,12 @@ export class RunTracker {
       }
       const rawUsed = u.used != null ? Number(u.used) : null;
       const hasPositiveUsed = Number.isFinite(rawUsed) && rawUsed > 0;
-      if (!hasPositiveUsed) {
-        if (prev?.used > 0) {
-          const size = configuredSize ?? u.size ?? prev.size ?? null;
-          const ctx = {
-            used: prev.used,
-            size,
-            percent: size ? +((prev.used / size) * 100).toFixed(1) : prev.percent ?? null,
-          };
-          if (run) run.context = ctx;
-          this.lastUsage = { ...ctx, cost: u.cost ?? this.lastUsage?.cost ?? null, tokens: u.tokens ?? this.lastUsage?.tokens ?? null, sessionId: sid };
-        }
-        return;
-      }
+      const used = hasPositiveUsed ? rawUsed : prev?.used > 0 ? prev.used : null;
+      if (used === null) return;
       const size = configuredSize ?? u.size ?? prev?.size ?? null;
-      const ctx = {
-        used: rawUsed,
-        size,
-        percent: size ? +((rawUsed / size) * 100).toFixed(1) : null,
-      };
+      const ctx = { used, size, percent: size ? +((used / size) * 100).toFixed(1) : hasPositiveUsed ? null : (prev?.percent ?? null) };
       if (
+        hasPositiveUsed &&
         sid &&
         !this.isCompacting?.() &&
         prev?.used >= 40_000 &&
@@ -254,12 +208,15 @@ export class RunTracker {
         }
       }
       if (run) run.context = ctx;
-      this.lastUsage = { ...ctx, cost: u.cost ?? null, tokens: u.tokens ?? null, sessionId: sid };
+      this.lastUsage = {
+        ...ctx,
+        cost: hasPositiveUsed ? (u.cost ?? null) : (u.cost ?? this.lastUsage?.cost ?? null),
+        tokens: hasPositiveUsed ? (u.tokens ?? null) : (u.tokens ?? this.lastUsage?.tokens ?? null),
+        sessionId: sid,
+      };
       // Kept at once, not only when a run ends: a run that never ends well (stopped, failed) would leave an idle executor with no figure.
-      if (sid && ctx.percent != null) noteSession(this.name, sid, { context: ctx });
-      return;
+      if (hasPositiveUsed && sid && ctx.percent != null) noteSession(this.name, sid, { context: ctx });
     }
-    if (run?.sessionId && isTool) this._tool(run, u);
   }
 
   _noteSignal(u) {
@@ -272,38 +229,52 @@ export class RunTracker {
     }
   }
 
-  _tool(run, u) {
+  _recordTool(run, u) {
     const done = finished(u.status);
-    let tool = null;
+    const fullIn = inputText(u.rawInput);
+    const clippedIn = fullIn ? String(fullIn).replace(/\s+/g, ' ').trim().slice(0, 160) : null;
+    let rec = null;
     if (u.toolCallId) {
-      tool = run.tools.get(u.toolCallId) ?? {};
-      if (u.title && !done && !u.title.endsWith('…')) tool.title = u.title;
-      else if (!tool.title && u.title && u.sessionUpdate === 'tool_call') tool.title = u.title;
-      const input = inputText(u.rawInput);
-      if (input) tool.input = input;
-      run.tools.set(u.toolCallId, tool);
+      rec = run.tools.get(u.toolCallId);
+      if (!rec) {
+        const now = Date.now();
+        rec = { id: u.toolCallId, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'in_progress', input: clippedIn, startedAt: now, endedAt: done ? now : null };
+        run.tools.set(u.toolCallId, rec);
+        run.toolTrace ??= [];
+        run.toolTrace.push(rec);
+        if (run.toolTrace.length > 40) run.toolTrace.shift();
+      } else {
+        if (u.title && !done && !u.title.endsWith('…')) rec.title = u.title;
+        else if (!rec.title && u.title) rec.title = u.title;
+        if (u.kind && !rec.kind) rec.kind = u.kind;
+        if (clippedIn && !rec.input) rec.input = clippedIn;
+        if (u.status) rec.status = u.status;
+        if (done && !rec.endedAt) rec.endedAt = Date.now();
+      }
+      if (rec.input) run.lastToolInput = rec.input;
+      if (run.sessionId && fullIn) rec.input = fullIn;
+    } else if (u.sessionUpdate === 'tool_call') {
+      run.anonToolCalls = (run.anonToolCalls ?? 0) + 1;
+      const now = Date.now();
+      run.toolTrace ??= [];
+      run.toolTrace.push({ id: `anon-${run.anonToolCalls}`, title: u.title ?? u.kind ?? null, kind: u.kind ?? null, status: u.status ?? 'started', input: clippedIn, startedAt: now, endedAt: done ? now : null });
+      if (run.toolTrace.length > 40) run.toolTrace.shift();
+      if (clippedIn) run.lastToolInput = clippedIn;
     }
+    run.toolCalls = run.tools.size + (run.anonToolCalls ?? 0);
+    if (u.sessionUpdate === 'tool_call' || (!run.lastTool && (u.title || u.kind))) run.lastTool = u.title ?? u.kind ?? null;
+    this.progress(run, u.sessionUpdate === 'tool_call');
+    if (!run.sessionId) return;
     if (u.sessionUpdate === 'tool_call') {
       this.flushPieces(run);
       appendEntry(this.name, run.sessionId, {
-        role: 'tool',
-        jobId: run.jobId,
-        toolCallId: u.toolCallId ?? null,
-        title: tool?.title ?? u.title ?? null,
-        kind: u.kind ?? null,
-        status: u.status ?? 'started',
-        input: tool?.input ?? null,
+        role: 'tool', jobId: run.jobId, toolCallId: u.toolCallId ?? null,
+        title: rec?.title ?? u.title ?? null, kind: u.kind ?? null, status: u.status ?? 'started', input: rec?.input ?? null,
       });
     } else if (done) {
       appendEntry(this.name, run.sessionId, {
-        role: 'tool',
-        jobId: run.jobId,
-        toolCallId: u.toolCallId ?? null,
-        title: tool?.title ?? null,
-        kind: u.kind ?? null,
-        status: u.status,
-        input: tool?.input ?? null,
-        output: outputText(u),
+        role: 'tool', jobId: run.jobId, toolCallId: u.toolCallId ?? null,
+        title: rec?.title ?? null, kind: u.kind ?? null, status: u.status, input: rec?.input ?? null, output: outputText(u),
       });
     }
   }

@@ -12,16 +12,12 @@ function readPosixProcesses() {
           const rp = stat.lastIndexOf(')');
           if (rp === -1) continue;
           const fields = stat.slice(rp + 2).trim().split(/\s+/);
-          const pid = Number(entry);
-          const ppid = Number(fields[1]);
-          const pgid = Number(fields[2]);
+          const pid = Number(entry), ppid = Number(fields[1]), pgid = Number(fields[2]);
           if (pid > 0 && Number.isFinite(ppid)) rows.push({ pid, ppid, pgid });
-        } catch {
-        }
+        } catch {}
       }
       if (rows.length > 0) return rows;
-    } catch {
-    }
+    } catch {}
   }
   try {
     const r = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,pgid='], { encoding: 'utf8', timeout: 2000 });
@@ -32,17 +28,14 @@ function readPosixProcesses() {
         .filter(([pid, ppid]) => pid > 0 && Number.isFinite(ppid))
         .map(([pid, ppid, pgid]) => ({ pid, ppid, pgid }));
     }
-  } catch {
-  }
+  } catch {}
   return [];
 }
 
 function killPosixTree(pid, child) {
   const self = process.pid;
-  try {
-    process.kill(pid, 'SIGSTOP');
-  } catch {
-  }
+  const sig = (target, s) => { try { process.kill(target, s); } catch {} };
+  sig(pid, 'SIGSTOP');
   const rows = readPosixProcesses();
   const targets = new Set([pid]);
   const groups = new Set();
@@ -57,30 +50,14 @@ function killPosixTree(pid, child) {
       if (targets.has(row.ppid) || (row.pgid > 1 && groups.has(row.pgid))) {
         targets.add(row.pid);
         if (row.pid === row.pgid) groups.add(row.pgid);
-        try {
-          process.kill(row.pid, 'SIGSTOP');
-        } catch {
-        }
+        sig(row.pid, 'SIGSTOP');
         changed = true;
       }
     }
   }
-  for (const g of groups) {
-    try {
-      process.kill(-g, 'SIGKILL');
-    } catch {
-    }
-  }
-  for (const p of [...targets].reverse()) {
-    try {
-      process.kill(p, 'SIGKILL');
-    } catch {
-    }
-  }
-  try {
-    child?.kill?.('SIGKILL');
-  } catch {
-  }
+  for (const g of groups) sig(-g, 'SIGKILL');
+  for (const p of [...targets].reverse()) sig(p, 'SIGKILL');
+  try { child?.kill?.('SIGKILL'); } catch {}
 }
 
 function procState(pid) {
@@ -93,17 +70,19 @@ function procState(pid) {
   }
 }
 
+// process.kill(pid, 0) also succeeds for a zombie: such a process has already exited and only
+// waits for its parent (or PID 1) to reap it. Where PID 1 is not an init that reaps orphans --
+// a Kubernetes pod, or `docker run` without `--init` -- a killed grandchild stays a zombie for
+// good, so a kill(pid, 0) probe would call a dead process alive forever. Read the state from
+// /proc on Linux and count Z (zombie) and X (dead) as gone; elsewhere fall back to kill(pid, 0).
 export function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   let exists = true;
-  try {
-    process.kill(pid, 0);
-  } catch (err) {
-    exists = err?.code === 'EPERM';
-  }
+  try { process.kill(pid, 0); } catch (err) { exists = err?.code === 'EPERM'; }
   if (!exists) return false;
   if (!(process.platform === 'linux' && existsSync('/proc/self/stat'))) return true;
   const state = procState(pid);
+  // no /proc entry right after a successful probe means the process went away in between
   return state !== null && state !== 'Z' && state !== 'X' && state !== 'x';
 }
 
@@ -119,23 +98,13 @@ export async function waitForProcessExit(pid, timeoutMs = 1000, stepMs = 50) {
 export function killProcessTree(child) {
   const pid = child?.pid;
   if (!pid) {
-    try {
-      child?.kill?.('SIGKILL');
-    } catch {
-    }
+    try { child?.kill?.('SIGKILL'); } catch {}
     return;
   }
   if (process.platform === 'win32') {
-    const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
-      stdio: 'ignore',
-      windowsHide: true,
-      timeout: 5_000,
-    });
+    const res = spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
     if (res.error || res.status !== 0) {
-      try {
-        child?.kill?.('SIGKILL');
-      } catch {
-      }
+      try { child?.kill?.('SIGKILL'); } catch {}
     }
     return;
   }

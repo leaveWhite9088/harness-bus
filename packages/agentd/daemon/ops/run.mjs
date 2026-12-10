@@ -1,35 +1,25 @@
 import { isAbsolute, resolve } from 'node:path';
 import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint, hasAuthHint } from '../../core/env/index.mjs';
-import { getAgent, pool } from '../../core/pool/index.mjs';
-import { listProviders } from '../../core/providers/index.mjs';
+import { findJobOwner as findPoolJobOwner, getAgent, pool, providerChoiceOf } from '../../core/pool/index.mjs';
+import { channelsForCli } from '../../core/providers/index.mjs';
 import { appendAudit, appendReceipt, clearInterrupted, fitReply, journalEnd, journalStart } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, onEvent, publish, subscribe } from '../events.mjs';
 
 function providerIdOf(agent, fallbackThread = null) {
-  const raw = typeof agent?.spec?.provider === 'function' ? agent.spec.provider() : agent?.spec?.provider;
-  if (raw && typeof raw === 'object' && raw.id) return String(raw.id);
-  if (typeof raw === 'string' && raw.trim()) return raw.trim();
-  const thProv = fallbackThread?.provider;
-  if (thProv && typeof thProv === 'object' && thProv.id) return String(thProv.id);
-  if (typeof thProv === 'string' && thProv.trim()) return thProv.trim();
+  for (const raw of [providerChoiceOf(agent?.spec), fallbackThread?.provider]) {
+    if (raw && typeof raw === 'object' && raw.id) return String(raw.id);
+    if (typeof raw === 'string' && raw.trim()) return raw.trim();
+  }
   return null;
 }
 
-function channelsForCli(cli) {
-  if (!cli) return [];
-  try {
-    return listProviders()
-      .filter((p) => Array.isArray(p.types) && p.types.includes(cli))
-      .map((p) => p.id);
-  } catch {
-    return [];
-  }
-}
+const authHintOpts = (cli, providerId) => (providerId ? { providerId } : { channels: channelsForCli(cli) });
 
-function authHintOpts(cli, providerId) {
-  return providerId ? { providerId } : { channels: channelsForCli(cli) };
+function auditDeny(actor, project, target, detail) {
+  appendAudit({ actor, project: project ?? null, op: 'run', target: target ?? null, status: 'denied', detail });
+  throw new Error(detail);
 }
 
 function tailSnapshot(a, jobId, mode = 'summary') {
@@ -92,12 +82,7 @@ const inflightJobs = new Map();
 
 function findJobOwner(jobId) {
   const inflightKey = inflightJobs.get(jobId);
-  if (inflightKey && pool.has(inflightKey)) return pool.get(inflightKey);
-  return (
-    [...pool.values()].find(
-      (a) => a.run?.jobId === jobId || a.jobs.has(jobId) || a.waitingJobs().some((w) => w.jobId === jobId),
-    ) ?? null
-  );
+  return (inflightKey && pool.has(inflightKey) ? pool.get(inflightKey) : null) ?? findPoolJobOwner(jobId);
 }
 
 function serverMaxDepth() {
@@ -127,20 +112,12 @@ function checkCallChain(targetName, { callerAgent, maxDepth }) {
   const { activeRun, parentDepth, parentChain, limit } = resolveDelegationContext({ callerAgent, maxDepth });
   const callerWsId = threads.findThreadByKey(callerAgent)?.ws?.id ?? null;
   const actor = `agent:${callerAgent}`;
-  if (!activeRun) {
-    const detail = `managed child agent "${callerAgent}" has no active turn for cross-CLI delegation`;
-    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName ?? null, status: 'denied', detail });
-    throw new Error(detail);
-  }
+  if (!activeRun) auditDeny(actor, callerWsId, targetName, `managed child agent "${callerAgent}" has no active turn for cross-CLI delegation`);
   if (targetName && (targetName === callerAgent || parentChain.includes(targetName))) {
-    const detail = `circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`;
-    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName, status: 'denied', detail });
-    throw new Error(detail);
+    auditDeny(actor, callerWsId, targetName, `circular cross-CLI delegation refused: ${[...parentChain, targetName].join(' -> ')}`);
   }
   if (parentDepth >= limit) {
-    const detail = `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`;
-    appendAudit({ actor, project: callerWsId, op: 'run', target: targetName ?? null, status: 'denied', detail });
-    throw new Error(detail);
+    auditDeny(actor, callerWsId, targetName, `cross-CLI delegation depth limit reached (caller "${callerAgent}" is at depth ${parentDepth}, maxDepth=${limit})`);
   }
   return {
     callDepth: parentDepth + 1,
@@ -249,9 +226,7 @@ async function executeRun(params, sock) {
 
   if (reset && isManaged) {
     const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
-    const detail = `managed child agent "${actor}" is not allowed to reset thread context`;
-    appendAudit({ actor, project: found?.ws?.id ?? null, op: 'run', target: a.name, status: 'denied', detail });
-    throw new Error(detail);
+    auditDeny(actor, found?.ws?.id ?? null, a.name, `managed child agent "${actor}" is not allowed to reset thread context`);
   }
 
   if (reset && (a.inUse || a.waitingJobs().length > 0)) {
@@ -360,6 +335,12 @@ async function executeRun(params, sock) {
     return { jobId: started.jobId, async: true, running: true, ...task, ...modelMeta() };
   }
 
+  const finalizeOutcome = (outcome) => {
+    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
+    const finalRes = outcome.ev.result ?? outcome.result;
+    return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
+  };
+
   const softWait = Number(waitMs);
   if (Number.isFinite(softWait) && softWait > 0) {
     const remainingWait = Math.max(1, softWait - (Date.now() - runEntryAt));
@@ -372,24 +353,12 @@ async function executeRun(params, sock) {
     ]);
     if (timer) clearTimeout(timer);
     if (outcome.timedOut) {
-      return {
-        jobId: started.jobId,
-        running: true,
-        timedOut: true,
-        ...task,
-        ...modelMeta(),
-        tail: tailSnapshot(a, started.jobId, 'tools'),
-      };
+      return { jobId: started.jobId, running: true, timedOut: true, ...task, ...modelMeta(), tail: tailSnapshot(a, started.jobId, 'tools') };
     }
-    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
-    const finalRes = outcome.ev.result ?? outcome.result;
-    return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
+    return finalizeOutcome(outcome);
   }
 
-  const outcome = await settled;
-  if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
-  const finalRes = outcome.ev.result ?? outcome.result;
-  return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
+  return finalizeOutcome(await settled);
 }
 
 export function runOps(_ctx) {

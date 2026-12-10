@@ -58,6 +58,15 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
   return receipt;
 }
 
+function readJsonlRows(file) {
+  return readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } })
+    .filter(Boolean);
+}
+
 export function readReceipts(limit = 50, project = null) {
   const tail = (p) => {
     try {
@@ -65,19 +74,7 @@ export function readReceipts(limit = 50, project = null) {
       const st = statSync(f);
       let entry = receiptCache.get(p);
       if (!entry || entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
-        const rows = readFileSync(f, 'utf8')
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .map((l) => {
-            try {
-              return JSON.parse(l);
-            } catch {
-              return null;
-            }
-          })
-          .filter(Boolean);
-        entry = { size: st.size, mtimeMs: st.mtimeMs, rows };
+        entry = { size: st.size, mtimeMs: st.mtimeMs, rows: readJsonlRows(f) };
         receiptCache.set(p, entry);
       }
       return entry.rows.slice(-limit);
@@ -114,18 +111,7 @@ export function appendAudit({ actor = 'unknown', project = null, op = '', target
 
 export function readAudits(limit = 50, project = null) {
   try {
-    const rows = readFileSync(auditFile(), 'utf8')
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => {
-        try {
-          return JSON.parse(l);
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean);
+    const rows = readJsonlRows(auditFile());
     const filtered = project ? rows.filter((r) => r.project === project) : rows;
     return filtered.slice(-limit);
   } catch {

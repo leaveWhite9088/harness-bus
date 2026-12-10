@@ -61,6 +61,12 @@ interface UiState {
 }
 
 const initialTheme = parseThemeMode(readStorage('theme', 'system'));
+const updateMap = <V,>(prev: Record<string, V>, key: string, val: V | null) => {
+  const next = { ...prev };
+  if (val === null) delete next[key];
+  else next[key] = val;
+  return next;
+};
 
 export const useUi = create<UiState>((set, get) => ({
   theme: initialTheme,
@@ -69,14 +75,9 @@ export const useUi = create<UiState>((set, get) => ({
     writeStorage('theme', mode);
     set({ theme: mode, resolvedTheme: applyTheme(mode) });
   },
-  toggleTheme: () => {
-    const next = nextToggledTheme(get().theme, systemPrefersDark());
-    writeStorage('theme', next);
-    set({ theme: next, resolvedTheme: applyTheme(next) });
-  },
+  toggleTheme: () => get().setTheme(nextToggledTheme(get().theme, systemPrefersDark())),
   syncSystemTheme: () => {
-    const mode = get().theme;
-    if (mode === 'system') set({ resolvedTheme: applyTheme('system') });
+    if (get().theme === 'system') set({ resolvedTheme: applyTheme('system') });
   },
   widths: loadWidths(),
   setWidth: (k, v) =>
@@ -86,26 +87,14 @@ export const useUi = create<UiState>((set, get) => ({
       return { widths };
     }),
   activity: {},
-  setActivity: (key, a) =>
-    set((s) => {
-      const next = { ...s.activity };
-      if (a) next[key] = a;
-      else delete next[key];
-      return { activity: next };
-    }),
+  setActivity: (key, a) => set((s) => ({ activity: updateMap(s.activity, key, a) })),
   clearActivity: () => set({ activity: {} }),
   sel: readStorage('selectedThread', ''),
   drawer: false,
   conn: 'connecting',
   conversationVersion: 0,
   creatingSession: {},
-  setCreatingSession: (key, busy) =>
-    set((s) => {
-      const creatingSession = { ...s.creatingSession };
-      if (busy) creatingSession[key] = true;
-      else delete creatingSession[key];
-      return { creatingSession };
-    }),
+  setCreatingSession: (key, busy) => set((s) => ({ creatingSession: updateMap(s.creatingSession, key, busy ? true : null) })),
   select: (key) => {
     writeStorage('selectedThread', key);
     set({ sel: key });

@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driverTypes } from '@harness-bus/drivers';
 import { skillTargets } from '../../cli/skill-install.mjs';
 import { check } from '../lib/scheduler.mjs';
+import { findGraphCycles, stripCssComments, stripJsComments, walkFiles } from '../lib/source-scan.mjs';
 
 const AGENTD_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const MONO_ROOT = dirname(dirname(AGENTD_ROOT));
@@ -40,26 +41,6 @@ const DEAD_EXPORT_ALLOWLIST = new Set([
 // Helpers
 // ============================================================================
 
-function walk(dir, filterRe) {
-  if (!existsSync(dir)) return [];
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    if (name === 'node_modules' || name === 'dist' || name === 'dist-pkg' || name === 'data' || name === 'logs') continue;
-    const p = join(dir, name);
-    const st = statSync(p);
-    if (st.isDirectory()) out.push(...walk(p, filterRe));
-    else if (filterRe.test(name)) out.push(p);
-  }
-  return out;
-}
-
-const stripJsComments = (text) =>
-  text
-    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
-    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
-
-const stripCssComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
-
 function extractSpecifiers(code) {
   const specs = [];
   for (const m of code.matchAll(/(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?[^;'"]*?\bfrom\s*['"]([^'"]+)['"]/g)) specs.push(m[1]);
@@ -69,79 +50,39 @@ function extractSpecifiers(code) {
 }
 
 function resolveImportTarget(fromFile, spec, aliasRoot = null) {
-  let base;
-  if (spec.startsWith('.')) {
-    base = resolve(dirname(fromFile), spec);
-  } else if (aliasRoot && spec.startsWith('@/')) {
-    base = resolve(aliasRoot, spec.slice(2));
-  } else {
-    return null;
-  }
+  const base = spec.startsWith('.') ? resolve(dirname(fromFile), spec) : aliasRoot && spec.startsWith('@/') ? resolve(aliasRoot, spec.slice(2)) : null;
+  if (!base) return null;
   const candidates = [
-    base,
-    `${base}.mjs`,
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}.js`,
-    join(base, 'index.mjs'),
-    join(base, 'index.ts'),
-    join(base, 'index.tsx'),
+    base, `${base}.mjs`, `${base}.ts`, `${base}.tsx`, `${base}.js`,
+    join(base, 'index.mjs'), join(base, 'index.ts'), join(base, 'index.tsx'),
+    ...(base.endsWith('.js') ? [`${base.slice(0, -3)}.ts`, `${base.slice(0, -3)}.tsx`] : []),
   ];
-  if (base.endsWith('.js')) {
-    const stem = base.slice(0, -3);
-    candidates.push(`${stem}.ts`, `${stem}.tsx`);
-  }
-  for (const c of candidates) {
-    if (existsSync(c) && statSync(c).isFile()) return rel(c);
-  }
+  for (const c of candidates) if (existsSync(c) && statSync(c).isFile()) return rel(c);
   return null;
 }
 
 function findCycles(fileList, aliasRoot = null) {
   const fileSet = new Set(fileList.map(rel));
-  const graph = new Map();
-  for (const f of fileList) {
-    const key = rel(f);
-    const code = stripJsComments(readFileSync(f, 'utf8'));
-    const edges = [];
-    for (const spec of extractSpecifiers(code)) {
-      const target = resolveImportTarget(f, spec, aliasRoot);
-      if (target && fileSet.has(target)) edges.push(target);
-    }
-    graph.set(key, [...new Set(edges)]);
-  }
-  const cycles = [];
-  const state = new Map();
-  const stack = [];
-  function dfs(node) {
-    state.set(node, 1);
-    stack.push(node);
-    for (const next of graph.get(node) ?? []) {
-      const st = state.get(next) ?? 0;
-      if (st === 1) cycles.push([...stack.slice(stack.indexOf(next)), next].join(' -> '));
-      else if (st === 0) dfs(next);
-    }
-    stack.pop();
-    state.set(node, 2);
-  }
-  for (const node of graph.keys()) if ((state.get(node) ?? 0) === 0) dfs(node);
-  return cycles;
+  const graph = new Map(
+    fileList.map((f) => {
+      const code = stripJsComments(readFileSync(f, 'utf8'));
+      const edges = extractSpecifiers(code)
+        .map((spec) => resolveImportTarget(f, spec, aliasRoot))
+        .filter((t) => t && fileSet.has(t));
+      return [rel(f), [...new Set(edges)]];
+    }),
+  );
+  return findGraphCycles(graph);
 }
 
 console.log('\n=== static guards ===\n');
 
-// ============================================================================
-// 1. Repo-wide static cycle guards (drivers, preflight, backend, web/src)
-// ============================================================================
-const driverProdFiles = walk(join(MONO_ROOT, 'packages', 'drivers'), /\.mjs$/).filter((f) => !rel(f).includes('/test/'));
-const preflightProdFiles = [
-  ...walk(join(MONO_ROOT, 'packages', 'preflight', 'src'), /\.mjs$/),
-  ...walk(join(MONO_ROOT, 'packages', 'preflight', 'bin'), /\.mjs$/),
-];
-const backendProdFiles = walk(join(MONO_ROOT, 'packages', 'backend', 'src'), /\.mjs$/);
+const driverProdFiles = walkFiles(join(MONO_ROOT, 'packages', 'drivers'), /\.mjs$/).filter((f) => !rel(f).includes('/test/'));
+const preflightProdFiles = ['src', 'bin'].flatMap((d) => walkFiles(join(MONO_ROOT, 'packages', 'preflight', d), /\.mjs$/));
+const backendProdFiles = walkFiles(join(MONO_ROOT, 'packages', 'backend', 'src'), /\.mjs$/);
 const webSrcRoot = join(MONO_ROOT, 'packages', 'web', 'src');
-const webSrcTsFiles = walk(webSrcRoot, /\.(?:ts|tsx)$/);
-const agentdProdFiles = ['core', 'daemon', 'client', 'pi-adapter', 'cli'].flatMap((d) => walk(join(AGENTD_ROOT, d), /\.mjs$/));
+const webSrcTsFiles = walkFiles(webSrcRoot, /\.(?:ts|tsx)$/);
+const agentdProdFiles = ['core', 'daemon', 'client', 'pi-adapter', 'cli'].flatMap((d) => walkFiles(join(AGENTD_ROOT, d), /\.mjs$/));
 
 for (const [label, files, aliasRoot] of [
   ['packages/drivers', driverProdFiles, null],
@@ -247,8 +188,8 @@ for (const [label, files, aliasRoot] of [
   const driverNameAlt = driverTypes.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
   const hardcodedCliRe = new RegExp(`(?:===|!==|==|!=)\\s*['"](?:${driverNameAlt})['"]|['"](?:${driverNameAlt})['"]\\s*(?:===|!==|==|!=)`);
   const poolAndDaemonFiles = [
-    ...walk(join(AGENTD_ROOT, 'core', 'pool'), /\.mjs$/),
-    ...walk(join(AGENTD_ROOT, 'daemon'), /\.mjs$/),
+    ...walkFiles(join(AGENTD_ROOT, 'core', 'pool'), /\.mjs$/),
+    ...walkFiles(join(AGENTD_ROOT, 'daemon'), /\.mjs$/),
   ];
   const cliHits = [];
   for (const f of poolAndDaemonFiles) {
@@ -277,7 +218,7 @@ for (const [label, files, aliasRoot] of [
 // 5. Web frontend red lines: centralized theme.css colors & /api-only network
 // ============================================================================
 {
-  const webStyleAndTsFiles = walk(webSrcRoot, /\.(?:ts|tsx|css)$/);
+  const webStyleAndTsFiles = walkFiles(webSrcRoot, /\.(?:ts|tsx|css)$/);
   const RAW_HEX_RE = /(?<![A-Za-z0-9_-])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/g;
   const RAW_COLOR_FN_RE = /(?<![A-Za-z0-9_-])(?:rgba?|hsla?|oklch|oklab|lch|lab)\s*\(/g;
   const TW_PALETTE_RE =
@@ -372,13 +313,13 @@ for (const [label, files, aliasRoot] of [
   ];
   const allConsumerFiles = [
     ...exportableFiles,
-    ...walk(join(MONO_ROOT, 'scripts'), /\.mjs$/),
-    ...walk(join(AGENTD_ROOT, 'test'), /\.mjs$/),
-    ...walk(join(AGENTD_ROOT, 'scripts'), /\.mjs$/),
-    ...walk(join(MONO_ROOT, 'packages', 'drivers', 'test'), /\.mjs$/),
-    ...walk(join(MONO_ROOT, 'packages', 'preflight', 'test'), /\.mjs$/),
-    ...walk(join(MONO_ROOT, 'packages', 'backend', 'test'), /\.mjs$/),
-    ...walk(join(MONO_ROOT, 'packages', 'web', 'test'), /\.(?:ts|tsx)$/),
+    ...walkFiles(join(MONO_ROOT, 'scripts'), /\.mjs$/),
+    ...walkFiles(join(AGENTD_ROOT, 'test'), /\.mjs$/),
+    ...walkFiles(join(AGENTD_ROOT, 'scripts'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'drivers', 'test'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'preflight', 'test'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'backend', 'test'), /\.mjs$/),
+    ...walkFiles(join(MONO_ROOT, 'packages', 'web', 'test'), /\.(?:ts|tsx)$/),
     join(MONO_ROOT, 'packages', 'web', 'vite.config.ts'),
   ].filter((f) => existsSync(f));
 

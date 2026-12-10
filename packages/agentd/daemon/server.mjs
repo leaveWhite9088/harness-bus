@@ -1,31 +1,16 @@
 import { chmodSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { dirname } from 'node:path';
-import { atomicWriteJson } from '../core/base/index.mjs';
+import { attachLineReader, atomicWriteJson } from '../core/base/index.mjs';
 import { addClient, dropClient } from './events.mjs';
 
 const MAX_LINE = 32 * 1024 * 1024;
 const MAX_BACKLOG = 32 * 1024 * 1024;
 const LOCK_STALE_MS = 10_000;
 
-const DRAIN_BLOCKED_OPS = new Set([
-  'run',
-  'fanout',
-  'thread.resolve',
-  'thread.update',
-  'thread.remove',
-  'thread.start',
-  'thread.probe',
-  'thread.new',
-  'provider.save',
-  'provider.remove',
-  'provider.test',
-  'cli.models',
-  'cli.effort',
-  'auth.login.start',
-  'role.save',
-  'role.remove',
-]);
+const DRAIN_BLOCKED_OPS = new Set(
+  'run fanout thread.resolve thread.update thread.remove thread.start thread.probe thread.new provider.save provider.remove provider.test cli.models cli.effort auth.login.start role.save role.remove'.split(' '),
+);
 
 function safeWrite(sock, payload) {
   if (!sock || sock.destroyed || !sock.writable) return;
@@ -33,32 +18,12 @@ function safeWrite(sock, payload) {
     sock.destroy();
     return;
   }
-  try {
-    sock.write(JSON.stringify(payload) + '\n');
-  } catch {
-  }
+  try { sock.write(JSON.stringify(payload) + '\n'); } catch {}
 }
 
-function probeUnixSocket(pipe, timeoutMs = 500) {
+function probeSocket(connectOpts, timeoutMs = 500) {
   return new Promise((resolve) => {
-    const sock = net.createConnection({ path: pipe });
-    let settled = false;
-    const finish = (alive) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      sock.destroy();
-      resolve(alive);
-    };
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    sock.once('connect', () => finish(true));
-    sock.on('error', () => finish(false));
-  });
-}
-
-function probeTcpEndpoint(host, port, timeoutMs = 500) {
-  return new Promise((resolve) => {
-    const sock = net.createConnection({ host, port });
+    const sock = net.createConnection(connectOpts);
     let settled = false;
     const finish = (alive) => {
       if (settled) return;
@@ -77,29 +42,25 @@ function readLiveTcpEndpoint(endpointFile) {
   if (!endpointFile) return null;
   try {
     const ep = JSON.parse(readFileSync(endpointFile, 'utf8'));
-    if (ep?.transport === 'tcp' && ep.host && Number.isInteger(ep.port) && ep.port > 0) {
-      return { host: ep.host, port: ep.port };
-    }
-  } catch {
-  }
+    if (ep?.transport === 'tcp' && ep.host && Number.isInteger(ep.port) && ep.port > 0) return { host: ep.host, port: ep.port };
+  } catch {}
   return null;
 }
 
 function tryAcquireLock(lockPath) {
+  const write = () => writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
   try {
-    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
+    write();
     return true;
   } catch (err) {
     if (err?.code !== 'EEXIST') return false;
     try {
-      const st = statSync(lockPath);
-      if (Date.now() - st.mtimeMs > LOCK_STALE_MS) {
+      if (Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS) {
         unlinkSync(lockPath);
-        writeFileSync(lockPath, JSON.stringify({ pid: process.pid, ts: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 });
+        write();
         return true;
       }
-    } catch {
-    }
+    } catch {}
     return false;
   }
 }
@@ -118,57 +79,40 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   const isTcp = typeof port === 'number' && Number.isFinite(port) && port >= 0;
   const bindHost = host || process.env.AGENTD_HOST || '127.0.0.1';
   let draining = false;
-  const setDraining = (v = true) => {
-    draining = Boolean(v);
-  };
+  const setDraining = (v = true) => { draining = Boolean(v); };
 
   const server = net.createServer((sock) => {
     stats.connections += 1;
     addClient(sock);
     stats.lastActivity = Date.now();
-    let buf = '';
-    sock.setEncoding('utf8');
 
-    sock.on('data', (chunk) => {
-      buf += chunk;
-      // a client that never ends a line would grow this without limit
-      if (buf.length > MAX_LINE) {
-        sock.destroy();
-        return;
-      }
-      let i;
-      while ((i = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!line) continue;
+    attachLineReader(
+      sock,
+      (line) => {
         let msg;
-        try {
-          msg = JSON.parse(line);
-        } catch {
-          safeWrite(sock, { ok: false, error: 'invalid json' });
-          continue;
-        }
+        try { msg = JSON.parse(line); } catch { safeWrite(sock, { ok: false, error: 'invalid json' }); return; }
         if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
           safeWrite(sock, { ok: false, error: 'invalid request' });
-          continue;
+          return;
         }
         stats.lastActivity = Date.now();
         const opName = typeof msg.op === 'string' ? msg.op : '';
         if (!opName || !Object.hasOwn(ops, opName) || typeof ops[opName] !== 'function') {
           safeWrite(sock, { id: msg.id, ok: false, error: `unknown op: ${msg.op}` });
-          continue;
+          return;
         }
         if (draining && DRAIN_BLOCKED_OPS.has(opName)) {
           safeWrite(sock, { id: msg.id, ok: false, error: 'agentd is shutting down' });
-          continue;
+          return;
         }
         const op = ops[opName];
         Promise.resolve()
           .then(() => op(scopeArgs(opName, msg.args ?? {}), sock))
           .then((result) => safeWrite(sock, { id: msg.id, ok: true, result }))
           .catch((err) => safeWrite(sock, { id: msg.id, ok: false, error: err?.message ?? String(err) }));
-      }
-    });
+      },
+      { maxLine: MAX_LINE, onOverflow: () => sock.destroy() },
+    );
 
     let gone = false;
     const cleanup = () => {
@@ -186,20 +130,13 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
     if (!heldLockPath) return;
     const p = heldLockPath;
     heldLockPath = null;
-    try {
-      unlinkSync(p);
-    } catch {
-    }
+    try { unlinkSync(p); } catch {}
   };
 
   const onBound = () => {
     releaseRecoveryLock();
     if (!isTcp && process.platform !== 'win32') {
-      try {
-        chmodSync(pipe, 0o600);
-      } catch (err) {
-        log('could not restrict unix socket permissions:', err.message);
-      }
+      try { chmodSync(pipe, 0o600); } catch (err) { log('could not restrict unix socket permissions:', err.message); }
     }
     const addr = server.address();
     const boundPort = isTcp && typeof addr === 'object' && addr ? addr.port : port;
@@ -221,51 +158,47 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
     onListening(endpoint);
   };
 
-  const listen = () => {
-    if (isTcp) {
-      server.listen(port, bindHost, onBound);
-    } else {
-      server.listen(pipe, onBound);
-    }
+  const listen = () => (isTcp ? server.listen(port, bindHost, onBound) : server.listen(pipe, onBound));
+
+  const listenUnderLock = (lockPath, probeAlive, { beforeListen, lockLabel, errLabel }) => {
+    (async () => {
+      if (!(await acquireRecoveryLock(lockPath))) {
+        if (await probeAlive()) {
+          log('another agentd is already listening; exiting');
+          process.exit(0);
+        }
+        log(`could not acquire ${lockLabel}; exiting`);
+        process.exit(1);
+      }
+      heldLockPath = lockPath;
+      let retryingListen = false;
+      try {
+        if (await probeAlive()) {
+          log('another agentd is already listening; exiting');
+          releaseRecoveryLock();
+          process.exit(0);
+        }
+        beforeListen?.();
+        retryingListen = true;
+        listen();
+      } finally {
+        if (!retryingListen) releaseRecoveryLock();
+      }
+    })().catch((e) => {
+      releaseRecoveryLock();
+      log(`${errLabel}:`, e?.message ?? String(e));
+      process.exit(1);
+    });
   };
 
   let retriedUnix = false;
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE' && !isTcp && process.platform !== 'win32' && !retriedUnix) {
       retriedUnix = true;
-      const lockPath = `${pipe}.lock`;
-      (async () => {
-        const acquired = await acquireRecoveryLock(lockPath);
-        if (!acquired) {
-          if (await probeUnixSocket(pipe)) {
-            log('another agentd is already listening; exiting');
-            process.exit(0);
-          }
-          log('could not acquire unix socket recovery lock; exiting');
-          process.exit(1);
-        }
-        heldLockPath = lockPath;
-        let retryingListen = false;
-        try {
-          const alive = await probeUnixSocket(pipe);
-          if (alive) {
-            log('another agentd is already listening; exiting');
-            releaseRecoveryLock();
-            process.exit(0);
-          }
-          try {
-            unlinkSync(pipe);
-          } catch {
-          }
-          retryingListen = true;
-          listen();
-        } finally {
-          if (!retryingListen) releaseRecoveryLock();
-        }
-      })().catch((e) => {
-        releaseRecoveryLock();
-        log('unix socket recovery error:', e?.message ?? String(e));
-        process.exit(1);
+      listenUnderLock(`${pipe}.lock`, () => probeSocket({ path: pipe }), {
+        beforeListen: () => { try { unlinkSync(pipe); } catch {} },
+        lockLabel: 'unix socket recovery lock',
+        errLabel: 'unix socket recovery error',
       });
       return;
     }
@@ -288,31 +221,11 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   }
   if (isTcp && port === 0 && endpointFile) {
     mkdirSync(dirname(endpointFile), { recursive: true });
-    const lockPath = `${endpointFile}.lock`;
-    (async () => {
-      const acquired = await acquireRecoveryLock(lockPath);
-      if (!acquired) {
-        const existing = readLiveTcpEndpoint(endpointFile);
-        if (existing && (await probeTcpEndpoint(existing.host, existing.port))) {
-          log('another agentd is already listening; exiting');
-          process.exit(0);
-        }
-        log('could not acquire tcp endpoint lock; exiting');
-        process.exit(1);
-      }
-      heldLockPath = lockPath;
+    const probeTcp = async () => {
       const existing = readLiveTcpEndpoint(endpointFile);
-      if (existing && (await probeTcpEndpoint(existing.host, existing.port))) {
-        log('another agentd is already listening; exiting');
-        releaseRecoveryLock();
-        process.exit(0);
-      }
-      listen();
-    })().catch((e) => {
-      releaseRecoveryLock();
-      log('tcp startup lock error:', e?.message ?? String(e));
-      process.exit(1);
-    });
+      return Boolean(existing && (await probeSocket({ host: existing.host, port: existing.port })));
+    };
+    listenUnderLock(`${endpointFile}.lock`, probeTcp, { lockLabel: 'tcp endpoint lock', errLabel: 'tcp startup lock error' });
   } else {
     listen();
   }

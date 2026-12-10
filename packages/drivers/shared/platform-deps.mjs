@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { isFileSafe, readJsonSafe } from './lib.mjs';
 
 const OS_TOKENS = {
   win32: ['win32', 'windows'],
@@ -9,23 +10,6 @@ const OS_TOKENS = {
 
 const ALL_OS_RE = /(?:^|[-_/@])(win32|windows|darwin|macos|linuxmusl|linux)(?:$|[-_])/i;
 const ALL_ARCH_RE = /(?:^|[-_/@])(x64|arm64|ia32|amd64|aarch64|ppc64le|ppc64|riscv64|s390x|loong64|mips64el|mips64|arm|x86)(?:$|[-_])/i;
-
-function isFileSafe(p) {
-  if (!p) return false;
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function readJsonSafe(file) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
 
 function matchesCurrentPlatform(pkgName, platform, arch) {
   const osMatch = ALL_OS_RE.exec(pkgName);

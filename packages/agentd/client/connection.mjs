@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
+import { DAEMON_LOG_MAX_BYTES, GLOBAL_DIR, attachLineReader, readTailLines, rotateFileIfLarge } from '../core/base/index.mjs';
 import { PROTOCOL, resolveEndpoint } from './protocol.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -50,7 +50,6 @@ const noop = () => {};
 export class AgentdClient {
   constructor(socket) {
     this.socket = socket;
-    this.buf = '';
     this.nextId = 1;
     this.pending = new Map();
     this.listeners = new Map();
@@ -60,16 +59,7 @@ export class AgentdClient {
     this.closed = false;
 
     socket.unref?.();
-    socket.setEncoding('utf8');
-    socket.on('data', (chunk) => {
-      this.buf += chunk;
-      let i;
-      while ((i = this.buf.indexOf('\n')) !== -1) {
-        const line = this.buf.slice(0, i).trim();
-        this.buf = this.buf.slice(i + 1);
-        if (line) this._onLine(line);
-      }
-    });
+    attachLineReader(socket, (line) => this._onLine(line));
     socket.on('close', () => {
       this.closed = true;
       for (const { reject } of this.pending.values()) reject(new Error('agentd connection closed'));
@@ -207,8 +197,7 @@ export class AgentdClient {
     try {
       if (hadPending) this.socket.destroy();
       else this.socket.end();
-    } catch {
-    }
+    } catch {}
   }
 }
 
@@ -216,49 +205,31 @@ function tryConnect(timeoutMs = 800, endpoint = resolveEndpoint()) {
   return new Promise((resolve) => {
     const sock = net.createConnection(endpoint);
     let settled = false;
-    const onConnect = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      sock.off('error', onError);
-      sock.on('error', noop);
-      resolve(sock);
-    };
-    const onError = () => {
+    const finish = (ok) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       sock.off('connect', onConnect);
-      sock.off('error', onError);
+      sock.off('error', onFail);
       sock.on('error', noop);
-      sock.destroy();
-      resolve(null);
+      if (!ok) sock.destroy();
+      resolve(ok ? sock : null);
     };
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      sock.off('connect', onConnect);
-      sock.off('error', onError);
-      sock.on('error', noop);
-      sock.destroy();
-      resolve(null);
-    }, timeoutMs);
+    const onConnect = () => finish(true);
+    const onFail = () => finish(false);
+    const timer = setTimeout(onFail, timeoutMs);
     sock.once('connect', onConnect);
-    sock.once('error', onError);
+    sock.once('error', onFail);
   });
 }
 
 function spawnDaemon() {
-  try {
-    mkdirSync(dirname(LOG), { recursive: true });
-  } catch {
-  }
+  try { mkdirSync(dirname(LOG), { recursive: true }); } catch {}
   let out = 'ignore';
   try {
     rotateFileIfLarge(LOG, DAEMON_LOG_MAX_BYTES);
     out = openSync(LOG, 'a');
-  } catch {
-  }
+  } catch {}
   log('starting agentd in the background');
   const env = { ...process.env };
   delete env.HARNESS_BUS_MANAGED_AGENT;

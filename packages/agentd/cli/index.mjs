@@ -4,7 +4,6 @@ export { parseRoleMarkdown } from './manage.mjs';
 export {
   authFixHint,
   displayWidth,
-  formatContextSize,
   formatFanoutResult,
   formatList,
   formatModels,

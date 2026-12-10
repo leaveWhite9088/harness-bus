@@ -1,4 +1,4 @@
-import { NO_RULES, RULES_IN_PROMPT, openCodeHeaders, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
 import { modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
@@ -53,12 +53,10 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, dir, env = {} }) {
-      const modelIds = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const modelIds = providerModels(provider, model);
       const models = modelIds.map((id) => {
         const profile = modelProfileFor(id, env.PI_CLI, provider.id);
-        const explicitCtx = Number(provider.contexts?.[id]);
-        const contextWindow =
-          Number.isFinite(explicitCtx) && explicitCtx >= 1000 ? Math.round(explicitCtx) : profile.contextWindow ?? null;
+        const contextWindow = contextWindowOf(provider, id, profile.contextWindow ?? null);
         const effectiveCtx = contextWindow ?? 128000;
         const maxTokens =
           profile.maxTokens != null

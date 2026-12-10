@@ -10,20 +10,9 @@ import {
   waitDeviceLogin,
 } from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
-import { listProviders } from '../../core/providers/index.mjs';
+import { channelsForCli } from '../../core/providers/index.mjs';
 import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
-
-function channelsForCli(type) {
-  if (!type) return [];
-  try {
-    return listProviders()
-      .filter((p) => Array.isArray(p.types) && p.types.includes(type))
-      .map((p) => p.id);
-  } catch {
-    return [];
-  }
-}
 
 export function systemOps(ctx) {
   return {

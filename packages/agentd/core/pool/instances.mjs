@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { GLOBAL_DIR, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
-import { assertProcessLimit, ensureProcessSlot, pool, withStartLock } from './registry.mjs';
+import { assertProcessLimit, ensureProcessSlot, pool, providerChoiceOf, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
 
 export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, ephemeral = false, probe = false }) {
@@ -87,7 +87,7 @@ export function listInstances() {
     canCompact: canCompact(a.type),
     compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,
     sessionId: a.sessionId,
-    provider: typeof a.spec.provider === 'function' ? a.spec.provider() : (a.spec.provider ?? null),
+    provider: providerChoiceOf(a.spec),
     model: a.child ? a.currentModel() : null,
     effort: a.child ? a.currentEffort() : null,
   }));

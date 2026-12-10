@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcpProcess, applyProvider, binaryEnvKey, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
 import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
@@ -11,6 +11,33 @@ const check = (name, ok, extra = '') => {
   console.log(`  ${ok ? '✓' : '✗'} ${name}${ok || !extra ? '' : `  (${extra})`}`);
   if (!ok) failed++;
 };
+async function withTmp(prefix, fn) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    return await fn(dir);
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+    } catch {
+    }
+  }
+}
+async function withEnv(patch, fn) {
+  const prev = {};
+  for (const [k, v] of Object.entries(patch)) {
+    prev[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
 
 console.log('\n=== drivers ===\n');
 
@@ -150,41 +177,43 @@ check('providers: pi gets a folder of its own, the key only by name', applied.pi
 check('providers: kimi gets a home of its own with config.toml, the key only by variable name', applied.kimi.env.KIMI_CODE_HOME === 'C:/cfg' && applied.kimi.files[0].name === 'config.toml' && applied.kimi.files[0].content.includes('api_key_env = "SCAFFOLD_PROVIDER_KEY"') && !applied.kimi.files[0].content.includes('enabled = false') && !applied.kimi.files[0].content.includes('custom_headers') && applied.kimi.model === 'm1');
 const kimiOc = getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://opencode.ai/inference/go/openai/v1', model: 'm1', dir: 'C:/cfg/kimi-1', env: {} });
 check('providers: kimi injects x-opencode-session custom_headers for opencode.ai endpoints', /custom_headers = \{ "x-opencode-session" = "ses_[0-9a-f]{24}" \}/.test(kimiOc.files[0].content), kimiOc.files[0].content);
-const fakeKimiHome = mkdtempSync(join(tmpdir(), 'fake-kimi-home-'));
-const wireDir = join(fakeKimiHome, 'sessions', 'wd_demo', 'sess_1', 'agents', 'main');
-mkdirSync(wireDir, { recursive: true });
-writeFileSync(
-  join(wireDir, 'wire.jsonl'),
-  [
-    JSON.stringify({ type: 'token_counting.measured', agentId: 'main', tokens: 48671, time: 4600 }),
-    JSON.stringify({ type: 'compaction.completed', agentId: 'main', time: 4700 }),
-    JSON.stringify({ type: 'token_counting.turn_recorded', agentId: 'main', turnId: 0, tokens: 19420, time: 4800 }),
-    JSON.stringify({ type: 'turn.ended', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', message: `bad request with ${P.apiKey}` }, time: 5000 }),
-  ].join('\n') + '\n',
-);
-writeFileSync(join(fakeKimiHome, 'config.toml'), 'max_context_size = 512000\n');
-const kimiErr = getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome, SCAFFOLD_PROVIDER_KEY: P.apiKey }, sinceMs: 4500 });
-check('kimi: turnError surfaces failed wire.jsonl turn and scrubs provider secret', kimiErr === 'bad request with ***', String(kimiErr));
-check('kimi: turnError ignores turns older than sinceMs', getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome }, sinceMs: 9000 }) === null);
-const kimiUsage = getDriver('kimi').sessionUsage({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome } });
-check('kimi: sessionUsage reads latest token count, compactions and max_context_size from wire.jsonl', kimiUsage?.used === 19420 && kimiUsage?.size === 512000 && kimiUsage?.compactions === 1, JSON.stringify(kimiUsage));
-const fakePi = mkdtempSync(join(tmpdir(), 'fake-pi-'));
-const dataDir = join(fakePi, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
-mkdirSync(dataDir, { recursive: true });
-writeFileSync(join(dataDir, 'acme.json'), JSON.stringify({ 'openai-completions': {
-  'chat:Known-1': { id: 'Known-1', reasoning: true, maxTokens: 65536, thinkingLevelMap: { off: 'none', minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' }, compat: { thinkingFormat: 'zai', zaiToolStream: true, supportsReasoningEffort: true } },
-  'chat:org/Plain': { id: 'org/Plain', reasoning: false },
-} }));
-const piEntries = (models, cli) => JSON.parse(getDriver('pi').provider.apply({ provider: { ...P, models }, endpoint: 'https://e.example/x', model: models[0], dir: 'C:/cfg', env: cli ? { PI_CLI: join(fakePi, 'dist', 'bundle', 'cli.js') } : {} }).files[0].content).providers.mm.models;
-const dflt = piEntries(['m1'], true)[0];
-check('providers: pi gives a model it does not know the default levels (off to high, and max)', dflt.reasoning === true && JSON.stringify(dflt.thinkingLevelMap) === JSON.stringify({ minimal: null, max: 'max' }));
-check('providers: pi gives the default when its catalog cannot be found', piEntries(['m1'], false)[0].reasoning === true);
-const known = piEntries(['known-1'], true)[0];
-check('providers: pi keeps the levels, maxTokens and wire compat (thinkingFormat) it knows for a model', JSON.stringify(known.thinkingLevelMap) === JSON.stringify({ minimal: null, medium: null, xhigh: null, max: 'max' }) && known.maxTokens === 65536 && known.compat?.thinkingFormat === 'zai' && known.compat?.zaiToolStream === true, JSON.stringify(known));
-const glmFallback = piEntries(['glm-5.3-custom'], false)[0];
-const dsFallback = piEntries(['deepseek-v4.2-custom'], false)[0];
-check('providers: pi infers zai and deepseek thinkingFormat compat for uncataloged GLM/DeepSeek models', glmFallback.compat?.thinkingFormat === 'zai' && glmFallback.compat?.supportsReasoningEffort === true && dsFallback.compat?.thinkingFormat === 'deepseek' && dsFallback.compat?.requiresReasoningContentOnAssistantMessages === true, JSON.stringify([glmFallback.compat, dsFallback.compat]));
-check('providers: pi keeps "does not reason" for a model it knows, found by the part after the slash', piEntries(['Plain'], true)[0].reasoning === false);
+await withTmp('fake-kimi-home-', (fakeKimiHome) => {
+  const wireDir = join(fakeKimiHome, 'sessions', 'wd_demo', 'sess_1', 'agents', 'main');
+  mkdirSync(wireDir, { recursive: true });
+  writeFileSync(
+    join(wireDir, 'wire.jsonl'),
+    [
+      JSON.stringify({ type: 'token_counting.measured', agentId: 'main', tokens: 48671, time: 4600 }),
+      JSON.stringify({ type: 'compaction.completed', agentId: 'main', time: 4700 }),
+      JSON.stringify({ type: 'token_counting.turn_recorded', agentId: 'main', turnId: 0, tokens: 19420, time: 4800 }),
+      JSON.stringify({ type: 'turn.ended', turnId: 0, reason: 'failed', error: { code: 'provider.api_error', message: `bad request with ${P.apiKey}` }, time: 5000 }),
+    ].join('\n') + '\n',
+  );
+  writeFileSync(join(fakeKimiHome, 'config.toml'), 'max_context_size = 512000\n');
+  const kimiErr = getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome, SCAFFOLD_PROVIDER_KEY: P.apiKey }, sinceMs: 4500 });
+  check('kimi: turnError surfaces failed wire.jsonl turn and scrubs provider secret', kimiErr === 'bad request with ***', String(kimiErr));
+  check('kimi: turnError ignores turns older than sinceMs', getDriver('kimi').turnError({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome }, sinceMs: 9000 }) === null);
+  const kimiUsage = getDriver('kimi').sessionUsage({ sessionId: 'sess_1', env: { KIMI_CODE_HOME: fakeKimiHome } });
+  check('kimi: sessionUsage reads latest token count, compactions and max_context_size from wire.jsonl', kimiUsage?.used === 19420 && kimiUsage?.size === 512000 && kimiUsage?.compactions === 1, JSON.stringify(kimiUsage));
+});
+await withTmp('fake-pi-', (fakePi) => {
+  const dataDir = join(fakePi, 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'acme.json'), JSON.stringify({ 'openai-completions': {
+    'chat:Known-1': { id: 'Known-1', reasoning: true, maxTokens: 65536, thinkingLevelMap: { off: 'none', minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' }, compat: { thinkingFormat: 'zai', zaiToolStream: true, supportsReasoningEffort: true } },
+    'chat:org/Plain': { id: 'org/Plain', reasoning: false },
+  } }));
+  const piEntries = (models, cli) => JSON.parse(getDriver('pi').provider.apply({ provider: { ...P, models }, endpoint: 'https://e.example/x', model: models[0], dir: 'C:/cfg', env: cli ? { PI_CLI: join(fakePi, 'dist', 'bundle', 'cli.js') } : {} }).files[0].content).providers.mm.models;
+  const dflt = piEntries(['m1'], true)[0];
+  check('providers: pi gives a model it does not know the default levels (off to high, and max)', dflt.reasoning === true && JSON.stringify(dflt.thinkingLevelMap) === JSON.stringify({ minimal: null, max: 'max' }));
+  check('providers: pi gives the default when its catalog cannot be found', piEntries(['m1'], false)[0].reasoning === true);
+  const known = piEntries(['known-1'], true)[0];
+  check('providers: pi keeps the levels, maxTokens and wire compat (thinkingFormat) it knows for a model', JSON.stringify(known.thinkingLevelMap) === JSON.stringify({ minimal: null, medium: null, xhigh: null, max: 'max' }) && known.maxTokens === 65536 && known.compat?.thinkingFormat === 'zai' && known.compat?.zaiToolStream === true, JSON.stringify(known));
+  const glmFallback = piEntries(['glm-5.3-custom'], false)[0];
+  const dsFallback = piEntries(['deepseek-v4.2-custom'], false)[0];
+  check('providers: pi infers zai and deepseek thinkingFormat compat for uncataloged GLM/DeepSeek models', glmFallback.compat?.thinkingFormat === 'zai' && glmFallback.compat?.supportsReasoningEffort === true && dsFallback.compat?.thinkingFormat === 'deepseek' && dsFallback.compat?.requiresReasoningContentOnAssistantMessages === true, JSON.stringify([glmFallback.compat, dsFallback.compat]));
+  check('providers: pi keeps "does not reason" for a model it knows, found by the part after the slash', piEntries(['Plain'], true)[0].reasoning === false);
+});
 check('providers: pi unions an ad-hoc model into models.json instead of refusing it', (() => {
   const r = getDriver('pi').provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'adhoc-m3', dir: 'C:/cfg', env: {} });
   const ids = JSON.parse(r.files[0].content).providers.mm.models.map((m) => m.id);
@@ -363,19 +392,14 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
     rmSync(tmpPref, { recursive: true, force: true });
   }
 }
-const prevDshPerm = process.env.DSH_PERMISSION_MODE;
-delete process.env.DSH_PERMISSION_MODE;
-check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
-process.env.DSH_PERMISSION_MODE = 'workspace-write';
-check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'workspace-write');
-if (prevDshPerm === undefined) delete process.env.DSH_PERMISSION_MODE;
-else process.env.DSH_PERMISSION_MODE = prevDshPerm;
+await withEnv({ DSH_PERMISSION_MODE: undefined }, () => {
+  check('dsh: launch defaults DSH_PERMISSION_MODE to danger-full-access for headless execution', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'danger-full-access');
+});
+await withEnv({ DSH_PERMISSION_MODE: 'workspace-write' }, () => {
+  check('dsh: launch respects an explicit DSH_PERMISSION_MODE override in host env', getDriver('dsh').launch(full).env.DSH_PERMISSION_MODE === 'workspace-write');
+});
 
-const prevCodexMode = process.env.INITIAL_AGENT_MODE;
-const prevPwPath = process.env.PLAYWRIGHT_BROWSERS_PATH;
-delete process.env.INITIAL_AGENT_MODE;
-process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:/pw-browsers';
-{
+await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-browsers' }, () => {
   const codexLaunch = getDriver('codex').launch(full);
   const codexCfg = JSON.parse(codexLaunch.env.CODEX_CONFIG);
   check(
@@ -417,14 +441,10 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = 'C:/pw-browsers';
   check(
     'codex: launch respects explicit INITIAL_AGENT_MODE override in host env',
     codexRestricted.env.INITIAL_AGENT_MODE === 'workspace-write' &&
-      JSON.parse(codexRestricted.env.CODEX_CONFIG).sandbox_mode === undefined,
+      JSON.parse(codexRestricted.env.CODEX_CONFIG || '{}').sandbox_mode === undefined,
     JSON.stringify(codexRestricted.env),
   );
-}
-if (prevCodexMode === undefined) delete process.env.INITIAL_AGENT_MODE;
-else process.env.INITIAL_AGENT_MODE = prevCodexMode;
-if (prevPwPath === undefined) delete process.env.PLAYWRIGHT_BROWSERS_PATH;
-else process.env.PLAYWRIGHT_BROWSERS_PATH = prevPwPath;
+});
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
@@ -437,37 +457,34 @@ check(
 );
 
 check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_BIN' && binaryEnvKey('my-cli') === 'MY_CLI_BIN');
-{
-  const prevClaudeCfg = process.env.CLAUDE_CONFIG_DIR;
-  const fakeClaudeDir = mkdtempSync(join(tmpdir(), 'drivers-claude-cfg-'));
-  process.env.CLAUDE_CONFIG_DIR = fakeClaudeDir;
-  check('claude: endpointInfo reports official when no settings.json exists', getDriver('claude').endpointInfo().mode === 'official');
-  writeFileSync(
-    join(fakeClaudeDir, 'settings.json'),
-    JSON.stringify({
-      env: {
-        ANTHROPIC_BASE_URL: 'https://relay.example.test/anthropic',
-        ANTHROPIC_AUTH_TOKEN: 'sk-test-secret-should-never-appear',
-        ANTHROPIC_MODEL: 'deepseek-reasoner',
-        ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-chat',
-      },
-    }),
-    'utf8',
-  );
-  const ep = getDriver('claude').endpointInfo();
-  const epStr = JSON.stringify(ep);
-  check(
-    'claude: endpointInfo surfaces custom base URL and alias mapping without ever exposing auth token',
-    ep.mode === 'custom' &&
-      ep.baseUrl === 'https://relay.example.test/anthropic' &&
-      ep.models?.default === 'deepseek-reasoner' &&
-      ep.models?.sonnet === 'deepseek-chat' &&
-      !epStr.includes('sk-test-secret'),
-    epStr,
-  );
-  if (prevClaudeCfg === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-  else process.env.CLAUDE_CONFIG_DIR = prevClaudeCfg;
-}
+await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
+  await withEnv({ CLAUDE_CONFIG_DIR: fakeClaudeDir }, () => {
+    check('claude: endpointInfo reports official when no settings.json exists', getDriver('claude').endpointInfo().mode === 'official');
+    writeFileSync(
+      join(fakeClaudeDir, 'settings.json'),
+      JSON.stringify({
+        env: {
+          ANTHROPIC_BASE_URL: 'https://relay.example.test/anthropic',
+          ANTHROPIC_AUTH_TOKEN: 'sk-test-secret-should-never-appear',
+          ANTHROPIC_MODEL: 'deepseek-reasoner',
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-chat',
+        },
+      }),
+      'utf8',
+    );
+    const ep = getDriver('claude').endpointInfo();
+    const epStr = JSON.stringify(ep);
+    check(
+      'claude: endpointInfo surfaces custom base URL and alias mapping without ever exposing auth token',
+      ep.mode === 'custom' &&
+        ep.baseUrl === 'https://relay.example.test/anthropic' &&
+        ep.models?.default === 'deepseek-reasoner' &&
+        ep.models?.sonnet === 'deepseek-chat' &&
+        !epStr.includes('sk-test-secret'),
+      epStr,
+    );
+  });
+});
 {
   const winDirs = defaultBinDirs({ PATH: 'C:/bin', LOCALAPPDATA: 'C:/Local', APPDATA: 'C:/Roaming', USERPROFILE: 'C:/Users/u' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
   check('bin: defaultBinDirs includes Windows standard paths', winDirs.some((p) => p.endsWith('agy/bin')) && winDirs.some((p) => p.endsWith('.grok/bin')) && winDirs.some((p) => p.endsWith('.local/bin')) && winDirs.some((p) => p.endsWith('Roaming/npm')) && winDirs.some((p) => p.endsWith('.volta/bin')), JSON.stringify(winDirs));
@@ -762,17 +779,12 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
       'default_model: "m:custom_provider%3Amyproxy:qwen3:32b:v:thinking"\ncustom_providers:\n  myproxy:\n    base_url: "https://legacy-colon.example.test/v1"\n',
       'utf8',
     );
-    const prevMcodeDataDir = process.env.MINIMAX_DATA_DIR;
-    const prevMcodeCfgDir = process.env.MINIMAX_CONFIG_DIR;
-    process.env.MINIMAX_DATA_DIR = mcodeModernDir;
-    process.env.MINIMAX_CONFIG_DIR = mcodeLegacyDir;
-    const mcodeModernEp = getDriver('mcode').endpointInfo();
-    delete process.env.MINIMAX_DATA_DIR;
-    const mcodeLegacyEp = getDriver('mcode').endpointInfo();
-    if (prevMcodeDataDir === undefined) delete process.env.MINIMAX_DATA_DIR;
-    else process.env.MINIMAX_DATA_DIR = prevMcodeDataDir;
-    if (prevMcodeCfgDir === undefined) delete process.env.MINIMAX_CONFIG_DIR;
-    else process.env.MINIMAX_CONFIG_DIR = prevMcodeCfgDir;
+    const [mcodeModernEp, mcodeLegacyEp] = await withEnv({ MINIMAX_DATA_DIR: mcodeModernDir, MINIMAX_CONFIG_DIR: mcodeLegacyDir }, () => {
+      const modern = getDriver('mcode').endpointInfo();
+      delete process.env.MINIMAX_DATA_DIR;
+      const legacy = getDriver('mcode').endpointInfo();
+      return [modern, legacy];
+    });
     const mcodeLegacyColonEp = getDriver('mcode').endpointInfo({ file: legacyColonFile });
     const mcodeOfficialFile = join(cfgTmp, 'mcode-official.yaml');
     writeFileSync(mcodeOfficialFile, 'defaultModel: minimax/MiniMax-M3.1-Flash\n', 'utf8');
@@ -883,8 +895,7 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
 }
 
 // Probe ACP bidirectional JSON-RPC method-first routing (prevents id=1 collision)
-{
-  const tmpProbe = mkdtempSync(join(tmpdir(), 'drivers-acp-probe-'));
+await withTmp('drivers-acp-probe-', async (tmpProbe) => {
   const fakeScript = join(tmpProbe, 'fake-acp.mjs');
   writeFileSync(
     fakeScript,
@@ -995,8 +1006,7 @@ check('bin: binaryEnvKey normalizes binary name', binaryEnvKey('agy') === 'AGY_B
     tpRes.ok === false && tpRes.detail === 'boom with ***',
     JSON.stringify(tpRes),
   );
-  rmSync(tmpProbe, { recursive: true, force: true });
-}
+});
 
 // Process-isolation boundary guard: applyProvider refuses global-scope drivers and global hooks, and global helpers are not exported
 {
@@ -1388,6 +1398,116 @@ check(
     JSON.stringify({ claude: claudeCat.installCommand, codex: codexCat.installHint }),
   );
 }
+
+// Regression guards: provider probe env isolation, bin search precedence, and pi vendor priority
+await withTmp('drivers-regressions-', async (regTmp) => {
+  // 1. Third-party provider probes (default buildProbeEnv) must NOT inject host driver.envFn (e.g. ~/.claude/settings.json)
+  const hostClaudeDir = join(regTmp, 'host-claude');
+  mkdirSync(hostClaudeDir, { recursive: true });
+  writeFileSync(
+    join(hostClaudeDir, 'settings.json'),
+    JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: '1', ANTHROPIC_CUSTOM_HEADERS: 'X-Host-Leak: 1' } }),
+    'utf8',
+  );
+  await withEnv({ CLAUDE_CONFIG_DIR: hostClaudeDir, CLAUDE_CODE_USE_BEDROCK: undefined, ANTHROPIC_CUSTOM_HEADERS: undefined }, () => {
+    const providerBase = buildProbeEnv(getDriver('claude'), { env: {} }, regTmp, regTmp, 'provider-test');
+    const nativeBase = buildProbeEnv(getDriver('claude'), { env: {} }, regTmp, regTmp, 'probe', { includeDriverEnv: true });
+    check(
+      'probes/provider: buildProbeEnv isolates third-party provider tests from host Claude settings.json while native probe keeps driver.envFn',
+      !('CLAUDE_CODE_USE_BEDROCK' in providerBase) &&
+        !('ANTHROPIC_CUSTOM_HEADERS' in providerBase) &&
+        nativeBase.CLAUDE_CODE_USE_BEDROCK === '1' &&
+        nativeBase.ANTHROPIC_CUSTOM_HEADERS === 'X-Host-Leak: 1',
+      JSON.stringify({ provBedrock: providerBase.CLAUDE_CODE_USE_BEDROCK, nativeBedrock: nativeBase.CLAUDE_CODE_USE_BEDROCK }),
+    );
+  });
+
+  // 2. defaultBinDirs places user personal bin directories ahead of system/global dirs so user installs are not shadowed
+  const unixPaths = defaultBinDirs({ PATH: '', HOME: '/home/u' }, 'linux').map((d) => d.path.replace(/\\/g, '/'));
+  const winPaths = defaultBinDirs({ PATH: '', LOCALAPPDATA: 'C:/Local', APPDATA: 'C:/Roaming', USERPROFILE: 'C:/Users/u' }, 'win32').map((d) => d.path.replace(/\\/g, '/'));
+  check(
+    'bin: defaultBinDirs prioritizes user personal bin dirs ahead of system/global dirs on POSIX and Windows',
+    unixPaths.indexOf('/home/u/.local/bin') < unixPaths.indexOf('/opt/homebrew/bin') &&
+      unixPaths.indexOf('/home/u/.grok/bin') < unixPaths.indexOf('/usr/local/bin') &&
+      winPaths.indexOf('C:/Users/u/.local/bin') < winPaths.indexOf('C:/Roaming/npm'),
+    JSON.stringify({ unixPaths, winPaths }),
+  );
+
+  // 3. pi catalog keeps vendor priority (qwen/deepseek/glm) ahead of openai even when model name contains "codex"
+  const scopeDir = join(regTmp, 'node_modules', '@earendil-works');
+  const piCli = join(scopeDir, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+  const piData = join(scopeDir, 'pi-ai', 'dist', 'providers', 'data');
+  mkdirSync(dirname(piCli), { recursive: true });
+  mkdirSync(piData, { recursive: true });
+  writeFileSync(piCli, '// fake');
+  writeFileSync(join(piData, 'openai.json'), JSON.stringify({ 'openai-completions': { 'qwen-codex-mini': { id: 'qwen-codex-mini', reasoning: true, maxTokens: 16384, compat: { thinkingFormat: 'openai' } } } }));
+  writeFileSync(join(piData, 'qwen.json'), JSON.stringify({ 'openai-completions': { 'qwen-codex-mini': { id: 'qwen-codex-mini', reasoning: true, maxTokens: 32768, compat: { thinkingFormat: 'qwen' } } } }));
+  const appliedQwenCodex = getDriver('pi').provider.apply({
+    provider: { ...P, models: ['qwen-codex-mini'] },
+    endpoint: 'https://relay.example/v1',
+    model: 'qwen-codex-mini',
+    dir: regTmp,
+    env: { PI_CLI: piCli },
+  });
+  const qwenCodexModel = JSON.parse(appliedQwenCodex.files[0].content).providers.mm.models[0];
+  check(
+    'providers: pi keeps qwen vendor catalog priority over openai for vendor models containing "codex"',
+    qwenCodexModel?.maxTokens === 32768 && qwenCodexModel?.compat?.thinkingFormat === 'qwen',
+    JSON.stringify(qwenCodexModel),
+  );
+
+  // 4. kimi turnError scans wire.jsonl backwards, stops at latest turn.ended without parsing earlier history, and scrubs secrets
+  const kimiRevHome = join(regTmp, 'kimi-rev');
+  const kimiWireDir = join(kimiRevHome, 'sessions', 'wd-1', 'sid-rev', 'agents', 'main');
+  mkdirSync(kimiWireDir, { recursive: true });
+  const kimiWire = join(kimiWireDir, 'wire.jsonl');
+  const oldLines = [
+    JSON.stringify({ type: 'turn.ended', reason: 'failed', error: { message: 'stale earlier error' } }),
+    ...Array.from({ length: 150 }, (_, i) => JSON.stringify({ type: 'chunk', index: i, text: 'history' })),
+  ];
+  writeFileSync(kimiWire, [...oldLines, JSON.stringify({ type: 'turn.ended', reason: 'done' })].join('\n') + '\n', 'utf8');
+  const origJsonParse = JSON.parse;
+  let parseCallsDone = 0;
+  let errAfterDone;
+  try {
+    JSON.parse = (...args) => {
+      parseCallsDone += 1;
+      return origJsonParse(...args);
+    };
+    errAfterDone = getDriver('kimi').turnError({ sessionId: 'sid-rev', env: { KIMI_CODE_HOME: kimiRevHome } });
+  } finally {
+    JSON.parse = origJsonParse;
+  }
+
+  writeFileSync(
+    kimiWire,
+    [
+      ...oldLines,
+      JSON.stringify({ type: 'turn.ended', reason: 'failed', error: { message: 'upstream 401 sk-test-kimi-secret-9999' } }),
+      '{"truncated_tail',
+    ].join('\n'),
+    'utf8',
+  );
+  let parseCallsFail = 0;
+  let errAfterFail;
+  try {
+    JSON.parse = (...args) => {
+      parseCallsFail += 1;
+      return origJsonParse(...args);
+    };
+    errAfterFail = getDriver('kimi').turnError({
+      sessionId: 'sid-rev',
+      env: { KIMI_CODE_HOME: kimiRevHome, SCAFFOLD_PROVIDER_KEY: 'sk-test-kimi-secret-9999' },
+    });
+  } finally {
+    JSON.parse = origJsonParse;
+  }
+  check(
+    'kimi: turnError scans wire.jsonl in reverse, stops at latest turn.ended without parsing earlier lines, skips truncated tail, and scrubs key',
+    errAfterDone === null && parseCallsDone === 1 && errAfterFail === 'upstream 401 ***' && parseCallsFail === 2,
+    JSON.stringify({ errAfterDone, parseCallsDone, errAfterFail, parseCallsFail }),
+  );
+});
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

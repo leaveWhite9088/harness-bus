@@ -1,19 +1,15 @@
 import '../lib/isolate.mjs';
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const { isProcessAlive } = await import('../../core/base/index.mjs');
-const { buildDeviceLoginInvocation, createDeviceLoginManager, issueManagedToken, parseDeviceLoginOutput, sanitizeLoginError, supportedDeviceLoginClis } =
-  await import('../../core/pool/index.mjs');
+const { buildDeviceLoginInvocation, createDeviceLoginManager, issueManagedToken, parseDeviceLoginOutput, sanitizeLoginError, supportedDeviceLoginClis } = await import('../../core/pool/index.mjs');
 const { resolveThread } = await import('../../core/threads/index.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { formatDeviceLoginAttempt } = await import('../../cli/index.mjs');
+const { parseJson, runHbus, throwsMatch, withTmp, writeBinWrapper } = await import('../lib/helpers.mjs');
 const { check } = await import('../lib/scheduler.mjs');
-
-const HBUS_BIN = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'cli', 'hbus.mjs');
 
 console.log('\n=== device-code login handoff ===\n');
 
@@ -38,14 +34,14 @@ console.log('\n=== device-code login handoff ===\n');
   check(
     'parser rejects loopback callbacks, detects TTY errors, and scrubs sensitive URLs/codes',
     lb1.loopbackDetected && !lb1.url && lb2.loopbackDetected && !lb2.url && tty.interactiveError && !scrubbed.includes('S1') && !scrubbed.includes('ABCD-1234'),
-    JSON.stringify({ lb1, lb2, scrubbed }),
+    JSON.stringify({ lb1, lb2, tty, scrubbed }),
   );
 }
 
-const tmp = mkdtempSync(join(tmpdir(), 'device-login-test-'));
-try {
+await withTmp('device-login-test-', async (tmp) => {
   // 2. Invocation & option validation across supported and excluded CLIs
-  check('supportedDeviceLoginClis returns exact 6 verified CLIs', supportedDeviceLoginClis().sort().join() === 'codex,grok,kimi,mcode,opencode,qoder');
+  const supported = supportedDeviceLoginClis().sort().join();
+  check('supportedDeviceLoginClis returns exact 6 verified CLIs', supported === 'codex,grok,kimi,mcode,opencode,qoder', supported);
 
   const pkgRoot = join(tmp, 'pkgs');
   const mk = (rel, body = '// fake') => {
@@ -68,11 +64,9 @@ try {
   check(
     'invocation builds verified args/env/defaults for supported CLIs',
     kimiInv.suppressBrowserPath && kimiInv.args.slice(-3).join(' ') === 'login --region global' && ocInv.args.join('|') === 'auth|login|-p|openai|-m|ChatGPT Pro/Plus (headless)' && !qoderInv.requiresCode,
+    JSON.stringify({ kimi: kimiInv.args, oc: ocInv.args, qoderReqCode: qoderInv.requiresCode }),
   );
 
-  const throwsMatch = (fn, re) => {
-    try { fn(); return false; } catch (e) { return re.test(e.message); }
-  };
   check(
     'invocation rejects excluded CLIs, invalid regions, flag injection, ambiguous opencode provider, and missing codex CLI',
     ['claude', 'pi', 'stepcode', 'agy', 'dsh'].every((c) => throwsMatch(() => buildDeviceLoginInvocation(c, {}, { install: fakeInstall, env: {} }), /暂不支持/)) &&
@@ -85,20 +79,15 @@ try {
 
   // 3. In-memory state machine with fake child processes
   const fakeScript = join(tmp, 'fake-login.mjs');
-  writeFileSync(
-    fakeScript,
-    [
-      "import { writeFileSync } from 'node:fs';",
-      'const m = process.env.FAKE_MODE || "ok";',
-      'if (process.env.PID_FILE) writeFileSync(process.env.PID_FILE, String(process.pid));',
-      'if (process.env.PATH_FILE) writeFileSync(process.env.PATH_FILE, process.env.PATH || process.env.Path || "");',
-      'if (m === "ok") { console.log("https://auth.example.test/device\\ncode: ABCD-9876\\nexpires in 15 minutes"); setTimeout(() => process.exit(0), 200); }',
-      'else if (m === "hold") { console.error("Open: https://auth.example.test/device?user_code=HOLD-1111\\nCode: HOLD-1111"); setInterval(() => {}, 10_000); }',
-      'else if (m === "loopback") { console.log("http://127.0.0.1:1455/cb"); setInterval(() => {}, 10_000); }',
-      'else if (m === "silent") { setInterval(() => {}, 10_000); }',
-      'else if (m === "fail") { console.error("boom https://secret.test/x?token=TOPSECRET"); process.exit(1); }',
-    ].join('\n'),
-  );
+  writeFileSync(fakeScript, `import { writeFileSync } from 'node:fs';
+const m = process.env.FAKE_MODE || 'ok';
+if (process.env.PID_FILE) writeFileSync(process.env.PID_FILE, String(process.pid));
+if (process.env.PATH_FILE) writeFileSync(process.env.PATH_FILE, process.env.PATH || process.env.Path || '');
+if (m === 'ok') { console.log('https://auth.example.test/device\\ncode: ABCD-9876\\nexpires in 15 minutes'); setTimeout(() => process.exit(0), 200); }
+else if (m === 'hold') { console.error('Open: https://auth.example.test/device?user_code=HOLD-1111\\nCode: HOLD-1111'); setInterval(() => {}, 10_000); }
+else if (m === 'loopback') { console.log('http://127.0.0.1:1455/cb'); setInterval(() => {}, 10_000); }
+else if (m === 'silent') { setInterval(() => {}, 10_000); }
+else if (m === 'fail') { console.error('boom https://secret.test/x?token=TOPSECRET'); process.exit(1); }\n`);
   const fakeKimiDir = join(tmp, 'fake-kimi');
   mkdirSync(join(fakeKimiDir, 'dist'), { recursive: true });
   writeFileSync(join(fakeKimiDir, 'dist', 'main.mjs'), readFileSync(fakeScript, 'utf8'));
@@ -112,6 +101,7 @@ try {
   check(
     'lifecycle: start -> waiting -> succeeded wipes URL/code and removes suppressBrowserPath temp dir',
     s1.state === 'waiting' && s1.userCode === 'ABCD-9876' && w1.state === 'succeeded' && !w1.url && !w1.userCode && childPath.includes('hbus-nobrowser-') && !existsSync(childPath),
+    JSON.stringify({ s1, w1, childPath }),
   );
 
   const holdPidFile = join(tmp, 'hold.pid');
@@ -123,13 +113,14 @@ try {
   check(
     'lifecycle: blocks concurrent start, wait timeout keeps waiting, cancel kills child tree and wipes memory',
     conflict && waitTO.timedOut && waitTO.state === 'waiting' && cancelled.cancelled && !cancelled.attempt.url && !isProcessAlive(holdPid),
+    JSON.stringify({ conflict, waitTO, cancelled, alive: isProcessAlive(holdPid) }),
   );
 
   const expPidFile = join(tmp, 'exp.pid');
   await mgr.start({ cli: 'kimi', maxWaitMs: 220, install: mgrInstall, env: { ...process.env, FAKE_MODE: 'hold', PID_FILE: expPidFile } });
   const expRes = await mgr.wait({ cli: 'kimi', timeoutMs: 5_000 });
   const expPid = Number(readFileSync(expPidFile, 'utf8'));
-  check('lifecycle: expiry transitions to expired, wipes memory, and kills child tree', expRes.state === 'expired' && !expRes.url && !isProcessAlive(expPid));
+  check('lifecycle: expiry transitions to expired, wipes memory, and kills child tree', expRes.state === 'expired' && !expRes.url && !isProcessAlive(expPid), JSON.stringify({ expRes, alive: isProcessAlive(expPid) }));
 
   const errOf = (opts) => mgr.start({ cli: 'kimi', install: mgrInstall, ...opts }).then(() => '', (e) => e.message);
   const lbErr = await errOf({ captureTimeoutMs: 2_000, env: { ...process.env, FAKE_MODE: 'loopback' } });
@@ -142,73 +133,64 @@ try {
   check(
     'lifecycle: rejects loopback/timeout, scrubs early errors, and shutdownAll terminates children',
     /回环回调/.test(lbErr) && /超时/.test(toErr) && !failErr.includes('TOPSECRET') && mgr.activeCount() === 0 && !isProcessAlive(sdPid),
+    JSON.stringify({ lbErr, toErr, failErr, active: mgr.activeCount(), alive: isProcessAlive(sdPid) }),
   );
 
-  // 4. Managed child agent fail-closed guard (daemon + CLI)
+  // 4. Managed child agent fail-closed guard
   const wsRoot = join(tmp, 'ws');
   mkdirSync(wsRoot, { recursive: true });
   const th = await resolveThread({ cwd: wsRoot, topic: 'child', cli: 'codex' });
   const tok = issueManagedToken(th.key).token;
-  check(
-    'guard: managed child agents are blocked from all auth.login.* daemon ops',
-    ['auth.login.start', 'auth.login.status', 'auth.login.wait', 'auth.login.cancel'].every((op) =>
-      throwsMatch(() => scopeArgs(op, { callerAgent: th.key, callerToken: tok, cli: 'codex' }), /not allowed/),
-    ),
-  );
+  check('guard: managed child agents are blocked from all auth.login.* daemon ops', ['auth.login.start', 'auth.login.status', 'auth.login.wait', 'auth.login.cancel'].every((op) => throwsMatch(() => scopeArgs(op, { callerAgent: th.key, callerToken: tok, cli: 'codex' }), /not allowed/)));
 
   // 5. CLI + real isolated daemon E2E & zero disk leak
   const isoData = join(tmp, 'e2e-data');
   const isoPipe = process.platform === 'win32' ? `\\\\.\\pipe\\hbus-dl-${process.pid}-${Date.now()}` : join(tmpdir(), `hbus-dl-${process.pid}-${Date.now()}.sock`);
-  const fakeCodex = join(tmp, process.platform === 'win32' ? 'codex.cmd' : 'codex');
-  writeFileSync(fakeCodex, process.platform === 'win32' ? `@echo off\r\n"${process.execPath}" "${fakeScript}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${fakeScript}" "$@"\n`);
-  if (process.platform !== 'win32') chmodSync(fakeCodex, 0o755);
-
-  const hbus = (args, extra = {}) =>
-    spawnSync(process.execPath, [HBUS_BIN, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, AGENTD_DATA_DIR: isoData, AGENTD_PIPE: isoPipe, HBUS_NO_UPDATE_CHECK: '1', CODEX_BIN: fakeCodex, FAKE_MODE: 'hold', ...extra },
-      timeout: 25_000,
-    });
+  const fakeCodex = writeBinWrapper(tmp, 'codex', fakeScript);
+  const hbus = (args, extra = {}) => runHbus(args, { dataDir: isoData, env: { AGENTD_PIPE: isoPipe, CODEX_BIN: fakeCodex, FAKE_MODE: 'hold', ...extra }, timeout: 25_000 });
 
   try {
-    const offline = JSON.parse(hbus(['auth', 'status', '--json']).stdout || '{}');
+    const offlineRes = hbus(['auth', 'status', '--json']);
+    const offline = parseJson(offlineRes.stdout) ?? {};
     const managedCli = hbus(['auth', 'login', 'codex'], { HARNESS_BUS_MANAGED_AGENT: th.key });
-    const badArgs = hbus(['auth', 'codex', '--region', 'global']).status === 2 && hbus(['auth', 'login', 'codex', '--strict']).status === 2 && hbus(['auth', 'login', 'codex', 'extra']).status === 2;
-    const login = JSON.parse(hbus(['auth', 'login', 'codex', '--json']).stdout || '{}');
-    const status = JSON.parse(hbus(['auth', 'status', 'codex', '--json']).stdout || '{}');
-    const cancel = JSON.parse(hbus(['auth', 'cancel', 'codex', '--json']).stdout || '{}');
-    const post = JSON.parse(hbus(['auth', 'status', 'codex', '--json']).stdout || '{}');
+    const badArgStatuses = [['auth', 'codex', '--region', 'global'], ['auth', 'login', 'codex', '--strict'], ['auth', 'login', 'codex', 'extra']].map((a) => hbus(a).status);
+    check(
+      'cli+daemon E2E: offline status, managed block, and strict argument validation work cleanly',
+      offlineRes.status === 0 && offline.daemonRunning === false && managedCli.status === 1 && badArgStatuses.every((s) => s === 2),
+      JSON.stringify({ offlineStatus: offlineRes.status, offline, managedStatus: managedCli.status, badArgStatuses }),
+    );
+
+    const loginRes = hbus(['auth', 'login', 'codex', '--json']);
+    const login = parseJson(loginRes.stdout) ?? {};
+    const statusRes = hbus(['auth', 'status', 'codex', '--json']);
+    const status = parseJson(statusRes.stdout) ?? {};
+    const cancelRes = hbus(['auth', 'cancel', 'codex', '--json']);
+    const cancel = parseJson(cancelRes.stdout) ?? {};
+    const postRes = hbus(['auth', 'status', 'codex', '--json']);
+    const post = parseJson(postRes.stdout) ?? {};
     const unsup = hbus(['auth', 'login', 'claude']);
 
     const disk = ['agentd.log', 'audit.jsonl'].map((f) => (existsSync(join(isoData, 'global', f)) ? readFileSync(join(isoData, 'global', f), 'utf8') : '')).join('\n');
     check(
-      'cli+daemon E2E: offline status, managed/arg guards, login->status->cancel, unsupported guidance, and zero disk leak',
-      offline.daemonRunning === false &&
-        managedCli.status === 1 &&
-        badArgs &&
-        login.state === 'waiting' &&
-        login.userCode === 'HOLD-1111' &&
-        status.attempt?.state === 'waiting' &&
-        cancel.cancelled === true &&
-        post.attempt?.state === 'cancelled' &&
-        !post.attempt?.url &&
-        unsup.status === 1 &&
-        !disk.includes('auth.example.test') &&
-        !disk.includes('HOLD-1111'),
-      JSON.stringify({ login, cancel, post, unsupErr: unsup.stderr }),
+      'cli+daemon E2E: login -> status -> cancel transitions cleanly, rejects unsupported CLIs, and leaves zero secrets on disk',
+      loginRes.status === 0 && login.state === 'waiting' && login.userCode === 'HOLD-1111' &&
+        statusRes.status === 0 && status.attempt?.state === 'waiting' &&
+        cancelRes.status === 0 && cancel.cancelled === true &&
+        postRes.status === 0 && post.attempt?.state === 'cancelled' && !post.attempt?.url &&
+        unsup.status === 1 && !disk.includes('auth.example.test') && !disk.includes('HOLD-1111'),
+      JSON.stringify({ login, status, cancel, post, unsupStatus: unsup.status }),
     );
-    const plainText = formatDeviceLoginAttempt(login);
-    const winWarnText = formatDeviceLoginAttempt(login, null, { winSpawnedDaemon: true });
+    const fmtNormal = formatDeviceLoginAttempt(login);
+    const fmtWin = formatDeviceLoginAttempt(login, null, { winSpawnedDaemon: true });
     check(
       'format: renders Windows daemon persistence notice only when winSpawnedDaemon is set',
-      !plainText.includes('短命令沙盒') && winWarnText.includes('短命令沙盒'),
+      !fmtNormal.includes('短命令沙盒') && fmtWin.includes('短命令沙盒'),
+      JSON.stringify({ normalHas: fmtNormal.includes('短命令沙盒'), winHas: fmtWin.includes('短命令沙盒') }),
     );
   } finally {
     hbus(['stop']);
   }
-} finally {
-  rmSync(tmp, { recursive: true, force: true });
-}
+});
 
 console.log(process.exitCode ? '\n=> ✗ DEVICE LOGIN FAILED' : '\n=> ✓ DEVICE LOGIN OK');
 process.exit(process.exitCode ?? 0);

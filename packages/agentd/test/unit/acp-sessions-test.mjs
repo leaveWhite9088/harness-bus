@@ -4,6 +4,7 @@ const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpClient } = await import('../../core/pool/acp/client.mjs');
 const { entry, saved } = await import('../../core/pool/support/index.mjs');
 const { check } = await import('../lib/scheduler.mjs');
+const { catchAsync, withEnv } = await import('../lib/helpers.mjs');
 
 console.log('\n=== executor client: sessions and models ===\n');
 
@@ -165,6 +166,15 @@ check('a new session (reset context) is a new one, not the remembered one', fres
 }
 
 {
+  const makeStrict = (name, requestFn, { model = 'fast', delays = [0, 0] } = {}) =>
+    new Sessions({
+      agent: { name, type: 'codex', spec: { defaultCwd: 'C:/work/m', model }, child: {}, busy: false },
+      request: requestFn,
+      init: async () => {},
+      enqueue: (fn) => fn(),
+      rulesMeta: () => ({}),
+      modelRetryDelaysMs: delays,
+    });
   const mCalls = [];
   let failModelRemaining = 0;
   let silentKeepFallback = false;
@@ -181,53 +191,30 @@ check('a new session (reset context) is a new one, not the remembered one', fres
         }
         if (silentKeepFallback) return { configOptions: OPTIONS() };
       }
-      const opts = OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
-      return { configOptions: opts };
+      return { configOptions: OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
     }
     return {};
   };
-  const makeStrict = (name, model = 'fast', delays = [0, 0]) =>
-    new Sessions({
-      agent: { name, type: 'codex', spec: { defaultCwd: 'C:/work/m', model }, child: {}, busy: false },
-      request: mRequest,
-      init: async () => {},
-      enqueue: (fn) => fn(),
-      rulesMeta: () => ({}),
-      modelRetryDelaysMs: delays,
-    });
 
-  const s1 = makeStrict('codex-strict-resume', 'fast', [0, 0]);
+  const s1 = makeStrict('codex-strict-resume', mRequest);
   const sid1 = await s1.ensureReady();
   check('strict setup: initial session applied target model', sid1 === 'M1' && s1.currentModel() === 'fast');
 
   s1.forgetProcess();
   mCalls.length = 0;
   failModelRemaining = 10;
-  let resumeErr = null;
-  try {
-    await s1.ensureReady();
-  } catch (err) {
-    resumeErr = err;
-  }
+  const resumeErr = await catchAsync(() => s1.ensureReady());
   const modelAttempts = mCalls.filter((c) => c.method === 'session/set_config_option' && c.params.configId === 'model').length;
   check(
     'resume model switch failure throws explicit MODEL_SWITCH_FAILED instead of silently continuing',
-    resumeErr?.code === 'MODEL_SWITCH_FAILED' &&
-      /fast/.test(resumeErr.message) &&
-      /cli-default/.test(resumeErr.message) &&
-      /Invalid params/.test(resumeErr.message),
+    resumeErr?.code === 'MODEL_SWITCH_FAILED' && /fast/.test(resumeErr.message) && /cli-default/.test(resumeErr.message) && /Invalid params/.test(resumeErr.message),
     resumeErr?.message ?? 'no error',
   );
   check('retries the configured number of times before failing', modelAttempts === 3, `attempts=${modelAttempts}`);
   check('does not fall back to session/new or clear preferSession on model switch failure', !mCalls.some((c) => c.method === 'session/new') && s1.preferSession === sid1);
 
   mCalls.length = 0;
-  let secondErr = null;
-  try {
-    await s1.ensureReady();
-  } catch (err) {
-    secondErr = err;
-  }
+  const secondErr = await catchAsync(() => s1.ensureReady());
   check('a follow-up ensureReady does not bypass the check when sessionId is already attached on fallback model', secondErr?.code === 'MODEL_SWITCH_FAILED', secondErr?.message ?? 'no error');
 
   s1.forgetProcess();
@@ -241,12 +228,7 @@ check('a new session (reset context) is a new one, not the remembered one', fres
   mCalls.length = 0;
   failModelRemaining = 0;
   silentKeepFallback = true;
-  let noopErr = null;
-  try {
-    await s1.ensureReady();
-  } catch (err) {
-    noopErr = err;
-  }
+  const noopErr = await catchAsync(() => s1.ensureReady());
   silentKeepFallback = false;
   check(
     'unconfirmed switch (CLI keeps fallback model without throwing) also hard-fails',
@@ -254,22 +236,15 @@ check('a new session (reset context) is a new one, not the remembered one', fres
     noopErr?.message ?? 'no error',
   );
 
-  const sNew = makeStrict('codex-strict-new', 'fast', [0, 0]);
+  const sNew = makeStrict('codex-strict-new', mRequest);
   mCalls.length = 0;
   failModelRemaining = 10;
-  let newErr = null;
-  try {
-    await sNew.ensureReady();
-  } catch (err) {
-    newErr = err;
-  }
+  const newErr = await catchAsync(() => sNew.ensureReady());
   failModelRemaining = 0;
   check('new session model switch failure hard-fails instead of running on fallback', newErr?.code === 'MODEL_SWITCH_FAILED', newErr?.message ?? 'no error');
   check('failed initial model switch is not persisted as the session model', !saved('codex-strict-new', sNew.sessionId)?.config?.model);
 
-  const prevDelays = process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
-  process.env.AGENTD_MODEL_RETRY_DELAYS_MS = '0,0';
-  try {
+  await withEnv({ AGENTD_MODEL_RETRY_DELAYS_MS: '0,0' }, async () => {
     const client = new AcpClient('codex-client-guard', {
       type: 'codex',
       defaultCwd: 'C:/work/m',
@@ -288,38 +263,27 @@ check('a new session (reset context) is a new one, not the remembered one', fres
         if (params.configId === 'model' && rejectModel) throw new Error('Invalid params');
         return { configOptions: OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
       }
-      if (method === 'session/prompt') return { stopReason: 'end_turn' };
-      return {};
+      return method === 'session/prompt' ? { stopReason: 'end_turn' } : {};
     };
     await client.ensureReady();
     client.sessions.forgetProcess();
     clientCalls.length = 0;
     rejectModel = true;
-    let promptErr = null;
-    try {
-      await client.prompt('do not run on fallback');
-    } catch (err) {
-      promptErr = err;
-    }
+    const promptErr = await catchAsync(() => client.prompt('do not run on fallback'));
     check(
       'AcpClient.prompt aborts with MODEL_SWITCH_FAILED and never sends session/prompt',
       promptErr?.code === 'MODEL_SWITCH_FAILED' && !clientCalls.some((c) => c.method === 'session/prompt'),
       promptErr?.message ?? 'no error',
     );
-  } finally {
-    if (prevDelays === undefined) delete process.env.AGENTD_MODEL_RETRY_DELAYS_MS;
-    else process.env.AGENTD_MODEL_RETRY_DELAYS_MS = prevDelays;
-  }
+  });
 
   {
     const snapCalls = [];
     let resumeCount = 0;
     let availableSnapshot = ['cli-default', 'fast'];
     let current = 'cli-default';
-    const snapOpts = () => [
-      { id: 'model', currentValue: current, options: availableSnapshot.map((v) => ({ value: v, name: v })) },
-    ];
-    const snapReq = async (method, params) => {
+    const snapOpts = () => [{ id: 'model', currentValue: current, options: availableSnapshot.map((v) => ({ value: v, name: v })) }];
+    const sSnap = makeStrict('codex-static-snapshot', async (method, params) => {
       snapCalls.push({ method, params });
       if (method === 'session/new') {
         current = 'cli-default';
@@ -340,14 +304,6 @@ check('a new session (reset context) is a new one, not the remembered one', fres
         return { configOptions: snapOpts() };
       }
       return {};
-    };
-    const sSnap = new Sessions({
-      agent: { name: 'codex-static-snapshot', type: 'codex', spec: { defaultCwd: 'C:/work/m', model: 'fast' }, child: {}, busy: false },
-      request: snapReq,
-      init: async () => {},
-      enqueue: (fn) => fn(),
-      rulesMeta: () => ({}),
-      modelRetryDelaysMs: [0, 0],
     });
     await sSnap.ensureReady();
     sSnap.forgetProcess();
@@ -364,14 +320,13 @@ check('a new session (reset context) is a new one, not the remembered one', fres
   {
     let resumeCount = 0;
     let setCalls = 0;
-    const req = async (method, params) => {
+    const sCC = makeStrict('codex-refresh-direct', async (method, params) => {
       if (method === 'session/new') return { sessionId: 'CC1', configOptions: OPTIONS() };
       if (method === 'session/resume') {
         resumeCount += 1;
-        if (resumeCount === 1) return { sessionId: params.sessionId, configOptions: OPTIONS() };
         return {
           sessionId: params.sessionId,
-          configOptions: OPTIONS().map((o) => (o.id === 'model' ? { ...o, currentValue: 'fast' } : o)),
+          configOptions: resumeCount === 1 ? OPTIONS() : OPTIONS().map((o) => (o.id === 'model' ? { ...o, currentValue: 'fast' } : o)),
         };
       }
       if (method === 'session/set_config_option') {
@@ -380,14 +335,6 @@ check('a new session (reset context) is a new one, not the remembered one', fres
         return { configOptions: OPTIONS().map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o)) };
       }
       return {};
-    };
-    const sCC = new Sessions({
-      agent: { name: 'codex-refresh-direct', type: 'codex', spec: { defaultCwd: 'C:/work/m', model: 'fast' }, child: {}, busy: false },
-      request: req,
-      init: async () => {},
-      enqueue: (fn) => fn(),
-      rulesMeta: () => ({}),
-      modelRetryDelaysMs: [0, 0],
     });
     await sCC.ensureReady();
     sCC.forgetProcess();

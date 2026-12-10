@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ check('equal versions', compareVersions('1.19.1', '1.19.1') === 0);
 check('something that is not a version', compareVersions('latest', '1.0.0') === null && compareVersions(null, '1.0.0') === null);
 
 const base = mkdtempSync(join(tmpdir(), 'preflight-'));
+try {
 const scaffold = join(base, 'scaffold', 'node_modules');
 const global = join(base, 'global', 'node_modules');
 const put = (root, name, version) => {
@@ -422,6 +423,30 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
   });
   check('healthCheckDriver passes on valid ACP initialize handshake', okHealth.ok === true && okHealth.agent === 'fake-acp 1.0', JSON.stringify(okHealth));
+
+  const envAdapter = join(base, 'fake-acp-env.mjs');
+  writeFileSync(
+    envAdapter,
+    `process.stdin.on('data', (d) => {
+      for (const l of String(d).split('\\n').filter(Boolean)) {
+        const m = JSON.parse(l);
+        if (m.method === 'initialize') console.log(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'env-acp', version: process.env.HOST_HANDSHAKE_FLAG || 'missing' } } }));
+      }
+    });`,
+  );
+  const envHealth = await healthCheckDriver({
+    driver: {
+      type: 'claude',
+      envFn: () => ({ HOST_HANDSHAKE_FLAG: 'from-host-settings' }),
+      launch: () => ({ cmd: process.execPath, args: [envAdapter], env: {}, missing: [] }),
+    },
+    install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
+  });
+  check(
+    'healthCheckDriver preserves host driver.envFn during native protocol handshake',
+    envHealth.ok === true && envHealth.agent === 'env-acp from-host-settings',
+    JSON.stringify(envHealth),
+  );
   const badHealth = await healthCheckDriver({
     driver: { type: 'codex', launch: () => ({ cmd: process.execPath, args: [badAdapter], env: {}, missing: [] }) },
     install: { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null },
@@ -702,6 +727,12 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')),
       JSON.stringify({ status: ro.status, manifestExists: existsSync(join(isoData, 'global', 'clis.json')), stderr: ro.stderr }),
     );
+  }
+}
+} finally {
+  try {
+    rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+  } catch {
   }
 }
 

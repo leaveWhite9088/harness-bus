@@ -1,4 +1,4 @@
-import { pool } from '../../core/pool/index.mjs';
+import { pool, providerChoiceOf } from '../../core/pool/index.mjs';
 import { discoverProviderModels, getProvider, listProviders, providerClis, providerSupport, removeProvider, saveProvider, testProviderAll } from '../../core/providers/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
@@ -6,12 +6,7 @@ import { allocEvent, publish } from '../events.mjs';
 function usedBy(id, type, scopedWorkspaceId = null) {
   const prefix = scopedWorkspaceId ? `${scopedWorkspaceId}~` : null;
   return [...pool.values()]
-    .filter(
-      (a) =>
-        (typeof a.spec.provider === 'function' ? a.spec.provider() : a.spec.provider)?.id === id &&
-        (!type || a.type === type) &&
-        (!prefix || a.name.startsWith(prefix)),
-    )
+    .filter((a) => providerChoiceOf(a.spec)?.id === id && (!type || a.type === type) && (!prefix || a.name.startsWith(prefix)))
     .map((a) => a.name);
 }
 

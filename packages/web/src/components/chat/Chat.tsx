@@ -1,19 +1,58 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUpToLine, X } from 'lucide-react';
+import { ArrowDown, ArrowUpToLine, ChevronRight, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
 import { Logo } from '@/components/ui/logo';
+import { Button, Dot } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { useSelectedThread, useThreadsQuery } from '@/hooks/queries';
+import { useClock } from '@/hooks/useClock';
 import { useConversation } from '@/hooks/useConversation';
 import { api, enc } from '@/lib/api';
 import { DEFAULT_VISIBLE_BLOCKS, groupBlocks, sliceVisibleBlocks } from '@/lib/conversation';
+import { took } from '@/lib/format';
+import type { Item, Turn } from '@/lib/types';
 import { useUi } from '@/store';
 import { Composer } from './Composer';
 import { Message } from './Message';
-import { ThoughtBlock } from './ThoughtBlock';
 import { ToolGroup } from './ToolGroup';
-import { TurnStatus } from './TurnStatus';
+
+function ThoughtBlock({ item }: { item: Extract<Item, { kind: 'thought' }> }) {
+  return (
+    <details className="group -my-1 text-[12.5px] text-muted">
+      <summary className="trace-summary flex w-fit max-w-full items-center gap-1.5">
+        <ChevronRight className="size-3 shrink-0 transition-transform group-open:rotate-90" />
+        <span className="whitespace-nowrap">{item.live ? '思考中…' : '思考过程'}{item.chars ? ` · ${item.chars} 字` : item.live ? ` · ${item.text.length} 字` : ''}</span>
+      </summary>
+      <pre className="trace-panel m-0 max-h-72 overflow-auto py-2 pr-3 pl-3 font-sans text-[12.5px] leading-[1.6] wrap-anywhere whitespace-pre-wrap">{item.text}</pre>
+    </details>
+  );
+}
+
+function TurnStatus({ turn }: { turn: Turn }) {
+  const now = useClock(true);
+  return (
+    <div role="status" className="mx-auto flex max-w-[740px] items-center gap-2 px-6 pb-3 text-[12.5px] text-muted">
+      <Dot state="busy" />
+      <span>{turn.phase} · 已用 {took(Math.max(0, now - turn.startedAt))}</span>
+    </div>
+  );
+}
+
+function NoticeCard({ title, detail, actionLabel, onAction }: { title: string; detail: string; actionLabel: string; onAction: () => void }) {
+  return (
+    <div className="mx-auto mt-[14vh] max-w-[520px] px-6">
+      <div className="notebook-card grid gap-2.5">
+        <h2 className="m-0 text-[16px] font-semibold text-ink">{title}</h2>
+        <p className="m-0 text-[13px] text-muted">{detail}</p>
+        <div>
+          <Button size="sm" onClick={onAction}>
+            {actionLabel}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function EmptyState({ hasThread }: { hasThread: boolean }) {
   return (
@@ -170,11 +209,11 @@ export function Chat() {
     }
   };
 
-  const cancelJob = async (key: string, jobId: string) => {
+  const runJobAction = async (jobId: string, fn: () => Promise<void>) => {
     if (busyJobId) return;
     setBusyJobId(jobId);
     try {
-      await api('POST', `/api/threads/${enc(key)}/cancel`, { jobId });
+      await fn();
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -183,19 +222,16 @@ export function Chat() {
     }
   };
 
-  const promoteJob = async (key: string, jobId: string) => {
-    if (busyJobId) return;
-    setBusyJobId(jobId);
-    try {
+  const cancelJob = (key: string, jobId: string) =>
+    runJobAction(jobId, async () => {
+      await api('POST', `/api/threads/${enc(key)}/cancel`, { jobId });
+    });
+
+  const promoteJob = (key: string, jobId: string) =>
+    runJobAction(jobId, async () => {
       const res = await api<{ moved?: boolean; detail?: { reason?: string } }>('POST', `/api/threads/${enc(key)}/promote`, { jobId });
       if (res?.moved === false) toast(res.detail?.reason || '该任务已在最前或已开始执行');
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusyJobId(null);
-      await qc.invalidateQueries({ queryKey: ['threads'] });
-    }
-  };
+    });
 
   const clearAllWaiting = async () => {
     if (!thread) return;
@@ -214,30 +250,15 @@ export function Chat() {
         <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
           <div ref={content}>
             {!thread && threadsQuery.isError ? (
-              <div className="mx-auto mt-[14vh] max-w-[520px] px-6">
-                <div className="notebook-card grid gap-2.5">
-                  <h2 className="m-0 text-[16px] font-semibold text-ink">无法连接到 Harness Bus 后台</h2>
-                  <p className="m-0 text-[13px] text-muted">{(threadsQuery.error as Error)?.message || '请确认本地守护进程或网关正在运行。'}</p>
-                  <div>
-                    <Button size="sm" onClick={() => void threadsQuery.refetch()}>
-                      重新连接
-                    </Button>
-                  </div>
-                </div>
-              </div>
+              <NoticeCard
+                title="无法连接到 Harness Bus 后台"
+                detail={(threadsQuery.error as Error)?.message || '请确认本地守护进程或网关正在运行。'}
+                actionLabel="重新连接"
+                onAction={() => void threadsQuery.refetch()}
+              />
             ) : list.length === 0 ? (
               loading ? null : loadError ? (
-                <div className="mx-auto mt-[14vh] max-w-[520px] px-6">
-                  <div className="notebook-card grid gap-2.5">
-                    <h2 className="m-0 text-[16px] font-semibold text-ink">加载对话记录失败</h2>
-                    <p className="m-0 text-[13px] text-muted">{loadError}</p>
-                    <div>
-                      <Button size="sm" onClick={() => void retry()}>
-                        重新加载
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+                <NoticeCard title="加载对话记录失败" detail={loadError} actionLabel="重新加载" onAction={() => void retry()} />
               ) : (
                 <EmptyState hasThread={Boolean(thread)} />
               )

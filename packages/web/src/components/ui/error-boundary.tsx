@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { useUi } from '@/store';
-import { Button } from './button';
+import { Button } from './primitives';
 
 interface Props {
   children: ReactNode;

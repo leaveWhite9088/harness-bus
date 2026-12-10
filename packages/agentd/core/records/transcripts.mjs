@@ -114,18 +114,12 @@ export function readTranscript(instance, sessionId, { afterSeq = 0, limit = 200,
   return { agent: instance, sessionId, recorded: true, total, entries, hasMore: total - after > max };
 }
 
-export function forgetTranscripts(project) {
-  const prefix = workspaceDir(project);
+function forgetByPrefix(prefix) {
   const prefixWithSep = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
   for (const key of indexes.keys()) {
     if (key === prefix || key.startsWith(prefixWithSep)) indexes.delete(key);
   }
 }
 
-export function forgetTranscriptsForInstance(instance) {
-  const prefix = dirFor(instance);
-  const prefixWithSep = prefix.endsWith(sep) ? prefix : `${prefix}${sep}`;
-  for (const key of indexes.keys()) {
-    if (key === prefix || key.startsWith(prefixWithSep)) indexes.delete(key);
-  }
-}
+export const forgetTranscripts = (project) => forgetByPrefix(workspaceDir(project));
+export const forgetTranscriptsForInstance = (instance) => forgetByPrefix(dirFor(instance));

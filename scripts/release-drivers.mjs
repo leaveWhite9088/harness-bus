@@ -7,15 +7,15 @@ export const DEFAULT_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 export const CLI_MATRIX_BEGIN = '<!-- BEGIN:CLI_VERSIONS_TABLE -->';
 export const CLI_MATRIX_END = '<!-- END:CLI_VERSIONS_TABLE -->';
 
-const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+export const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 const SKIP_DRIVER_DIRS = new Set(['shared', 'probes', 'test', 'node_modules']);
 
-const isValidSemver = (v) => typeof v === 'string' && SEMVER_RE.test(v.trim());
+export const isValidSemver = (v) => typeof v === 'string' && SEMVER_RE.test(v.trim());
 
-function compareSemver(a, b) {
+export function compareSemver(a, b) {
   const ma = SEMVER_RE.exec(String(a || '').trim());
   const mb = SEMVER_RE.exec(String(b || '').trim());
-  if (!ma || !mb) return String(a).localeCompare(String(b));
+  if (!ma || !mb) throw new Error(`Invalid semver comparison: "${a}" vs "${b}"`);
   for (let i = 1; i <= 3; i += 1) {
     const diff = Number(ma[i]) - Number(mb[i]);
     if (diff !== 0) return diff > 0 ? 1 : -1;
@@ -23,8 +23,7 @@ function compareSemver(a, b) {
   const pa = ma[4] || '';
   const pb = mb[4] || '';
   if (!pa && !pb) return 0;
-  if (!pa) return 1;
-  if (!pb) return -1;
+  if (!pa || !pb) return pa ? -1 : 1;
   const paParts = pa.split('.');
   const pbParts = pb.split('.');
   for (let i = 0; i < Math.max(paParts.length, pbParts.length); i += 1) {
@@ -41,6 +40,23 @@ function compareSemver(a, b) {
   return 0;
 }
 
+export function isMainScript(metaUrl) {
+  if (!process.argv[1]) return false;
+  const a = resolve(process.argv[1]);
+  const b = resolve(fileURLToPath(metaUrl));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function extractStringConsts(code) {
+  const consts = {};
+  for (const m of code.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
+    consts[m[1]] = m[2];
+  }
+  return consts;
+}
+
 export function collectDriverPackages(root = DEFAULT_ROOT) {
   const driversDir = join(root, 'packages', 'drivers');
   if (!existsSync(driversDir)) return [];
@@ -50,27 +66,16 @@ export function collectDriverPackages(root = DEFAULT_ROOT) {
     const file = join(driversDir, name, 'index.mjs');
     if (!existsSync(file)) continue;
     const code = readFileSync(file, 'utf8');
-    const consts = {};
-    for (const m of code.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
-      consts[m[1]] = m[2];
-    }
-    const extractList = (field, kind) => {
+    const consts = extractStringConsts(code);
+    for (const [field, kind] of [['packages', 'npm'], ['binaries', 'binary']]) {
       const block = new RegExp(`\\b${field}\\s*:\\s*\\[([\\s\\S]*?)\\]`).exec(code);
-      if (!block) return;
+      if (!block) continue;
       for (const m of block[1].matchAll(/\{\s*name\s*:\s*(?:['"]([^'"]+)['"]|([A-Za-z_$][A-Za-z0-9_$]*))\s*,\s*version\s*:\s*['"]([^'"]+)['"]\s*\}/g)) {
         const pkgName = m[1] ?? consts[m[2]] ?? null;
         if (!pkgName) continue;
-        entries.push({
-          driver: name,
-          file: relative(root, file).replace(/\\/g, '/'),
-          kind,
-          name: pkgName,
-          version: m[3],
-        });
+        entries.push({ driver: name, file: relative(root, file).replace(/\\/g, '/'), kind, name: pkgName, version: m[3] });
       }
-    };
-    extractList('packages', 'npm');
-    extractList('binaries', 'binary');
+    }
   }
   return entries;
 }
@@ -121,19 +126,12 @@ export function syncDriverVersions(root = DEFAULT_ROOT, updates = [], { dryRun =
   for (const [relFile, list] of byFile) {
     const abs = join(root, relFile);
     const prev = readFileSync(abs, 'utf8');
-    const consts = {};
-    for (const m of prev.matchAll(/\bconst\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*['"]([^'"]+)['"]\s*;/g)) {
-      consts[m[1]] = m[2];
-    }
+    const consts = extractStringConsts(prev);
     let next = prev;
     for (const u of list) {
-      const escOld = u.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const escOld = escapeRe(u.version);
       if (u.name) {
-        const escName = u.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const identNames = Object.entries(consts)
-          .filter(([, val]) => val === u.name)
-          .map(([k]) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        const nameAlts = [`['"]${escName}['"]`, ...identNames];
+        const nameAlts = [`['"]${escapeRe(u.name)}['"]`, ...Object.entries(consts).filter(([, v]) => v === u.name).map(([k]) => escapeRe(k))];
         next = next.replace(
           new RegExp(`(\\{\\s*name\\s*:\\s*(?:${nameAlts.join('|')})\\s*,\\s*version\\s*:\\s*['"])${escOld}(['"])`),
           `$1${u.latest}$2`,
@@ -219,59 +217,44 @@ function replaceMatrixBlock(raw, rendered) {
   return { found: true, content: `${before}${eol}${body}${eol}${after}` };
 }
 
-export function checkDriverDocs(root = DEFAULT_ROOT, { catalog = null } = {}) {
+function prepareDriverDocs(root, catalog) {
   const docPath = join(root, 'SETUP_FOR_AI.md');
-  if (!existsSync(docPath)) return { ok: true, checked: false, mismatches: [] };
+  if (!existsSync(docPath)) return null;
   const resolvedCatalog = catalog ?? loadCliCatalog(root);
-  if (!resolvedCatalog) return { ok: true, checked: false, mismatches: [] };
+  if (!resolvedCatalog) return null;
   const raw = readFileSync(docPath, 'utf8');
-  const rendered = renderCliMatrixMarkdown(resolvedCatalog);
-  const replaced = replaceMatrixBlock(raw, rendered);
-  if (!replaced.found) {
+  return { docPath, raw, replaced: replaceMatrixBlock(raw, renderCliMatrixMarkdown(resolvedCatalog)) };
+}
+
+export function checkDriverDocs(root = DEFAULT_ROOT, { catalog = null } = {}) {
+  const prep = prepareDriverDocs(root, catalog);
+  if (!prep) return { ok: true, checked: false, mismatches: [] };
+  if (!prep.replaced.found) {
     return {
       ok: false,
       checked: true,
-      mismatches: [
-        {
-          location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)',
-          expected: `${CLI_MATRIX_BEGIN} ... ${CLI_MATRIX_END}`,
-          actual: 'missing auto-sync markers',
-        },
-      ],
+      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: `${CLI_MATRIX_BEGIN} ... ${CLI_MATRIX_END}`, actual: 'missing auto-sync markers' }],
     };
   }
-  const normalize = (s) => s.replace(/\r\n/g, '\n');
-  if (normalize(raw) !== normalize(replaced.content)) {
+  const norm = (s) => s.replace(/\r\n/g, '\n');
+  if (norm(prep.raw) !== norm(prep.replaced.content)) {
     return {
       ok: false,
       checked: true,
-      mismatches: [
-        {
-          location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)',
-          expected: 'synced with packages/drivers',
-          actual: 'out of date (run: npm run release:drivers -- --sync-docs)',
-        },
-      ],
+      mismatches: [{ location: 'SETUP_FOR_AI.md (CLI_VERSIONS_TABLE)', expected: 'synced with packages/drivers', actual: 'out of date (run: npm run release:drivers -- --sync-docs)' }],
     };
   }
   return { ok: true, checked: true, mismatches: [] };
 }
 
 export function syncDriverDocs(root = DEFAULT_ROOT, { dryRun = false, catalog = null } = {}) {
-  const docPath = join(root, 'SETUP_FOR_AI.md');
-  if (!existsSync(docPath)) return { changedFiles: [], dryRun, skipped: true };
-  const resolvedCatalog = catalog ?? loadCliCatalog(root);
-  if (!resolvedCatalog) return { changedFiles: [], dryRun, skipped: true };
-  const prev = readFileSync(docPath, 'utf8');
-  const rendered = renderCliMatrixMarkdown(resolvedCatalog);
-  const replaced = replaceMatrixBlock(prev, rendered);
-  if (!replaced.found) {
-    throw new Error(`Missing ${CLI_MATRIX_BEGIN} / ${CLI_MATRIX_END} markers in SETUP_FOR_AI.md`);
-  }
+  const prep = prepareDriverDocs(root, catalog);
+  if (!prep) return { changedFiles: [], dryRun, skipped: true };
+  if (!prep.replaced.found) throw new Error(`Missing ${CLI_MATRIX_BEGIN} / ${CLI_MATRIX_END} markers in SETUP_FOR_AI.md`);
   const changedFiles = [];
-  if (replaced.content !== prev) {
+  if (prep.replaced.content !== prep.raw) {
     changedFiles.push('SETUP_FOR_AI.md');
-    if (!dryRun) writeFileSync(docPath, replaced.content, 'utf8');
+    if (!dryRun) writeFileSync(prep.docPath, prep.replaced.content, 'utf8');
   }
   return { changedFiles, dryRun, skipped: false };
 }
@@ -340,13 +323,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   }
 }
 
-const isMain =
-  process.argv[1] &&
-  (process.platform === 'win32'
-    ? resolve(process.argv[1]).toLowerCase() === resolve(fileURLToPath(import.meta.url)).toLowerCase()
-    : resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url)));
-
-if (isMain) {
+if (isMainScript(import.meta.url)) {
   main().catch((err) => {
     console.error(`✗ ${err.message}`);
     process.exit(1);

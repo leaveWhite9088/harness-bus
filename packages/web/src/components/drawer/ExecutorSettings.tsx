@@ -1,10 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/confirm';
-import { Field } from '@/components/ui/field';
+import { Button, Field, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
-import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
 import {
   useCatalog,
@@ -19,7 +17,6 @@ import { api, enc } from '@/lib/api';
 import { effortOptions, modelLabel, modelName } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { useUi } from '@/store';
-import { DraftActions } from './parts';
 import { RuntimeFields } from './RuntimeFields';
 
 export function ExecutorSettings({ t }: { t: ThreadItem }) {
@@ -65,17 +62,12 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     { value: '', label: defaultModel ? `默认（${modelName(catalog, defaultModel)}）` : '默认' },
     ...(catalog?.models ?? []).map((x) => ({ value: x.value, label: modelLabel(x.value, x.name) })),
   ];
-  if (current && !options.some((o) => o.value === current)) {
-    options.push({ value: current, label: modelName(catalog, current) ?? current });
-  }
-  if (v.model && !options.some((o) => o.value === v.model)) {
-    options.push({ value: v.model, label: modelName(catalog, v.model) ?? v.model });
+  for (const extra of [current, v.model]) {
+    if (extra && !options.some((o) => o.value === extra)) options.push({ value: extra, label: modelName(catalog, extra) ?? extra });
   }
 
   const roleOptions = [{ value: '', label: '不指定角色' }, ...roles.map((r) => ({ value: r.id, label: `${r.name} (${r.id})` }))];
-  if (v.role && !roleOptions.some((o) => o.value === v.role)) {
-    roleOptions.push({ value: v.role, label: v.role });
-  }
+  if (v.role && !roleOptions.some((o) => o.value === v.role)) roleOptions.push({ value: v.role, label: v.role });
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -228,13 +220,16 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             },
           }}
         />
-        <DraftActions
-          dirty={draft.dirty || Boolean(t.providerDetached)}
-          canUndo={draft.dirty}
-          valid={!busy && !saving}
-          submitText={saving ? '保存中…' : t.providerDetached && !draft.dirty ? '确认使用自带登录' : '提交修改'}
-          onUndo={draft.undo}
-        />
+        <div className="mt-1 flex items-center justify-end gap-3">
+          {draft.dirty ? (
+            <Button variant="link" onClick={draft.undo}>
+              撤销修改
+            </Button>
+          ) : null}
+          <Button type="submit" variant="primary" className="px-4" disabled={!(draft.dirty || Boolean(t.providerDetached)) || busy || saving}>
+            {saving ? '保存中…' : t.providerDetached && !draft.dirty ? '确认使用自带登录' : '提交修改'}
+          </Button>
+        </div>
         {busy ? (
           <p className="m-0 text-[11.5px] leading-relaxed text-warn">
             运行中暂不可修改配置或重置上下文，请先停止或等本轮结束

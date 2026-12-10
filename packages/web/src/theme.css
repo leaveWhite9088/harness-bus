@@ -56,32 +56,6 @@
   --bubble-shadow: 1.5px 1.5px 0 rgba(36, 38, 43, 0.06);
   --card-shadow: 2px 2px 0 rgba(36, 38, 43, 0.08);
   --pop-shadow: 0 6px 20px rgba(36, 38, 43, 0.09), 2px 2px 0 rgba(36, 38, 43, 0.07);
-
-  /* 7. 各原生 CLI 马卡龙标签 */
-  --mcode-bg: #e5ddf3;
-  --mcode-ink: #5d4b8c;
-  --dsh-bg: #dae7f4;
-  --dsh-ink: #3c618c;
-  --pi-bg: #dbe9d5;
-  --pi-ink: #4b7549;
-  --opencode-bg: #d4e9e4;
-  --opencode-ink: #3d706a;
-  --claude-bg: #f6e0cf;
-  --claude-ink: #9a5b34;
-  --codex-bg: #e6e3da;
-  --codex-ink: #4a4f5c;
-  --kimi-bg: #f4dde6;
-  --kimi-ink: #8a4162;
-  --agy-bg: #dde3f6;
-  --agy-ink: #3f5194;
-  --qoder-bg: #d6eef5;
-  --qoder-ink: #2c677a;
-  --grok-bg: #efe3d2;
-  --grok-ink: #7a5228;
-  --stepcode-bg: #dcebf4;
-  --stepcode-ink: #2b5c7a;
-  --other-bg: #eae5d9;
-  --other-ink: #575c68;
 }
 
 /* 深色模式（暖炭制图板 + 柔雾钢笔靛蓝，由 data-theme="dark" 统一驱动） */
@@ -126,31 +100,6 @@
   --bubble-shadow: 1.5px 1.5px 0 rgba(0, 0, 0, 0.28);
   --card-shadow: 2px 2px 0 rgba(0, 0, 0, 0.34);
   --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.44), 2px 2px 0 rgba(0, 0, 0, 0.32);
-
-  --mcode-bg: #352f4a;
-  --mcode-ink: #cdc1ee;
-  --dsh-bg: #263649;
-  --dsh-ink: #aac7e8;
-  --pi-bg: #293b2a;
-  --pi-ink: #bad9b2;
-  --opencode-bg: #243d3b;
-  --opencode-ink: #a9d4cd;
-  --claude-bg: #443328;
-  --claude-ink: #f0c5a7;
-  --codex-bg: #2d3442;
-  --codex-ink: #c6d0df;
-  --kimi-bg: #432a36;
-  --kimi-ink: #ebbad0;
-  --agy-bg: #29304d;
-  --agy-ink: #b8c6f2;
-  --qoder-bg: #223b44;
-  --qoder-ink: #9ed7e8;
-  --grok-bg: #3f3326;
-  --grok-ink: #e8c79e;
-  --stepcode-bg: #233847;
-  --stepcode-ink: #a6d0eb;
-  --other-bg: #2c303a;
-  --other-ink: #b8bcc7;
 }
 
 @theme inline {
@@ -231,19 +180,32 @@
   /* 温和暖黄荧光警示条 */
   .notice-warn { @apply rounded-lg border border-warn-line bg-warn-bg text-warn; }
 
-  /* 原生 CLI 马卡龙标签 */
-  .cli-chip { background: var(--other-bg); color: var(--other-ink); }
-  .cli-chip[data-cli='mcode'] { background: var(--mcode-bg); color: var(--mcode-ink); }
-  .cli-chip[data-cli='dsh'] { background: var(--dsh-bg); color: var(--dsh-ink); }
-  .cli-chip[data-cli='pi'] { background: var(--pi-bg); color: var(--pi-ink); }
-  .cli-chip[data-cli='opencode'] { background: var(--opencode-bg); color: var(--opencode-ink); }
-  .cli-chip[data-cli='claude'] { background: var(--claude-bg); color: var(--claude-ink); }
-  .cli-chip[data-cli='codex'] { background: var(--codex-bg); color: var(--codex-ink); }
-  .cli-chip[data-cli='kimi'] { background: var(--kimi-bg); color: var(--kimi-ink); }
-  .cli-chip[data-cli='agy'] { background: var(--agy-bg); color: var(--agy-ink); }
-  .cli-chip[data-cli='qoder'] { background: var(--qoder-bg); color: var(--qoder-ink); }
-  .cli-chip[data-cli='grok'] { background: var(--grok-bg); color: var(--grok-ink); }
-  .cli-chip[data-cli='stepcode'] { background: var(--stepcode-bg); color: var(--stepcode-ink); }
+  /* 原生 CLI 马卡龙标签（浅色 / 深色） */
+  .cli-chip { background: #eae5d9; color: #575c68; }
+  .cli-chip[data-cli='mcode'] { background: #e5ddf3; color: #5d4b8c; }
+  .cli-chip[data-cli='dsh'] { background: #dae7f4; color: #3c618c; }
+  .cli-chip[data-cli='pi'] { background: #dbe9d5; color: #4b7549; }
+  .cli-chip[data-cli='opencode'] { background: #d4e9e4; color: #3d706a; }
+  .cli-chip[data-cli='claude'] { background: #f6e0cf; color: #9a5b34; }
+  .cli-chip[data-cli='codex'] { background: #e6e3da; color: #4a4f5c; }
+  .cli-chip[data-cli='kimi'] { background: #f4dde6; color: #8a4162; }
+  .cli-chip[data-cli='agy'] { background: #dde3f6; color: #3f5194; }
+  .cli-chip[data-cli='qoder'] { background: #d6eef5; color: #2c677a; }
+  .cli-chip[data-cli='grok'] { background: #efe3d2; color: #7a5228; }
+  .cli-chip[data-cli='stepcode'] { background: #dcebf4; color: #2b5c7a; }
+
+  :root[data-theme='dark'] .cli-chip { background: #2c303a; color: #b8bcc7; }
+  :root[data-theme='dark'] .cli-chip[data-cli='mcode'] { background: #352f4a; color: #cdc1ee; }
+  :root[data-theme='dark'] .cli-chip[data-cli='dsh'] { background: #263649; color: #aac7e8; }
+  :root[data-theme='dark'] .cli-chip[data-cli='pi'] { background: #293b2a; color: #bad9b2; }
+  :root[data-theme='dark'] .cli-chip[data-cli='opencode'] { background: #243d3b; color: #a9d4cd; }
+  :root[data-theme='dark'] .cli-chip[data-cli='claude'] { background: #443328; color: #f0c5a7; }
+  :root[data-theme='dark'] .cli-chip[data-cli='codex'] { background: #2d3442; color: #c6d0df; }
+  :root[data-theme='dark'] .cli-chip[data-cli='kimi'] { background: #432a36; color: #ebbad0; }
+  :root[data-theme='dark'] .cli-chip[data-cli='agy'] { background: #29304d; color: #b8c6f2; }
+  :root[data-theme='dark'] .cli-chip[data-cli='qoder'] { background: #223b44; color: #9ed7e8; }
+  :root[data-theme='dark'] .cli-chip[data-cli='grok'] { background: #3f3326; color: #e8c79e; }
+  :root[data-theme='dark'] .cli-chip[data-cli='stepcode'] { background: #233847; color: #a6d0eb; }
 
   /* 工具输出块：默认暖纸底，成功薄荷绿、失败柔和朱红 */
   .tint-block { @apply m-0 max-h-64 overflow-auto rounded-md border border-line-2/80 bg-code px-3 py-2 font-mono text-xs leading-[1.55] wrap-anywhere whitespace-pre-wrap text-ink-2; }

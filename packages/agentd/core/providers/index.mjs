@@ -1,5 +1,6 @@
 export {
   PROVIDERS_FILE,
+  channelsForCli,
   checkEndpoint,
   cleanInstanceProvider,
   cleanupInstanceProvider,

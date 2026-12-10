@@ -14,32 +14,22 @@ export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qod
 export const driverTypes = Object.keys(drivers);
 export const getDriver = (type) => drivers[type] ?? null;
 
-export function wantedPackages() {
+function collectWanted(field, withMatch = false) {
   const byName = new Map();
   for (const d of Object.values(drivers)) {
-    for (const p of d.packages) {
-      const row = byName.get(p.name) ?? { name: p.name, version: p.version, types: [] };
-      if (row.version !== p.version) throw new Error(`drivers disagree on ${p.name}: ${row.version} and ${p.version}`);
+    for (const item of d[field] ?? []) {
+      const row = byName.get(item.name) ?? { name: item.name, version: item.version, types: [], ...(withMatch && d.binaryMatch ? { match: d.binaryMatch } : {}) };
+      if (row.version !== item.version) throw new Error(`drivers disagree on ${item.name}: ${row.version} and ${item.version}`);
+      if (withMatch && d.binaryMatch && !row.match) row.match = d.binaryMatch;
       row.types.push(d.type);
-      byName.set(p.name, row);
+      byName.set(item.name, row);
     }
   }
   return [...byName.values()];
 }
 
-export function wantedBinaries() {
-  const byName = new Map();
-  for (const d of Object.values(drivers)) {
-    for (const b of d.binaries ?? []) {
-      const row = byName.get(b.name) ?? { name: b.name, version: b.version, types: [], ...(d.binaryMatch ? { match: d.binaryMatch } : {}) };
-      if (row.version !== b.version) throw new Error(`drivers disagree on ${b.name}: ${row.version} and ${b.version}`);
-      if (d.binaryMatch && !row.match) row.match = d.binaryMatch;
-      row.types.push(d.type);
-      byName.set(b.name, row);
-    }
-  }
-  return [...byName.values()];
-}
+export const wantedPackages = () => collectWanted('packages');
+export const wantedBinaries = () => collectWanted('binaries', true);
 
 export function describeDriverInstall(driver) {
   if (!driver) return null;
@@ -75,10 +65,11 @@ export function cliCatalog() {
   return Object.values(drivers).map((d) => describeDriverInstall(d));
 }
 
-export { binaryEnvKey, defaultBinDirs, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, killProcessTree, packageBin, prioritizeBinDirs, spawnCommandSpec } from './shared/index.mjs';
+export { binaryEnvKey, defaultBinDirs, fallbackNodeModuleRoots, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, isFileSafe, killProcessTree, packageBin, prioritizeBinDirs, probeNpmGlobalRoot, readJsonSafe, slash, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
   applyProvider,
+  buildProbeEnv,
   checkEndpoint,
   discoverModels,
   probeDriver,

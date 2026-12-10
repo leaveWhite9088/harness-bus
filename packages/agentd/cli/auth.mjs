@@ -1,5 +1,5 @@
 import { isRunning, readOfflineProviders } from '../client/index.mjs';
-import { callerMeta, runPreflightAsync, withDaemon } from './common.mjs';
+import { callerMeta, parseJsonOr, runPreflightAsync, withDaemon } from './common.mjs';
 
 const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
 const READY_WORD = { authenticated: '已登录', 'channel-ready': '渠道可用', unconfigured: '未就绪', unknown: '无法判断', 'not-installed': '未安装' };
@@ -100,29 +100,26 @@ function guidanceFor(r) {
   return base;
 }
 
+const rowHead = (r, ready) => `  ${READY_MARK[ready] ?? '?'} ${String(r.type).padEnd(10)} ${(READY_WORD[ready] ?? ready).padEnd(6)}`;
+const nativeNoteOf = (r) => (r.state === 'unauthenticated' ? '原生未登录' : '原生登录态未确认');
+const envGapOf = (r) => [...(r.daemonEnvGap ?? []), ...(r.daemonDirEnvGap ?? [])];
+
 export function formatAuthReport(report) {
   const lines = ['=== Harness Bus 可用与登录状态 ==='];
   for (const r of report.results ?? []) {
     const ready = effectiveReadiness(r);
-    const mark = READY_MARK[ready] ?? '?';
-    const word = READY_WORD[ready] ?? ready;
     let detail = r.detail ?? '';
-    if (ready === 'authenticated' && r.channels?.length) {
-      detail = `${detail}${detail ? '；' : ''}另配渠道: ${r.channels.join(', ')}`;
-    } else if (ready === 'channel-ready') {
-      const nativeNote = r.state === 'unauthenticated' ? '原生未登录' : '原生登录态未确认';
-      detail = `已绑定渠道: ${r.channels.join(', ')}（${nativeNote}）`;
-    }
-    lines.push(`  ${mark} ${String(r.type).padEnd(10)} ${word.padEnd(6)} ${detail}`.trimEnd());
+    if (ready === 'authenticated' && r.channels?.length) detail = `${detail}${detail ? '；' : ''}另配渠道: ${r.channels.join(', ')}`;
+    else if (ready === 'channel-ready') detail = `已绑定渠道: ${r.channels.join(', ')}（${nativeNoteOf(r)}）`;
+    lines.push(`${rowHead(r, ready)} ${detail}`.trimEnd());
     for (const g of guidanceFor(r)) lines.push(`      ${g}`);
   }
 
   lines.push('');
   if (report.daemon) {
     lines.push(`守护进程: pid ${report.daemon.pid ?? '?'}${report.daemon.startedAt ? `（启动于 ${report.daemon.startedAt}）` : ''}`);
-    const gaps = (report.results ?? []).filter((r) => r.daemonEnvGap?.length || r.daemonDirEnvGap?.length);
-    for (const r of gaps) {
-      const missing = [...(r.daemonEnvGap ?? []), ...(r.daemonDirEnvGap ?? [])];
+    const gaps = (report.results ?? []).map((r) => [r, envGapOf(r)]).filter(([, m]) => m.length);
+    for (const [r, missing] of gaps) {
       lines.push(`  ⚠ ${r.type}: 当前终端有 ${missing.join(', ')}，但守护进程的环境里没有；现在派活可能找不到凭证或配置目录。`);
       lines.push('     先运行 "hbus stop"，下次调用会按当前终端环境重新拉起守护进程。');
     }
@@ -131,8 +128,7 @@ export function formatAuthReport(report) {
     lines.push('守护进程: 未运行，或版本较旧读不到它的环境（下次调用会按当前终端环境拉起，凭证环境变量会被继承）。');
   }
 
-  lines.push('');
-  lines.push('提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI（支持设备码的工具可手动运行 "hbus auth login <cli>" 获取链接后在浏览器自行确认）。');
+  lines.push('', '提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI（支持设备码的工具可手动运行 "hbus auth login <cli>" 获取链接后在浏览器自行确认）。');
   return lines.join('\n');
 }
 
@@ -142,38 +138,21 @@ export function formatAuthBrief(report) {
   if (!rows.length) return ['  · (没有已安装的原生 CLI)'];
   const lines = rows.map((r) => {
     const ready = effectiveReadiness(r);
-    const mark = READY_MARK[ready] ?? '?';
-    const word = READY_WORD[ready] ?? ready;
-    const head = `  ${mark} ${String(r.type).padEnd(10)} ${word.padEnd(6)}`;
-    if (ready === 'authenticated') {
-      const ch = r.channels?.length ? `（另配渠道: ${r.channels.join(', ')}）` : '';
-      return `${head} ${r.detail ?? ''}${ch}`.trimEnd();
-    }
-    if (ready === 'channel-ready') {
-      const nativeNote = r.state === 'unauthenticated' ? '原生未登录' : '原生登录态未确认';
-      return `${head} 已配渠道 ${r.channels.join(', ')}（${nativeNote}）`;
-    }
+    const head = rowHead(r, ready);
+    if (ready === 'authenticated') return `${head} ${r.detail ?? ''}${r.channels?.length ? `（另配渠道: ${r.channels.join(', ')}）` : ''}`.trimEnd();
+    if (ready === 'channel-ready') return `${head} 已配渠道 ${r.channels.join(', ')}（${nativeNoteOf(r)}）`;
     const supportsProvider = inferSupportsProvider(r);
     if (ready === 'unconfigured') {
-      if (supportsProvider) {
-        const loginPart = r.login ? `可运行 "${r.login}" 登录官方` : '可完成官方登录';
-        return `${head} ${loginPart}，或通过 "hbus ui" / "hbus provider add" 配置第三方渠道`;
-      }
-      const loginPart = r.login ? `在终端运行 "${r.login}" 完成官方登录` : '在终端完成官方登录';
-      return `${head} ${loginPart}（不支持第三方渠道）`;
+      return supportsProvider
+        ? `${head} ${r.login ? `可运行 "${r.login}" 登录官方` : '可完成官方登录'}，或通过 "hbus ui" / "hbus provider add" 配置第三方渠道`
+        : `${head} ${r.login ? `在终端运行 "${r.login}" 完成官方登录` : '在终端完成官方登录'}（不支持第三方渠道）`;
     }
-    if (supportsProvider) {
-      const loginPart = r.login ? `可运行 "${r.login}" 登录官方，或配置第三方渠道` : '原生登录态未确认，也可配置第三方渠道';
-      return `${head} ${loginPart}`;
-    }
-    const fallback = r.detail || (r.login ? `在终端运行 "${r.login}" 登录` : '原生登录态未确认');
-    return `${head} ${fallback}`;
+    if (supportsProvider) return `${head} ${r.login ? `可运行 "${r.login}" 登录官方，或配置第三方渠道` : '原生登录态未确认，也可配置第三方渠道'}`;
+    return `${head} ${r.detail || (r.login ? `在终端运行 "${r.login}" 登录` : '原生登录态未确认')}`;
   });
   for (const r of rows) {
-    const missing = [...(r.daemonEnvGap ?? []), ...(r.daemonDirEnvGap ?? [])];
-    if (missing.length) {
-      lines.push(`  ⚠ ${r.type}: 当前终端有 ${missing.join(', ')}，但运行中守护进程没有；请先运行 "hbus stop" 重拉。`);
-    }
+    const missing = envGapOf(r);
+    if (missing.length) lines.push(`  ⚠ ${r.type}: 当前终端有 ${missing.join(', ')}，但运行中守护进程没有；请先运行 "hbus stop" 重拉。`);
   }
   return lines;
 }
@@ -194,18 +173,13 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
             },
             { start: false },
           );
-        } catch {
-        }
+        } catch {}
         return { daemon, providers: providers ?? readOfflineProviders() };
       })()
     : Promise.resolve({ daemon: null, providers: readOfflineProviders() });
 
   const [pre, { daemon, providers }] = await Promise.all([prePromise, daemonPromise]);
-  let data = null;
-  try {
-    data = JSON.parse(pre.stdout);
-  } catch {
-  }
+  const data = parseJsonOr(pre.stdout, null);
   if (!data?.results) {
     return { ok: false, error: String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim(), report: null };
   }

@@ -1,11 +1,6 @@
-import { binaryPath, openCodeHeaders, RULES_IN_PROMPT } from '../shared/index.mjs';
+import { binaryPath, contextWindowOf, normalizeAnthropicBase, openCodeHeaders, providerModels, RULES_IN_PROMPT } from '../shared/index.mjs';
 
 const BIN = 'grok';
-
-function normalizeAnthropicBaseUrl(endpoint) {
-  const clean = String(endpoint ?? '').trim().replace(/\/+$/, '');
-  return /\/v1$/i.test(clean) ? clean : `${clean}/v1`;
-}
 
 export default {
   type: 'grok',
@@ -55,10 +50,10 @@ export default {
     protocols: ['openai', 'anthropic'],
     scope: 'process',
     apply({ provider, endpoint, model, dir, protocol = 'openai' }) {
-      const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const models = providerModels(provider, model);
       const chosen = model || models[0] || null;
       const isAnthropic = protocol === 'anthropic';
-      const baseUrl = isAnthropic ? normalizeAnthropicBaseUrl(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
+      const baseUrl = isAnthropic ? `${normalizeAnthropicBase(String(endpoint ?? '').trim())}/v1` : String(endpoint ?? '').trim().replace(/\/+$/, '');
       const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
       const q = (s) => JSON.stringify(String(s));
       const lines = [
@@ -72,21 +67,18 @@ export default {
             ]
           : []),
         '',
-        ...models.flatMap((m) => {
-          const ctx = Number(provider.contexts?.[m]);
-          return [
-            `[model.${q(m)}]`,
-            `model = ${q(m)}`,
-            `base_url = ${q(baseUrl)}`,
-            'env_key = "SCAFFOLD_PROVIDER_KEY"',
-            `api_backend = ${q(isAnthropic ? 'messages' : 'chat_completions')}`,
-            `context_window = ${Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : 200000}`,
-            ...(extraHeaders.length
-              ? [`extra_headers = { ${extraHeaders.map(([k, v]) => `${q(k)} = ${q(v)}`).join(', ')} }`]
-              : []),
-            '',
-          ];
-        }),
+        ...models.flatMap((m) => [
+          `[model.${q(m)}]`,
+          `model = ${q(m)}`,
+          `base_url = ${q(baseUrl)}`,
+          'env_key = "SCAFFOLD_PROVIDER_KEY"',
+          `api_backend = ${q(isAnthropic ? 'messages' : 'chat_completions')}`,
+          `context_window = ${contextWindowOf(provider, m, 200000)}`,
+          ...(extraHeaders.length
+            ? [`extra_headers = { ${extraHeaders.map(([k, v]) => `${q(k)} = ${q(v)}`).join(', ')} }`]
+            : []),
+          '',
+        ]),
       ];
       return {
         env: {

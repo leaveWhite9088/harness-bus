@@ -1,81 +1,29 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { openCodeHeaders, RULES_IN_PROMPT, packageDir } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.(?:com|ai))(?:\/|$)/i;
 
-function stripTomlComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote === '"') {
-      if (ch === '\\' && i + 1 < line.length) i += 1;
-      else if (ch === '"') quote = null;
-    } else if (quote === "'") {
-      if (ch === "'") quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-function unquoteToml(raw) {
-  const s = String(raw ?? '').trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    return s.slice(1, -1).trim();
-  }
-  return s;
-}
-
 function readKimiEndpointInfo(opts = {}) {
   const file = opts.file || join(process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code'), 'config.toml');
-  if (!existsSync(file)) return { mode: 'official' };
-  try {
-    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-    let section = '';
-    const root = {};
-    const providerUrls = {};
-    const modelMeta = {};
-    for (const rawLine of lines) {
-      const line = stripTomlComment(rawLine).trim();
-      if (!line) continue;
-      const sec = /^\[([^\]]+)\]$/.exec(line);
-      if (sec) {
-        section = sec[1].trim();
-        continue;
-      }
-      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
-      if (!kv) continue;
-      const key = kv[1];
-      const val = unquoteToml(kv[2]);
-      if (!section) {
-        root[key] = val;
-      } else {
-        const pm = /^providers\.(.+)$/.exec(section);
-        if (pm && key === 'base_url') {
-          providerUrls[unquoteToml(pm[1])] = val;
-        }
-        const mm = /^models\.(.+)$/.exec(section);
-        if (mm && (key === 'provider' || key === 'model')) {
-          const mid = unquoteToml(mm[1]);
-          modelMeta[mid] = { ...(modelMeta[mid] ?? {}), [key]: val };
-        }
-      }
-    }
-    const defaultModel = root.default_model || null;
-    const activeProvider = root.default_provider || (defaultModel ? modelMeta[defaultModel]?.provider : null) || null;
-    const baseUrl = activeProvider ? (providerUrls[activeProvider] || null) : null;
-    if (!baseUrl || OFFICIAL_KIMI_RE.test(baseUrl)) return { mode: 'official' };
-    const resolvedModel = (defaultModel && modelMeta[defaultModel]?.model) || defaultModel;
-    return { mode: 'custom', baseUrl, ...(resolvedModel ? { models: { default: resolvedModel } } : {}) };
-  } catch {
-    return { mode: 'official' };
+  const parsed = parseToml(file);
+  if (!parsed) return { mode: 'official' };
+  const providerUrls = {};
+  const modelMeta = {};
+  for (const [sec, kv] of parsed.sections) {
+    const pm = /^providers\.(.+)$/.exec(sec);
+    if (pm && kv.base_url) providerUrls[unquoteToml(pm[1])] = kv.base_url;
+    const mm = /^models\.(.+)$/.exec(sec);
+    if (mm) modelMeta[unquoteToml(mm[1])] = kv;
   }
+  const defaultModel = parsed.root.default_model || null;
+  const activeProvider = parsed.root.default_provider || (defaultModel ? modelMeta[defaultModel]?.provider : null) || null;
+  const baseUrl = activeProvider ? (providerUrls[activeProvider] || null) : null;
+  if (!baseUrl || OFFICIAL_KIMI_RE.test(baseUrl)) return { mode: 'official' };
+  const resolvedModel = (defaultModel && modelMeta[defaultModel]?.model) || defaultModel;
+  return { mode: 'custom', baseUrl, ...(resolvedModel ? { models: { default: resolvedModel } } : {}) };
 }
 
 function findWireFile(sessionId, env = {}) {
@@ -88,70 +36,48 @@ function findWireFile(sessionId, env = {}) {
       const wire = join(sessionsRoot, wd, sessionId, 'agents', 'main', 'wire.jsonl');
       if (existsSync(wire)) return { home, wire };
     }
-  } catch {
-    return null;
-  }
+  } catch {}
   return null;
 }
 
-function readMaxContextSize(home) {
+function readWireLines(file) {
   try {
-    const cfg = join(home, 'config.toml');
-    if (!existsSync(cfg)) return 262144;
-    const lines = readFileSync(cfg, 'utf8').split(/\r?\n/);
-    let section = '';
-    let defaultModel = null;
-    let topMax = null;
-    let firstModelMax = null;
-    const modelMaxBySection = {};
-    const sectionModelId = {};
-    const parseSize = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n >= 1000 ? n : null;
-    };
-    for (const rawLine of lines) {
-      const line = stripTomlComment(rawLine).trim();
-      if (!line) continue;
-      const sec = /^\[([^\]]+)\]$/.exec(line);
-      if (sec) {
-        section = sec[1].trim();
-        continue;
-      }
-      const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
-      if (!kv) continue;
-      const key = kv[1];
-      const val = unquoteToml(kv[2]);
-      if (!section) {
-        if (key === 'default_model' && val) defaultModel = val;
-        if (key === 'max_context_size') {
-          const n = parseSize(val);
-          if (n !== null) topMax = n;
-        }
-      } else {
-        const mm = /^models\.(.+)$/.exec(section);
-        if (mm) {
-          const secKey = unquoteToml(mm[1]);
-          if (key === 'model' && val) sectionModelId[secKey] = val;
-          if (key === 'max_context_size') {
-            const n = parseSize(val);
-            if (n !== null) {
-              modelMaxBySection[secKey] = n;
-              if (firstModelMax === null) firstModelMax = n;
-            }
-          }
-        }
-      }
-    }
-    if (defaultModel) {
-      if (modelMaxBySection[defaultModel] != null) return modelMaxBySection[defaultModel];
-      for (const [secKey, modelId] of Object.entries(sectionModelId)) {
-        if (modelId === defaultModel && modelMaxBySection[secKey] != null) return modelMaxBySection[secKey];
-      }
-    }
-    return topMax ?? firstModelMax ?? 262144;
+    return readFileSync(file, 'utf8').trim().split('\n');
   } catch {
-    return 262144;
+    return null;
   }
+}
+
+function readMaxContextSize(home) {
+  const parsed = parseToml(join(home, 'config.toml'));
+  if (!parsed) return 262144;
+  const parseSize = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 1000 ? n : null;
+  };
+  const defaultModel = parsed.root.default_model || null;
+  const topMax = parseSize(parsed.root.max_context_size);
+  let firstModelMax = null;
+  const modelMaxBySection = {};
+  const sectionModelId = {};
+  for (const [sec, kv] of parsed.sections) {
+    const mm = /^models\.(.+)$/.exec(sec);
+    if (!mm) continue;
+    const secKey = unquoteToml(mm[1]);
+    if (kv.model) sectionModelId[secKey] = kv.model;
+    const n = parseSize(kv.max_context_size);
+    if (n !== null) {
+      modelMaxBySection[secKey] = n;
+      if (firstModelMax === null) firstModelMax = n;
+    }
+  }
+  if (defaultModel) {
+    if (modelMaxBySection[defaultModel] != null) return modelMaxBySection[defaultModel];
+    for (const [secKey, modelId] of Object.entries(sectionModelId)) {
+      if (modelId === defaultModel && modelMaxBySection[secKey] != null) return modelMaxBySection[secKey];
+    }
+  }
+  return topMax ?? firstModelMax ?? 262144;
 }
 
 export default {
@@ -198,7 +124,7 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, dir }) {
-      const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const models = providerModels(provider, model);
       const exact = model || models[0] || null;
       const q = (s) => JSON.stringify(String(s));
       const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
@@ -238,26 +164,24 @@ export default {
   turnError({ sessionId, env = {}, sinceMs = 0 }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
-    try {
-      const lines = readFileSync(found.wire, 'utf8').trim().split('\n');
-      for (let i = lines.length - 1; i >= 0; i -= 1) {
-        if (!lines[i]) continue;
-        let rec;
-        try {
-          rec = JSON.parse(lines[i]);
-        } catch {
-          continue;
-        }
-        if (rec?.type !== 'turn.ended') continue;
-        if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
-        if (rec.reason === 'failed' && rec.error?.message) {
-          const secret = env.SCAFFOLD_PROVIDER_KEY;
-          const msg = String(rec.error.message);
-          return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
-        }
-        return null;
+    const lines = readWireLines(found.wire);
+    if (!lines) return null;
+    // Scan backwards so long sessions only JSON.parse the tail lines until the latest turn.ended.
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      if (!lines[i]) continue;
+      let rec;
+      try {
+        rec = JSON.parse(lines[i]);
+      } catch {
+        continue;
       }
-    } catch {
+      if (rec?.type !== 'turn.ended') continue;
+      if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
+      if (rec.reason === 'failed' && rec.error?.message) {
+        const secret = env.SCAFFOLD_PROVIDER_KEY;
+        const msg = String(rec.error.message);
+        return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
+      }
       return null;
     }
     return null;
@@ -266,29 +190,25 @@ export default {
   sessionUsage({ sessionId, env = {} }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
-    try {
-      const lines = readFileSync(found.wire, 'utf8').trim().split('\n');
-      let used = null;
-      let compactions = 0;
-      for (let i = 0; i < lines.length; i += 1) {
-        if (!lines[i]) continue;
-        let rec;
-        try {
-          rec = JSON.parse(lines[i]);
-        } catch {
-          continue;
-        }
-        if ((rec?.type === 'token_counting.measured' || rec?.type === 'token_counting.turn_recorded') && Number(rec.tokens) > 0) {
-          used = Number(rec.tokens);
-        } else if (rec?.type === 'compaction.completed' || rec?.type === 'compaction.succeeded' || rec?.type === 'compaction.done') {
-          compactions += 1;
-        }
+    const lines = readWireLines(found.wire);
+    if (!lines) return null;
+    let used = null;
+    let compactions = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i]) continue;
+      let rec;
+      try {
+        rec = JSON.parse(lines[i]);
+      } catch {
+        continue;
       }
-      if (!used) return null;
-      return { used, size: readMaxContextSize(found.home), compactions };
-    } catch {
-      return null;
+      if ((rec?.type === 'token_counting.measured' || rec?.type === 'token_counting.turn_recorded') && Number(rec.tokens) > 0) {
+        used = Number(rec.tokens);
+      } else if (rec?.type === 'compaction.completed' || rec?.type === 'compaction.succeeded' || rec?.type === 'compaction.done') {
+        compactions += 1;
+      }
     }
+    return used ? { used, size: readMaxContextSize(found.home), compactions } : null;
   },
 
   rules() {

@@ -1,34 +1,16 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from '../lib/scheduler.mjs';
+import { findGraphCycles, stripJsComments, walkFiles } from '../lib/source-scan.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const rel = (f) => relative(ROOT, f).replace(/\\/g, '/');
-
-function sources(dir) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (name === 'node_modules' || name === 'data') continue;
-    if (statSync(p).isDirectory()) out.push(...sources(p));
-    else if (/\.(mjs|ts)$/.test(name)) out.push(p);
-  }
-  return out;
-}
-
-const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-
-function packagesOf(file) {
-  const text = stripComments(readFileSync(file, 'utf8'));
-  return [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](@harness-bus\/[^'"]+)['"]/g)].map((m) => m[1]);
-}
-
-function importsOf(file) {
-  const text = stripComments(readFileSync(file, 'utf8'));
-  const specs = [...text.matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => m[1]);
-  return specs.map((s) => rel(resolve(dirname(file), s)));
-}
+const sources = (dir) => walkFiles(dir, /\.(mjs|ts)$/);
+const packagesOf = (file) =>
+  [...stripJsComments(readFileSync(file, 'utf8')).matchAll(/\b(?:from|import)\s*\(?\s*['"](@harness-bus\/[^'"]+)['"]/g)].map((m) => m[1]);
+const importsOf = (file) =>
+  [...stripJsComments(readFileSync(file, 'utf8')).matchAll(/\b(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)].map((m) => rel(resolve(dirname(file), m[1])));
 
 console.log('\n=== layers ===\n');
 
@@ -119,16 +101,17 @@ violations('the operation files do not import each other', (from, to) => from.st
 const daemonFs = files
   .map(rel)
   .filter((f) => f.startsWith('daemon/') && !DAEMON_FS_ALLOWED.has(f))
-  .filter((f) => /\b(?:from|import)\s*\(?\s*['"](?:node:)?fs(?:\/promises)?['"]/.test(stripComments(readFileSync(join(ROOT, f), 'utf8'))));
+  .filter((f) => /\b(?:from|import)\s*\(?\s*['"](?:node:)?fs(?:\/promises)?['"]/.test(stripJsComments(readFileSync(join(ROOT, f), 'utf8'))));
 check('daemon has no direct fs imports outside endpoint discovery files', daemonFs.length === 0, daemonFs.join(', '));
 
 const entryProblems = [];
 for (const g of GROUPS) {
   const file = entryOf(g);
   if (!graph.has(file)) continue;
-  const code = stripComments(readFileSync(join(ROOT, file), 'utf8')).trim();
-  const statements = code.split(';').map((s) => s.trim()).filter(Boolean);
-  for (const s of statements) if (!/^export\s+(\*|\{[^}]*\})\s+from\s+['"]\.\/[^'"]+['"]$/.test(s)) entryProblems.push(`${file}: ${s.slice(0, 60)}`);
+  const code = stripJsComments(readFileSync(join(ROOT, file), 'utf8')).trim();
+  for (const s of code.split(';').map((x) => x.trim()).filter(Boolean)) {
+    if (!/^export\s+(\*|\{[^}]*\})\s+from\s+['"]\.\/[^'"]+['"]$/.test(s)) entryProblems.push(`${file}: ${s.slice(0, 60)}`);
+  }
   for (const to of graph.get(file)) if (!to.startsWith(`${g}/`)) entryProblems.push(`${file} -> ${to}`);
 }
 check('an index barrel only re-exports files of its own group', entryProblems.length === 0, entryProblems.join('; '));
@@ -139,40 +122,23 @@ check(
   usesDrivers.every((f) => DRIVERS_ALLOWED.some((p) => f.startsWith(p))),
   usesDrivers.filter((f) => !DRIVERS_ALLOWED.some((p) => f.startsWith(p))).join(', '),
 );
-function driverSources() {
-  const dir = join(ROOT, '..', 'drivers');
-  return sources(dir)
-    .filter((f) => !/[\\/]test[\\/]/.test(f))
-    .map((f) => stripComments(readFileSync(f, 'utf8')))
-    .join('\n');
-}
-check('the drivers package imports nothing of the scaffold', !/@harness-bus|\.\.\/agentd/.test(driverSources()), 'a driver imports outside itself');
+const driverCode = sources(join(ROOT, '..', 'drivers'))
+  .filter((f) => !/[\\/]test[\\/]/.test(f))
+  .map((f) => stripJsComments(readFileSync(f, 'utf8')))
+  .join('\n');
+check('the drivers package imports nothing of the scaffold', !/@harness-bus|\.\.\/agentd/.test(driverCode), 'a driver imports outside itself');
 
-function resolveNode(spec) {
-  if (graph.has(spec)) return spec;
-  if (spec.endsWith('.js') && graph.has(`${spec.slice(0, -3)}.ts`)) return `${spec.slice(0, -3)}.ts`;
-  if (graph.has(`${spec}.ts`)) return `${spec}.ts`;
-  if (graph.has(`${spec}.mjs`)) return `${spec}.mjs`;
-  return null;
-}
-
-const cycles = [];
-const state = new Map();
-const stack = [];
-function dfs(node) {
-  state.set(node, 1);
-  stack.push(node);
-  for (const raw of graph.get(node) ?? []) {
-    const next = resolveNode(raw);
-    if (!next) continue;
-    const st = state.get(next) ?? 0;
-    if (st === 1) cycles.push([...stack.slice(stack.indexOf(next)), next].join(' -> '));
-    else if (st === 0) dfs(next);
-  }
-  stack.pop();
-  state.set(node, 2);
-}
-for (const node of graph.keys()) if ((state.get(node) ?? 0) === 0) dfs(node);
+const resolveNode = (spec) =>
+  graph.has(spec)
+    ? spec
+    : spec.endsWith('.js') && graph.has(`${spec.slice(0, -3)}.ts`)
+      ? `${spec.slice(0, -3)}.ts`
+      : graph.has(`${spec}.ts`)
+        ? `${spec}.ts`
+        : graph.has(`${spec}.mjs`)
+          ? `${spec}.mjs`
+          : null;
+const cycles = findGraphCycles(graph, resolveNode);
 check('the agentd import graph has zero static cycles', cycles.length === 0, cycles.join('; '));
 
 console.log(process.exitCode ? '\n=> ✗ LAYERS BROKEN' : '\n=> ✓ LAYERS OK');

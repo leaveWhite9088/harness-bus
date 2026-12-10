@@ -43,15 +43,6 @@ function specFor(driver) {
     description: driver.description,
     driver,
     launch,
-    get cmd() {
-      return launch().cmd;
-    },
-    get args() {
-      return launch().args;
-    },
-    get env() {
-      return launch().env;
-    },
     envFn: driver.envFn,
   };
 }
@@ -124,32 +115,21 @@ export const controlTimeoutMs = () => {
   if (envMs > 0) return Math.max(5_000, envMs);
   return 60_000;
 };
-export const MAX_RUN_MS = Number(process.env.AGENTD_MAX_RUN_MS) || 2 * 60 * 60_000;
-export const maxRunMs = () => {
-  const envMs = Number(process.env.AGENTD_MAX_RUN_MS);
+const resolveLimitMs = (envKey, cfgKey, fallback) => {
+  const envMs = Number(process.env[envKey]);
   if (envMs > 0) return envMs;
-  const cfgMin = Number(CONFIG?.limits?.maxRunMin);
-  if (cfgMin > 0) return cfgMin * 60_000;
-  return MAX_RUN_MS;
+  const cfgMin = Number(CONFIG?.limits?.[cfgKey]);
+  return cfgMin > 0 ? cfgMin * 60_000 : fallback;
 };
-export const idleRunMs = (effort = null) => {
-  const cap = maxRunMs();
-  const envMs = Number(process.env.AGENTD_IDLE_RUN_MS);
-  if (envMs > 0) return Math.min(cap, envMs);
-  const cfgMin = Number(CONFIG?.limits?.idleRunMin);
-  if (cfgMin > 0) return Math.min(cap, cfgMin * 60_000);
-  return Math.min(cap, HIGH_EFFORT_RE.test(String(effort ?? '').trim()) ? 600_000 : 480_000);
-};
+
+export const MAX_RUN_MS = Number(process.env.AGENTD_MAX_RUN_MS) || 2 * 60 * 60_000;
+export const maxRunMs = () => resolveLimitMs('AGENTD_MAX_RUN_MS', 'maxRunMin', MAX_RUN_MS);
+export const idleRunMs = (effort = null) =>
+  Math.min(maxRunMs(), resolveLimitMs('AGENTD_IDLE_RUN_MS', 'idleRunMin', HIGH_EFFORT_RE.test(String(effort ?? '').trim()) ? 600_000 : 480_000));
 export const stuckToolMs = ({ idleMs = null, explicitTimeout = false, hardCapMs = maxRunMs() } = {}) => {
   const cap = Number.isFinite(hardCapMs) && hardCapMs > 0 ? hardCapMs : maxRunMs();
-  const envMs = Number(process.env.AGENTD_STUCK_TOOL_MS);
-  if (envMs > 0) return Math.min(cap, envMs);
-  const cfgMin = Number(CONFIG?.limits?.stuckToolMin);
-  if (cfgMin > 0) return Math.min(cap, cfgMin * 60_000);
-  if (explicitTimeout && Number.isFinite(idleMs) && idleMs > 0) {
-    return Math.min(cap, idleMs);
-  }
-  return Math.min(cap, DEFAULT_STUCK_TOOL_MS);
+  const fallback = explicitTimeout && Number.isFinite(idleMs) && idleMs > 0 ? idleMs : DEFAULT_STUCK_TOOL_MS;
+  return Math.min(cap, resolveLimitMs('AGENTD_STUCK_TOOL_MS', 'stuckToolMin', fallback));
 };
 export const CANCEL_GRACE_MS = Number(process.env.AGENTD_CANCEL_GRACE_MS) || 15_000;
 export const START_ATTEMPTS = 3;

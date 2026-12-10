@@ -42,11 +42,6 @@ export function useDraft<T extends Record<string, string>>(key: string, saved: T
     latestRef.current = { scope, values: saved };
     setEdited({ scope, values: saved });
   };
-  const clear = () => {
-    removeStorage(key);
-    latestRef.current = { scope, values: saved };
-    setEdited({ scope, values: saved });
-  };
 
-  return { values, set, dirty, undo, clear };
+  return { values, set, dirty, undo, clear: undo };
 }

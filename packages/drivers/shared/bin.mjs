@@ -1,6 +1,7 @@
-import { accessSync, constants, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const binaryEnvKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
 
@@ -70,24 +71,52 @@ export function defaultBinDirs(env = process.env, platform = process.platform) {
     const clean = cleanPathEntry(p, platform);
     if (clean) add('PATH', clean);
   }
+  const baseHome = platform === 'win32' ? env.USERPROFILE || home : env.HOME || home;
   if (platform === 'win32') {
-    const profile = env.USERPROFILE || home;
-    add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(profile, 'AppData', 'Local', 'agy', 'bin'));
-    add('local', join(profile, '.grok', 'bin'));
-    add('local', join(profile, '.stepcode', 'bin'));
-    add('local', join(profile, '.local', 'bin'));
-    add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(profile, 'AppData', 'Roaming', 'npm'));
-    add('local', join(profile, '.volta', 'bin'));
+    add('local', env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'agy', 'bin') : join(baseHome, 'AppData', 'Local', 'agy', 'bin'));
+    add('local', join(baseHome, '.grok', 'bin'));
+    add('local', join(baseHome, '.stepcode', 'bin'));
+    add('local', join(baseHome, '.local', 'bin'));
+    add('local', env.APPDATA ? join(env.APPDATA, 'npm') : join(baseHome, 'AppData', 'Roaming', 'npm'));
+    add('local', join(baseHome, '.volta', 'bin'));
   } else {
-    const unixHome = env.HOME || home;
-    add('local', join(unixHome, '.grok', 'bin'));
-    add('local', join(unixHome, '.stepcode', 'bin'));
-    add('local', join(unixHome, '.local', 'bin'));
+    add('local', join(baseHome, '.grok', 'bin'));
+    add('local', join(baseHome, '.stepcode', 'bin'));
+    add('local', join(baseHome, '.local', 'bin'));
     add('local', '/opt/homebrew/bin');
     add('local', '/usr/local/bin');
-    add('local', join(unixHome, '.volta', 'bin'));
+    add('local', join(baseHome, '.volta', 'bin'));
   }
   return dirs;
+}
+
+export function fallbackNodeModuleRoots(node = process.execPath, { env = process.env, platform = process.platform, home = homedir() } = {}) {
+  const out = [];
+  const npmPrefix = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
+  if (npmPrefix) out.push(platform === 'win32' ? join(npmPrefix, 'node_modules') : join(npmPrefix, 'lib', 'node_modules'));
+  if (platform === 'win32') {
+    const profile = env.USERPROFILE || home;
+    out.push(env.APPDATA ? join(env.APPDATA, 'npm', 'node_modules') : join(profile, 'AppData', 'Roaming', 'npm', 'node_modules'));
+    if (node) out.push(join(dirname(node), 'node_modules'));
+  } else {
+    const unixHome = env.HOME || home;
+    if (node) out.push(join(dirname(dirname(node)), 'lib', 'node_modules'), join(dirname(node), 'node_modules'));
+    if (platform === 'darwin') out.push('/opt/homebrew/lib/node_modules');
+    out.push('/usr/local/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
+  }
+  return out;
+}
+
+export function probeNpmGlobalRoot({ env = process.env, platform = process.platform, timeout = 20_000, spawn = spawnSync } = {}) {
+  try {
+    const r =
+      platform === 'win32'
+        ? spawn('npm.cmd root -g', [], { encoding: 'utf8', timeout, shell: true, windowsHide: true, env })
+        : spawn('npm', ['root', '-g'], { encoding: 'utf8', timeout, windowsHide: true, env });
+    const out = String(r.stdout ?? '').trim().split(/\r?\n/).pop();
+    if (r.status === 0 && out && existsSync(out)) return out;
+  } catch {}
+  return null;
 }
 
 export function prioritizeBinDirs(dirs = [], preferDirs = [], platform = process.platform) {
@@ -117,8 +146,7 @@ export function findBinaries(dir, name, platform = process.platform) {
       if (!statSync(file).isFile()) continue;
       if (platform !== 'win32') accessSync(file, constants.X_OK);
       found.push(file);
-    } catch {
-    }
+    } catch {}
   }
   return found;
 }

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, normalizeAnthropicBase, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, detectModelFamily, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -58,6 +58,17 @@ function mcodeConfigFile(opts = {}) {
   return opts.file || join(process.env.MINIMAX_DATA_DIR || process.env.MINIMAX_CONFIG_DIR || join(homedir(), '.minimax'), 'config.yaml');
 }
 
+function mcodeCompatFor(model) {
+  const family = detectModelFamily(model);
+  if (family === 'deepseek') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
+  }
+  if (family === 'zai') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: true };
+  }
+  return { supportsDeveloperRole: false, maxTokensField: 'max_tokens' };
+}
+
 function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
   const baseUrl = apiFormat === 'anthropic-messages' ? normalizeAnthropicBase(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
   const lines = [
@@ -75,28 +86,16 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
     '    models:',
   ];
   for (const m of models) {
-    const ctx = Number(contexts?.[m]) >= 1000 ? Math.round(Number(contexts[m])) : 262144;
+    const ctx = contextWindowOf({ contexts }, m, 262144);
     const output = Math.min(65536, Math.floor(ctx / 2));
-    lines.push(`      ${JSON.stringify(m)}:`);
-    lines.push('        limit:');
-    lines.push(`          context: ${ctx}`);
-    lines.push(`          output: ${output}`);
+    lines.push(`      ${JSON.stringify(m)}:`, '        limit:', `          context: ${ctx}`, `          output: ${output}`);
     if (apiFormat === 'openai-completions') {
-      lines.push('        compat:');
-      lines.push('          supportsDeveloperRole: false');
-      lines.push('          maxTokensField: max_tokens');
-      if (/deepseek/i.test(m)) {
-        lines.push('          thinkingFormat: deepseek');
-        lines.push('          requiresReasoningContentOnAssistantMessages: true');
-      } else if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(m)) {
-        lines.push('          thinkingFormat: zai');
-        lines.push('          supportsReasoningEffort: true');
-      }
+      lines.push(
+        '        compat:',
+        ...Object.entries(mcodeCompatFor(m)).map(([k, v]) => `          ${k}: ${v}`),
+      );
     }
-    lines.push('        reasoning: true');
-    lines.push('        thinking_config:');
-    lines.push('          mode: switchable');
-    lines.push('          default_value: "true"');
+    lines.push('        reasoning: true', '        thinking_config:', '          mode: switchable', '          default_value: "true"');
   }
   lines.push('');
   return lines.join('\n');
@@ -255,7 +254,7 @@ export default {
     protocols: ['openai', 'anthropic'],
     scope: 'process',
     apply({ provider, endpoint, model, dir, protocol = 'anthropic' }) {
-      const models = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const models = providerModels(provider, model);
       const chosen = model || models[0] || null;
       const apiFormat = protocol === 'openai' ? 'openai-completions' : 'anthropic-messages';
       const content = buildMcodeConfigYaml({

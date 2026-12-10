@@ -16,53 +16,52 @@ export function useConversation(thread: ThreadItem | undefined) {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
-  const turnRef = useRef<Turn | null>(null);
-  const putTurn = (t: Turn | null) => {
-    turnRef.current = t;
-    setTurn(t);
-  };
-  const phaseOf = (phase: string) => {
-    if (turnRef.current && turnRef.current.phase !== phase) putTurn({ ...turnRef.current, phase });
-  };
-
-  const itemsRef = useRef<Item[]>([]);
-  const gen = useRef(0);
-  const counter = useRef(0);
-  const lastSeq = useRef(0);
-  const sessionId = useRef<string | null>(null);
-  const echoed = useRef<string[]>([]);
-  const starts = useRef(new Map<string, number>());
-  const liveAt = useRef<number | null>(null);
-  const pullInflight = useRef(false);
-  const pullQueued = useRef(false);
-  const liveInflight = useRef(false);
-  const doneEpoch = useRef(0);
+  const st = useRef({
+    items: [] as Item[],
+    gen: 0,
+    counter: 0,
+    lastSeq: 0,
+    sessionId: null as string | null,
+    echoed: [] as string[],
+    starts: new Map<string, number>(),
+    liveAt: null as number | null,
+    pullInflight: false,
+    pullQueued: false,
+    liveInflight: false,
+    doneEpoch: 0,
+    turn: null as Turn | null,
+  });
   const threadRef = useRef(thread);
   useLayoutEffect(() => {
     threadRef.current = thread;
   });
 
-  const next = () => `i${++counter.current}`;
-  const commit = () => setItems([...itemsRef.current]);
+  const putTurn = (t: Turn | null) => {
+    st.current.turn = t;
+    setTurn(t);
+  };
+  const phaseOf = (phase: string) => {
+    if (st.current.turn && st.current.turn.phase !== phase) putTurn({ ...st.current.turn, phase });
+  };
+  const next = () => `i${++st.current.counter}`;
+  const commit = () => setItems([...st.current.items]);
   const dropLive = () => {
-    itemsRef.current = itemsRef.current.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
+    st.current.items = st.current.items.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
   };
   const syncLive = (thought: string, text: string, who: string) => {
     const upsert = (id: string, item: Item | null) => {
-      const idx = itemsRef.current.findIndex((i) => i.id === id);
+      const idx = st.current.items.findIndex((i) => i.id === id);
       if (!item) {
-        if (idx >= 0) itemsRef.current.splice(idx, 1);
-        return;
-      }
-      if (idx >= 0) itemsRef.current[idx] = item;
-      else itemsRef.current.push(item);
+        if (idx >= 0) st.current.items.splice(idx, 1);
+      } else if (idx >= 0) st.current.items[idx] = item;
+      else st.current.items.push(item);
     };
     upsert('live-thought', thought ? { id: 'live-thought', kind: 'thought', text: thought, live: true } : null);
     if (text) {
-      liveAt.current ??= Date.now();
-      upsert('live-assistant', { id: 'live-assistant', kind: 'assistant', text, who, live: true, at: liveAt.current });
+      st.current.liveAt ??= Date.now();
+      upsert('live-assistant', { id: 'live-assistant', kind: 'assistant', text, who, live: true, at: st.current.liveAt });
     } else {
-      liveAt.current = null;
+      st.current.liveAt = null;
       upsert('live-assistant', null);
     }
   };
@@ -70,38 +69,35 @@ export function useConversation(thread: ThreadItem | undefined) {
   const threadKey = thread?.key ?? '';
 
   const pullPage = useCallback(async (): Promise<boolean> => {
+    const s = st.current;
     const cur = threadRef.current;
     if (!cur) return false;
-    if (!sessionId.current && cur.sessionId) {
-      sessionId.current = cur.sessionId;
-    }
-    const sid = sessionId.current;
-    const g = gen.current;
+    if (!s.sessionId && cur.sessionId) s.sessionId = cur.sessionId;
+    const sid = s.sessionId;
+    const g = s.gen;
     if (!sid) return false;
     const r = await api<{ entries: TranscriptEntry[]; hasMore?: boolean }>(
       'GET',
-      `/api/threads/${enc(cur.key)}/transcript?limit=1000${lastSeq.current ? `&afterSeq=${lastSeq.current}` : ''}`,
+      `/api/threads/${enc(cur.key)}/transcript?limit=1000${s.lastSeq ? `&afterSeq=${s.lastSeq}` : ''}`,
     );
-    if (g !== gen.current) return false;
+    if (g !== s.gen) return false;
     setLoadError(null);
     const entries = r.entries ?? [];
     if (entries.some((e) => e.role === 'assistant' || e.role === 'thought' || e.role === 'error')) dropLive();
 
     const who = cur.topic || cur.id;
     for (const e of entries) {
-      if (e.seq <= lastSeq.current) continue;
-      lastSeq.current = e.seq;
+      if (e.seq <= s.lastSeq) continue;
+      s.lastSeq = e.seq;
       const at0 = e.ts ? Date.parse(e.ts) : NaN;
-      if (e.role === 'user' && e.jobId && Number.isFinite(at0)) starts.current.set(e.jobId, at0);
-      const tookMs = e.jobId && starts.current.has(e.jobId) && Number.isFinite(at0) ? at0 - (starts.current.get(e.jobId) as number) : undefined;
+      if (e.role === 'user' && e.jobId && Number.isFinite(at0)) s.starts.set(e.jobId, at0);
+      const tookMs = e.jobId && s.starts.has(e.jobId) && Number.isFinite(at0) ? at0 - (s.starts.get(e.jobId) as number) : undefined;
 
       if (e.role === 'user') {
-        const trimmed = (e.text ?? '').trim();
-        const at = echoed.current.indexOf(trimmed);
-        if (at >= 0) {
-          echoed.current.splice(at, 1);
-        } else {
-          itemsRef.current.push({
+        const at = s.echoed.indexOf((e.text ?? '').trim());
+        if (at >= 0) s.echoed.splice(at, 1);
+        else {
+          s.items.push({
             id: next(),
             kind: 'user',
             text: e.text ?? '',
@@ -113,25 +109,25 @@ export function useConversation(thread: ThreadItem | undefined) {
         const rawStatus = String(e.status ?? '').toLowerCase();
         const done = DONE_TOOL_STATUS.has(rawStatus);
         const state: 'run' | 'done' | 'fail' = !done ? 'run' : FAILED_TOOL_STATUS.has(rawStatus) ? 'fail' : 'done';
-        const at = e.toolCallId ? itemsRef.current.findIndex((i) => i.kind === 'tool' && i.toolCallId === e.toolCallId) : -1;
+        const at = e.toolCallId ? s.items.findIndex((i) => i.kind === 'tool' && i.toolCallId === e.toolCallId) : -1;
         const output = e.output ? `${e.output}` : '';
+        const fmtDetail = (base: string) => (output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base);
         if (at >= 0) {
-          const old = itemsRef.current[at] as Extract<Item, { kind: 'tool' }>;
+          const old = s.items[at] as Extract<Item, { kind: 'tool' }>;
           const base = e.input && (!old.detail || old.detail === '{}') ? e.input : old.detail;
-          itemsRef.current[at] = {
+          s.items[at] = {
             ...old,
             state,
             endedAt: done && Number.isFinite(at0) ? at0 : old.endedAt,
             name: e.title || old.name,
-            detail: output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base,
+            detail: fmtDetail(base),
           };
         } else if (e.title || !done || e.input || output) {
-          const base = e.input ?? '';
-          itemsRef.current.push({
+          s.items.push({
             id: next(),
             kind: 'tool',
             name: e.title || e.kind || '工具',
-            detail: output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base,
+            detail: fmtDetail(e.input ?? ''),
             result: false,
             toolCallId: e.toolCallId,
             state,
@@ -140,23 +136,23 @@ export function useConversation(thread: ThreadItem | undefined) {
           });
         }
       } else if (e.role === 'thought') {
-        itemsRef.current.push({ id: next(), kind: 'thought', text: e.text ?? '', chars: e.chars });
+        s.items.push({ id: next(), kind: 'thought', text: e.text ?? '', chars: e.chars });
       } else if (e.role === 'error') {
-        itemsRef.current.push({
+        s.items.push({
           id: next(),
           kind: 'error',
           text: e.error || e.text || '出错了',
           who: e.interrupted ? '被中断' : '出错',
           tookMs: e.interrupted ? undefined : tookMs,
         });
-      } else if (!(e.text ?? '').trim() && itemsRef.current.some((i) => i.kind === 'assistant')) {
-        const idx = itemsRef.current.map((i) => i.kind).lastIndexOf('assistant');
-        const was = itemsRef.current[idx] as Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
-        itemsRef.current[idx] = { ...was, tookMs: was.tookMs ?? tookMs };
+      } else if (!(e.text ?? '').trim() && s.items.some((i) => i.kind === 'assistant')) {
+        const idx = s.items.map((i) => i.kind).lastIndexOf('assistant');
+        const was = s.items[idx] as Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
+        s.items[idx] = { ...was, tookMs: was.tookMs ?? tookMs };
       } else {
         const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
-        const startAt = Number.isFinite(began) ? began : e.jobId ? starts.current.get(e.jobId) : undefined;
-        itemsRef.current.push({
+        const startAt = Number.isFinite(began) ? began : e.jobId ? s.starts.get(e.jobId) : undefined;
+        s.items.push({
           id: next(),
           kind: 'assistant',
           text: e.text ?? '',
@@ -168,8 +164,8 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
 
     if (!cur.busy) {
-      const settled = settleOrphanedTools(itemsRef.current);
-      if (settled.changed) itemsRef.current = settled.items;
+      const settled = settleOrphanedTools(s.items);
+      if (settled.changed) s.items = settled.items;
     }
 
     commit();
@@ -177,44 +173,49 @@ export function useConversation(thread: ThreadItem | undefined) {
   }, []);
 
   const pull = useCallback(async () => {
-    if (pullInflight.current) {
-      pullQueued.current = true;
+    const s = st.current;
+    if (s.pullInflight) {
+      s.pullQueued = true;
       return;
     }
-    pullInflight.current = true;
-    const g = gen.current;
+    s.pullInflight = true;
+    const g = s.gen;
     try {
       do {
-        pullQueued.current = false;
+        s.pullQueued = false;
         while (await pullPage()) {
-          if (g !== gen.current) return;
+          if (g !== s.gen) return;
         }
-      } while (pullQueued.current && g === gen.current);
+      } while (s.pullQueued && g === s.gen);
     } finally {
-      if (g === gen.current) pullInflight.current = false;
+      if (g === s.gen) s.pullInflight = false;
     }
   }, [pullPage]);
 
   const resetRefs = useCallback((cur: ThreadItem | undefined) => {
-    const g = ++gen.current;
-    itemsRef.current = [];
-    lastSeq.current = 0;
-    echoed.current = [];
-    starts.current.clear();
-    liveAt.current = null;
-    sessionId.current = cur?.sessionId || null;
-    pullInflight.current = false;
-    pullQueued.current = false;
-    liveInflight.current = false;
-    turnRef.current = null;
+    const s = st.current;
+    const g = ++s.gen;
+    Object.assign(s, {
+      items: [],
+      lastSeq: 0,
+      echoed: [],
+      liveAt: null,
+      sessionId: cur?.sessionId || null,
+      pullInflight: false,
+      pullQueued: false,
+      liveInflight: false,
+      turn: null,
+    });
+    s.starts.clear();
     return g;
   }, []);
 
   const load = useCallback(async (preGen?: number) => {
+    const s = st.current;
     const cur = threadRef.current;
     const g = preGen ?? resetRefs(cur);
-    if (g !== gen.current) return;
-    setItems([...itemsRef.current]);
+    if (g !== s.gen) return;
+    setItems([...s.items]);
     setLoadError(null);
     setTurn(null);
     if (!cur) {
@@ -223,30 +224,26 @@ export function useConversation(thread: ThreadItem | undefined) {
     }
     setLoading(true);
     try {
-      const sid = cur.sessionId || null;
-      sessionId.current = sid;
-      if (!sid) return;
+      s.sessionId = cur.sessionId || null;
+      if (!s.sessionId) return;
       await pull();
     } catch (e) {
-      if (g === gen.current) setLoadError((e as Error).message || '加载对话记录失败');
+      if (g === s.gen) setLoadError((e as Error).message || '加载对话记录失败');
     } finally {
-      if (g === gen.current) setLoading(false);
+      if (g === s.gen) setLoading(false);
     }
   }, [pull, resetRefs]);
 
   const loadedRef = useRef<{ key: string; version: number } | null>(null);
   const activeSid = thread?.sessionId ?? null;
   useEffect(() => {
-    const needFullLoad =
-      !loadedRef.current ||
-      loadedRef.current.key !== threadKey ||
-      loadedRef.current.version !== version;
+    const s = st.current;
+    const needFullLoad = !loadedRef.current || loadedRef.current.key !== threadKey || loadedRef.current.version !== version;
 
     const scheduleLoad = () => {
       let cancelled = false;
       let started = false;
       loadedRef.current = { key: threadKey, version };
-      // Synchronously advance generation & clear stale refs before sibling effects run in this commit.
       const g = resetRefs(threadRef.current);
       void Promise.resolve().then(() => {
         if (cancelled) return;
@@ -261,14 +258,11 @@ export function useConversation(thread: ThreadItem | undefined) {
 
     if (needFullLoad) return scheduleLoad();
     if (!threadKey) return;
-    if (!activeSid) {
-      if (sessionId.current) return scheduleLoad();
-      return;
-    }
-    if (!sessionId.current) {
-      sessionId.current = activeSid;
+    if (!activeSid) return s.sessionId ? scheduleLoad() : undefined;
+    if (!s.sessionId) {
+      s.sessionId = activeSid;
       void pull().catch(() => {});
-    } else if (sessionId.current !== activeSid) {
+    } else if (s.sessionId !== activeSid) {
       return scheduleLoad();
     }
   }, [load, pull, resetRefs, version, threadKey, activeSid]);
@@ -276,11 +270,12 @@ export function useConversation(thread: ThreadItem | undefined) {
   const busy = Boolean(thread?.busy);
   useEffect(() => {
     if (busy) return;
-    const beforeLen = itemsRef.current.length;
+    const s = st.current;
+    const beforeLen = s.items.length;
     dropLive();
-    const dropped = itemsRef.current.length !== beforeLen;
-    const settled = settleOrphanedTools(itemsRef.current);
-    if (settled.changed) itemsRef.current = settled.items;
+    const dropped = s.items.length !== beforeLen;
+    const settled = settleOrphanedTools(s.items);
+    if (settled.changed) s.items = settled.items;
     if (dropped || settled.changed) commit();
   }, [busy]);
 
@@ -288,15 +283,15 @@ export function useConversation(thread: ThreadItem | undefined) {
     if (!busy || !threadKey) return;
     let active = true;
     const refreshLive = async () => {
-      if (!active || liveInflight.current) return;
+      const s = st.current;
       const cur = threadRef.current;
-      if (!cur) return;
-      liveInflight.current = true;
-      const g = gen.current;
-      const epoch = doneEpoch.current;
+      if (!active || s.liveInflight || !cur) return;
+      s.liveInflight = true;
+      const g = s.gen;
+      const epoch = s.doneEpoch;
       try {
         await pull();
-        if (!active || g !== gen.current || epoch !== doneEpoch.current) return;
+        if (!active || g !== s.gen || epoch !== s.doneEpoch) return;
         const tail = await api<{
           running?: boolean;
           pendingText?: string;
@@ -304,18 +299,17 @@ export function useConversation(thread: ThreadItem | undefined) {
           pendingThought?: string;
           upstreamRetry?: { count: number; message: string } | null;
         }>('GET', `/api/threads/${enc(cur.key)}/tail`);
-        if (!active || g !== gen.current || epoch !== doneEpoch.current) return;
-        if (tail.running && tail.upstreamRetry) {
-          phaseOf(`上游重连中 (${tail.upstreamRetry.count})：${tail.upstreamRetry.message.slice(0, 60)}`);
-        } else if (tail.running && turnRef.current?.phase.startsWith('上游重连中')) {
-          phaseOf('处理中');
-        }
-        const thought = tail.running ? (tail.pendingThought ?? '').trim() : '';
-        const text = tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '';
-        syncLive(thought, text, cur.topic || cur.id);
+        if (!active || g !== s.gen || epoch !== s.doneEpoch) return;
+        if (tail.running && tail.upstreamRetry) phaseOf(`上游重连中 (${tail.upstreamRetry.count})：${tail.upstreamRetry.message.slice(0, 60)}`);
+        else if (tail.running && s.turn?.phase.startsWith('上游重连中')) phaseOf('处理中');
+        syncLive(
+          tail.running ? (tail.pendingThought ?? '').trim() : '',
+          tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '',
+          cur.topic || cur.id,
+        );
         commit();
       } finally {
-        if (g === gen.current) liveInflight.current = false;
+        if (g === s.gen) s.liveInflight = false;
       }
     };
     void Promise.resolve().then(() => {
@@ -329,7 +323,7 @@ export function useConversation(thread: ThreadItem | undefined) {
   }, [busy, threadKey, pull]);
 
   useEffect(() => {
-    const t = turnRef.current;
+    const t = st.current.turn;
     if (!t || t.phase === '正在发送' || busy) return;
     const elapsed = Date.now() - t.startedAt;
     if (elapsed >= 3000) {
@@ -337,9 +331,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       return;
     }
     const timer = setTimeout(() => {
-      if (!threadRef.current?.busy && turnRef.current && turnRef.current.phase !== '正在发送') {
-        putTurn(null);
-      }
+      if (!threadRef.current?.busy && st.current.turn && st.current.turn.phase !== '正在发送') putTurn(null);
     }, 3000 - elapsed);
     return () => clearTimeout(timer);
   }, [busy, turn?.startedAt, turn?.phase]);
@@ -361,7 +353,7 @@ export function useConversation(thread: ThreadItem | undefined) {
         if (!threadKey || target !== threadKey) return;
         if (ev.name === 'job.started') phaseOf('处理中');
         if (ev.name === 'job.done' || ev.name === 'job.interrupted') {
-          doneEpoch.current += 1;
+          st.current.doneEpoch += 1;
           putTurn(null);
           void pull().catch(() => {});
         }
@@ -371,40 +363,41 @@ export function useConversation(thread: ThreadItem | undefined) {
 
   const send = useCallback(
     async (text: string) => {
+      const s = st.current;
       const cur = threadRef.current;
       if (!cur) return;
-      const sendGen = gen.current;
+      const sendGen = s.gen;
       const trimmed = text.trim();
       const willQueue = Boolean(cur.busy);
       const mine = willQueue ? null : next();
-      const startedHere = !willQueue && !turnRef.current;
+      const startedHere = !willQueue && !s.turn;
       if (mine) {
-        itemsRef.current.push({ id: mine, kind: 'user', text, at: Date.now() });
+        s.items.push({ id: mine, kind: 'user', text, at: Date.now() });
         commit();
-        echoed.current.push(trimmed);
+        s.echoed.push(trimmed);
       }
       if (startedHere) putTurn({ startedAt: Date.now(), phase: '正在发送' });
       const rollbackOptimistic = () => {
         if (!mine) return;
-        itemsRef.current = itemsRef.current.filter((i) => i.id !== mine);
-        const idx = echoed.current.lastIndexOf(trimmed);
-        if (idx >= 0) echoed.current.splice(idx, 1);
+        s.items = s.items.filter((i) => i.id !== mine);
+        const idx = s.echoed.lastIndexOf(trimmed);
+        if (idx >= 0) s.echoed.splice(idx, 1);
         commit();
       };
       try {
         const res = await api<{ queued?: boolean }>('POST', `/api/threads/${enc(cur.key)}/run`, { prompt: text });
-        if (gen.current === sendGen) {
+        if (s.gen === sendGen) {
           if (res?.queued) {
             rollbackOptimistic();
             if (startedHere) putTurn(null);
           } else if (mine) {
-            itemsRef.current = itemsRef.current.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
+            s.items = s.items.map((i) => (i.id === mine ? ({ ...i, ack: true } as Item) : i));
             commit();
-            if (startedHere && turnRef.current?.phase === '正在发送') phaseOf('已收到，开始处理');
+            if (startedHere && s.turn?.phase === '正在发送') phaseOf('已收到，开始处理');
           }
         }
       } catch (e) {
-        if (gen.current === sendGen) {
+        if (s.gen === sendGen) {
           rollbackOptimistic();
           if (startedHere) putTurn(null);
         }

@@ -1,6 +1,7 @@
 import { MAX_RUN_MS, log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
 import { isCompactCommand, noteSession } from '../support/index.mjs';
+import { stoppedError } from './process.mjs';
 import { refusedRun } from './runs.mjs';
 
 const MAX_NUDGES = 2;
@@ -35,57 +36,31 @@ async function prepareTurn(client, run, { reset, cwd }) {
   run.spawnsAtStart = client.spawnCount;
 }
 
+const appendUser = (client, run, meta, text) =>
+  appendEntry(client.name, client.sessionId, { role: 'user', jobId: run.jobId, ...meta, text, model: run.model });
+
 async function restartProcessForRecovery(client, sessionId, cwd) {
   const gen = client._shutdownGen ?? 0;
   const aborted = () => Boolean(client._disposed || client._shuttingDown || (client._shutdownGen ?? 0) !== gen);
-  if (aborted()) {
-    const err = new Error(`${client.name} process stopped`);
-    err.stopped = true;
-    err.kind = 'cancelled';
-    throw err;
-  }
+  if (aborted()) throw stoppedError(client.name);
+  client.initPromise = null;
+  client.sessions.forgetProcess();
   if (client.child) {
     client.stopping = true;
-    client.initPromise = null;
-    client.sessions.forgetProcess();
-    try {
-      await client.transport.stop();
-    } finally {
-      client.stopping = false;
-    }
-  } else {
-    client.initPromise = null;
-    client.sessions.forgetProcess();
+    try { await client.transport.stop(); } finally { client.stopping = false; }
   }
-  if (aborted()) {
-    const err = new Error(`${client.name} process stopped`);
-    err.stopped = true;
-    err.kind = 'cancelled';
-    throw err;
-  }
+  if (aborted()) throw stoppedError(client.name);
   client.preferSession = sessionId;
   await client._init();
   if (aborted()) {
     await client.transport.stop();
-    const err = new Error(`${client.name} process stopped`);
-    err.stopped = true;
-    err.kind = 'cancelled';
-    throw err;
+    throw stoppedError(client.name);
   }
   await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
 }
 
-function cancelledError(name) {
-  const err = new Error(`${name} cancelled`);
-  err.stopped = true;
-  err.kind = 'cancelled';
-  return err;
-}
-
 function assertNotCancelled(client, run) {
-  if (run?.cancelRequested || client._disposed || client._hardStopping) {
-    throw cancelledError(client.name);
-  }
+  if (run?.cancelRequested || client._disposed || client._hardStopping) throw stoppedError(client.name, 'cancelled');
 }
 
 async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
@@ -204,13 +179,7 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
           : hadProgress
             ? `（网络闪断自动续接 ${attemptLabel}）流连接短暂中断，正在接着刚才的进度继续…`
             : `（网络闪断自动重试 ${attemptLabel}）首轮请求尚未产出，正在重发原始任务…`;
-      appendEntry(client.name, client.sessionId, {
-        role: 'user',
-        jobId: run.jobId,
-        ...meta,
-        text: notice,
-        model: run.model,
-      });
+      appendUser(client, run, meta, notice);
       client.tracker.lastKind = null;
       client.tracker.textMark = client.tracker.streamedText.length;
       currentPrompt = hadProgress ? NET_CONTINUE : promptText;
@@ -231,13 +200,7 @@ export async function waitUntilQuiet(client, run, idleMs, { toolLimitMs = null, 
 
 async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hardCapMs = MAX_RUN_MS, meta, display }) {
   run.promptSent = true;
-  appendEntry(client.name, client.sessionId, {
-    role: 'user',
-    jobId: run.jobId,
-    ...meta,
-    text: display ?? text,
-    model: run.model,
-  });
+  appendUser(client, run, meta, display ?? text);
   let res = await promptWithRecovery(client, run, text, { timeoutMs, toolLimitMs, hardCapMs, meta });
   if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
@@ -266,13 +229,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
     if (!whyAfterSettle) break;
     run.nudges = n + 1;
     log(`[${client.name}] the turn ended without a result (${whyAfterSettle}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
-    appendEntry(client.name, client.sessionId, {
-      role: 'user',
-      jobId: run.jobId,
-      ...meta,
-      text: `（自动提醒）${NUDGE[whyAfterSettle].replace(/^【系统提示】/, '')}`,
-      model: run.model,
-    });
+    appendUser(client, run, meta, `（自动提醒）${NUDGE[whyAfterSettle].replace(/^【系统提示】/, '')}`);
     client.tracker.lastKind = null;
     client.tracker.textMark = client.tracker.streamedText.length;
     try {
@@ -353,23 +310,16 @@ function failTurn(client, run, err, meta) {
   return err;
 }
 
+const refusedWhileStopping = (jobId) =>
+  refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled while stopping the process', neverStarted: true });
+
 export async function executeTurn(client, jobId, text, opts) {
   if (client._disposed || client._hardStopping || (client._shuttingDown && !client._stopPromise)) {
-    throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
-      health: 'warn',
-      text: 'the run was cancelled while stopping the process',
-      neverStarted: true,
-    });
+    throw refusedWhileStopping(jobId);
   }
   if (client._stopPromise) {
     await client._stopPromise.catch(() => {});
-    if (client._disposed || client._hardStopping || client._shuttingDown) {
-      throw refusedRun(jobId, 'cancelled', 'cancelled before it started', {
-        health: 'warn',
-        text: 'the run was cancelled while stopping the process',
-        neverStarted: true,
-      });
-    }
+    if (client._disposed || client._hardStopping || client._shuttingDown) throw refusedWhileStopping(jobId);
   }
   if (client.unstable) {
     const message =

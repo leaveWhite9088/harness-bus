@@ -1,7 +1,6 @@
 import { ArrowUp, Square } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Button, Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
 import { useUi } from '@/store';
@@ -47,6 +46,11 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
     t.style.height = `${Math.min(t.scrollHeight, 220)}px`;
   }, [text, threadKey]);
 
+  const dropKey = (key: string) => (m: Record<string, boolean>) => {
+    const { [key]: _drop, ...rest } = m;
+    return rest;
+  };
+
   const submit = async () => {
     const originKey = threadKey;
     if (creating || sendingMap[originKey]) return;
@@ -58,15 +62,11 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
     try {
       await onSend(t);
     } catch (e) {
-      // Restore draft only into the originating thread so switching threads never leaks input.
       setThreadDraft(originKey, (cur) => (cur ? cur : raw));
       toast((e as Error).message);
       if (activeKeyRef.current === originKey) box.current?.focus();
     } finally {
-      setSendingMap((m) => {
-        const { [originKey]: _drop, ...rest } = m;
-        return rest;
-      });
+      setSendingMap(dropKey(originKey));
     }
   };
 
@@ -79,10 +79,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setStoppingMap((m) => {
-        const { [originKey]: _drop, ...rest } = m;
-        return rest;
-      });
+      setStoppingMap(dropKey(originKey));
     }
   };
 

@@ -1,9 +1,8 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { slash } from '@harness-bus/drivers';
 
 const SCHEMA = 1;
-
-const slash = (p) => String(p).replace(/\\/g, '/');
 
 export function buildManifest({ node, detected, binaries = {}, now = new Date() }) {
   const packages = {};
@@ -24,10 +23,7 @@ export function writeManifest(file, manifest) {
     writeFileSync(tmp, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
     renameSync(tmp, file);
   } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
+    try { rmSync(tmp, { force: true }); } catch {}
     throw err;
   }
   return file;

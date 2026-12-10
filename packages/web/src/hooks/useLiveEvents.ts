@@ -1,8 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { createDebouncedTask } from '@/lib/conversation';
-import { emitLive, type LiveEvent, type LiveName } from '@/lib/events';
+import { LIVE_NAMES, emitLive, type LiveEvent, type LiveName } from '@/lib/events';
 import { useUi } from '@/store';
+
+const STOP_EVENTS = new Set<LiveName>(['job.done', 'job.interrupted', 'agent.exit', 'agent.forced-stop']);
+const ACTIVITY_EVENTS = new Set<LiveName>(['progress', 'job.started', 'job.running', ...STOP_EVENTS]);
 
 export function useLiveEvents() {
   const qc = useQueryClient();
@@ -18,22 +21,6 @@ export function useLiveEvents() {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshNow = () => void qc.invalidateQueries({ queryKey: ['threads'] });
     const debouncedRefresh = createDebouncedTask(refreshNow, 200);
-
-    const names: LiveName[] = [
-      'threads.changed',
-      'queue.changed',
-      'job.started',
-      'job.running',
-      'job.done',
-      'job.interrupted',
-      'agent.exit',
-      'agent.forced-stop',
-      'agent.recovered',
-      'agent.compacted',
-      'progress',
-      'daemon.disconnected',
-      'reconnected',
-    ];
 
     const scheduleReconnect = () => {
       if (disposed || retryTimer) return;
@@ -77,7 +64,7 @@ export function useLiveEvents() {
         }
       };
 
-      for (const name of names) {
+      for (const name of LIVE_NAMES) {
         source.addEventListener(name, (m) => {
           if (disposed || es !== source) return;
           let payload: Omit<LiveEvent, 'name'>;
@@ -99,22 +86,12 @@ export function useLiveEvents() {
             return;
           }
           const key = payload.thread ?? payload.agent;
-          if (
-            name === 'progress' ||
-            name === 'job.started' ||
-            name === 'job.running' ||
-            name === 'job.done' ||
-            name === 'job.interrupted' ||
-            name === 'agent.exit' ||
-            name === 'agent.forced-stop'
-          ) {
+          if (ACTIVITY_EVENTS.has(name)) {
             if (key) {
               const cur = useUi.getState().activity[key];
-              if (name === 'job.done' || name === 'job.interrupted' || name === 'agent.exit' || name === 'agent.forced-stop') {
-                setActivity(key, null);
-              } else if (name === 'job.running') {
-                setActivity(key, { startedAt: Date.now(), upstreamRetry: null });
-              } else if (name === 'job.started' && payload.queued) {
+              if (STOP_EVENTS.has(name)) setActivity(key, null);
+              else if (name === 'job.running') setActivity(key, { startedAt: Date.now(), upstreamRetry: null });
+              else if (name === 'job.started' && payload.queued) {
                 // Queued jobs do not start active timing until job.running arrives.
               } else if (name === 'progress') {
                 const startedAt = cur?.startedAt ?? Date.now() - (payload.elapsedMs ?? 0);

@@ -1,6 +1,10 @@
-import { NO_RULES, RULES_IN_PROMPT, packageBin, packageDir } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, packageBin, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = 'opencode-ai';
+
+function parseOpencodeConfig(env) {
+  try { return JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}'); } catch { return {}; }
+}
 
 export default {
   type: 'opencode',
@@ -43,16 +47,10 @@ export default {
     protocol: 'openai',
     scope: 'process',
     apply({ provider, endpoint, model, env = {} }) {
-      let base = {};
-      try {
-        base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
-      } catch {
-      }
-      const modelIds = [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
+      const base = parseOpencodeConfig(env);
       const models = Object.fromEntries(
-        modelIds.map((m) => {
-          const ctx = Number(provider.contexts?.[m]);
-          const roundedCtx = Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : null;
+        providerModels(provider, model).map((m) => {
+          const roundedCtx = contextWindowOf(provider, m, null);
           const limit = roundedCtx ? { limit: { context: roundedCtx, output: Math.min(65536, Math.floor(roundedCtx / 2)) } } : {};
           return [m, { name: m, ...limit }];
         }),
@@ -68,11 +66,7 @@ export default {
 
   rules({ file, env = {} }) {
     if (!file) return RULES_IN_PROMPT;
-    let base = {};
-    try {
-      base = JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}');
-    } catch {
-    }
+    const base = parseOpencodeConfig(env);
     const instructions = [...(Array.isArray(base.instructions) ? base.instructions : []), file];
     return { ...NO_RULES, env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, instructions }) } };
   },

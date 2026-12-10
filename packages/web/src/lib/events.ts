@@ -1,19 +1,22 @@
 import type { UpstreamRetryInfo } from '@/lib/types';
 
-export type LiveName =
-  | 'threads.changed'
-  | 'queue.changed'
-  | 'job.started'
-  | 'job.done'
-  | 'job.running'
-  | 'job.interrupted'
-  | 'agent.exit'
-  | 'agent.forced-stop'
-  | 'agent.recovered'
-  | 'agent.compacted'
-  | 'progress'
-  | 'daemon.disconnected'
-  | 'reconnected';
+export const LIVE_NAMES = [
+  'threads.changed',
+  'queue.changed',
+  'job.started',
+  'job.done',
+  'job.running',
+  'job.interrupted',
+  'agent.exit',
+  'agent.forced-stop',
+  'agent.recovered',
+  'agent.compacted',
+  'progress',
+  'daemon.disconnected',
+  'reconnected',
+] as const;
+
+export type LiveName = (typeof LIVE_NAMES)[number];
 
 export interface LiveEvent {
   name: LiveName;

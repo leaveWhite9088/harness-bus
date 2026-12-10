@@ -1,25 +1,27 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { detectModelFamily } from '../shared/index.mjs';
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-
 const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
-
 const catalogs = new Map();
+
+const PREFERRED_PROVIDERS = [
+  [/deepseek/i, ['deepseek']],
+  [/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i, ['zai', 'zhipu']],
+  [/qwen|qwq/i, ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba']],
+  [/claude/i, ['anthropic']],
+  [/gemini/i, ['google', 'google-gemini-cli']],
+  [(s) => /^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s), ['openai']],
+  [/kimi/i, ['moonshotai', 'moonshotai-cn', 'kimi-coding', 'moonshot', 'kimi']],
+  [/minimax/i, ['minimax']],
+  [/grok/i, ['xai', 'grok']],
+  [/xiaomi|mimo/i, ['xiaomi']],
+];
 
 function preferredProvidersFor(id) {
   const s = String(id ?? '');
-  if (/deepseek/i.test(s)) return ['deepseek'];
-  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) return ['zai', 'zhipu'];
-  if (/qwen|qwq/i.test(s)) return ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba'];
-  if (/claude/i.test(s)) return ['anthropic'];
-  if (/gemini/i.test(s)) return ['google', 'google-gemini-cli'];
-  if (/^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s)) return ['openai'];
-  if (/kimi/i.test(s)) return ['moonshotai', 'moonshotai-cn', 'kimi-coding', 'moonshot', 'kimi'];
-  if (/minimax/i.test(s)) return ['minimax'];
-  if (/grok/i.test(s)) return ['xai', 'grok'];
-  if (/xiaomi|mimo/i.test(s)) return ['xiaomi'];
-  return [];
+  return PREFERRED_PROVIDERS.find(([match]) => (typeof match === 'function' ? match(s) : match.test(s)))?.[1] ?? [];
 }
 
 function catalogOf(cli) {
@@ -115,32 +117,15 @@ function reasoningFor(id, cli, providerId) {
 }
 
 function inferPiCompat(id) {
-  const s = String(id ?? '');
-  if (/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i.test(s)) {
-    return {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      supportsReasoningEffort: true,
-      maxTokensField: 'max_tokens',
-      thinkingFormat: 'zai',
-      zaiToolStream: true,
-    };
+  const family = detectModelFamily(id);
+  if (family === 'zai') {
+    return { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: 'max_tokens', thinkingFormat: 'zai', zaiToolStream: true };
   }
-  if (/deepseek/i.test(s)) {
-    return {
-      supportsStore: false,
-      supportsDeveloperRole: false,
-      maxTokensField: 'max_tokens',
-      requiresReasoningContentOnAssistantMessages: true,
-      thinkingFormat: 'deepseek',
-    };
+  if (family === 'deepseek') {
+    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', requiresReasoningContentOnAssistantMessages: true, thinkingFormat: 'deepseek' };
   }
-  if (/qwen|qwq/i.test(s)) {
-    return {
-      supportsDeveloperRole: false,
-      maxTokensField: 'max_tokens',
-      thinkingFormat: 'qwen',
-    };
+  if (family === 'qwen') {
+    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
   }
   return { supportsDeveloperRole: false };
 }

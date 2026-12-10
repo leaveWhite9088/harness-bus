@@ -1,7 +1,7 @@
 import * as RS from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { fieldClass } from './input';
+import { fieldClass } from './primitives';
 
 export interface SelectOption {
   value: string;

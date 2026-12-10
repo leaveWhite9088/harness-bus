@@ -1,6 +1,6 @@
 import * as AD from '@radix-ui/react-alert-dialog';
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
-import { Button } from './button';
+import { Button } from './primitives';
 
 interface Options {
   title: string;
