@@ -11,7 +11,8 @@ import {
 } from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { channelsForCli } from '../../core/providers/index.mjs';
-import { computeMetrics, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
+import { computeMetrics, computeStats, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
+import * as threads from '../../core/threads/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
 
 export function systemOps(ctx) {
@@ -52,6 +53,22 @@ export function systemOps(ctx) {
     'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
 
     receipts: ({ limit, workspace } = {}) => ({ receipts: readReceipts(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
+
+    stats: ({ days, workspace, cwd, limit, _scopedWorkspaceId } = {}) => {
+      const allWs = threads.listWorkspaces();
+      const workspacesById = new Map();
+      const threadsByKey = new Map();
+      for (const ws of allWs) {
+        workspacesById.set(ws.id, { id: ws.id, label: ws.label, root: ws.root });
+        for (const th of ws.threads) threadsByKey.set(th.key, th);
+      }
+      let targetWs = _scopedWorkspaceId || (workspace ? String(workspace) : null);
+      if (!targetWs && cwd) {
+        const matched = threads.listWorkspaces({ cwd });
+        targetWs = matched[0]?.id ?? '__none__';
+      }
+      return computeStats({ days, workspace: targetWs, limit, threadsByKey, workspacesById });
+    },
 
     audits: ({ limit, workspace } = {}) => ({ audits: readAudits(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
 

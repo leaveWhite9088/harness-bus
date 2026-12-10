@@ -590,3 +590,80 @@ export function formatQueue(res) {
   }
   return lines.join('\n');
 }
+
+function formatTokenCount(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(num >= 10_000_000 ? 1 : 2)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(num >= 100_000 ? 0 : 1)}K`;
+  return String(Math.round(num));
+}
+
+function formatRate(rate) {
+  return `${(Math.max(0, Math.min(1, Number(rate) || 0)) * 100).toFixed(1)}%`;
+}
+
+export function formatStats(report) {
+  const s = report?.summary ?? {};
+  const win = report?.window ?? {};
+  const scopeParts = [win.days ? `近 ${win.days} 天` : '全部时间', win.workspace ? `工作区 ${win.workspace}` : '全部工作区'];
+  const lines = [`=== Harness Bus 运行统计 (${scopeParts.join(' · ')}) ===`];
+  if (!s.total) {
+    lines.push('暂无任务回执记录。');
+    return lines.join('\n');
+  }
+
+  const tok = s.tokens ?? { input: 0, output: 0, cached: 0, total: 0, measuredRuns: 0 };
+  const statusDetail = [
+    `成功 ${s.done ?? 0}`,
+    s.failed ? `失败 ${s.failed}` : null,
+    s.timeout ? `超时 ${s.timeout}` : null,
+    s.cancelled ? `取消 ${s.cancelled}` : null,
+    s.interrupted ? `中断 ${s.interrupted}` : null,
+  ]
+    .filter(Boolean)
+    .join(' / ');
+  lines.push(`总任务: ${s.total} (${statusDetail}) | 成功率: ${formatRate(s.successRate)} | 工具调用: ${s.toolCalls ?? 0}`);
+  lines.push(`耗时: 平均 ${formatDuration(s.avgDurationMs)} | P50 ${formatDuration(s.p50DurationMs)} | P95 ${formatDuration(s.p95DurationMs)} | 累计 ${formatDuration(s.totalDurationMs)}`);
+  const tokLine = tok.measuredRuns
+    ? `${formatTokenCount(tok.total)} (输入 ${formatTokenCount(tok.input)} / 输出 ${formatTokenCount(tok.output)}${tok.cached ? ` / 缓存 ${formatTokenCount(tok.cached)}` : ''}，已上报 ${tok.measuredRuns}/${s.total} 次)`
+    : '(当前回执未包含 Token 用量)';
+  lines.push(`Token: ${tokLine}`);
+
+  const byCli = report?.byCli ?? [];
+  if (byCli.length) {
+    lines.push('', '按 CLI 统计:');
+    lines.push(`  ${padDisplay('CLI', 12)} ${padDisplay('次数', 6)} ${padDisplay('成功率', 8)} ${padDisplay('平均耗时', 10)} ${padDisplay('P95', 10)} Token`);
+    for (const row of byCli) {
+      lines.push(
+        `  ${padDisplay(row.cli, 12)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatRate(row.successRate), 8)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${padDisplay(formatDuration(row.p95DurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
+      );
+    }
+  }
+
+  const byModel = report?.byModel ?? [];
+  if (byModel.length) {
+    lines.push('', '按模型统计 (Top 10):');
+    lines.push(`  ${padDisplay('模型', 30)} ${padDisplay('CLI', 10)} ${padDisplay('次数', 6)} ${padDisplay('平均耗时', 10)} Token`);
+    for (const row of byModel.slice(0, 10)) {
+      lines.push(
+        `  ${padDisplay(row.model, 30)} ${padDisplay(row.cli, 10)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
+      );
+    }
+  }
+
+  const recent = report?.recent ?? [];
+  if (recent.length) {
+    lines.push('', `最近回执 (${recent.length}):`);
+    for (const r of recent) {
+      const ts = r.ts ? r.ts.slice(5, 16).replace('T', ' ') : '-';
+      const mark = r.status === 'done' ? '✓' : r.status === 'cancelled' ? '·' : '✗';
+      const dur = r.durationMs != null ? formatDuration(r.durationMs) : '-';
+      const tokText = r.tokens?.total ? ` ${formatTokenCount(r.tokens.total)}tok` : '';
+      const promptText = r.prompt ? ` — ${oneLineClip(r.prompt, 64)}` : '';
+      lines.push(`  ${mark} [${ts}] ${r.cli}/${r.topic} (${dur}${tokText})${promptText}`);
+    }
+  }
+
+  return lines.join('\n');
+}

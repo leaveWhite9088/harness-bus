@@ -41,6 +41,7 @@ export const MANAGED_AGENT_ALLOWED = new Set([
   'cli.effort',
   'health',
   'receipts',
+  'stats',
 ]);
 
 const WORKSPACE_SCOPED_OPS = new Set([
@@ -54,6 +55,7 @@ const WORKSPACE_SCOPED_OPS = new Set([
   'tail',
   'wait',
   'receipts',
+  'stats',
   'subscribe',
   'health',
   'provider.list',
@@ -219,9 +221,10 @@ function checkManagedCaller(op, args, rawCallerToken) {
     overrides.cwd = ws.root;
     return allow(ws);
   }
-  if (op === 'receipts') {
+  if (op === 'receipts' || op === 'stats') {
+    if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
     if (args?.workspace && String(args.workspace) !== ws.id) {
-      deny(actor, ws.id, op, String(args.workspace), `managed child agent "${actor}" cannot inspect receipts outside its workspace`);
+      deny(actor, ws.id, op, String(args.workspace), `managed child agent "${actor}" cannot inspect ${op} outside its workspace`);
     }
     overrides.workspace = ws.id;
     return allow(ws);

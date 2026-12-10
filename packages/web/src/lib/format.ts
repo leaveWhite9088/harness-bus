@@ -80,3 +80,17 @@ export function effortOptions(levels: { value: string; name: string }[] | undefi
   if (saved && !out.some((o) => o.value === saved)) out.push({ value: saved, label: saved });
   return out;
 }
+
+export function compactNumber(n: number | null | undefined): string {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return '0';
+  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(v >= 10_000_000 ? 1 : 2)}M`;
+  if (v >= 1_000) return `${(v / 1_000).toFixed(v >= 100_000 ? 0 : 1)}K`;
+  return String(Math.round(v));
+}
+
+export function formatPercent(rate: number | null | undefined): string {
+  const v = Number(rate);
+  if (!Number.isFinite(v)) return '0.0%';
+  return `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%`;
+}

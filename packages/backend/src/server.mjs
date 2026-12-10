@@ -98,6 +98,7 @@ const routes = [
   ['GET', '/api/health', async () => ({ ...(await call('health')), ok: true, gitSha: GIT_SHA })],
   ['GET', '/api/metrics', ({ query }) => call('metrics', { windowSec: num(query.windowSec) })],
   ['GET', '/api/receipts', ({ query }) => call('receipts', { limit: num(query.limit), workspace: query.workspace || undefined })],
+  ['GET', '/api/stats', ({ query }) => call('stats', { days: num(query.days), workspace: query.workspace || undefined, cwd: query.cwd || undefined, limit: num(query.limit) })],
   ['GET', '/api/audits', ({ query }) => call('audits', { limit: num(query.limit), workspace: query.workspace || undefined })],
   ['GET', '/api/models', ({ query }) => call('cli.models', { type: query.type, refresh: query.refresh === '1' })],
   ['GET', '/api/effort', ({ query }) => call('cli.effort', { type: query.type, model: query.model || undefined, refresh: query.refresh === '1', provider: query.provider ? { id: query.provider, model: query.providerModel || '' } : undefined })],

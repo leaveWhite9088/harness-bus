@@ -67,27 +67,40 @@ function readJsonlRows(file) {
     .filter(Boolean);
 }
 
-export function readReceipts(limit = 50, project = null) {
-  const tail = (p) => {
-    try {
-      const f = fileOf(p);
-      const st = statSync(f);
-      let entry = receiptCache.get(p);
-      if (!entry || entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
-        entry = { size: st.size, mtimeMs: st.mtimeMs, rows: readJsonlRows(f) };
-        receiptCache.set(p, entry);
-      }
-      return entry.rows.slice(-limit);
-    } catch {
-      receiptCache.delete(p);
-      return [];
+function readProjectReceipts(project) {
+  try {
+    const f = fileOf(project);
+    const st = statSync(f);
+    let entry = receiptCache.get(project);
+    if (!entry || entry.size !== st.size || entry.mtimeMs !== st.mtimeMs) {
+      entry = { size: st.size, mtimeMs: st.mtimeMs, rows: readJsonlRows(f) };
+      receiptCache.set(project, entry);
     }
-  };
+    return entry.rows;
+  } catch {
+    receiptCache.delete(project);
+    return [];
+  }
+}
+
+export function readReceipts(limit = 50, project = null) {
+  const tail = (p) => readProjectReceipts(p).slice(-limit);
   if (project) return tail(project);
   return workspaceIdsOnDisk()
     .flatMap(tail)
     .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
     .slice(-limit);
+}
+
+export function readAllReceipts(project = null, maxPerProject = 5000) {
+  const take = (p) => {
+    const rows = readProjectReceipts(p);
+    return maxPerProject > 0 && rows.length > maxPerProject ? rows.slice(-maxPerProject) : rows;
+  };
+  if (project) return take(project);
+  return workspaceIdsOnDisk()
+    .flatMap(take)
+    .sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
 }
 
 export function appendAudit({ actor = 'unknown', project = null, op = '', target = null, status = 'denied', detail = '' } = {}) {

@@ -26,6 +26,7 @@ export function helpText() {
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
     '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名会话（默认折叠已结束临时会话，加 --all 显示全部）',
+    '  hbus stats [-C <dir>] [--all] [--days <N>] [--limit <N>] [--json]  查看回执、耗时与 Token 汇总统计',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
@@ -225,6 +226,16 @@ const SUB_HELP = Object.assign(Object.create(null), {
 说明:
   默认端口 8787（也可用环境变量 BACKEND_PORT）；--no-open 不自动打开浏览器。
   可在仪表盘里安全录入第三方渠道密钥。不接受位置参数。`,
+
+  stats: `hbus stats — 查看回执、耗时与 Token 汇总统计
+
+用法:
+  hbus stats [-C <dir>] [--all] [--days <N>] [--limit <N>] [--json]
+
+说明:
+  汇总已落盘任务回执的总次数、成功率、平均/P50/P95 耗时、Token 用量以及按 CLI/模型的分布。
+  -C / --cwd 限定单个工作区（--all 忽略 HBUS_CWD 统计全部工作区）；--days 限定最近天数；--limit / -n 控制最近回执条数。
+  不接受位置参数。`,
 
   logs: `hbus logs — 查看守护进程日志
 
