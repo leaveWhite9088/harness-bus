@@ -340,8 +340,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
           try {
             return await c.call('thread.cancel', { thread: target, ...callerMeta() });
           } catch (err) {
-            if (unknownJob && /unknown thread/i.test(err?.message ?? '') && /~.+-[0-9a-z]+-[0-9a-z]{4}$/i.test(String(target))) {
-              throw new Error(`任务 "${target}" 已结束或不在运行/排队中`);
+            if (unknownJob && /unknown thread/i.test(err?.message ?? '') && /~.+-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/.test(String(target))) {
+              return { cancelled: false, jobId: target, reason: 'not running' };
             }
             throw err;
           }
@@ -361,7 +361,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     }
     if (res?.cancelled === false) {
       const rawReason = String(res.reason ?? '').trim();
-      const why = /no active session/i.test(rawReason)
+      const why = /no active (?:session|run)/i.test(rawReason)
         ? '当前会话空闲，没有正在运行的任务'
         : /not running/i.test(rawReason)
           ? '该任务已结束或不在运行/排队中'

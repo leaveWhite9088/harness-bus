@@ -14,6 +14,7 @@ import {
 } from '../../core/threads/index.mjs';
 import { runOps } from '../../daemon/ops/run.mjs';
 import {
+  formatFanoutResult,
   formatIsoTurnLine,
   formatIsolationConfig,
   formatList,
@@ -45,7 +46,7 @@ function git(cwd, ...args) {
 }
 
 try {
-  // R2-1: formatDuration never produces "60s" or "60.0s" and formats >= 1h cleanly as XhYm
+  // R2-1: formatDuration never produces "60s" or "60.0s", handles null/float 999.6, and formats >= 1h cleanly as XhYm
   const durStats = formatStats({
     window: { days: 7 },
     summary: {
@@ -63,18 +64,40 @@ try {
     byModel: [],
     recent: [],
   });
+  const durEdgeStats = formatStats({
+    window: { days: 7 },
+    summary: {
+      total: 1,
+      done: 1,
+      successRate: 1,
+      avgDurationMs: 999.6, // should carry to 1.0s, never 1000ms
+      p50DurationMs: null, // should render '-', never 0ms
+      p95DurationMs: '', // should render '-', never 0ms
+      totalDurationMs: 999.4, // should render 999ms
+      toolCalls: 0,
+      tokens: { total: 0, measuredRuns: 0 },
+    },
+    byCli: [],
+    byModel: [],
+    recent: [],
+  });
   check(
-    'R2-1: formatDuration carries seconds/minutes properly without ever emitting 60s or 60.0s',
+    'R2-1: formatDuration carries seconds/minutes/999.6ms properly and renders null/empty as "-"',
     durStats.includes('平均 1m0s') &&
       durStats.includes('P50 2m0s') &&
       durStats.includes('P95 1h') &&
       durStats.includes('累计 25h2m') &&
       !durStats.includes('60s') &&
-      !durStats.includes('60.0s'),
-    durStats,
+      !durStats.includes('60.0s') &&
+      durEdgeStats.includes('平均 1.0s') &&
+      durEdgeStats.includes('P50 -') &&
+      durEdgeStats.includes('P95 -') &&
+      durEdgeStats.includes('累计 999ms') &&
+      !durEdgeStats.includes('1000ms'),
+    JSON.stringify({ durStats, durEdgeStats }),
   );
 
-  // R2-2: formatProviderShow localizes unsupported reason and renders updatedAt in local timezone
+  // R2-2: formatProviderShow localizes both unsupported reasons and renders updatedAt in local timezone
   const sampleIso = '2026-11-22T11:56:51.718Z';
   const d = new Date(sampleIso);
   const pad2 = (n) => String(n).padStart(2, '0');
@@ -88,19 +111,22 @@ try {
     contexts: { 'deepseek-v4.1-flash': 1_000_000 },
     support: [
       { type: 'codex', label: 'Codex', supported: true, enabled: true, protocol: 'openai' },
+      { type: 'claude', label: 'Claude Code', supported: false, enabled: false, reason: 'needs an anthropic endpoint' },
       { type: 'agy', label: 'Antigravity', supported: false, enabled: false, reason: 'no way to take another provider' },
     ],
     updatedAt: sampleIso,
   });
   check(
-    'R2-2: formatProviderShow renders Chinese unsupported reason and local timezone updatedAt',
+    'R2-2: formatProviderShow renders Chinese unsupported reasons (capability + missing endpoint) and local timezone updatedAt',
     provShow.includes('不支持 (该工具不支持第三方渠道)') &&
+      provShow.includes('不支持 (缺少 anthropic 协议端点)') &&
       !provShow.includes('no way to take another provider') &&
+      !provShow.includes('needs an anthropic endpoint') &&
       provShow.includes(`更新时间: ${expectLocalDt}`),
     provShow,
   );
 
-  // R2-3 & R2-4: Running + queued visibility across formatPs, formatList, formatThreadDetail, and formatRunResult
+  // R2-3 & R2-4: Running + queued visibility across formatPs, formatList, formatThreadDetail, formatRunResult (async & soft-wait), and formatFanoutResult
   const busyQueuedThread = {
     key: 'ws-j~web-stats-ui',
     id: 'web-stats-ui',
@@ -131,15 +157,74 @@ try {
     jobId: 'ws-j~web-stats-ui-abc-1234',
     thread: 'ws-j~web-stats-ui',
   }, { invokeCwd: '/repo/journal' });
+  const runSoftWaitQueued = formatRunResult({
+    timedOut: true,
+    queued: true,
+    ahead: 1,
+    tail: null,
+    cli: 'claude',
+    topic: 'web-stats-ui',
+    workspaceRoot: '/repo/journal',
+    jobId: 'ws-j~web-stats-ui-def-5678',
+    thread: 'ws-j~web-stats-ui',
+  }, { invokeCwd: '/repo/journal' });
+  const runSoftWaitStarted = formatRunResult({
+    timedOut: true,
+    queued: true,
+    ahead: 1,
+    tail: { phase: 'tool', elapsedMs: 2_000, toolCalls: 1 },
+    cli: 'claude',
+    topic: 'web-stats-ui',
+    workspaceRoot: '/repo/journal',
+    jobId: 'ws-j~web-stats-ui-ghi-9012',
+    thread: 'ws-j~web-stats-ui',
+  }, { invokeCwd: '/repo/journal' });
+  const fanoutQueuedText = formatFanoutResult({
+    totalMs: 120,
+    succeeded: 0,
+    running: 2,
+    failed: 0,
+    results: [
+      {
+        ok: true,
+        async: true,
+        queued: true,
+        ahead: 2,
+        cli: 'claude',
+        topic: 'web-stats-ui',
+        workspaceRoot: '/repo/journal',
+        jobId: 'ws-j~web-stats-ui-abc-1234',
+        thread: 'ws-j~web-stats-ui',
+      },
+      {
+        ok: true,
+        async: true,
+        queued: false,
+        ahead: 0,
+        cli: 'kimi',
+        topic: 'backend-export',
+        workspaceRoot: '/repo/journal',
+        jobId: 'ws-j~backend-export-abc-5678',
+        thread: 'ws-j~backend-export',
+      },
+    ],
+  }, { invokeCwd: '/repo/journal' });
   check(
-    'R2-3/R2-4: ps, list, detail, and async run all surface queued count when submitting to a busy thread',
+    'R2-3/R2-4: ps, list, detail, run (async + soft-wait), and fanout all surface queued vs running accurately',
     psQueued.includes('RUN(+2)') &&
       listQueued.includes('[running(tool) +2排队]') &&
       detailQueued.includes('状态: 运行中 (tool) · 排队 2 条') &&
       runQueuedText.includes('任务已加入排队队列（前方还有 2 个任务等待完成）') &&
       runQueuedText.includes('查看队列: hbus thread queue list web-stats-ui') &&
-      runQueuedText.includes('取消排队: hbus cancel ws-j~web-stats-ui-abc-1234'),
-    JSON.stringify({ psQueued, listQueued, detailQueued, runQueuedText }),
+      runQueuedText.includes('取消排队: hbus cancel ws-j~web-stats-ui-abc-1234') &&
+      runSoftWaitQueued.includes('任务仍在排队队列中（前方还有 1 个任务等待完成）') &&
+      runSoftWaitQueued.includes('查看队列: hbus thread queue list web-stats-ui') &&
+      runSoftWaitStarted.includes('任务仍在后台继续运行') &&
+      runSoftWaitStarted.includes('hbus tail ws-j~web-stats-ui-ghi-9012') &&
+      fanoutQueuedText.includes('已加入排队队列 (前方 2 个, job=ws-j~web-stats-ui-abc-1234)') &&
+      fanoutQueuedText.includes('查看队列: hbus thread queue list web-stats-ui') &&
+      fanoutQueuedText.includes('仍在后台运行 (job=ws-j~backend-export-abc-5678)'),
+    JSON.stringify({ psQueued, listQueued, detailQueued, runQueuedText, runSoftWaitQueued, runSoftWaitStarted, fanoutQueuedText }),
   );
 
   // R2-7: Empty-diff worktree completion footer suggests only discard cleanup
@@ -173,57 +258,85 @@ try {
   setWorkspaceIsolationConfig({ cwd: monoRepo, symlinkDirs: ['web/node_modules'], setup: 'echo hi' });
   const subCfg = getWorkspaceIsolationConfig({ cwd: subWeb });
   const subCfgText = formatIsolationConfig(subCfg);
-  setWorkspaceIsolationConfig({ cwd: subWeb, symlinkDirs: ['node_modules'] });
+  const subOverrideRes = setWorkspaceIsolationConfig({ cwd: subWeb, symlinkDirs: ['node_modules'] });
   const subOwnCfg = getWorkspaceIsolationConfig({ cwd: subWeb });
+  const subResetRes = setWorkspaceIsolationConfig({ cwd: subWeb, reset: true });
   check(
-    'R2-6: subpackage getWorkspaceIsolationConfig inherits repo-root config with inheritedFrom metadata until overridden',
+    'R2-6: subpackage isolation show & reset inherit repo-root config with inheritedFrom metadata when no local override exists',
     subCfg.inheritedFrom?.workspaceRoot &&
       subCfg.config.symlinkDirs.join(',') === 'web/node_modules' &&
       subCfg.config.setup === 'echo hi' &&
       subCfgText.includes('配置来源: 继承自仓库根目录') &&
+      subOverrideRes.inheritedFrom === null &&
       subOwnCfg.inheritedFrom === null &&
-      subOwnCfg.config.symlinkDirs.join(',') === 'node_modules',
-    JSON.stringify({ subCfg, subOwnCfg }),
+      subOwnCfg.config.symlinkDirs.join(',') === 'node_modules' &&
+      subResetRes.reset === true &&
+      Boolean(subResetRes.inheritedFrom?.workspaceRoot) &&
+      subResetRes.config.symlinkDirs.join(',') === 'web/node_modules' &&
+      subResetRes.config.setup === 'echo hi',
+    JSON.stringify({ subCfg, subOwnCfg, subResetRes }),
   );
 
-  // R2-8: Kimi-style unclosed pending tool calls are retired on next thought/text chunk, newest open tool is displayed,
-  // and wait() stall detection only triggers on genuine idleMs >= stallWarnMs (never while actively streaming!)
+  // R2-8: Kimi-style unclosed pending tool calls are retired on next thought/text chunk (before hadRetry flush + forced progress),
+  // re-activation clears endedAt, newest open tool is displayed, and wait() stall detection only triggers on genuine idleMs >= stallWarnMs
   const logStore = new RunLog({ name: 'ws-r2~kimi', ephemeral: true, probe: true });
   const rKimi = logStore.begin('job-kimi-1', { sessionId: 'S-KIMI', model: 'deepseek-v4.1-flash' });
+  const progressEvents = [];
   const tracker = new RunTracker({ name: 'ws-r2~kimi', getRun: () => rKimi });
+  tracker.sink = (_jobId, payload) => progressEvents.push(payload);
   tracker.begin();
   // Simulate Kimi emitting 2 pending Reads that never receive completed updates
   tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'k-read-1', title: 'Read', status: 'pending' });
   tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'k-read-2', title: 'Grep', status: 'pending' });
   const snapDuringReads = logStore.tail('job-kimi-1', () => ({}));
-  // Make k-read-1 appear 3 minutes old, then emit active thinking (new LLM turn)
+  // Make k-read-1 appear 3 minutes old, also simulate an active upstream retry warning before thought chunk arrives
   rKimi.tools.get('k-read-1').startedAt = Date.now() - 180_000;
+  tracker.upstreamRetries = 1;
+  rKimi.upstreamRetry = { count: 1, at: Date.now(), message: 'retrying', willRetry: true };
+  const eventsBeforeThought = progressEvents.length;
   tracker.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: 'Analyzing files now...' } });
+  const eventsOnThought = progressEvents.slice(eventsBeforeThought);
   const snapDuringThought = logStore.tail('job-kimi-1', () => ({}));
-  // Re-activating an earlier tool via explicit in_progress update clears endedAt properly
-  tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'k-write-1', title: 'Write', status: 'in_progress' });
-  const snapDuringWrite = logStore.tail('job-kimi-1', () => ({}));
+  // Re-activating the retired tool 'k-read-2' via explicit in_progress update clears endedAt properly
+  tracker.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'k-read-2', status: 'in_progress' });
+  const reactivatedEndedAt = rKimi.tools.get('k-read-2').endedAt;
+  const snapReactivated = logStore.tail('job-kimi-1', () => ({}));
+  // Immediately retiring on text chunk without hadRetry still forces a progress push (not throttled for 500ms)
+  const eventsBeforeText = progressEvents.length;
+  tracker.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Done.' } });
+  const eventsOnText = progressEvents.slice(eventsBeforeText);
   check(
-    'R2-8a: RunTracker retires orphaned pending tools on next thought/text turn and surfaces newest active tool cleanly',
+    'R2-8a: RunTracker retires orphaned tools before progress flush, pushes forced progress, and re-activates endedAt on explicit in_progress',
     snapDuringReads.openTools === 2 &&
       snapDuringReads.openToolSummary === 'Grep' &&
+      eventsOnThought.length >= 1 &&
+      eventsOnThought.every((e) => e.openTools === 0) &&
       snapDuringThought.openTools === 0 &&
       snapDuringThought.openToolMs === 0 &&
       snapDuringThought.phase === 'thought' &&
-      snapDuringWrite.openTools === 1 &&
-      snapDuringWrite.openToolSummary === 'Write' &&
-      snapDuringWrite.phase === 'tool',
+      reactivatedEndedAt === null &&
+      snapReactivated.openTools === 1 &&
+      snapReactivated.openToolSummary === 'Grep' &&
+      snapReactivated.phase === 'tool' &&
+      eventsOnText.length >= 1 &&
+      eventsOnText[eventsOnText.length - 1].openTools === 0,
     JSON.stringify({
       reads: { open: snapDuringReads.openTools, sum: snapDuringReads.openToolSummary },
+      eventsOnThought,
       thought: { open: snapDuringThought.openTools, ms: snapDuringThought.openToolMs, phase: snapDuringThought.phase },
-      write: { open: snapDuringWrite.openTools, sum: snapDuringWrite.openToolSummary, phase: snapDuringWrite.phase },
+      reactivated: {
+        endedAt: reactivatedEndedAt,
+        open: snapReactivated.openTools,
+        sum: snapReactivated.openToolSummary,
+      },
+      eventsOnText,
     }),
   );
 
-  // Verify wait() does NOT false-stall when an open tool is old (> warnLimit) while idleMs is near 0 (active signals)
+  // Verify wait() does NOT false-stall when the 2s poll interval actually fires with old openToolMs (300s) and fresh idleMs (< 10s)
   const thWait = await resolveThread({ cwd: monoRepo, topic: 'kimi-wait', cli: 'kimi' });
   const agWait = pool.get(thWait.key);
-  const activeJobId = `${thWait.key}-mxh-test`;
+  const activeJobId = `${thWait.key}-${Date.now().toString(36)}-test`;
   const fakeRun = agWait.runs.begin(activeJobId, { sessionId: 'S-W', model: 'deepseek-v4.1-flash' });
   agWait.tracker.begin();
   agWait.tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'old-t', title: 'Read', status: 'in_progress' });
@@ -231,40 +344,74 @@ try {
   fakeRun.lastSignalAt = Date.now(); // actively receiving signals right now!
   const instRow = listInstances().find((x) => x.id === thWait.key);
   const rOps = runOps({});
-  // wait with short timeoutMs (250ms) and even shorter stallWarnMs (50ms) -> must return 'timeout', NOT false 'stall'!
-  const waitActiveRes = await rOps.wait({ jobIds: [activeJobId], timeoutMs: 250, stallWarnMs: 50 });
-  // Now simulate genuine silence (idleMs = 5000ms > stallWarnMs = 50ms) -> wait must trigger 'stall'!
-  fakeRun.lastSignalAt = Date.now() - 5000;
-  const waitStalledRes = await rOps.wait({ jobIds: [activeJobId], timeoutMs: 2500, stallWarnMs: 50 });
+  // timeoutMs=2400 > 2000ms poll interval so the stall check ACTUALLY executes with openToolMs ~302s >= 10s and idleMs ~2s < 10s!
+  const waitActiveRes = await rOps.wait({ jobIds: [activeJobId], timeoutMs: 2_400, stallWarnMs: 10_000 });
+  // Now simulate genuine silence (idleMs = 15s >= stallWarnMs = 10s) -> wait must trigger 'stall'!
+  fakeRun.lastSignalAt = Date.now() - 15_000;
+  const waitStalledRes = await rOps.wait({ jobIds: [activeJobId], timeoutMs: 3_000, stallWarnMs: 10_000 });
   agWait.runs.finish(fakeRun, () => ({ outcome: 'done' }));
   check(
-    'R2-8b: wait() never false-stalls on old openToolMs while idleMs is active, and still triggers stall when genuinely quiet',
+    'R2-8b: wait() never false-stalls when 2s poll checks old openToolMs while idleMs is fresh, and triggers stall when genuinely quiet',
     instRow?.activity?.openToolSummary === 'Read' &&
       waitActiveRes.reason === 'timeout' &&
       waitStalledRes.reason === 'stall',
     JSON.stringify({ waitActive: waitActiveRes.reason, waitStalled: waitStalledRes.reason }),
   );
 
-  // R2-5: Real CLI `hbus cancel` returns exit 1 with clear message on idle thread and finished jobId
+  // R2-5a: Warm IDLE AcpClient (sessionId != null, run === null) returns cancelled: false without writing session/cancel
+  let wroteCancelOnIdle = false;
+  const origWrite = agWait._write;
+  agWait.sessionId = 'S-WARM-IDLE';
+  agWait._write = (msg) => {
+    if (msg?.method === 'session/cancel') wroteCancelOnIdle = true;
+  };
+  const warmIdleCancel = agWait.cancel();
+  agWait._write = origWrite;
+  agWait.sessionId = null;
+  check(
+    'R2-5a: AcpClient.cancel() on warm IDLE thread (sessionId set, run null) refuses cleanly without sending session/cancel',
+    warmIdleCancel.cancelled === false && warmIdleCancel.reason === 'no active run' && !wroteCancelOnIdle,
+    JSON.stringify({ warmIdleCancel, wroteCancelOnIdle }),
+  );
+
+  // R2-5b: Real CLI `hbus cancel` handles idle threads, finished jobIds (text & --json), and missing hyphenated thread keys honestly
   try {
     const cancelIdle = runHbus(['cancel', 'kimi-wait', '-C', monoRepo]);
     const cancelIdleJson = parseJson(runHbus(['cancel', 'kimi-wait', '-C', monoRepo, '--json']).stdout);
-    const cancelGoneJob = runHbus(['cancel', `${thWait.key}-mxh000-abcd`]);
+    const ts36 = Date.now().toString(36);
+    const goneExistingJobId = `${thWait.key}-${ts36}-abcd`;
+    const cancelGoneExisting = runHbus(['cancel', goneExistingJobId]);
+    const cancelGoneExistingJson = parseJson(runHbus(['cancel', goneExistingJobId, '--json']).stdout);
+    const goneDeletedJobId = `ws-gone-12345678~old-${ts36}-k2g2`;
+    const cancelGoneDeleted = runHbus(['cancel', goneDeletedJobId]);
+    const cancelGoneDeletedJson = parseJson(runHbus(['cancel', goneDeletedJobId, '--json']).stdout);
+    const cancelTypoThread = runHbus(['cancel', 'ws-demo-12345678~fix-auth-flow']);
     check(
-      'R2-5: hbus cancel exits 1 with honest message on idle thread and explains finished jobId clearly instead of unknown thread',
+      'R2-5b: hbus cancel exits 1 with honest text & JSON on idle thread and finished jobIds, without misclassifying hyphenated missing thread keys',
       cancelIdle.status === 1 &&
         cancelIdle.stdout.includes('未取消任务: kimi-wait') &&
         cancelIdle.stdout.includes('当前会话空闲') &&
         cancelIdleJson?.cancelled === false &&
-        cancelGoneJob.status === 1 &&
-        cancelGoneJob.stderr.includes('已结束或不在运行/排队中') &&
-        !cancelGoneJob.stderr.includes('unknown thread'),
+        cancelGoneExisting.status === 1 &&
+        cancelGoneExisting.stdout.includes('该任务已结束或不在运行/排队中') &&
+        cancelGoneExistingJson?.cancelled === false &&
+        cancelGoneExistingJson?.jobId === goneExistingJobId &&
+        cancelGoneDeleted.status === 1 &&
+        cancelGoneDeleted.stdout.includes('该任务已结束或不在运行/排队中') &&
+        cancelGoneDeletedJson?.cancelled === false &&
+        cancelGoneDeletedJson?.jobId === goneDeletedJobId &&
+        cancelTypoThread.status === 1 &&
+        /unknown thread/i.test(cancelTypoThread.stderr) &&
+        !cancelTypoThread.stderr.includes('已结束'),
       JSON.stringify({
         idleStatus: cancelIdle.status,
         idleOut: cancelIdle.stdout,
         idleJson: cancelIdleJson,
-        goneStatus: cancelGoneJob.status,
-        goneErr: cancelGoneJob.stderr,
+        goneExistingOut: cancelGoneExisting.stdout,
+        goneExistingJson: cancelGoneExistingJson,
+        goneDeletedOut: cancelGoneDeleted.stdout,
+        goneDeletedJson: cancelGoneDeletedJson,
+        typoErr: cancelTypoThread.stderr,
       }),
     );
   } finally {
@@ -272,7 +419,7 @@ try {
   }
 } finally {
   resetThreadsForTest();
-  rmSync(tmp, { recursive: true, force: true });
+  rmSync(tmp, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
 }
 
 console.log(process.exitCode ? '\n=> ✗ DOGFOOD ROUND 2 TEST FAILED' : '\n=> ✓ DOGFOOD ROUND 2 TEST OK');

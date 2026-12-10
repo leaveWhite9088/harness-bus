@@ -957,6 +957,7 @@ export function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, 
   const root = canonicalDir(cwd);
   const ws = findWorkspaceByRoot(root);
   const wsId = ws?.id ?? workspaceIdOf(root);
+  const isReset = Boolean(reset);
   const config = writeWorkspaceIsolationConfig(
     wsId,
     {
@@ -967,12 +968,19 @@ export function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, 
       ...(cooldownHours !== undefined ? { cooldownHours } : {}),
       ...(ttlDays !== undefined ? { ttlDays } : {}),
     },
-    { reset: Boolean(reset) },
+    { reset: isReset },
   );
+  if (isReset) {
+    return {
+      ...getWorkspaceIsolationConfig({ cwd: root }),
+      reset: true,
+    };
+  }
   return {
     workspaceId: wsId,
     workspaceRoot: root,
-    reset: Boolean(reset),
+    inheritedFrom: null,
+    reset: false,
     config,
   };
 }

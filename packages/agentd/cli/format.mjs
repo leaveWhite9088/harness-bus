@@ -51,7 +51,8 @@ function formatProviderUnsupportedReason(reason) {
   const raw = String(reason ?? '').trim();
   if (!raw) return '协议不匹配';
   if (/no way to take another provider/i.test(raw)) return '该工具不支持第三方渠道';
-  if (/protocol/i.test(raw)) return '协议端点不匹配';
+  const needEp = /^needs an?\s+(.+?)\s+endpoint$/i.exec(raw);
+  if (needEp) return `缺少 ${needEp[1]} 协议端点`;
   return raw;
 }
 
@@ -173,9 +174,10 @@ function formatLocalMdHm(iso) {
 }
 
 function formatDuration(ms) {
+  if (ms === null || ms === undefined || ms === '') return '-';
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
-  if (n < 1000) return `${Math.round(n)}ms`;
+  if (Math.round(n) < 1000) return `${Math.round(n)}ms`;
   const s = n / 1000;
   if (s < 59.95) return `${s.toFixed(1)}s`;
   const totalSec = Math.round(s);
@@ -368,11 +370,13 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
   const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
-    const isQueued = Boolean(res.async && res.queued && (res.ahead ?? 0) > 0);
-    const why = res.timedOut
-      ? '已超出同步等待时限，任务仍在后台继续运行'
-      : isQueued
-        ? `任务已加入排队队列（前方还有 ${res.ahead} 个任务等待完成）`
+    const isQueued = Boolean(res.queued && (res.ahead ?? 0) > 0 && (res.async || (res.timedOut && !res.tail)));
+    const why = isQueued
+      ? res.timedOut
+        ? `已超出同步等待时限，任务仍在排队队列中（前方还有 ${res.ahead} 个任务等待完成）`
+        : `任务已加入排队队列（前方还有 ${res.ahead} 个任务等待完成）`
+      : res.timedOut
+        ? '已超出同步等待时限，任务仍在后台继续运行'
         : '任务已在后台异步启动';
     lines.push(`${head} — ${why}`);
     if (res.isolation?.mode === 'worktree') {
@@ -425,9 +429,17 @@ export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
       continue;
     }
     if (r.timedOut || r.async) {
-      lines.push(`--- [${tag}] 仍在后台运行 (job=${r.jobId}) ---`);
-      if (r.isolation?.mode === 'worktree') lines.push(`隔离房间: ${formatIsoStateLabel(r.isolation)}`);
-      lines.push(`查看进度: hbus tail ${r.jobId} --mode tools | 等待完成: hbus wait ${r.jobId}`);
+      const isQueued = Boolean(r.queued && (r.ahead ?? 0) > 0 && (r.async || (r.timedOut && !r.tail)));
+      if (isQueued) {
+        const ref = threadCommandRef(r, invokeCwd);
+        lines.push(`--- [${tag}] 已加入排队队列 (前方 ${r.ahead} 个, job=${r.jobId}) ---`);
+        if (r.isolation?.mode === 'worktree') lines.push(`隔离房间: ${formatIsoStateLabel(r.isolation)}`);
+        lines.push(`查看队列: hbus thread queue list ${ref} | 取消排队: hbus cancel ${r.jobId}`);
+      } else {
+        lines.push(`--- [${tag}] 仍在后台运行 (job=${r.jobId}) ---`);
+        if (r.isolation?.mode === 'worktree') lines.push(`隔离房间: ${formatIsoStateLabel(r.isolation)}`);
+        lines.push(`查看进度: hbus tail ${r.jobId} --mode tools | 等待完成: hbus wait ${r.jobId}`);
+      }
       continue;
     }
     const dur = formatDuration(r.metrics?.durationMs);

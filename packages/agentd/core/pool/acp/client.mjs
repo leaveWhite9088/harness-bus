@@ -233,19 +233,17 @@ export class AcpClient {
       if (this.run?.jobId !== jobId) return { cancelled: false, jobId, reason: 'not running: it is over, or unknown' };
     }
     const run = this.run;
-    if (run) run.cancelRequested = true;
+    if (!run) return { cancelled: false, reason: this.sessionId ? 'no active run' : 'no active session' };
+    run.cancelRequested = true;
     if (!this.sessionId) {
-      if (!run) return { cancelled: false, reason: 'no active session' };
       if (this.child) this.transport.abandon(() => stoppedError(this.name, 'cancelled during startup'));
       return { cancelled: true, jobId: run.jobId, startup: true };
     }
     this._write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
-    if (run) {
-      const t = setTimeout(() => {
-        if (this.run === run) this._forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`);
-      }, CANCEL_GRACE_MS);
-      t.unref?.();
-    }
+    const t = setTimeout(() => {
+      if (this.run === run) this._forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`);
+    }, CANCEL_GRACE_MS);
+    t.unref?.();
     return { cancelled: true, sessionId: this.sessionId };
   }
 

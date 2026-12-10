@@ -195,7 +195,23 @@ export function threadOps(ctx) {
       if (!args?.thread && args?.jobId) {
         const jid = String(args.jobId);
         const owner = findJobOwner(jid);
-        if (!owner) throw new Error(`unknown job "${jid}"`);
+        if (!owner) {
+          const stripped = jid.replace(/-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/, '');
+          const ownerThread = stripped !== jid ? threads.findThreadByKey(stripped) : null;
+          if (ownerThread) {
+            if (args?.callerAgent || args?.caller === 'managed') {
+              const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
+              if (!callerWs || callerWs.id !== ownerThread.ws.id) {
+                const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
+                const detail = `managed child agent "${actor}" cannot cancel job outside its workspace`;
+                appendAudit({ actor, project: callerWs?.id ?? null, op: 'thread.cancel', target: jid, status: 'denied', detail });
+                throw new Error(detail);
+              }
+            }
+            return { cancelled: false, jobId: jid, reason: 'not running: it is over, or unknown' };
+          }
+          throw new Error(`unknown job "${jid}"`);
+        }
         if (args?.callerAgent || args?.caller === 'managed') {
           const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
           const ownerWs = threads.findThreadByKey(owner.name)?.ws;
