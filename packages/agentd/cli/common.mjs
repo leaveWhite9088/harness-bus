@@ -19,7 +19,10 @@ export const BOOL_FLAGS = new Set([
   'clear-openai',
   'clear-provider',
   'clear-role',
+  'clear-secret',
+  'disable',
   'discover',
+  'enable',
   'force',
   'full',
   'help',
@@ -32,6 +35,7 @@ export const BOOL_FLAGS = new Set([
   'reset',
   'reset-custom',
   'reset-routing',
+  'secret-stdin',
   'stdin',
   'strict',
   'tail',
@@ -59,6 +63,7 @@ export const VALUE_FLAGS = new Set([
   'days',
   'dir',
   'effort',
+  'events',
   'file',
   'id',
   'interval',
@@ -81,6 +86,7 @@ export const VALUE_FLAGS = new Set([
   'remove-models',
   'remove-types',
   'role',
+  'secret',
   'spec-file',
   'stall-warn',
   'sync-wait',
@@ -93,6 +99,7 @@ export const VALUE_FLAGS = new Set([
   'types',
   'url',
   'wait',
+  'workspaces',
 ]);
 
 export const KNOWN_FLAGS = new Set([...BOOL_FLAGS, ...VALUE_FLAGS]);
@@ -136,6 +143,10 @@ export const COMMAND_SPECS = {
     flags: ['id', 'name', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin', 'models', 'add-models', 'remove-models', 'contexts', 'context', 'types', 'add-types', 'remove-types', 'discover', 'test', 'model', 'clear-openai', 'clear-anthropic', 'json'],
     subcommands: { help: 1, list: 1, ls: 1, show: 2, get: 2, discover: 2, probe: 2, add: 2, save: 2, update: 2, set: 2, edit: 2, remove: 2, rm: 2, test: 2 },
   },
+  hook: {
+    flags: ['id', 'name', 'url', 'events', 'secret', 'secret-stdin', 'clear-secret', 'workspaces', 'enable', 'disable', 'timeout', 'json'],
+    subcommands: { help: 1, list: 1, ls: 1, show: 2, get: 2, add: 2, save: 2, update: 2, set: 2, edit: 2, remove: 2, rm: 2, test: 2 },
+  },
   role: {
     flags: ['cwd', 'id', 'name', 'role', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin', 'json'],
     subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
@@ -171,7 +182,7 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
     const base = spec.subcommands[rest[0]];
     if (base === undefined) return undefined;
     if (cmd === 'thread' && hasThreadFlag && base >= 2) return base - 1;
-    if ((cmd === 'role' || cmd === 'provider') && flags?.id && flags.id !== true && base >= 2) return base - 1;
+    if ((cmd === 'role' || cmd === 'provider' || cmd === 'hook') && flags?.id && flags.id !== true && base >= 2) return base - 1;
     return base;
   }
   if (typeof spec.positionals === 'function') return spec.positionals(rest, flags);
@@ -179,7 +190,7 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
 }
 
 const MANAGED_BLOCKED_COMMANDS = new Set([
-  'ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'logs', 'doctor', 'auth', '__bg-update-check',
+  'ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'logs', 'doctor', 'auth', 'hook', '__bg-update-check',
 ]);
 
 export function atomicWriteText(file, content) {

@@ -1,9 +1,10 @@
 import * as RD from '@radix-ui/react-dialog';
-import { FileText, KeyRound, Monitor, Moon, Sun, X } from 'lucide-react';
+import { Bell, FileText, KeyRound, Monitor, Moon, Sun, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { ThemeMode } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
+import { HooksPanel } from './HooksPanel';
 import { ProvidersPanel } from './ProvidersPanel';
 import { TemplatesPanel } from './TemplatesPanel';
 
@@ -17,6 +18,7 @@ interface Section {
 const SECTIONS: Section[] = [
   { id: 'providers', label: '第三方渠道', icon: <KeyRound className="size-4" />, panel: ProvidersPanel },
   { id: 'roles', label: '角色模板', icon: <FileText className="size-4" />, panel: TemplatesPanel },
+  { id: 'hooks', label: '外部通知', icon: <Bell className="size-4" />, panel: HooksPanel },
 ];
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; icon: ReactNode }[] = [

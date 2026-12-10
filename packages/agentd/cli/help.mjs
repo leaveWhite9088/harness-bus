@@ -1,4 +1,5 @@
 import { cliCapabilityGroups } from '@harness-bus/catalog';
+import { hookHelpText } from './hook.mjs';
 import { providerHelpText } from './provider.mjs';
 
 const CLI_GROUPS = cliCapabilityGroups();
@@ -30,6 +31,7 @@ export function helpText() {
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
+    '  hbus hook <list|show|add|update|test|remove>    管理任务完成/失败/中断外部 Webhook 通知',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
     '  hbus doctor [--probe [cli]] [--json]       体检本机工具、守护进程与技能安装状态（--probe 拉起适配器做零消耗握手）',
     '  hbus logs [--lines <N>]                    查看守护进程日志（未启动时离线直读本地日志，不拉起进程）',
@@ -303,5 +305,6 @@ const SUB_HELP = Object.assign(Object.create(null), {
 
 export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
+  if (sub === 'hook') return hookHelpText();
   return Object.hasOwn(SUB_HELP, sub) ? SUB_HELP[sub] : null;
 }

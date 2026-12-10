@@ -1,4 +1,5 @@
 export { forgetProject, pruneAllRunLogs, pruneRunLogs, readDaemonLog } from './cleanup.mjs';
+export { HOOK_EVENTS, dispatchEventHooks, listHooks, removeHook, saveHook, testHook } from './hooks.mjs';
 export { clearInterrupted, initJournal, interruptedOf, journalEnd, journalStart, reconcileJournal } from './journal.mjs';
 export { computeMetrics } from './metrics.mjs';
 export { appendAudit, appendReceipt, readAudits, readReceipts } from './receipts.mjs';

@@ -271,3 +271,28 @@ export interface StatsReport {
   daily: DailyStatsRow[];
   recent: ReceiptStatsItem[];
 }
+
+export type HookEventName = 'job.done' | 'job.failed' | 'job.interrupted';
+
+export interface TaskHook {
+  id: string;
+  name: string;
+  url: string;
+  hasSecret: boolean;
+  secretHint: string;
+  events: HookEventName[];
+  workspaces: string[] | null;
+  enabled: boolean;
+  timeoutMs: number;
+  updatedAt: string | null;
+}
+
+export interface HookTestResult {
+  id: string;
+  name: string;
+  url: string;
+  ok: boolean;
+  status: number | null;
+  ms: number;
+  detail: string;
+}

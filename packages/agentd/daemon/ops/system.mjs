@@ -11,7 +11,18 @@ import {
 } from '../../core/pool/index.mjs';
 import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { channelsForCli } from '../../core/providers/index.mjs';
-import { computeMetrics, computeStats, readAudits, readDaemonLog, readReceipts } from '../../core/records/index.mjs';
+import {
+  HOOK_EVENTS,
+  computeMetrics,
+  computeStats,
+  listHooks,
+  readAudits,
+  readDaemonLog,
+  readReceipts,
+  removeHook,
+  saveHook,
+  testHook,
+} from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
 
@@ -108,6 +119,14 @@ export function systemOps(ctx) {
     'role.save': (spec) => saveRole(spec),
 
     'role.remove': ({ id }) => removeRole(id),
+
+    'hook.list': () => ({ hooks: listHooks(), events: [...HOOK_EVENTS] }),
+
+    'hook.save': (spec) => saveHook(spec),
+
+    'hook.remove': ({ id }) => removeHook(id),
+
+    'hook.test': ({ id }) => testHook(id),
 
     subscribe: ({ jobId }, sock) => {
       if (jobId) subscribe(sock, jobId);

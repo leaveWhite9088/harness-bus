@@ -207,6 +207,15 @@ try {
     const delp = await api('DELETE', `/api/providers/${provId}`);
     check('DELETE /api/providers/:id removes it', delp.status === 200);
 
+    const hSave = await api('POST', '/api/hooks', { id: 'demo-hook', name: 'Demo Hook', url: 'https://example.test/webhook', secret: 'hook-secret-1234', events: ['job.done', 'job.failed'] });
+    check('POST /api/hooks saves webhook without echoing literal secret', hSave.status === 200 && hSave.body?.id === 'demo-hook' && hSave.body?.hasSecret === true && !JSON.stringify(hSave.body).includes('hook-secret-1234'));
+
+    const hList = await api('GET', '/api/hooks');
+    check('GET /api/hooks lists saved webhooks without literal secret', hList.status === 200 && hList.body?.hooks?.some((h) => h.id === 'demo-hook') && !JSON.stringify(hList.body).includes('hook-secret-1234'));
+
+    const hDel = await api('DELETE', '/api/hooks/demo-hook');
+    check('DELETE /api/hooks/:id removes webhook', hDel.status === 200 && hDel.body?.removed === 'demo-hook');
+
     const delTh = await api('DELETE', `/api/threads/${ek}`);
     check('DELETE /api/threads/:key removes thread', delTh.status === 200);
 

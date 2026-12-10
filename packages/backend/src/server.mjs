@@ -128,6 +128,11 @@ const routes = [
   ['GET', '/api/roles', ({ query }) => call('role.list', { cwd: query.cwd || undefined })],
   ['PUT', '/api/roles/:id', ({ params, body }) => call('role.save', { ...body, id: params.id })],
   ['DELETE', '/api/roles/:id', ({ params }) => call('role.remove', { id: params.id })],
+
+  ['GET', '/api/hooks', () => call('hook.list')],
+  ['POST', '/api/hooks', ({ body }) => call('hook.save', body)],
+  ['DELETE', '/api/hooks/:id', ({ params }) => call('hook.remove', { id: params.id })],
+  ['POST', '/api/hooks/:id/test', ({ params }) => call('hook.test', { id: params.id })],
 ];
 
 async function startRun(thread, body) {

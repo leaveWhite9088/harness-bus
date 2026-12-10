@@ -14,6 +14,7 @@ import {
 } from './common.mjs';
 import { runDispatchCli } from './dispatch.mjs';
 import { helpText, subHelpText } from './help.mjs';
+import { runHookCli } from './hook.mjs';
 import { runLifecycleCli } from './lifecycle.mjs';
 import { runManageCli } from './manage.mjs';
 import { runProviderCli } from './provider.mjs';
@@ -150,7 +151,7 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   }
 
   const ctx = { cmd, rest, flags, io, print, readCurrentVersion };
-  for (const handler of [runProviderCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
+  for (const handler of [runProviderCli, runHookCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
     const result = await handler(ctx);
     if (result !== null) return result;
   }
