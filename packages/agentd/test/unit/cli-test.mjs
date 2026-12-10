@@ -460,7 +460,7 @@ try {
       psText.includes('gpt-6-sol(medium)') &&
       psText.includes('read src/auth.ts') &&
       !psText.includes('run-codex-aaa111') &&
-      psText.includes('已折叠 1 条') &&
+      psText.includes('已折叠 1 个') &&
       psAllText.includes('run-codex-aaa111'),
     `${psText}\n---\n${psAllText}`,
   );
@@ -633,7 +633,7 @@ try {
   check('padDisplay aligns CJK wide characters to exact terminal column width', displayWidth(padDisplay('算术引擎', 20)) === 20 && displayWidth(padDisplay('run-agy-ea6b8e', 20)) === 20);
   const midHigh = padDisplayMiddle('v5-gemini-4-carbon-high', 20);
   const midMed = padDisplayMiddle('v5-gemini-4-carbon-med', 20);
-  const midCjk = padDisplayMiddle('极长中文工作线名称-高思考档', 20);
+  const midCjk = padDisplayMiddle('极长中文会话名称-高思考档', 20);
   check(
     'padDisplayMiddle preserves distinguishing tail suffixes and exact column width for ASCII and CJK',
     displayWidth(midHigh) === 20 &&

@@ -64,7 +64,7 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'show' || sub === 'get') {
     if (!target) {
-      io.err('请指定要查看的工作线主题名或 thread key，例如: hbus thread show api-fix');
+      io.err('请指定要查看的会话主题名或 thread key，例如: hbus thread show api-fix');
       return 2;
     }
     const res = await withDaemon((c) => c.call('thread.get', { ...targetSpecOf(target, flags), ...callerMeta() }));
@@ -73,7 +73,7 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'update' || sub === 'edit' || sub === 'set') {
     if (!target) {
-      io.err('请指定要修改的工作线主题名或 thread key，例如: hbus thread update api-fix --native');
+      io.err('请指定要修改的会话主题名或 thread key，例如: hbus thread update api-fix --native');
       return 2;
     }
     const patch = { ...targetSpecOf(target, flags), ...callerMeta() };
@@ -116,21 +116,21 @@ async function runThreadCli({ rest, flags, io, print }) {
       return 2;
     }
     const res = await withDaemon((c) => c.call('thread.update', patch));
-    print(res, `已更新工作线配置:\n${formatThreadDetail(res)}`);
+    print(res, `已更新会话配置:\n${formatThreadDetail(res)}`);
     return 0;
   }
   if (sub === 'reset' || sub === 'new') {
     if (!target) {
-      io.err('请指定要重置上下文的工作线主题名或 thread key。');
+      io.err('请指定要重置上下文的会话主题名或 thread key。');
       return 2;
     }
     const res = await withDaemon((c) => c.call('thread.new', { ...targetSpecOf(target, flags), ...callerMeta() }));
-    print(res, `已重置工作线上下文: ${res.thread} (新会话: ${res.sessionId || '将在下次派活时建立'})`);
+    print(res, `已重置会话上下文: ${res.thread} (新上下文编号: ${res.sessionId || '将在下次派活时建立'})`);
     return 0;
   }
   if (sub === 'probe') {
     if (!target) {
-      io.err('请指定要探活的工作线主题名或 thread key。');
+      io.err('请指定要探活的会话主题名或 thread key。');
       return 2;
     }
     const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
@@ -142,16 +142,16 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'recover') {
     if (!target) {
-      io.err('请指定要解除熔断的工作线主题名或 thread key，例如: hbus thread recover api-fix');
+      io.err('请指定要解除熔断的会话主题名或 thread key，例如: hbus thread recover api-fix');
       return 2;
     }
     const res = await withDaemon((c) => c.call('thread.recover', { ...targetSpecOf(target, flags), ...callerMeta() }));
-    print(res, `已恢复工作线: ${res?.agent || target}（已清除不稳定熔断状态）`);
+    print(res, `已恢复会话: ${res?.agent || target}（已清除不稳定熔断状态）`);
     return 0;
   }
   if (sub === 'transcript') {
     if (!target) {
-      io.err('请指定要查看对话历史的工作线主题名或 thread key，例如: hbus thread transcript api-fix --tail');
+      io.err('请指定要查看对话历史的会话主题名或 thread key，例如: hbus thread transcript api-fix --tail');
       return 2;
     }
     const limit = flags.limit || flags.n ? Number(flags.limit || flags.n) : 50;
@@ -176,7 +176,7 @@ async function runThreadCli({ rest, flags, io, print }) {
     const explicitTarget = flags.thread || flags.topic || null;
     const qTarget = explicitTarget || (hasQSub ? qRest[1] : qRest[0]);
     if (!qTarget) {
-      io.err('请指定要查看或管理排队的工作线主题名或 thread key，例如: hbus thread queue list api-fix');
+      io.err('请指定要查看或管理排队的会话主题名或 thread key，例如: hbus thread queue list api-fix');
       return 2;
     }
     if (qSub === 'list' || qSub === 'show') {
@@ -186,7 +186,7 @@ async function runThreadCli({ rest, flags, io, print }) {
     }
     if (qSub === 'clear') {
       const res = await withDaemon((c) => c.call('thread.queue.clear', { ...targetSpecOf(qTarget, flags), ...callerMeta() }));
-      print(res, `已清空工作线 ${res.thread} 的排队任务 (共清除 ${res.removed?.cleared ?? 0} 条)。`);
+      print(res, `已清空会话 ${res.thread} 的排队任务 (共清除 ${res.removed?.cleared ?? 0} 条)。`);
       return 0;
     }
     if (qSub === 'promote') {

@@ -84,7 +84,7 @@ export function ProvidersPanel() {
       });
       toast(
         saved?.detachedThreads?.length
-          ? `已保存供应商（${saved.detachedThreads.length} 条不再适配的工作线已解绑，下次启用将提示重选）`
+          ? `已保存供应商（${saved.detachedThreads.length} 个不再适配的会话已解绑，下次启用将提示重选）`
           : '已保存供应商',
       );
       await qc.invalidateQueries({ queryKey: ['providers'] });
@@ -98,7 +98,7 @@ export function ProvidersPanel() {
 
   const remove = async (p: Provider) => {
     const desc = p.usedBy.length
-      ? `当前有 ${p.usedBy.length} 条绑定工作线，删除后空闲工作线会自动解绑，下次启用时将提示重新选择供应商和模型。`
+      ? `当前有 ${p.usedBy.length} 个绑定会话，删除后空闲会话会自动解绑，下次启用时将提示重新选择供应商和模型。`
       : undefined;
     if (!(await confirm({ title: `删除供应商「${p.name}」？`, description: desc, confirmText: '删除', danger: true }))) return;
     try {
@@ -110,7 +110,7 @@ export function ProvidersPanel() {
       });
       toast(
         res?.detachedThreads?.length
-          ? `已删除供应商，${res.detachedThreads.length} 条工作线已自动解绑`
+          ? `已删除供应商，${res.detachedThreads.length} 个会话已自动解绑`
           : '已删除供应商',
       );
       await qc.invalidateQueries({ queryKey: ['providers'] });
