@@ -6,6 +6,7 @@ import { useUi } from '@/store';
 
 const STOP_EVENTS = new Set<LiveName>(['job.done', 'job.interrupted', 'agent.exit', 'agent.forced-stop']);
 const ACTIVITY_EVENTS = new Set<LiveName>(['progress', 'job.started', 'job.running', ...STOP_EVENTS]);
+const DIFF_REFRESH_EVENTS = new Set<LiveName>(['threads.changed', ...STOP_EVENTS]);
 
 export function useLiveEvents() {
   const qc = useQueryClient();
@@ -19,11 +20,12 @@ export function useLiveEvents() {
     let backoffMs = 1000;
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    const refreshNow = () => {
+    const refreshThreads = () => void qc.invalidateQueries({ queryKey: ['threads'] });
+    const refreshAll = () => {
       void qc.invalidateQueries({ queryKey: ['threads'] });
       void qc.invalidateQueries({ queryKey: ['thread-diff'] });
     };
-    const debouncedRefresh = createDebouncedTask(refreshNow, 200);
+    const debouncedRefresh = createDebouncedTask(refreshThreads, 200);
 
     const scheduleReconnect = () => {
       if (disposed || retryTimer) return;
@@ -48,10 +50,10 @@ export function useLiveEvents() {
         const threadsErrored = qc.getQueryState(['threads'])?.status === 'error';
         if (openedOnce) {
           clearActivity();
-          refreshNow();
+          refreshAll();
           emitLive({ name: 'reconnected' });
         } else if (threadsErrored) {
-          refreshNow();
+          refreshThreads();
         }
         openedOnce = true;
       };
@@ -84,7 +86,7 @@ export function useLiveEvents() {
           if (name === 'reconnected') {
             setConn('on');
             clearActivity();
-            refreshNow();
+            refreshAll();
             emitLive({ name: 'reconnected', ...payload });
             return;
           }
@@ -109,6 +111,10 @@ export function useLiveEvents() {
             if (name === 'progress') return;
           }
           emitLive({ name, ...payload });
+          if (DIFF_REFRESH_EVENTS.has(name)) {
+            if (key) void qc.invalidateQueries({ queryKey: ['thread-diff', key] });
+            else void qc.invalidateQueries({ queryKey: ['thread-diff'] });
+          }
           debouncedRefresh.trigger();
         });
       }

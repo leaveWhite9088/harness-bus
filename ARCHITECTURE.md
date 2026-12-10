@@ -9,10 +9,10 @@
 ```
 ┌───────────────────────────────────────────────────┐    ┌───────────────────────────────────────────┐
 │ 唯一主入口：hbus 统一命令行 + 一主三辅分层技能      │    │ 按需轻量仪表盘（React + Vite 左树全展开）   │
-│ · 高频协作：list / models / run / fanout           │    │   ── /api (34) + SSE ──► backend（单进程）  │
+│ · 高频协作：list / models / run / fanout           │    │   ── /api (33) + SSE ──► backend（单进程）  │
 │             tail / wait / cancel                   │    │ · 全局活跃透视 · 隔离收编 · 渠道/角色配置  │
-│ · 会话管理：thread（含 diff/absorb/discard/isolation│    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
-│             /recover/transcript/queue）            │    │                                           │
+│ · 会话管理：thread（含 diff/absorb/discard/        │    │ · 工程方格纸笔记本主题（浅/深/自动切换）  │
+│             isolation/recover/transcript/queue）   │    │                                           │
 │ · 运维升级：role / init / ps / ui / provider       │    │                                           │
 │             doctor / logs(离线) / restart / stop   │    │                                           │
 │             upgrade / uninstall                    │    │                                           │
@@ -70,7 +70,7 @@ core/base + prompts + records + env + providers + pool ◄── threads
   - `threads.mjs`（19）：`thread.list`、`thread.get`、`thread.resolve`、`thread.update`、`thread.remove`、`thread.start`、`thread.probe`、`thread.recover`、`thread.new`、`thread.diff`、`thread.absorb`、`thread.discard`、`thread.isolation`、`thread.orphans`、`thread.transcript`、`thread.cancel`、`thread.queue`、`thread.queue.clear`、`thread.promote`
   - `run.mjs`（4）：`run`、`fanout`、`tail`、`wait`
   - `providers.mjs`（5）：`provider.list`、`provider.discover`、`provider.save`、`provider.remove`、`provider.test`
-  - `system.mjs`（22）：`hello`、`events.since`、`receipts`、`stats`、`audits`、`metrics`、`health`、`logs`、`cli.models`、`cli.effort`、`auth.check`、`auth.login.start`、`auth.login.status`、`auth.login.wait`、`auth.login.cancel`、`role.list`、`role.get`、`role.save`、`role.remove`、`subscribe`、`unsubscribe`、`daemon.shutdown`
+  - `system.mjs`（22）：`hello`、`events.since`、`receipts`、`stats`、`audits`、`metrics`、`health`、`logs`、`cli.models`、`cli.effort`、`cli.auth`、`auth.login.start`、`auth.login.status`、`auth.login.wait`、`auth.login.cancel`、`role.list`、`role.get`、`role.save`、`role.remove`、`subscribe`、`unsubscribe`、`daemon.shutdown`
 - **`packages/backend/src/server.mjs`（共 34 条，前端调用与后端路由 100% 匹配）**：
   - 系统与元数据（7）：`GET /api/health`、`GET /api/metrics`（支持 `?format=prom`）、`GET /api/receipts`、`GET /api/stats`、`GET /api/audits`、`GET /api/models`、`GET /api/effort`
   - 会话、调度与隔离工作树（18）：`GET/POST /api/threads`、`GET/PATCH/DELETE /api/threads/:key`、`POST /api/threads/:key/{run,start,probe,recover,cancel,promote,queue/clear,reset,absorb,discard}`、`GET /api/threads/:key/{tail,transcript,diff}`

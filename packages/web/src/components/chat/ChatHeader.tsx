@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { GitBranch, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useConfirm } from '@/components/ui/confirm';
 import { ContextRing } from '@/components/ui/context-ring';
 import { Button, IconButton, Spinner, Tag } from '@/components/ui/primitives';
@@ -8,18 +8,11 @@ import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
-import { formatIsolationBadge, threadLlm, took, type IsolationTone } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatIsolationBadge, threadLlm, took } from '@/lib/format';
 import type { ThreadAbsorbResponse, ThreadDiscardResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
 import { IsolationDialog } from './IsolationDialog';
-
-const ISO_TONE_CLASSES: Record<IsolationTone, string> = {
-  accent: 'border-accent-line bg-accent-soft text-accent',
-  warn: 'border-warn-line bg-warn-bg text-warn',
-  danger: 'border-bad-line bg-bad-bg text-danger',
-  muted: 'border-line-2/90 bg-bg/80 text-muted',
-};
 
 export function ChatHeader() {
   const qc = useQueryClient();
@@ -31,8 +24,9 @@ export function ChatHeader() {
   const setDrawer = useUi((s) => s.setDrawer);
   const [startingKey, setStartingKey] = useState<string | null>(null);
   const [clearingKey, setClearingKey] = useState<string | null>(null);
-  const [isoAct, setIsoAct] = useState<{ key: string; kind: 'absorb' | 'discard' } | null>(null);
-  const [diffDialogKey, setDiffDialogKey] = useState<string | null>(null);
+  const [isoActs, setIsoActs] = useState<Record<string, 'absorb' | 'discard'>>({});
+  const isoInFlight = useRef<Set<string>>(new Set());
+  const [diffDialog, setDiffDialog] = useState<{ key: string; baseCommit: string | null } | null>(null);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const live = useActivity(thread?.busy ? thread.key : undefined);
 
@@ -90,26 +84,57 @@ export function ChatHeader() {
   const recover = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/recover`).then(() => undefined));
 
   const isoBadge = formatIsolationBadge(thread.isolation);
-  const isoActing = isoAct?.key === thread.key ? isoAct.kind : null;
-  const isoDisabled = Boolean(thread.busy || waitingCount > 0 || isoActing !== null);
-  const diffOpen = diffDialogKey === thread.key;
+  const isoActing = isoActs[thread.key] ?? null;
+  const isConflicted = thread.isolation?.state === 'conflicted';
+  const isKnownClean = Boolean(thread.isolation?.lastDiff && !thread.isolation.lastDiff.hasChanges);
+  const busyOrLocked = Boolean(thread.busy || waitingCount > 0 || creating || isoActing !== null);
+  const absorbDisabled = busyOrLocked || isConflicted || isKnownClean;
+  const curBaseCommit = thread.isolation?.baseCommit ?? null;
+  const diffOpen = Boolean(diffDialog && diffDialog.key === thread.key && diffDialog.baseCommit === curBaseCommit);
+
+  const absorbHint = busyOrLocked
+    ? '会话正在运行、排队或处理中，结束后方可操作'
+    : isConflicted
+      ? '冲突已交回主目录，请在主目录解决并验证后点击「放弃」清理房间'
+      : isKnownClean
+        ? '当前无净改动，可直接点击「放弃」拆房'
+        : '将隔离房间净改动无痕收编回主目录并自动拆房';
+  const discardHint = busyOrLocked
+    ? '会话正在运行、排队或处理中，结束后方可操作'
+    : '放弃隔离房间改动并拆除房间（主目录零污染）';
+
+  const setThreadIsoAct = (key: string, kind: 'absorb' | 'discard' | null) =>
+    setIsoActs((prev) => {
+      if (kind === null) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: kind };
+    });
 
   const absorbIsolation = async (): Promise<boolean> => {
     const key = thread.key;
     const label = thread.topic || thread.id;
+    if (isoInFlight.current.has(key) || thread.isolation?.state === 'conflicted') return false;
     const ok = await confirm({
       title: `收编隔离改动「${label}」？`,
       description: '将通过三方融合把隔离房间的净改动无痕回流到主目录当前分支，成功后自动拆除隔离房间；如遇行级冲突将交回主目录处理。',
       confirmText: '确认收编',
     });
-    if (!ok) return false;
-    setIsoAct({ key, kind: 'absorb' });
+    if (!ok || isoInFlight.current.has(key)) return false;
+    isoInFlight.current.add(key);
+    setThreadIsoAct(key, 'absorb');
+    let tornDown = false;
     try {
       const res = await api<ThreadAbsorbResponse>('POST', `/api/threads/${enc(key)}/absorb`);
       if (res.absorbed) {
-        if (!res.changed) toast('隔离房间无净改动，已自动拆除房间');
-        else if (res.dependencyNotice) toast(`已收编回主目录并拆房（${res.dependencyNotice}）`);
-        else toast(`已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
+        tornDown = true;
+        setDiffDialog((cur) => (cur?.key === key ? null : cur));
+        const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
+        if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
+        else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
         return true;
       }
       toast(`收编遇到冲突（${res.conflicts.length} 个文件已交回主目录），请在主目录解决后再放弃清理房间`);
@@ -118,38 +143,55 @@ export function ChatHeader() {
       toast((e as Error).message);
       return false;
     } finally {
-      setIsoAct((cur) => (cur?.key === key ? null : cur));
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['threads'] }),
-        qc.invalidateQueries({ queryKey: ['thread-diff', key] }),
-      ]);
+      if (tornDown) {
+        qc.removeQueries({ queryKey: ['thread-diff', key] });
+        await qc.invalidateQueries({ queryKey: ['threads'] });
+      } else {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ['threads'] }),
+          qc.invalidateQueries({ queryKey: ['thread-diff', key] }),
+        ]);
+      }
+      isoInFlight.current.delete(key);
+      setThreadIsoAct(key, null);
     }
   };
 
   const discardIsolation = async (): Promise<boolean> => {
     const key = thread.key;
     const label = thread.topic || thread.id;
+    if (isoInFlight.current.has(key)) return false;
     const ok = await confirm({
       title: `放弃隔离房间「${label}」？`,
       description: '隔离房间内所有未收编的改动将被彻底丢弃并拆除房间，主目录不会受到任何影响；会话上下文记忆仍保留，下次发消息会自动重铺。',
       confirmText: '放弃并拆房',
       danger: true,
     });
-    if (!ok) return false;
-    setIsoAct({ key, kind: 'discard' });
+    if (!ok || isoInFlight.current.has(key)) return false;
+    isoInFlight.current.add(key);
+    setThreadIsoAct(key, 'discard');
+    let done = false;
     try {
       const res = await api<ThreadDiscardResponse>('POST', `/api/threads/${enc(key)}/discard`, {});
+      done = true;
+      setDiffDialog((cur) => (cur?.key === key ? null : cur));
       toast(res.warnings?.length ? `已放弃并拆除隔离房间（${res.warnings[0]}）` : '已放弃并拆除隔离房间');
       return true;
     } catch (e) {
       toast((e as Error).message);
       return false;
     } finally {
-      setIsoAct((cur) => (cur?.key === key ? null : cur));
-      await Promise.all([
-        qc.invalidateQueries({ queryKey: ['threads'] }),
-        qc.invalidateQueries({ queryKey: ['thread-diff', key] }),
-      ]);
+      if (done) {
+        qc.removeQueries({ queryKey: ['thread-diff', key] });
+        await qc.invalidateQueries({ queryKey: ['threads'] });
+      } else {
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: ['threads'] }),
+          qc.invalidateQueries({ queryKey: ['thread-diff', key] }),
+        ]);
+      }
+      isoInFlight.current.delete(key);
+      setThreadIsoAct(key, null);
     }
   };
 
@@ -205,7 +247,7 @@ export function ChatHeader() {
               title={isoBadge.title}
               className={cn(
                 'inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[11px] leading-none font-medium',
-                ISO_TONE_CLASSES[isoBadge.tone],
+                ISOLATION_TONE_CLASSES[isoBadge.tone],
               )}
             >
               {isoBadge.label}
@@ -232,14 +274,31 @@ export function ChatHeader() {
           </div>
           {isoBadge.hasActiveRoom ? (
             <div className="flex shrink-0 items-center gap-1.5">
-              <Button size="sm" onClick={() => setDiffDialogKey(thread.key)}>
+              <Button size="sm" onClick={() => setDiffDialog({ key: thread.key, baseCommit: curBaseCommit })}>
                 查看改动
               </Button>
-              <Button size="sm" variant="primary" disabled={isoDisabled} onClick={() => void absorbIsolation()}>
+              <Button
+                size="sm"
+                variant={isConflicted ? 'outline' : 'primary'}
+                title={absorbHint}
+                disabled={absorbDisabled}
+                onClick={() => void absorbIsolation()}
+              >
                 {isoActing === 'absorb' ? <Spinner /> : null}
                 收编
               </Button>
-              <Button size="sm" disabled={isoDisabled} onClick={() => void discardIsolation()}>
+              <Button
+                size="sm"
+                variant={isConflicted ? 'primary' : 'outline'}
+                className={
+                  isConflicted
+                    ? 'bg-danger text-danger-ink hover:bg-danger hover:opacity-90'
+                    : 'hover:border-bad-line hover:bg-bad-bg hover:text-danger'
+                }
+                title={discardHint}
+                disabled={busyOrLocked}
+                onClick={() => void discardIsolation()}
+              >
                 {isoActing === 'discard' ? <Spinner /> : null}
                 放弃
               </Button>
@@ -247,8 +306,10 @@ export function ChatHeader() {
           ) : null}
           <IsolationDialog
             thread={thread}
+            badge={isoBadge}
+            creating={creating}
             open={diffOpen}
-            onOpenChange={(o) => setDiffDialogKey(o ? thread.key : null)}
+            onOpenChange={(o) => setDiffDialog(o ? { key: thread.key, baseCommit: curBaseCommit } : null)}
             acting={isoActing}
             onAbsorb={absorbIsolation}
             onDiscard={discardIsolation}

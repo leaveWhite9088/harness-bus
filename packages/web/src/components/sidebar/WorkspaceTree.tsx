@@ -3,17 +3,10 @@ import { useMemo, useState } from 'react';
 import { Button, Dot, Empty, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
-import { formatIsolationBadge, shortAgo, type IsolationTone } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatIsolationBadge, shortAgo } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
-
-const ISO_TONE_CLASSES: Record<IsolationTone, string> = {
-  accent: 'border-accent-line bg-accent-soft text-accent',
-  warn: 'border-warn-line bg-warn-bg text-warn',
-  danger: 'border-bad-line bg-bad-bg text-danger',
-  muted: 'border-line-2/90 bg-bg/80 text-muted',
-};
 
 function dotStateOf(t: ThreadItem): DotState {
   if (t.busy) return 'busy';
@@ -180,7 +173,7 @@ export function WorkspaceTree() {
                                     title={isoBadge.title}
                                     className={cn(
                                       'shrink-0 rounded border px-1 text-[10px] leading-snug',
-                                      ISO_TONE_CLASSES[isoBadge.tone],
+                                      ISOLATION_TONE_CLASSES[isoBadge.tone],
                                     )}
                                   >
                                     {isoBadge.shortLabel}

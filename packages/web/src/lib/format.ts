@@ -97,6 +97,13 @@ export function formatPercent(rate: number | null | undefined): string {
 
 export type IsolationTone = 'accent' | 'warn' | 'danger' | 'muted';
 
+export const ISOLATION_TONE_CLASSES: Record<IsolationTone, string> = {
+  accent: 'border-accent-line bg-accent-soft text-accent',
+  warn: 'border-warn-line bg-warn-bg text-warn',
+  danger: 'border-bad-line bg-bad-bg text-danger',
+  muted: 'border-line-2/90 bg-bg/80 text-muted',
+};
+
 export interface IsolationBadgeInfo {
   tone: IsolationTone;
   shortLabel: string;
@@ -139,6 +146,10 @@ export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): I
     tone = 'accent';
     shortLabel = '隔离';
     label = '隔离 · 施工中';
+  } else if (hasActiveRoom) {
+    tone = 'accent';
+    shortLabel = '隔离';
+    label = '隔离 · 运行中';
   }
 
   const parts = [label];

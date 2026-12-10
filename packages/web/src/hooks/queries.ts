@@ -112,9 +112,11 @@ export function useStats(params: { days?: number | null; workspace?: string; lim
   });
 }
 
-export const useThreadDiff = (key: string | undefined, enabled = false) =>
+export const useThreadDiff = (key: string | undefined, baseCommit: string | null | undefined, enabled = false) =>
   useQuery({
-    queryKey: ['thread-diff', key ?? ''],
+    queryKey: ['thread-diff', key ?? '', baseCommit ?? ''],
     queryFn: () => api<ThreadDiffResponse>('GET', `/api/threads/${enc(key ?? '')}/diff?maxDiffChars=32000`),
     enabled: enabled && Boolean(key),
+    gcTime: 0,
+    retry: false,
   });

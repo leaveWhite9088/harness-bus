@@ -228,7 +228,9 @@ test('formatIsolationBadge formats all worktree isolation states, ports, and dif
   });
   assert.equal(pendingClean?.tone, 'muted');
   assert.equal(pendingClean?.shortLabel, '隔离');
+  assert.equal(pendingClean?.label, '隔离 · 待验收');
   assert.equal(pendingClean?.diffText, '无净改动');
+  assert.equal(pendingClean?.hasActiveRoom, true);
 
   const conflicted = formatIsolationBadge({
     mode: 'worktree',
@@ -243,6 +245,28 @@ test('formatIsolationBadge formats all worktree isolation states, ports, and dif
   assert.equal(conflicted?.shortLabel, '冲突');
   assert.equal(conflicted?.label, '隔离 · 冲突 (2)');
   assert.equal(conflicted?.hasActiveRoom, true);
+
+  const conflictedNoList = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'conflicted',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    conflicts: [],
+  });
+  assert.equal(conflictedNoList?.label, '隔离 · 冲突');
+
+  const futureState = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'unknown_future_state',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+  });
+  assert.equal(futureState?.hasActiveRoom, true);
+  assert.equal(futureState?.label, '隔离 · 运行中');
 
   const removed = formatIsolationBadge({
     mode: 'worktree',

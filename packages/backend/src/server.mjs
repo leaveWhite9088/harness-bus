@@ -95,7 +95,9 @@ function guard(req, res) {
 const num = (v) => (v == null || v === '' ? undefined : Number(v));
 const posInt = (v, max = 200_000) => {
   const n = num(v);
-  return n !== undefined && Number.isFinite(n) && n > 0 ? Math.min(max, Math.floor(n)) : undefined;
+  if (n === undefined || !Number.isFinite(n)) return undefined;
+  const floored = Math.floor(n);
+  return floored >= 1 ? Math.min(max, floored) : undefined;
 };
 
 const routes = [
