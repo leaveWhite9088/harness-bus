@@ -9,7 +9,7 @@ const MAX_BACKLOG = 32 * 1024 * 1024;
 const LOCK_STALE_MS = 10_000;
 
 const DRAIN_BLOCKED_OPS = new Set(
-  'run fanout thread.resolve thread.update thread.remove thread.start thread.probe thread.new provider.save provider.remove provider.test cli.models cli.effort auth.login.start role.save role.remove'.split(' '),
+  'run fanout thread.resolve thread.update thread.remove thread.start thread.probe thread.new thread.absorb thread.discard provider.save provider.remove provider.test cli.models cli.effort auth.login.start role.save role.remove'.split(' '),
 );
 
 function safeWrite(sock, payload) {

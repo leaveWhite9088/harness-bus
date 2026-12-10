@@ -137,6 +137,10 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'run') {
+    if (flags.worktree && flags['no-worktree']) {
+      io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
+      return 2;
+    }
     const prompt = await resolvePromptText(rest, flags);
     if (!prompt) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
@@ -145,6 +149,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const cwd = flags.thread && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
     const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
     const provPatch = providerPatchOf(flags);
+    const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
+    const baseRef = strVal(flags.base) || undefined;
     try {
       const res = await withDaemon((c) =>
         c.call(
@@ -159,6 +165,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
             ...(flags.effort ? { effort: String(flags.effort) } : {}),
             ...provPatch,
             ...(flags.dir ? { dir: String(flags.dir) } : {}),
+            ...(isolate !== undefined ? { isolate } : {}),
+            ...(baseRef ? { baseRef } : {}),
             ...(flags.reset ? { reset: true } : {}),
             ...(effectiveAsync ? { async: true } : {}),
             ...(waitMs ? { waitMs } : {}),
@@ -180,8 +188,14 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'fanout') {
+    if (flags.worktree && flags['no-worktree']) {
+      io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
+      return 2;
+    }
     const cwd = resolveCwd(flags);
     const providerPatch = providerPatchOf(flags);
+    const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
+    const baseRef = strVal(flags.base) || undefined;
     let targets = [];
     if (strVal(flags['spec-file'])) {
       const parsed = JSON.parse(readFileSync(resolve(String(flags['spec-file'])), 'utf8'));
@@ -216,6 +230,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         {
           cwd,
           ...(strVal(flags.dir) ? { dir: String(flags.dir) } : {}),
+          ...(isolate !== undefined ? { isolate } : {}),
+          ...(baseRef ? { baseRef } : {}),
           prompt: prompt || undefined,
           targets,
           ...(effectiveAsync ? { async: true } : {}),

@@ -1,6 +1,6 @@
 import { basename, extname } from 'node:path';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
-import { formatQueue, formatThreadDetail, formatTranscript } from './format.mjs';
+import { formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'dir', 'type', 'cli', 'model']);
@@ -124,6 +124,32 @@ async function runThreadCli({ rest, flags, io, print }) {
     if (!target) return fail('请指定要解除熔断的会话主题名或 thread key，例如: hbus thread recover api-fix');
     const res = await withDaemon((c) => c.call('thread.recover', { ...targetSpecOf(target, flags), ...callerMeta() }));
     print(res, `已恢复会话: ${res?.agent || target}（已清除不稳定熔断状态）`);
+    return 0;
+  }
+  if (sub === 'diff') {
+    if (!target) return fail('请指定要查看隔离净改动的会话主题名或 thread key，例如: hbus thread diff api-fix');
+    const res = await withDaemon((c) =>
+      c.call('thread.diff', {
+        ...targetSpecOf(target, flags),
+        ...(flags.full ? { maxDiffChars: 64_000 } : {}),
+        ...callerMeta(),
+      }),
+    );
+    print(res, formatThreadDiff(res));
+    return 0;
+  }
+  if (sub === 'absorb') {
+    if (!target) return fail('请指定要收编隔离改动的会话主题名或 thread key，例如: hbus thread absorb api-fix');
+    const res = await withDaemon((c) => c.call('thread.absorb', { ...targetSpecOf(target, flags), ...callerMeta() }));
+    print(res, formatThreadAbsorb(res));
+    return 0;
+  }
+  if (sub === 'discard') {
+    if (!target) return fail('请指定要放弃隔离房间的会话主题名或 thread key，例如: hbus thread discard api-fix');
+    const res = await withDaemon((c) =>
+      c.call('thread.discard', { ...targetSpecOf(target, flags), ...(flags.force ? { force: true } : {}), ...callerMeta() }),
+    );
+    print(res, `已放弃并拆除隔离房间: ${res.topic || res.thread}（主目录未受影响；下次唤醒同会话将按最新主目录代码自动原地重建）`);
     return 0;
   }
   if (sub === 'transcript') {

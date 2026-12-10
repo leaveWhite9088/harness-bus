@@ -132,6 +132,31 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
   return lines;
 }
 
+function formatIsoStateLabel(iso) {
+  if (!iso || iso.mode !== 'worktree') return '';
+  if (iso.state === 'conflicted') return `隔离·冲突(${iso.conflicts?.length ?? 0})`;
+  if (iso.state === 'pending_review') {
+    const n = iso.lastDiff?.changedFiles ?? 0;
+    return n > 0 ? `隔离·待验收(${n}文件)` : '隔离·待验收(无改动)';
+  }
+  if (iso.state === 'active') return '隔离·施工中';
+  return '隔离·待重铺';
+}
+
+function formatIsoTurnLine(iso) {
+  if (!iso || iso.mode !== 'worktree') return '';
+  if (iso.autoCleaned) {
+    return '隔离房间: 本轮失败且净改动为空，已自动静默拆除';
+  }
+  const d = iso.diff;
+  if (!d) return `隔离房间: ${formatIsoStateLabel(iso)}`;
+  const summary = d.hasChanges
+    ? `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})`
+    : '净改动为空（未改动文件）';
+  const dep = iso.dependencyNotice ? ` | ${iso.dependencyNotice}` : '';
+  return `隔离房间: ${summary}（查看: hbus thread diff / 收编: hbus thread absorb / 放弃: hbus thread discard）${dep}`;
+}
+
 export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
   const lines = [
     '=== Harness Bus 可用能力 ===',
@@ -151,7 +176,8 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
       const state = t.busy ? `running(${t.activity?.phase ?? 'busy'})` : t.waiting ? `queued(${t.waiting})` : t.alive ? 'idle' : 'saved';
       const label = t.topic || `(临时 ${t.id})`;
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
-      const flagsStr = [t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
+      const isoTag = formatIsoStateLabel(t.isolation);
+      const flagsStr = [isoTag, t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
       const meta = [
         t.type,
         mTag ? `model=${mTag}` : '',
@@ -219,7 +245,7 @@ export function formatPs({ workspaces = [] }, { all = false } = {}) {
           ? '上次服务重启中断'
           : t.lastError
             ? `ERR: ${oneLineClip(t.lastError, 32)}`
-            : '-';
+            : formatIsoStateLabel(t.isolation) || '-';
     lines.push(
       `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${padDisplayMiddle(modelStr, 20)} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
     );
@@ -249,6 +275,8 @@ export function formatRunResult(res) {
   const tools = res.metrics?.toolCalls ?? 0;
   const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
   lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
+  const isoLine = formatIsoTurnLine(res.isolation);
+  if (isoLine) lines.push(isoLine);
   const body = res.reply?.text ?? res.text ?? '';
   if (body) {
     lines.push('');
@@ -283,6 +311,8 @@ export function formatFanoutResult(res) {
     }
     const dur = formatDuration(r.metrics?.durationMs);
     lines.push(`--- [${tag}] 完成 (${dur}, ${r.metrics?.toolCalls ?? 0} 次工具, job=${r.jobId}) ---`);
+    const isoLine = formatIsoTurnLine(r.isolation);
+    if (isoLine) lines.push(isoLine);
     lines.push(r.reply?.text ?? r.text ?? '(无输出)');
   }
   return lines.join('\n');
@@ -543,10 +573,80 @@ export function formatThreadDetail(t) {
     `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
     `底层上下文编号: ${t.sessionId || '(尚未建立)'}`,
   ];
+  if (t.isolation?.mode === 'worktree') {
+    const iso = t.isolation;
+    lines.push(`隔离模式: 工作树隔离 (${formatIsoStateLabel(iso)})`);
+    lines.push(`隔离房间: ${iso.slotPath}`);
+    if (iso.baseCommit) {
+      lines.push(`起点快照: ${iso.baseCommit.slice(0, 10)}${iso.baseRef ? ` (基线 ${iso.baseRef})` : ' (主目录当前工作区快照)'}`);
+    }
+    if (iso.lastDiff) {
+      lines.push(`最近净改动: ${iso.lastDiff.changedFiles} 个文件 (+${iso.lastDiff.addedLines}/-${iso.lastDiff.deletedLines})`);
+    }
+    if (iso.conflicts?.length) {
+      lines.push(`待解冲突: ${iso.conflicts.join(', ')}`);
+    }
+  }
   if (t.context?.percent != null) {
     lines.push(`上下文: ${Math.round(t.context.percent)}% (${t.context.used ?? 0}/${t.context.size ?? 0})`);
   }
   if (t.lastError) lines.push(`最近错误: ${t.lastError}`);
+  return lines.join('\n');
+}
+
+export function formatThreadDiff(res) {
+  if (!res) return '未找到隔离房间差异。';
+  const label = res.topic || res.thread;
+  if (!res.active) {
+    return `=== 隔离净改动: ${label} ===\n当前隔离房间已拆除（状态: ${res.state}），下次派活将按主目录最新代码自动原地重建。`;
+  }
+  const lines = [
+    `=== 隔离净改动: ${label} ===`,
+    `房间目录: ${res.slotPath}`,
+    `起点快照: ${String(res.baseCommit ?? '').slice(0, 10)}${res.baseRef ? ` (基线 ${res.baseRef})` : ''}`,
+    `净改动: ${res.changedFiles} 个文件 (+${res.addedLines}/-${res.deletedLines})`,
+  ];
+  if (res.dependencyNotice) lines.push(`依赖提醒: ${res.dependencyNotice}`);
+  if (!res.hasChanges) {
+    lines.push('(相对起点快照无净改动)');
+    return lines.join('\n');
+  }
+  lines.push('', '改动文件:');
+  for (const f of res.files ?? []) {
+    const renameStr = f.oldPath ? `${f.oldPath} -> ${f.path}` : f.path;
+    const statStr = f.binary ? '(binary)' : `+${f.added}/-${f.deleted}`;
+    lines.push(`  ${f.status}  ${renameStr}  ${statStr}`);
+  }
+  if (res.patch) {
+    lines.push('', '差异内容:', res.patch);
+  }
+  return lines.join('\n');
+}
+
+export function formatThreadAbsorb(res) {
+  if (!res) return '收编未返回结果。';
+  const label = res.topic || res.thread;
+  if (res.conflicted) {
+    const lines = [
+      `=== 隔离收编发现冲突（流派 A：已交回主目录就地解决）: ${label} ===`,
+      `冲突文件 (${res.conflicts?.length ?? 0}): ${(res.conflicts ?? []).join(', ')}`,
+    ];
+    if (res.conflictMessages?.length) {
+      lines.push('', '冲突详情:', ...res.conflictMessages.map((m) => `  - ${m}`));
+    }
+    if (res.dependencyNotice) lines.push('', `依赖提醒: ${res.dependencyNotice}`);
+    if (res.hint) lines.push('', res.hint);
+    return lines.join('\n');
+  }
+  if (!res.changed) {
+    return `隔离房间无净改动，已自动拆除房间: ${label}（主目录未变动）。`;
+  }
+  const d = res.diff;
+  const lines = [
+    `已无痕收编至主目录当前分支工作区，并拆除隔离房间: ${label}`,
+    `合入净改动: ${d?.changedFiles ?? 0} 个文件 (+${d?.addedLines ?? 0}/-${d?.deletedLines ?? 0})`,
+  ];
+  if (res.dependencyNotice) lines.push(`依赖提醒: ${res.dependencyNotice}`);
   return lines.join('\n');
 }
 

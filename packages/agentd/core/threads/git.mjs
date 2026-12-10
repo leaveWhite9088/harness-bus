@@ -1,0 +1,527 @@
+import { execFile } from 'node:child_process';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { canonicalDir, relativeInside, resolveInside } from './paths.mjs';
+
+const DEFAULT_GIT_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_UNTRACKED_BYTES = 5 * 1024 * 1024;
+const DEFAULT_MAX_DIFF_CHARS = 8_000;
+const SNAPSHOT_ENV = {
+  GIT_AUTHOR_NAME: 'Harness Bus',
+  GIT_AUTHOR_EMAIL: 'harness-bus@local',
+  GIT_COMMITTER_NAME: 'Harness Bus',
+  GIT_COMMITTER_EMAIL: 'harness-bus@local',
+  GIT_TERMINAL_PROMPT: '0',
+  LC_ALL: 'C',
+};
+
+const DEPENDENCY_MANIFEST_RE =
+  /^(?:package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|bun\.lockb|npm-shrinkwrap\.json|pyproject\.toml|poetry\.lock|uv\.lock|pipfile|pipfile\.lock|requirements(?:[-_.][^/]+)?\.txt|cargo\.toml|cargo\.lock|go\.mod|go\.sum|gemfile|gemfile\.lock|composer\.json|composer\.lock)$/i;
+
+const repoLocks = new Map();
+
+const normLockKey = (p) => {
+  const s = resolve(String(p)).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? s.toLowerCase() : s;
+};
+
+export function withRepoLock(repoRoot, fn) {
+  const key = normLockKey(repoRoot);
+  const prev = repoLocks.get(key) ?? Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (repoLocks.get(key) === tail) repoLocks.delete(key);
+    },
+    () => {
+      if (repoLocks.get(key) === tail) repoLocks.delete(key);
+    },
+  );
+  repoLocks.set(key, tail);
+  return next;
+}
+
+export function safeRmDir(dir) {
+  if (!dir) return;
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 80 });
+  } catch {
+  }
+}
+
+export function gitExec(args, { cwd, env = null, input = null, timeoutMs = DEFAULT_GIT_TIMEOUT_MS, allowFail = false, maxBuffer = 16 * 1024 * 1024 } = {}) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = execFile(
+      'git',
+      args,
+      {
+        cwd,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...(env ?? {}) },
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        maxBuffer,
+        windowsHide: true,
+      },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolvePromise({ code: 0, stdout: stdout ?? '', stderr: stderr ?? '' });
+          return;
+        }
+        const code = typeof err.code === 'number' ? err.code : 1;
+        if (allowFail) {
+          resolvePromise({ code, stdout: stdout ?? '', stderr: stderr ?? '', error: err });
+          return;
+        }
+        const detail = String(stderr || stdout || err.message || 'git command failed').trim();
+        rejectPromise(new Error(`git ${args[0] ?? ''} failed (${code}): ${detail.slice(0, 400)}`));
+      },
+    );
+    if (input !== null && input !== undefined && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(input);
+    }
+  });
+}
+
+export function sanitizeRefSegment(raw) {
+  const cleaned = String(raw ?? '')
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/\.{2,}/g, '-')
+    .replace(/^[-./]+|[-./]+$/g, '')
+    .slice(0, 96);
+  return cleaned || 'room';
+}
+
+function isDependencyManifest(relPath) {
+  const name = basename(String(relPath ?? '').replace(/\\/g, '/'));
+  return DEPENDENCY_MANIFEST_RE.test(name);
+}
+
+export async function detectGitRepo(dir) {
+  const abs = canonicalDir(dir);
+  const top = await gitExec(['--no-optional-locks', 'rev-parse', '--show-toplevel', '--git-common-dir'], {
+    cwd: abs,
+    allowFail: true,
+  });
+  if (top.code !== 0) return { isGit: false };
+  const lines = top.stdout
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return { isGit: false };
+  const repoRoot = canonicalDir(lines[0]);
+  const commonDir = canonicalDir(resolve(abs, lines[1]));
+  const headCheck = await gitExec(['--no-optional-locks', 'rev-parse', '--verify', 'HEAD'], {
+    cwd: repoRoot,
+    allowFail: true,
+  });
+  const hasHead = headCheck.code === 0 && Boolean(headCheck.stdout.trim());
+  const relSubDir = relativeInside(repoRoot, abs);
+  return {
+    isGit: true,
+    repoRoot,
+    commonDir,
+    relSubDir,
+    hasHead,
+    headCommit: hasHead ? headCheck.stdout.trim() : null,
+  };
+}
+
+export async function resolveBaseRef(repoRoot, ref) {
+  const clean = String(ref ?? '').trim();
+  if (!clean) throw new Error('基线引用不能为空');
+  if (clean.startsWith('-') || /[\0\r\n]/.test(clean)) {
+    throw new Error(`非法基线引用: "${clean}"`);
+  }
+  const r = await gitExec(['--no-optional-locks', 'rev-parse', '--verify', `${clean}^{commit}`], {
+    cwd: repoRoot,
+    allowFail: true,
+  });
+  if (r.code !== 0 || !r.stdout.trim()) {
+    throw new Error(`找不到基线提交 "${clean}"`);
+  }
+  return r.stdout.trim();
+}
+
+export async function snapshotDirToCommit(dir, parentCommit, { maxUntrackedBytes = DEFAULT_MAX_UNTRACKED_BYTES, label = 'harness-bus snapshot' } = {}) {
+  const absDir = canonicalDir(dir);
+  const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-idx-'));
+  const tempIndex = join(tmp, 'index');
+  const idxEnv = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex };
+  const skippedLargeFiles = [];
+  try {
+    await gitExec(['--no-optional-locks', 'read-tree', parentCommit], { cwd: absDir, env: idxEnv });
+    await gitExec(['--no-optional-locks', 'add', '-u', '--', '.'], { cwd: absDir, env: idxEnv });
+
+    const othersRes = await gitExec(['--no-optional-locks', 'ls-files', '--others', '--exclude-standard', '-z'], {
+      cwd: absDir,
+      env: idxEnv,
+    });
+    const candidates = new Set(othersRes.stdout.split('\0').filter(Boolean));
+
+    // Also capture force-staged new files in the real index (not yet in parentCommit) if still on disk.
+    const stagedAdded = await gitExec(['--no-optional-locks', 'diff', '--cached', '--name-only', '--diff-filter=A', '-z'], {
+      cwd: absDir,
+      allowFail: true,
+    });
+    if (stagedAdded.code === 0) {
+      for (const p of stagedAdded.stdout.split('\0').filter(Boolean)) candidates.add(p);
+    }
+
+    const toAdd = [];
+    for (const rel of candidates) {
+      const full = join(absDir, rel);
+      let st;
+      try {
+        st = lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) continue;
+      if (st.isFile() && st.size > maxUntrackedBytes) {
+        skippedLargeFiles.push({ path: rel, bytes: st.size });
+        continue;
+      }
+      if (st.isFile() || st.isSymbolicLink()) {
+        toAdd.push(rel);
+      }
+    }
+
+    if (toAdd.length > 0) {
+      await gitExec(
+        ['--no-optional-locks', 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'],
+        { cwd: absDir, env: idxEnv, input: `${toAdd.join('\0')}\0` },
+      );
+    }
+
+    const treeOut = await gitExec(['--no-optional-locks', 'write-tree'], { cwd: absDir, env: idxEnv });
+    const treeHash = treeOut.stdout.trim();
+    const commitOut = await gitExec(
+      ['--no-optional-locks', 'commit-tree', treeHash, '-p', parentCommit, '-m', label],
+      { cwd: absDir, env: idxEnv },
+    );
+    return {
+      treeHash,
+      commitHash: commitOut.stdout.trim(),
+      untrackedCount: toAdd.length,
+      skippedLargeFiles,
+    };
+  } finally {
+    safeRmDir(tmp);
+  }
+}
+
+export async function pinInternalRef(repoRoot, refName, oid) {
+  await gitExec(['update-ref', refName, oid], { cwd: repoRoot });
+}
+
+export async function deleteInternalRef(repoRoot, refName) {
+  if (!refName) return;
+  await gitExec(['update-ref', '-d', refName], { cwd: repoRoot, allowFail: true });
+}
+
+function parseNameStatusZ(raw) {
+  const parts = String(raw ?? '').split('\0');
+  const entries = [];
+  for (let i = 0; i < parts.length; ) {
+    const code = parts[i++];
+    if (!code) break;
+    const status = code[0];
+    if (status === 'R' || status === 'C') {
+      const oldPath = parts[i++] ?? '';
+      const newPath = parts[i++] ?? '';
+      entries.push({ status, path: newPath, oldPath });
+    } else {
+      const filePath = parts[i++] ?? '';
+      entries.push({ status, path: filePath, oldPath: null });
+    }
+  }
+  return entries;
+}
+
+function parseNumstatZ(raw) {
+  const parts = String(raw ?? '').split('\0');
+  const map = new Map();
+  for (let i = 0; i < parts.length; ) {
+    const row = parts[i++];
+    if (!row) continue;
+    const tab1 = row.indexOf('\t');
+    const tab2 = tab1 >= 0 ? row.indexOf('\t', tab1 + 1) : -1;
+    if (tab1 < 0 || tab2 < 0) continue;
+    const addRaw = row.slice(0, tab1);
+    const delRaw = row.slice(tab1 + 1, tab2);
+    const rest = row.slice(tab2 + 1);
+    let filePath = rest;
+    if (!filePath) {
+      // Rename entry under -z: empty path after second tab followed by oldPath\0newPath\0
+      i++; // skip oldPath
+      filePath = parts[i++] ?? '';
+    }
+    const binary = addRaw === '-' || delRaw === '-';
+    map.set(filePath, {
+      added: binary ? 0 : Number(addRaw) || 0,
+      deleted: binary ? 0 : Number(delRaw) || 0,
+      binary,
+    });
+  }
+  return map;
+}
+
+export async function computeNetDiff(worktreeRoot, baseCommit, { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true } = {}) {
+  const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, { label: 'harness-bus room-diff' });
+  const baseTreeRes = await gitExec(['--no-optional-locks', 'rev-parse', `${baseCommit}^{tree}`], { cwd: worktreeRoot });
+  const baseTree = baseTreeRes.stdout.trim();
+  if (snap.treeHash === baseTree) {
+    return {
+      hasChanges: false,
+      changedFiles: 0,
+      addedLines: 0,
+      deletedLines: 0,
+      hasUntracked: false,
+      dependencyManifests: [],
+      files: [],
+      patch: '',
+      patchTruncated: false,
+      roomCommit: snap.commitHash,
+      roomTree: snap.treeHash,
+      skippedLargeFiles: snap.skippedLargeFiles,
+    };
+  }
+
+  const [nsRes, numRes] = await Promise.all([
+    gitExec(['--no-optional-locks', 'diff-tree', '-r', '--name-status', '--find-renames', '-z', baseCommit, snap.commitHash], {
+      cwd: worktreeRoot,
+    }),
+    gitExec(['--no-optional-locks', 'diff-tree', '-r', '--numstat', '--find-renames', '-z', baseCommit, snap.commitHash], {
+      cwd: worktreeRoot,
+    }),
+  ]);
+  const statuses = parseNameStatusZ(nsRes.stdout);
+  const stats = parseNumstatZ(numRes.stdout);
+
+  let addedLines = 0;
+  let deletedLines = 0;
+  const dependencyManifests = [];
+  const files = statuses.map((item) => {
+    const st = stats.get(item.path) ?? { added: 0, deleted: 0, binary: false };
+    addedLines += st.added;
+    deletedLines += st.deleted;
+    if (isDependencyManifest(item.path) || (item.oldPath && isDependencyManifest(item.oldPath))) {
+      dependencyManifests.push(item.path);
+    }
+    return {
+      status: item.status,
+      path: item.path,
+      ...(item.oldPath ? { oldPath: item.oldPath } : {}),
+      added: st.added,
+      deleted: st.deleted,
+      ...(st.binary ? { binary: true } : {}),
+    };
+  });
+
+  let patch = '';
+  let patchTruncated = false;
+  if (includePatch) {
+    const pRes = await gitExec(['--no-optional-locks', 'diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
+      cwd: worktreeRoot,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (pRes.stdout.length > maxDiffChars) {
+      patch = `${pRes.stdout.slice(0, maxDiffChars)}\n... (diff truncated, ${pRes.stdout.length - maxDiffChars} chars omitted)`;
+      patchTruncated = true;
+    } else {
+      patch = pRes.stdout;
+    }
+  }
+
+  return {
+    hasChanges: files.length > 0,
+    changedFiles: files.length,
+    addedLines,
+    deletedLines,
+    hasUntracked: snap.untrackedCount > 0,
+    dependencyManifests: [...new Set(dependencyManifests)],
+    files,
+    patch,
+    patchTruncated,
+    roomCommit: snap.commitHash,
+    roomTree: snap.treeHash,
+    skippedLargeFiles: snap.skippedLargeFiles,
+  };
+}
+
+function parseMergeTreeOutput(raw, exitCode) {
+  const tokens = String(raw ?? '').split('\0');
+  const treeHash = (tokens[0] ?? '').trim();
+  if (exitCode === 0) {
+    return { treeHash, conflicts: [], messages: [] };
+  }
+  const conflicts = [];
+  const messages = [];
+  let idx = 1;
+  while (idx < tokens.length && tokens[idx] !== '') {
+    conflicts.push(tokens[idx]);
+    idx++;
+  }
+  idx++; // skip NUL separator between conflicted file list and informational tuples
+  while (idx < tokens.length) {
+    const countRaw = tokens[idx];
+    if (!countRaw) {
+      idx++;
+      continue;
+    }
+    const pathCount = Number(countRaw);
+    if (Number.isInteger(pathCount) && pathCount >= 0 && idx + 2 + pathCount < tokens.length) {
+      const msg = String(tokens[idx + 2 + pathCount] ?? '').trim();
+      if (msg) messages.push(msg);
+      idx += 3 + pathCount;
+    } else {
+      const m = countRaw.trim();
+      if (m) messages.push(m);
+      idx++;
+    }
+  }
+  return { treeHash, conflicts: [...new Set(conflicts)], messages };
+}
+
+function removeEmptyParentDirs(repoRoot, filePath) {
+  const canonRoot = canonicalDir(repoRoot);
+  let cur = dirname(filePath);
+  while (cur && cur !== canonRoot && cur.startsWith(canonRoot)) {
+    try {
+      const items = readdirSync(cur);
+      if (items.length > 0) break;
+      rmdirSync(cur);
+      cur = dirname(cur);
+    } catch {
+      break;
+    }
+  }
+}
+
+async function checkoutPathsFromTree(repoRoot, treeOid, relPaths) {
+  if (!relPaths.length) return;
+  const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-chk-'));
+  const tempIndex = join(tmp, 'index');
+  const env = { ...SNAPSHOT_ENV, GIT_INDEX_FILE: tempIndex };
+  try {
+    await gitExec(['--no-optional-locks', 'read-tree', treeOid], { cwd: repoRoot, env });
+    await gitExec(
+      ['--no-optional-locks', '--work-tree', repoRoot, 'checkout-index', '--force', '--stdin', '-z'],
+      { cwd: repoRoot, env, input: `${relPaths.join('\0')}\0` },
+    );
+  } finally {
+    safeRmDir(tmp);
+  }
+}
+
+async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = null } = {}) {
+  const deltaRes = await gitExec(['--no-optional-locks', 'diff-tree', '-r', '--name-status', '-z', fromCommit, toTree], {
+    cwd: repoRoot,
+  });
+  const changes = parseNameStatusZ(deltaRes.stdout);
+  if (!changes.length) return [];
+
+  const toDelete = [];
+  const toCheckout = [];
+  const rollbackCheckout = [];
+  const rollbackDelete = [];
+
+  for (const ch of changes) {
+    resolveInside(repoRoot, ch.path);
+    if (ch.status === 'D') {
+      toDelete.push(ch.path);
+      rollbackCheckout.push(ch.path);
+    } else if (ch.status === 'A') {
+      toCheckout.push(ch.path);
+      rollbackDelete.push(ch.path);
+    } else {
+      toCheckout.push(ch.path);
+      rollbackCheckout.push(ch.path);
+    }
+  }
+
+  try {
+    if (typeof beforeWriteHook === 'function') await beforeWriteHook({ toDelete, toCheckout });
+    for (const rel of toDelete) {
+      const abs = resolveInside(repoRoot, rel);
+      if (existsSync(abs)) {
+        unlinkSync(abs);
+        removeEmptyParentDirs(repoRoot, abs);
+      }
+    }
+    if (toCheckout.length > 0) {
+      await checkoutPathsFromTree(repoRoot, toTree, toCheckout);
+    }
+    return changes;
+  } catch (err) {
+    // Best-effort atomic rollback to pre-absorb working tree snapshot (fromCommit)
+    try {
+      for (const rel of rollbackDelete) {
+        const abs = resolveInside(repoRoot, rel);
+        if (existsSync(abs)) {
+          unlinkSync(abs);
+          removeEmptyParentDirs(repoRoot, abs);
+        }
+      }
+      if (rollbackCheckout.length > 0) {
+        await checkoutPathsFromTree(repoRoot, fromCommit, rollbackCheckout);
+      }
+    } catch {
+    }
+    throw err;
+  }
+}
+
+export async function absorbWorktreeToMain({
+  repoRoot,
+  worktreeRoot,
+  baseCommit,
+  roomId,
+  beforeWriteHook = null,
+}) {
+  const diff = await computeNetDiff(worktreeRoot, baseCommit, { includePatch: false });
+  if (!diff.hasChanges) {
+    return {
+      absorbed: true,
+      changed: false,
+      conflicted: false,
+      conflicts: [],
+      conflictMessages: [],
+      diff,
+    };
+  }
+
+  const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot });
+  const headCommit = headRes.stdout.trim();
+  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, { label: 'harness-bus absorb-rollback' });
+  const rollbackRef = `refs/harness-bus/rollback/${sanitizeRefSegment(roomId)}`;
+  await pinInternalRef(repoRoot, rollbackRef, mainSnap.commitHash);
+  try {
+    const mergeRes = await gitExec(
+      ['merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
+      { cwd: repoRoot, allowFail: true },
+    );
+    if (mergeRes.code !== 0 && mergeRes.code !== 1) {
+      throw new Error(`git merge-tree failed (${mergeRes.code}): ${String(mergeRes.stderr || mergeRes.stdout).trim()}`);
+    }
+    const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
+    if (!parsed.treeHash) {
+      throw new Error(`git merge-tree returned no merged tree: ${String(mergeRes.stderr || mergeRes.stdout).trim()}`);
+    }
+
+    await applyTreeDelta(repoRoot, mainSnap.commitHash, parsed.treeHash, { beforeWriteHook });
+
+    return {
+      absorbed: mergeRes.code === 0,
+      changed: true,
+      conflicted: mergeRes.code === 1,
+      conflicts: parsed.conflicts,
+      conflictMessages: parsed.messages,
+      diff,
+    };
+  } finally {
+    await deleteInternalRef(repoRoot, rollbackRef);
+  }
+}

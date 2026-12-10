@@ -21,10 +21,12 @@ export function spawnProcess(client) {
   const { token: managedToken } = issueManagedToken(client.name);
   try {
     const choice = typeof client.spec.provider === 'function' ? client.spec.provider() : client.spec.provider;
+    const extraEnv = typeof client.spec.extraEnv === 'function' ? (client.spec.extraEnv() ?? {}) : (client.spec.extraEnv ?? {});
     let env = {
       ...process.env,
       ...l.env,
       ...(client.spec.env ?? {}),
+      ...extraEnv,
       ...(!choice ? (client.spec.envFn?.() ?? {}) : {}),
       ...(driver.spawnEnv?.({ cwd: client.spec.defaultCwd, model: client.preferModel }) ?? {}),
       ...inj.env,

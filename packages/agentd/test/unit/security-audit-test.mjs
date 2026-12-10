@@ -1,11 +1,11 @@
 import '../lib/isolate.mjs';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, symlinkSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { listWorkspaces, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
+const { discardThreadWorktree, listWorkspaces, prepareThreadExecution, removeThread, resolveInside, resolveThread, updateThread } = await import('../../core/threads/index.mjs');
 const { stripWinLongPrefix } = await import('../../core/threads/paths.mjs');
 const { getAgent, issueManagedToken, pool, resolveManagedToken, revokeManagedTokens } = await import('../../core/pool/index.mjs');
 const { discoverProviderModels, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
@@ -91,7 +91,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const scopedA = sys.receipts({ limit: 50, workspace: wsA }).receipts;
     check('SEC-02 receipts query scoped by workspace returns only that workspace records (0 cross-workspace leak)', scopedA.length === 1 && scopedA[0].agent === resA.key);
 
-    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'daemon.shutdown', 'audits', 'future.unknownOp'];
+    const deniedOps = ['provider.save', 'provider.remove', 'role.save', 'role.remove', 'thread.resolve', 'thread.remove', 'thread.update', 'thread.diff', 'thread.absorb', 'thread.discard', 'daemon.shutdown', 'audits', 'future.unknownOp'];
     check(
       'SEC-03, SEC-08 & H2: fail-closed guard blocks managed child agent admin/mutation/unknown ops',
       deniedOps.every((op) => throwsMatch(() => scopeArgs(op, asA({ thread: resA.key })))),
@@ -250,7 +250,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     const io = { out: () => {}, err: (m) => cliErrors.push(m) };
     const cliExits = [];
     await withEnv({ HARNESS_BUS_MANAGED_AGENT: resA.key, HARNESS_BUS_MANAGED_TOKEN: undefined }, async () => {
-      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check']]) {
+      for (const argv of [['init', '--reset-custom'], ['uninstall'], ['ui', '--no-open'], ['stop'], ['doctor'], ['__bg-update-check'], ['thread', 'absorb', 'coder'], ['thread', 'discard', 'coder']]) {
         cliExits.push(await runCli(argv, io));
       }
     });
@@ -412,6 +412,45 @@ await withTmp('sec-wsA-', async (rootA) =>
     const danglingNestedBlocked = throwsMatch(() => resolveInside(rootA, 'dangling-escape/nested/file.txt'), /escapes workspace root/);
     const insideDanglingAllowed = catchErr(() => resolveInside(rootA, 'dangling-inside/sub.txt')) === null && resolveInside(rootA, 'dangling-inside/sub.txt').toLowerCase().includes('future-inside-dir');
     check('P0-5 & P1-3: existing and dangling symlinks/junctions escaping workspace root are refused while in-workspace symlink stays allowed', existingEscapeBlocked && danglingDirectBlocked && danglingNestedBlocked && insideDanglingAllowed);
+
+    // Phase 1 Worktree Security: managed child agent inside an isolated worktree is anchored strictly to its own room slot
+    await withTmp('sec-wt-repo-', async (wtRepo) => {
+      const gitEnv = {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Sec',
+        GIT_AUTHOR_EMAIL: 'sec@local',
+        GIT_COMMITTER_NAME: 'Sec',
+        GIT_COMMITTER_EMAIL: 'sec@local',
+      };
+      writeFileSync(join(wtRepo, 'index.js'), 'export const x = 1;\n', 'utf8');
+      execFileSync('git', ['init', '-b', 'main'], { cwd: wtRepo, env: gitEnv, windowsHide: true });
+      execFileSync('git', ['add', '-A'], { cwd: wtRepo, env: gitEnv, windowsHide: true });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: wtRepo, env: gitEnv, windowsHide: true });
+
+      const iso1 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-1', role: 'coder' });
+      const iso2 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-2', role: 'coder' });
+      const prep1 = await prepareThreadExecution(iso1.key);
+      const prep2 = await prepareThreadExecution(iso2.key);
+      const tokIso1 = issueManagedToken(iso1.key).token;
+      const asIso1 = (extra = {}) => ({ callerAgent: iso1.key, callerToken: tokIso1, ...extra });
+
+      const mainEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: wtRepo })), /escapes workspace root/);
+      const siblingEscapeBlocked = throwsMatch(() => scopeArgs('thread.list', asIso1({ cwd: prep2.cwd })), /escapes workspace root/);
+      const parentEscapeBlocked = throwsMatch(() => scopeArgs('run', asIso1({ cwd: prep1.cwd, dir: '../outside', topic: 'esc', prompt: 'hi' })), /escapes workspace root/);
+      const absorbBlocked = throwsMatch(() => scopeArgs('thread.absorb', asIso1({ thread: iso1.key })), /not allowed to call "thread\.absorb"/);
+      const discardBlocked = throwsMatch(() => scopeArgs('thread.discard', asIso1({ thread: iso1.key })), /not allowed to call "thread\.discard"/);
+      const ownSlotAllowed = catchErr(() => scopeArgs('thread.list', asIso1({ cwd: prep1.cwd }))) === null;
+      check(
+        'Worktree-SEC: isolated managed child agent is anchored to its own room slot (main repo, sibling room, ../ escape, absorb & discard all denied)',
+        mainEscapeBlocked && siblingEscapeBlocked && parentEscapeBlocked && absorbBlocked && discardBlocked && ownSlotAllowed,
+        JSON.stringify({ mainEscapeBlocked, siblingEscapeBlocked, parentEscapeBlocked, absorbBlocked, discardBlocked, ownSlotAllowed }),
+      );
+      revokeManagedTokens(iso1.key);
+      await discardThreadWorktree(iso1.key);
+      await discardThreadWorktree(iso2.key);
+      await removeThread(iso1.key);
+      await removeThread(iso2.key);
+    });
 
     const webFiles = [...walkFiles(join(MONO_ROOT, 'packages', 'web', 'src'), /\.(ts|tsx|js|jsx|html)$/), join(MONO_ROOT, 'packages', 'web', 'index.html')];
     const RAW_HTML_SINK_RE = /\bdangerouslySetInnerHTML\b|\.(?:innerHTML|outerHTML)\s*=|\binsertAdjacentHTML\s*\(|\bdocument\.write(?:ln)?\s*\(|\beval\s*\(|\bnew\s+Function\s*\(|['"]rehype-raw['"]/;

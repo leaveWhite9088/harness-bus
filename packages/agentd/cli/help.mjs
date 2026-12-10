@@ -83,6 +83,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --effort <lvl> | --clear-effort  设置或清空推理强度
       --role <id> | --clear-role       设置或清空绑定角色
   hbus thread reset <topic|key> [-C <dir>] [--json]       不发任务直接清空会话上下文
+  hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
+  hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
+  hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
   hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  原地探活并刷新模型列表
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
   hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
@@ -138,6 +141,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --model <id>        指定模型
   --effort <level>    推理强度
   --provider <id>     使用第三方渠道；--native / --clear-provider 切回自带登录
+  --worktree          强制开启 Git 工作树隔离（写码角色 coder/debugger/tester 默认开启）
+  --no-worktree       强制直通主目录（跳过自动隔离）
+  --base <ref>        以指定 Git 提交/分支为干净起点开启隔离房间（默认拍主目录当前状态）
   --reset             派活前重置会话上下文
   --async             立即返回 jobId；--sync-wait|--wait <秒> 指定同步等待时长（0 等价 --async）
   --timeout <秒>      单次任务超时
@@ -161,6 +167,9 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --model <id>        统一指定模型
   --effort <level>    统一推理强度
   --provider <id>     统一使用第三方渠道；--native / --clear-provider 切回自带登录
+  --worktree          强制为每路开启独立 Git 隔离工作树（写码角色默认每路独立隔离）
+  --no-worktree       强制直通主目录
+  --base <ref>        以指定 Git 提交/分支作为干净基线开启隔离
   --stdin | --file <路径>  从标准输入或文件读取任务
   --async             立即返回；--sync-wait|--wait <秒> 指定同步等待时长
   --timeout <秒>      单路任务超时

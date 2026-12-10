@@ -10,6 +10,9 @@ export const THREAD_ARG_OPS = new Set([
   'thread.start',
   'thread.probe',
   'thread.new',
+  'thread.diff',
+  'thread.absorb',
+  'thread.discard',
   'thread.transcript',
   'thread.queue',
   'thread.queue.clear',
@@ -120,7 +123,10 @@ function checkManagedCaller(op, args, rawCallerToken) {
     deny(actor, null, op, args?.thread ?? args?.id ?? null, `managed child agent "${actor}" is not allowed to call "${op}"`);
   }
 
-  const callerWs = resolveCallerWorkspace(callerAgent);
+  const callerFound = callerAgent ? threads.findThreadByKey(callerAgent) : null;
+  const callerWs = callerFound?.ws ?? resolveCallerWorkspace(callerAgent);
+  const callerSandboxRoot =
+    callerFound?.th?.isolation?.mode === 'worktree' ? callerFound.th.isolation.slotPath : null;
 
   const requireCallerWs = (target) => {
     if (!callerWs) {
@@ -129,11 +135,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return callerWs;
   };
 
+  const effectivePathRoot = (ws) => callerSandboxRoot || ws.root;
+
   const checkDirInsideCaller = (rawPath, _label) => {
     if (!rawPath) return null;
     const ws = requireCallerWs(String(rawPath));
     try {
-      return threads.resolveInside(ws.root, rawPath);
+      return threads.resolveInside(effectivePathRoot(ws), rawPath);
     } catch (err) {
       deny(actor, ws.id, op, String(rawPath), err?.message ?? String(err));
     }
@@ -143,12 +151,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
     const safeCwd = cwdVal ? checkDirInsideCaller(cwdVal, `${labelPrefix}cwd`) : null;
     if (dirVal !== undefined && dirVal !== null && String(dirVal).trim() !== '') {
       const ws = requireCallerWs(String(dirVal));
-      const base = safeCwd || ws.root;
+      const rootBound = effectivePathRoot(ws);
+      const base = safeCwd || rootBound;
       const rawDir = String(dirVal).trim();
       try {
         const candidate = isAbsolute(rawDir) ? resolve(rawDir) : resolve(base, rawDir);
-        const safeTarget = threads.resolveInside(ws.root, candidate);
-        const relDir = threads.relativeInside(ws.root, safeTarget);
+        const safeTarget = threads.resolveInside(rootBound, candidate);
+        const relDir = threads.relativeInside(rootBound, safeTarget);
         return { cwd: safeCwd ? ws.root : undefined, dir: relDir };
       } catch (err) {
         deny(actor, ws.id, op, String(dirVal), err?.message ?? String(err));
@@ -156,7 +165,8 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
     if (safeCwd) {
       const ws = requireCallerWs(String(cwdVal));
-      const relCwd = threads.relativeInside(ws.root, safeCwd);
+      const rootBound = effectivePathRoot(ws);
+      const relCwd = threads.relativeInside(rootBound, safeCwd);
       if (relCwd !== '.') {
         return { cwd: ws.root, dir: relCwd };
       }
@@ -302,7 +312,7 @@ export function scopeArgs(op, args) {
   const rawCallerToken = cleanArgs.callerToken;
   delete cleanArgs.callerToken;
 
-  const { actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
+  const { isManaged, actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
   const nextArgs = Object.keys(overrides).length ? { ...cleanArgs, ...overrides } : cleanArgs;
 
   const threadKey = nextArgs?.thread ?? null;
@@ -310,10 +320,18 @@ export function scopeArgs(op, args) {
 
   const found = threads.findThreadByKey(threadKey);
   if (found && nextArgs?.cwd) {
+    const slotPath = found.th?.isolation?.mode === 'worktree' ? found.th.isolation.slotPath : null;
     try {
       const safeCwd = threads.resolveInside(found.ws.root, nextArgs.cwd);
       return { ...nextArgs, cwd: safeCwd };
     } catch (err) {
+      if (!isManaged && slotPath) {
+        try {
+          const safeSlotCwd = threads.resolveInside(slotPath, nextArgs.cwd);
+          return { ...nextArgs, cwd: safeSlotCwd };
+        } catch {
+        }
+      }
       deny(actor, found.ws.id, op, String(nextArgs.cwd), err?.message ?? String(err));
     }
   }

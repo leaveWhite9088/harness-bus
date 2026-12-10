@@ -137,6 +137,10 @@ async function executeRun(params, sock) {
     effort,
     provider,
     dir,
+    isolate,
+    worktree,
+    baseRef,
+    base,
     prompt,
     timeoutMs,
     waitMs,
@@ -148,6 +152,9 @@ async function executeRun(params, sock) {
     callerAgent,
     maxDepth,
   } = params ?? {};
+
+  const wantIsolate = isolate !== undefined ? isolate : worktree !== undefined ? worktree : null;
+  const wantBaseRef = baseRef ?? base ?? null;
 
   if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
     throw new Error('prompt is required');
@@ -175,7 +182,19 @@ async function executeRun(params, sock) {
     if (!cwd) throw new Error('thread key or cwd is required');
     let res;
     try {
-      res = await threads.resolveThread({ cwd, topic, cli, role, model, effort, provider, dir, allowMutateExisting: !isManaged });
+      res = await threads.resolveThread({
+        cwd,
+        topic,
+        cli,
+        role,
+        model,
+        effort,
+        provider,
+        dir,
+        isolate: wantIsolate,
+        baseRef: wantBaseRef,
+        allowMutateExisting: !isManaged,
+      });
     } catch (err) {
       if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
         const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
@@ -193,6 +212,18 @@ async function executeRun(params, sock) {
   const { callDepth, callChain } = checkCallChain(a.name, { callerAgent, maxDepth });
 
   const found = threads.findThreadByKey(a.name);
+  if (!resolvedMeta && found) {
+    const existingIso = found.th?.isolation?.mode === 'worktree';
+    if (wantIsolate === true && !existingIso) {
+      throw new Error(`会话 "${found.th.topic || found.th.id}" 已绑定直通模式，不支持中途热切换为隔离模式；请新建独立主题会话。`);
+    }
+    if (wantIsolate === false && existingIso) {
+      throw new Error(`会话 "${found.th.topic || found.th.id}" 已绑定隔离工作树模式，不支持中途热切换为直通模式；请新建独立主题会话。`);
+    }
+    if (wantBaseRef && !existingIso) {
+      throw new Error(`会话 "${found.th.topic || found.th.id}" 不是隔离模式，不支持指定隔离基线 "${wantBaseRef}"。`);
+    }
+  }
   const hasExplicitConfig =
     cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
   if (!resolvedMeta && hasExplicitConfig) {
@@ -234,8 +265,20 @@ async function executeRun(params, sock) {
   }
 
   if (!resolvedMeta && found) threads.touchThreadByKey(a.name);
+  const prep = found ? await threads.prepareThreadExecution(a.name, { baseRef: wantBaseRef, reset: Boolean(reset) }) : null;
+  if (prep?.created && found) {
+    publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+  }
+
   let effectiveCwd;
-  if (resolvedMeta) {
+  if (prep?.isolated) {
+    const isoSlot = found.th.isolation.slotPath;
+    if (dir !== undefined && dir !== null && String(dir).trim() !== '' && !resolvedMeta) {
+      effectiveCwd = threads.resolveInside(isoSlot, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(prep.cwd, String(dir)));
+    } else {
+      effectiveCwd = prep.cwd;
+    }
+  } else if (resolvedMeta) {
     effectiveCwd = resolvedMeta.cwd;
   } else if (found) {
     // A thread stays anchored to the directory where it was created unless `dir` is explicitly given.
@@ -262,13 +305,18 @@ async function executeRun(params, sock) {
     ...(runProviderId ? { providerId: runProviderId } : {}),
   };
 
-  const started = a.startPrompt(prompt, {
+  const promptForAgent = prep?.rebuilt
+    ? `[Harness Bus 隔离房间提示：本会话的隔离工作树已按主目录最新代码原地重建，请基于当前工作目录中的最新源码继续处理。]\n\n${prompt}`
+    : prompt;
+
+  const started = a.startPrompt(promptForAgent, {
     timeoutMs,
     cwd: effectiveCwd,
     reset,
     callDepth,
     callChain,
     meta: { taskId: task.taskId },
+    ...(prep?.rebuilt ? { display: prompt } : {}),
   });
 
   inflightJobs.set(started.jobId, a.name);
@@ -293,7 +341,7 @@ async function executeRun(params, sock) {
     effort: metrics?.effort ?? a.currentEffort?.() ?? found?.th?.effort ?? resolvedMeta?.effort ?? a.preferEffort ?? null,
   });
 
-  const finish = (result, error) => {
+  const finish = async (result, error) => {
     inflightJobs.delete(started.jobId);
     journalEnd(started.jobId);
     let payloadResult = result;
@@ -303,12 +351,25 @@ async function executeRun(params, sock) {
       if (rec) rec.reply = reply;
       payloadResult = { ...result, reply };
     }
+    const isolation = prep?.isolated
+      ? await threads
+          .finishThreadIsolationTurn(a.name, {
+            ok: !error,
+            cancelled: error?.kind === 'cancelled',
+            error,
+          })
+          .catch(() => null)
+      : null;
+    if (isolation && found) {
+      publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+    }
     const mm = modelMeta(error ? error.metrics : payloadResult?.metrics);
     const ev = allocEvent('job.done', {
       jobId: started.jobId,
       ...task,
       ...mm,
       agent: a.name,
+      ...(isolation ? { isolation } : {}),
       ...(error
         ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
         : { result: payloadResult }),
@@ -327,18 +388,32 @@ async function executeRun(params, sock) {
   };
 
   const settled = started.done.then(
-    (r) => ({ ok: true, ev: finish(r), result: r }),
-    (e) => ({ ok: false, ev: finish(null, e), error: e }),
+    async (r) => ({ ok: true, ev: await finish(r), result: r }),
+    async (e) => ({ ok: false, ev: await finish(null, e), error: e }),
   );
 
   if (isAsync) {
-    return { jobId: started.jobId, async: true, running: true, ...task, ...modelMeta() };
+    return {
+      jobId: started.jobId,
+      async: true,
+      running: true,
+      ...task,
+      ...modelMeta(),
+      ...(prep?.isolated ? { isolation: prep.isolation } : {}),
+    };
   }
 
   const finalizeOutcome = (outcome) => {
     if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
     const finalRes = outcome.ev.result ?? outcome.result;
-    return { ...finalRes, jobId: started.jobId, ...task, ...modelMeta(finalRes?.metrics), receipt: outcome.ev.receipt };
+    return {
+      ...finalRes,
+      jobId: started.jobId,
+      ...task,
+      ...modelMeta(finalRes?.metrics),
+      ...(outcome.ev.isolation ? { isolation: outcome.ev.isolation } : {}),
+      receipt: outcome.ev.receipt,
+    };
   };
 
   const softWait = Number(waitMs);
@@ -365,9 +440,11 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, dir, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, isolate, worktree, baseRef, base, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
+      const topIsolate = isolate !== undefined ? isolate : worktree;
+      const topBase = baseRef ?? base;
 
       const startedAt = Date.now();
       const settled = await Promise.allSettled(
@@ -375,6 +452,8 @@ export function runOps(_ctx) {
           const item = typeof t === 'string' ? { cli: t } : t;
           const itemPrompt = item.prompt || prompt;
           const itemAsync = Boolean(item.async ?? isAsync);
+          const itemIsolate = item.isolate !== undefined ? item.isolate : item.worktree !== undefined ? item.worktree : topIsolate;
+          const itemBase = item.baseRef ?? item.base ?? topBase;
           return executeRun(
             {
               ...(item.thread ? { thread: item.thread } : {}),
@@ -386,6 +465,8 @@ export function runOps(_ctx) {
               ...(item.effort !== undefined ? { effort: item.effort } : {}),
               ...(item.provider !== undefined ? { provider: item.provider } : {}),
               ...(item.dir !== undefined ? { dir: item.dir } : dir !== undefined ? { dir } : {}),
+              ...(itemIsolate !== undefined ? { isolate: itemIsolate } : {}),
+              ...(itemBase !== undefined ? { baseRef: itemBase } : {}),
               prompt: itemPrompt,
               timeoutMs: item.timeoutMs ?? timeoutMs,
               waitMs: itemAsync ? undefined : (item.waitMs ?? waitMs),
