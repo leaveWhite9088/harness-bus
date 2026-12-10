@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -167,6 +167,75 @@ try {
 
     const emptyTx = await api('GET', `/api/threads/${ek}/transcript`);
     check('GET /api/threads/:key/transcript returns empty entries on fresh 1:1 thread', emptyTx.status === 200 && Array.isArray(emptyTx.body?.entries) && emptyTx.body.entries.length === 0);
+
+    // Phase 3 worktree isolation API routes (non-worktree errors, CSRF guard, and real Git repo worktree thread)
+    const nonWtDiff = await api('GET', `/api/threads/${ek}/diff`);
+    const nonWtAbsorb = await api('POST', `/api/threads/${ek}/absorb`);
+    const nonWtDiscard = await api('POST', `/api/threads/${ek}/discard`);
+    const csrfAbsorb = await fetch(BASE + `/api/threads/${ek}/absorb`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    const csrfDiscard = await fetch(BASE + `/api/threads/${ek}/discard`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    check(
+      'worktree isolation API rejects non-worktree threads with 400 and enforces X-Harness-Bus CSRF guard (403)',
+      nonWtDiff.status === 400 &&
+        nonWtAbsorb.status === 400 &&
+        nonWtDiscard.status === 400 &&
+        csrfAbsorb.status === 403 &&
+        csrfDiscard.status === 403,
+      `${nonWtDiff.status}/${nonWtAbsorb.status}/${nonWtDiscard.status}/${csrfAbsorb.status}/${csrfDiscard.status}`,
+    );
+
+    const gitRepo = join(wsRoot, 'wt-api-repo');
+    mkdirSync(gitRepo, { recursive: true });
+    writeFileSync(join(gitRepo, 'index.js'), 'export const v = 1;\n', 'utf8');
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'API Test',
+      GIT_AUTHOR_EMAIL: 'api@local',
+      GIT_COMMITTER_NAME: 'API Test',
+      GIT_COMMITTER_EMAIL: 'api@local',
+    };
+    execFileSync('git', ['init', '-b', 'main'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+    execFileSync('git', ['add', '-A'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: gitRepo, env: gitEnv, windowsHide: true });
+
+    const wtCreated = await api('POST', '/api/threads', { cwd: gitRepo, topic: 'iso-api', cli: 'codex', role: 'coder' });
+    const wtKey = wtCreated.body?.key;
+    const wtEk = encodeURIComponent(wtKey ?? '');
+    const wtDiff = await api('GET', `/api/threads/${wtEk}/diff?maxDiffChars=8000`);
+    const wtDiffBadChars = await api('GET', `/api/threads/${wtEk}/diff?maxDiffChars=notanumber`);
+    const wtAbsorbInactive = await api('POST', `/api/threads/${wtEk}/absorb`);
+    const wtDiscard = await api('POST', `/api/threads/${wtEk}/discard`, {});
+    const wtDel = await api('DELETE', `/api/threads/${wtEk}`);
+    check(
+      'worktree isolation API exposes diff/absorb/discard cleanly on Git worktree threads',
+      wtCreated.status === 200 &&
+        wtCreated.body?.thread?.isolation?.mode === 'worktree' &&
+        wtDiff.status === 200 &&
+        wtDiff.body?.active === false &&
+        wtDiff.body?.hasChanges === false &&
+        wtDiffBadChars.status === 200 &&
+        wtAbsorbInactive.status === 400 &&
+        wtDiscard.status === 200 &&
+        wtDiscard.body?.discarded === true &&
+        wtDel.status === 200,
+      JSON.stringify({
+        created: wtCreated.status,
+        mode: wtCreated.body?.thread?.isolation?.mode,
+        diff: wtDiff.status,
+        badChars: wtDiffBadChars.status,
+        absorbInactive: wtAbsorbInactive.status,
+        discard: wtDiscard.status,
+        del: wtDel.status,
+      }),
+    );
 
     const [legacySessions, legacyUse, legacyRename, legacyDelSess] = await Promise.all([
       api('GET', `/api/threads/${ek}/sessions`),

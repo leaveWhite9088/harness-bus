@@ -19,7 +19,10 @@ export function useLiveEvents() {
     let backoffMs = 1000;
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    const refreshNow = () => void qc.invalidateQueries({ queryKey: ['threads'] });
+    const refreshNow = () => {
+      void qc.invalidateQueries({ queryKey: ['threads'] });
+      void qc.invalidateQueries({ queryKey: ['thread-diff'] });
+    };
     const debouncedRefresh = createDebouncedTask(refreshNow, 200);
 
     const scheduleReconnect = () => {

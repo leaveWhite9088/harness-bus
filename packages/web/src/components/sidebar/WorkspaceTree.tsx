@@ -3,10 +3,17 @@ import { useMemo, useState } from 'react';
 import { Button, Dot, Empty, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
-import { shortAgo } from '@/lib/format';
+import { formatIsolationBadge, shortAgo, type IsolationTone } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
+
+const ISO_TONE_CLASSES: Record<IsolationTone, string> = {
+  accent: 'border-accent-line bg-accent-soft text-accent',
+  warn: 'border-warn-line bg-warn-bg text-warn',
+  danger: 'border-bad-line bg-bad-bg text-danger',
+  muted: 'border-line-2/90 bg-bg/80 text-muted',
+};
 
 function dotStateOf(t: ThreadItem): DotState {
   if (t.busy) return 'busy';
@@ -36,11 +43,12 @@ export function WorkspaceTree() {
         const wsHit = ws.label.toLowerCase().includes(q) || ws.root.toLowerCase().includes(q);
         const threads = wsHit
           ? ws.threads
-          : ws.threads.filter((t) =>
-              [t.topic, t.id, t.type, t.role, t.model, t.preferModel, t.provider?.model].some((v) =>
+          : ws.threads.filter((t) => {
+              const isoBadge = formatIsolationBadge(t.isolation);
+              return [t.topic, t.id, t.type, t.role, t.model, t.preferModel, t.provider?.model, isoBadge?.label, t.isolation?.mode].some((v) =>
                 String(v ?? '').toLowerCase().includes(q),
-              ),
-            );
+              );
+            });
         return { ...ws, threads };
       })
       .filter((ws) => ws.threads.length > 0);
@@ -147,6 +155,7 @@ export function WorkspaceTree() {
                         const selected = t.key === sel;
                         const label = t.topic || t.id;
                         const modelShort = t.provider?.model || t.model || t.preferModel || '';
+                        const isoBadge = formatIsolationBadge(t.isolation);
                         return (
                           <li key={t.key}>
                             <button
@@ -166,6 +175,17 @@ export function WorkspaceTree() {
                                 >
                                   {label}
                                 </span>
+                                {isoBadge ? (
+                                  <span
+                                    title={isoBadge.title}
+                                    className={cn(
+                                      'shrink-0 rounded border px-1 text-[10px] leading-snug',
+                                      ISO_TONE_CLASSES[isoBadge.tone],
+                                    )}
+                                  >
+                                    {isoBadge.shortLabel}
+                                  </span>
+                                ) : null}
                                 {t.providerDetached ? (
                                   <span className="shrink-0 rounded border border-warn-line bg-warn-bg px-1 text-[10px] text-warn">
                                     需重选

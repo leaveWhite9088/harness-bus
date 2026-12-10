@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, effortOptions, formatPercent, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, effortOptions, formatIsolationBadge, formatPercent, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -180,4 +180,79 @@ test('markdown link helpers separate external URLs, normalize local file refs, a
   for (const [href, want] of cases) assert.deepEqual(classifyMarkdownHref(href), want);
   assert.equal(transformMarkdownUrl('javascript:alert(1)'), '');
   assert.equal(transformMarkdownUrl('file:///e:/a.ts'), 'file:///e:/a.ts');
+});
+
+test('formatIsolationBadge formats all worktree isolation states, ports, and diff summaries cleanly', () => {
+  assert.equal(formatIsolationBadge(null), null);
+  assert.equal(formatIsolationBadge(undefined), null);
+
+  const active = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'active',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    ports: { start: 19100, end: 19109 },
+    linkedDirs: ['node_modules'],
+  });
+  assert.equal(active?.tone, 'accent');
+  assert.equal(active?.shortLabel, '隔离');
+  assert.equal(active?.label, '隔离 · 施工中');
+  assert.equal(active?.portText, ':19100-19109');
+  assert.equal(active?.hasActiveRoom, true);
+  assert.equal(active?.title.includes('共享链接 1 项'), true);
+
+  const pendingDirty = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'pending_review',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    lastDiff: { hasChanges: true, changedFiles: 3, addedLines: 42, deletedLines: 7, hasUntracked: true, dependencyManifests: [], files: [] },
+  });
+  assert.equal(pendingDirty?.tone, 'warn');
+  assert.equal(pendingDirty?.shortLabel, '待收编');
+  assert.equal(pendingDirty?.diffText, '3 文件 (+42/-7)');
+  assert.equal(pendingDirty?.hasActiveRoom, true);
+
+  const pendingClean = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'pending_review',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    lastDiff: { hasChanges: false, changedFiles: 0, addedLines: 0, deletedLines: 0, hasUntracked: false, dependencyManifests: [], files: [] },
+  });
+  assert.equal(pendingClean?.tone, 'muted');
+  assert.equal(pendingClean?.shortLabel, '隔离');
+  assert.equal(pendingClean?.diffText, '无净改动');
+
+  const conflicted = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'conflicted',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    conflicts: ['src/a.ts', 'src/b.ts'],
+  });
+  assert.equal(conflicted?.tone, 'danger');
+  assert.equal(conflicted?.shortLabel, '冲突');
+  assert.equal(conflicted?.label, '隔离 · 冲突 (2)');
+  assert.equal(conflicted?.hasActiveRoom, true);
+
+  const removed = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'removed',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: null,
+    baseRef: null,
+  });
+  assert.equal(removed?.tone, 'muted');
+  assert.equal(removed?.label, '隔离 · 已拆待重铺');
+  assert.equal(removed?.hasActiveRoom, false);
 });
