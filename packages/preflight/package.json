@@ -1,6 +1,6 @@
 {
   "name": "@harness-bus/preflight",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "type": "module",
   "description": "Finds the CLIs on this machine, checks them against the versions the drivers were verified on, and can install those versions into the scaffold's own folder. Run before the daemon; the daemon only reads what it writes.",

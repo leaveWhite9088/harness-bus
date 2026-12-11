@@ -1,6 +1,6 @@
 {
   "name": "harness-bus",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "Stay in your favorite AI coding CLI and summon other local native CLIs for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.",
   "workspaces": [
