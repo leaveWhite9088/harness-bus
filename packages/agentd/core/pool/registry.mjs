@@ -1,6 +1,29 @@
+import { PROJECT_SEP } from '../base/index.mjs';
 import { CONFIG, log } from '../env/index.mjs';
+import { clearRecentJobs, findRecentJob, forgetRecentJobsForProject } from './support/index.mjs';
 
 export const pool = new Map();
+const inflightJobs = new Map();
+
+export const trackInflightJob = (jobId, key) => {
+  if (jobId && key) inflightJobs.set(String(jobId), String(key));
+};
+export const untrackInflightJob = (jobId) => {
+  if (jobId) inflightJobs.delete(String(jobId));
+};
+export const isJobInflight = (jobId) => Boolean(jobId && inflightJobs.has(String(jobId)));
+export const hasInflightJob = (inScope = null) => [...inflightJobs.values()].some((k) => !inScope || inScope(k));
+
+export function forgetJobsForWorkspace(workspaceId) {
+  const prefix = `${workspaceId}${PROJECT_SEP}`;
+  for (const [jid, key] of inflightJobs) if (key === workspaceId || key.startsWith(prefix)) inflightJobs.delete(jid);
+  forgetRecentJobsForProject(workspaceId);
+}
+
+export function resetPoolRegistryForTest() {
+  inflightJobs.clear();
+  clearRecentJobs();
+}
 
 export const maxProcesses = () => Number(process.env.AGENTD_MAX_PROCESSES) || Number(CONFIG?.limits?.maxProcesses) || 12;
 
@@ -82,6 +105,31 @@ export function getAgent(name) {
 export const providerChoiceOf = (spec) => (typeof spec?.provider === 'function' ? spec.provider() : (spec?.provider ?? null));
 
 export function findJobOwner(jobId) {
-  const jid = String(jobId);
-  return [...pool.values()].find((a) => a.run?.jobId === jid || a.jobs.has(jid) || a.waitingJobs().some((w) => w.jobId === jid)) ?? null;
+  const jid = String(jobId ?? '').trim();
+  if (!jid) return null;
+  const inflightKey = inflightJobs.get(jid);
+  if (inflightKey && pool.has(inflightKey)) return pool.get(inflightKey);
+  return [...pool.values()].find((a) => a.ownsJob(jid)) ?? null;
+}
+
+export function lookupJobOwner(jobId) {
+  const jid = String(jobId ?? '').trim();
+  if (!jid) return null;
+  const owner = findJobOwner(jid);
+  if (owner) {
+    const isActive =
+      inflightJobs.has(jid) ||
+      owner.run?.jobId === jid ||
+      owner.line?.activeJobId === jid ||
+      owner.waitingJobs().some((w) => w.jobId === jid);
+    return {
+      state: isActive ? 'active' : 'finished',
+      agent: owner,
+      threadKey: owner.name,
+      ...(!isActive ? { outcome: findRecentJob(jid)?.outcome ?? null } : {}),
+    };
+  }
+  const recent = findRecentJob(jid);
+  if (!recent) return null;
+  return { state: 'finished', agent: pool.get(recent.threadKey) ?? null, threadKey: recent.threadKey, outcome: recent.outcome ?? null };
 }

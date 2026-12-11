@@ -18,7 +18,7 @@ const {
   getThreadView,
   prepareThreadExecution,
   removeThread,
-  resetThreadContextLazy,
+  resetThreadContext,
   resetThreadsForTest,
   resolveThread,
 } = await import('../../core/threads/index.mjs');
@@ -383,7 +383,7 @@ await withTmp('wt-lifecycle-', async (tmp) => {
   );
 
   // Accident #2: reset & new baseRef blocked while room has unabsorbed net changes
-  const resetBlocked = await rejectsMatch(() => resetThreadContextLazy(r.key), /仍有未收编的净改动/);
+  const resetBlocked = await rejectsMatch(() => resetThreadContext(r.key), /仍有未收编的净改动/);
   const runResetBlocked = await rejectsMatch(() => rOps.run({ thread: r.key, prompt: 'fresh', reset: true, caller: 'user' }), /仍有未收编的净改动/);
   const baseSwitchBlocked = await rejectsMatch(() => prepareThreadExecution(r.key, { baseRef: 'HEAD' }), /仍有未收编的净改动/);
   check(

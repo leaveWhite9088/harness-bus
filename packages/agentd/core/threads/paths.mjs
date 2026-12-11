@@ -6,6 +6,27 @@ const isWin = process.platform === 'win32';
 const normCmp = (p) => (isWin ? p.toLowerCase() : p);
 const MAX_SYMLINK_HOPS = 40;
 
+export function pathCompareKey(p) {
+  const raw = String(p ?? '').trim();
+  if (!raw) return '';
+  let s = resolve(raw);
+  try {
+    s = realAnchor(s);
+  } catch {
+  }
+  const cased = normCmp(s);
+  const stripped = cased.replace(/[\\/]+$/, '');
+  if (!stripped) return cased;
+  if (isWin && /^[a-z]:$/i.test(stripped)) return `${stripped}\\`;
+  return stripped;
+}
+
+export function samePath(a, b) {
+  const ka = pathCompareKey(a);
+  const kb = pathCompareKey(b);
+  return Boolean(ka && kb && ka === kb);
+}
+
 export function stripWinLongPrefix(p, win = isWin) {
   if (!win) return p;
   const s = String(p ?? '');

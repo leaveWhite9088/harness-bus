@@ -70,6 +70,21 @@ export default defineDriver('dsh', {
     },
   },
 
+  // dsh encodes custom provider models as JSON 2-tuples `["providerId","modelId"]`.
+  formatModelLabel(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return null;
+    if (s.startsWith('[') && s.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(s);
+        if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[1] === 'string' && parsed[1].trim()) {
+          return parsed[1].trim();
+        }
+      } catch {}
+    }
+    return s;
+  },
+
   rules() {
     return RULES_IN_PROMPT;
   },

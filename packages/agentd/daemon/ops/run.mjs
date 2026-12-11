@@ -1,7 +1,18 @@
 import { isAbsolute, resolve } from 'node:path';
-import { CONFIG, displayModelLabel } from '../../core/base/index.mjs';
+import { CONFIG } from '../../core/base/index.mjs';
 import { enrichAuthError, formatAuthHint, hasAuthHint } from '../../core/env/index.mjs';
-import { findJobOwner as findPoolJobOwner, getAgent, pool, providerChoiceOf } from '../../core/pool/index.mjs';
+import {
+  effectiveEffortOf,
+  effectiveModelOf,
+  findJobOwner,
+  getAgent,
+  hasInflightJob,
+  isJobInflight,
+  pool,
+  providerChoiceOf,
+  trackInflightJob,
+  untrackInflightJob,
+} from '../../core/pool/index.mjs';
 import { channelsForCli } from '../../core/providers/index.mjs';
 import { appendAudit, appendReceipt, clearInterrupted, fitReply, journalEnd, journalStart } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
@@ -15,35 +26,17 @@ function providerIdOf(agent, fallbackThread = null) {
   return null;
 }
 
-function providerModelOf(agent, fallbackThread = null) {
-  for (const raw of [providerChoiceOf(agent?.spec), fallbackThread?.provider]) {
-    if (raw && typeof raw === 'object' && raw.model) {
-      const m = String(raw.model).trim();
-      if (m) return m;
-    }
+function liveQueueState(agent, jobId, fallbackAhead = 0) {
+  const waiting = typeof agent?.waitingJobs === 'function' ? agent.waitingJobs() : [];
+  const idx = waiting.findIndex((w) => w?.jobId === jobId);
+  if (idx >= 0) {
+    const ahead = idx + (agent.run || agent.line?.activeJobId ? 1 : 0);
+    if (ahead > 0) return { state: 'queued', running: false, queued: true, ahead };
   }
-  return null;
-}
-
-function cleanDisplayEffort(raw) {
-  const s = String(raw ?? '').trim();
-  return s && s !== 'default' ? s : null;
-}
-
-function firstCleanEffort(...candidates) {
-  for (const c of candidates) {
-    const cleaned = cleanDisplayEffort(c);
-    if (cleaned) return cleaned;
+  if (!agent?.run && !agent?.line?.activeJobId && !waiting.length && !agent?.jobs?.has(jobId) && fallbackAhead > 0) {
+    return { state: 'queued', running: false, queued: true, ahead: fallbackAhead };
   }
-  return null;
-}
-
-function firstDisplayModel(...candidates) {
-  for (const c of candidates) {
-    const label = displayModelLabel(c);
-    if (label) return label;
-  }
-  return null;
+  return { state: 'running', running: true, queued: false, ahead: 0 };
 }
 
 const authHintOpts = (cli, providerId) => (providerId ? { providerId } : { channels: channelsForCli(cli) });
@@ -63,9 +56,9 @@ function tailSnapshot(a, jobId, mode = 'summary') {
     if (rec) rec.reply = reply;
   }
   const found = threads.findThreadByKey(a.name);
-  const provModel = providerModelOf(a, found?.th ?? null);
-  const resolvedModel = provModel || firstDisplayModel(snap.model, snap.metrics?.model, a.currentModel?.(), found?.th?.model);
-  const resolvedEffort = firstCleanEffort(snap.effort, snap.metrics?.effort, a.currentEffort?.(), found?.th?.effort, a.preferEffort);
+  const snapMetrics = { model: snap.model ?? snap.metrics?.model, effort: snap.effort ?? snap.metrics?.effort };
+  const resolvedModel = effectiveModelOf(a, { metrics: snapMetrics, fallback: found?.th?.model, provider: found?.th?.provider });
+  const resolvedEffort = effectiveEffortOf(a, { metrics: snapMetrics, fallback: found?.th?.effort });
   const base = {
     ...snap,
     thread: a.name,
@@ -108,13 +101,6 @@ function tailSnapshot(a, jobId, mode = 'summary') {
     return { ...rest, preview: reply?.text ?? (typeof base.text === 'string' ? base.text.slice(-1200) : '') };
   }
   return base;
-}
-
-const inflightJobs = new Map();
-
-function findJobOwner(jobId) {
-  const inflightKey = inflightJobs.get(jobId);
-  return (inflightKey && pool.has(inflightKey) ? pool.get(inflightKey) : null) ?? findPoolJobOwner(jobId);
 }
 
 function serverMaxDepth() {
@@ -198,25 +184,13 @@ async function executeRun(params, sock) {
 
   const isManaged = Boolean(callerAgent) || caller === 'managed' || Boolean(_scopedWorkspaceId);
   let targetKey = thread ?? null;
-  if (targetKey && !String(targetKey).includes(threads.SEP) && !pool.has(targetKey)) {
-    const shortName = String(targetKey).trim();
-    const matched = cwd ? threads.findThread({ cwd, topic: shortName }) : null;
-    if (matched) {
-      targetKey = matched.key;
-    } else if (cwd && !isManaged) {
-      const elsewhere = threads.findThreadsByTopicAcrossWorkspaces(shortName);
-      if (elsewhere.length === 1) {
-        throw new Error(
-          `unknown thread "${shortName}" in "${cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
-        );
-      }
-      if (elsewhere.length > 1) {
-        throw new Error(
-          `unknown thread "${shortName}" in "${cwd}"（其他工作区存在 ${elsewhere.length} 个同名会话，请补加 -C <工作区目录> 或使用完整 key，例如: ${elsewhere[0].key}）`,
-        );
-      }
-      throw new Error(`unknown thread "${shortName}" in "${cwd}"（若要新建命名会话请改用 --topic ${shortName}）`);
-    }
+  if (targetKey) {
+    targetKey = threads.resolveThreadTarget({
+      thread: targetKey,
+      cwd,
+      allowCrossWorkspaceHint: !isManaged,
+      suggestTopicFlag: true,
+    }).key;
   }
   if (callerAgent) {
     let previewKey = targetKey;
@@ -266,16 +240,7 @@ async function executeRun(params, sock) {
 
   const found = threads.findThreadByKey(a.name);
   if (!resolvedMeta && found) {
-    const existingIso = found.th?.isolation?.mode === 'worktree';
-    if (wantIsolate === true && !existingIso) {
-      throw new Error(`会话 "${found.th.topic || found.th.id}" 已绑定直通模式，不支持中途热切换为隔离模式；请新建独立主题会话。`);
-    }
-    if (wantIsolate === false && existingIso) {
-      throw new Error(`会话 "${found.th.topic || found.th.id}" 已绑定隔离工作树模式，不支持中途热切换为直通模式；请新建独立主题会话。`);
-    }
-    if (wantBaseRef && !existingIso) {
-      throw new Error(`会话 "${found.th.topic || found.th.id}" 不是隔离模式，不支持指定隔离基线 "${wantBaseRef}"。`);
-    }
+    threads.assertIsolationImmutable(found.th, { isolate: wantIsolate, baseRef: wantBaseRef });
   }
   const hasExplicitConfig =
     cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
@@ -313,10 +278,10 @@ async function executeRun(params, sock) {
     auditDeny(actor, found?.ws?.id ?? null, a.name, `managed child agent "${actor}" is not allowed to reset thread context`);
   }
 
-  if (reset && (a.inUse || a.waitingJobs().length > 0)) {
+  if (reset && a.inUse) {
     throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
   }
-  if (wantBaseRef && found?.th?.isolation?.mode === 'worktree' && (a.inUse || a.waitingJobs().length > 0) && String(wantBaseRef).trim() !== (found.th.isolation.baseRef ?? null)) {
+  if (wantBaseRef && found?.th?.isolation?.mode === 'worktree' && a.inUse && String(wantBaseRef).trim() !== (found.th.isolation.baseRef ?? null)) {
     throw new Error(`cannot switch isolation baseRef while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
   }
 
@@ -385,93 +350,108 @@ async function executeRun(params, sock) {
     started = launchPrompt(null);
   }
 
-  inflightJobs.set(started.jobId, a.name);
-  if (wantSub && sock) subscribe(sock, started.jobId);
-
-  task.queued = started.ahead > 0;
-  task.ahead = started.ahead;
-  journalStart({ jobId: started.jobId, agent: a.name, project: a.project, prompt, ...task });
-  clearInterrupted(a.name);
-  publish(
-    allocEvent('job.started', {
-      jobId: started.jobId,
-      ...task,
-      agent: a.name,
-      sessionId: a.sessionId,
-      prompt: prompt.slice(0, 160),
-    }),
-  );
-
-  const modelMeta = (metrics = null) => {
-    const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
-    const resolvedModel = provModel || firstDisplayModel(metrics?.model, a.currentModel?.(), found?.th?.model, resolvedMeta?.model);
-    const resolvedEffort = firstCleanEffort(metrics?.effort, a.currentEffort?.(), found?.th?.effort, resolvedMeta?.effort, a.preferEffort);
-    return { model: resolvedModel, effort: resolvedEffort };
-  };
-  const receiptModelOf = (metrics = null) => {
-    const provModel = providerModelOf(a, latestFound?.th ?? found?.th ?? resolvedMeta);
-    return provModel || firstDisplayModel(metrics?.modelName, metrics?.model, a.currentModel?.(), found?.th?.model, resolvedMeta?.model);
-  };
+  const threadObj = latestFound?.th ?? found?.th ?? resolvedMeta;
+  const modelMeta = (metrics = null) => ({
+    model: effectiveModelOf(a, { metrics, fallback: threadObj?.model, provider: threadObj?.provider }),
+    effort: effectiveEffortOf(a, { metrics, fallback: threadObj?.effort }),
+  });
+  const receiptModelOf = (metrics = null) =>
+    effectiveModelOf(a, { metrics, fallback: threadObj?.model, provider: threadObj?.provider, preferModelName: true });
 
   const finish = async (result, error) => {
-    inflightJobs.delete(started.jobId);
-    journalEnd(started.jobId);
-    let payloadResult = result;
-    if (!error && result) {
-      const reply = fitReply(started.jobId, result.text ?? '');
-      const rec = a.jobs.get(started.jobId);
-      if (rec) rec.reply = reply;
-      payloadResult = { ...result, reply };
+    try {
+      journalEnd(started.jobId);
+      let payloadResult = result;
+      if (!error && result) {
+        const reply = fitReply(started.jobId, result.text ?? '');
+        const rec = a.jobs.get(started.jobId);
+        if (rec) rec.reply = reply;
+        payloadResult = { ...result, reply };
+      }
+      const isolation = prep?.isolated
+        ? await threads
+            .finishThreadIsolationTurn(a.name, {
+              ok: !error,
+              cancelled: error?.kind === 'cancelled',
+              neverStarted: Boolean(error?.neverStarted),
+              error,
+            })
+            .catch(() => null)
+        : null;
+      if (isolation && found) {
+        publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
+      }
+      const mm = modelMeta(error ? error.metrics : payloadResult?.metrics);
+      const ev = allocEvent('job.done', {
+        jobId: started.jobId,
+        ...task,
+        ...mm,
+        agent: a.name,
+        ...(isolation ? { isolation } : {}),
+        ...(error
+          ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
+          : { result: payloadResult }),
+      });
+      if (!error?.neverStarted) {
+        const mForReceipt = error ? ev.metrics : payloadResult?.metrics;
+        ev.receipt = appendReceipt(
+          a.name,
+          error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
+          prompt,
+          ev.id,
+          { ...task, ...mm, receiptModel: receiptModelOf(mForReceipt) },
+        );
+      }
+      untrackInflightJob(started.jobId);
+      publish(ev);
+      return ev;
+    } finally {
+      untrackInflightJob(started.jobId);
     }
-    const isolation = prep?.isolated
-      ? await threads
-          .finishThreadIsolationTurn(a.name, {
-            ok: !error,
-            cancelled: error?.kind === 'cancelled',
-            neverStarted: Boolean(error?.neverStarted),
-            error,
-          })
-          .catch(() => null)
-      : null;
-    if (isolation && found) {
-      publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
-    }
-    const mm = modelMeta(error ? error.metrics : payloadResult?.metrics);
-    const ev = allocEvent('job.done', {
-      jobId: started.jobId,
-      ...task,
-      ...mm,
-      agent: a.name,
-      ...(isolation ? { isolation } : {}),
-      ...(error
-        ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
-        : { result: payloadResult }),
-    });
-    if (!error?.neverStarted) {
-      const mForReceipt = error ? ev.metrics : payloadResult?.metrics;
-      ev.receipt = appendReceipt(
-        a.name,
-        error ? { metrics: ev.metrics, sessionId: error.sessionId ?? null } : payloadResult,
-        prompt,
-        ev.id,
-        { ...task, ...mm, receiptModel: receiptModelOf(mForReceipt) },
-      );
-    }
-    publish(ev);
-    return ev;
   };
 
-  const settled = started.done.then(
-    async (r) => ({ ok: true, ev: await finish(r), result: r }),
-    async (e) => ({ ok: false, ev: await finish(null, e), error: e }),
-  );
+  trackInflightJob(started.jobId, a.name);
+  let settled;
+  try {
+    settled = started.done.then(
+      async (r) => ({ ok: true, ev: await finish(r), result: r }),
+      async (e) => ({ ok: false, ev: await finish(null, e), error: e }),
+    );
+    if (wantSub && sock) subscribe(sock, started.jobId);
+
+    const startMm = modelMeta();
+    task.queued = started.ahead > 0;
+    task.ahead = started.ahead;
+    journalStart({
+      jobId: started.jobId,
+      agent: a.name,
+      project: a.project,
+      prompt,
+      ...task,
+      ...(startMm.model ? { model: startMm.model } : {}),
+    });
+    clearInterrupted(a.name);
+    publish(
+      allocEvent('job.started', {
+        jobId: started.jobId,
+        ...task,
+        agent: a.name,
+        sessionId: a.sessionId,
+        prompt: prompt.slice(0, 160),
+      }),
+    );
+  } catch (err) {
+    untrackInflightJob(started.jobId);
+    throw err;
+  }
 
   if (isAsync) {
+    const live = liveQueueState(a, started.jobId, started.ahead);
     return {
       jobId: started.jobId,
       async: true,
-      running: true,
       ...task,
+      ...live,
       ...modelMeta(),
       ...(prep?.isolated ? { isolation: prep.isolation } : {}),
     };
@@ -502,11 +482,12 @@ async function executeRun(params, sock) {
     ]);
     if (timer) clearTimeout(timer);
     if (outcome.timedOut) {
+      const live = liveQueueState(a, started.jobId, started.ahead);
       return {
         jobId: started.jobId,
-        running: true,
         timedOut: true,
         ...task,
+        ...live,
         ...modelMeta(),
         ...(prep?.isolated ? { isolation: prep.isolation } : {}),
         tail: tailSnapshot(a, started.jobId, 'tools'),
@@ -522,7 +503,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, dir, isolate, worktree, baseRef, base, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth } = {}, sock) => {
+    fanout: async ({ cwd, dir, isolate, worktree, baseRef, base, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth, _scopedWorkspaceId } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
       const topIsolate = isolate !== undefined ? isolate : worktree;
@@ -557,6 +538,7 @@ export function runOps(_ctx) {
               caller,
               callerAgent,
               maxDepth,
+              _scopedWorkspaceId,
             },
             sock,
           ).then((res) => ({ index, target: item, ok: true, ...res }));
@@ -567,14 +549,9 @@ export function runOps(_ctx) {
         const target = typeof targets[index] === 'string' ? { cli: targets[index] } : targets[index];
         if (s.status === 'fulfilled') return s.value;
         const errMsg = s.reason?.message ?? String(s.reason);
-        let foundTh = target?.thread ? (threads.findThreadByKey(target.thread)?.th ?? null) : null;
-        if (!foundTh && target?.thread && !String(target.thread).includes(threads.SEP) && (target.cwd || cwd)) {
-          try {
-            foundTh = threads.findThread({ cwd: target.cwd || cwd, topic: String(target.thread) })?.th ?? null;
-          } catch {
-            foundTh = null;
-          }
-        }
+        const foundTh = target?.thread
+          ? (threads.tryFindThreadTarget({ thread: target.thread, cwd: target.cwd || cwd })?.th ?? null)
+          : null;
         const cliName = target?.cli ?? foundTh?.type ?? null;
         const targetProv =
           target?.provider === null || target?.provider === ''
@@ -604,21 +581,32 @@ export function runOps(_ctx) {
       };
     },
 
-    tail: ({ thread, jobId, cwd, topic, mode = 'summary' } = {}) => {
-      let key = thread ?? null;
-      if (!key && cwd && topic) {
-        key = threads.findThread({ cwd, topic })?.key ?? null;
+    tail: ({ target, thread, jobId, cwd, topic, mode = 'summary', caller, callerAgent, _scopedWorkspaceId } = {}) => {
+      const isManaged = Boolean(callerAgent || caller === 'managed' || _scopedWorkspaceId);
+      if (target && !thread && !jobId) {
+        const raw = String(target).trim();
+        const owner = findJobOwner(raw);
+        if (owner) return tailSnapshot(owner, raw, mode);
+        const key = threads.resolveThreadTarget({ thread: raw, cwd, allowCrossWorkspaceHint: !isManaged }).key;
+        return tailSnapshot(getAgent(key), undefined, mode);
       }
-      if (key) return tailSnapshot(getAgent(key), jobId, mode);
+      if (thread || (cwd && topic)) {
+        const key = threads.resolveThreadTarget({ thread, cwd, topic, allowCrossWorkspaceHint: !isManaged }).key;
+        return tailSnapshot(getAgent(key), jobId, mode);
+      }
       if (!jobId) throw new Error('thread, cwd+topic, or jobId is required');
       const owner = findJobOwner(jobId);
       if (!owner) return null;
       return tailSnapshot(owner, jobId, mode);
     },
 
-    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null } = {}, sock = null) => {
+    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null, _scopedThreadKey = null } = {}, sock = null) => {
       const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
-      const inScope = (agentName) => !_scopedWorkspaceId || String(agentName ?? '').startsWith(`${_scopedWorkspaceId}${threads.SEP}`);
+      const inScope = (agentName) => {
+        const n = String(agentName ?? '');
+        if (_scopedThreadKey) return n === _scopedThreadKey;
+        return !_scopedWorkspaceId || n.startsWith(`${_scopedWorkspaceId}${threads.SEP}`);
+      };
 
       const listActive = () =>
         [...pool.values()]
@@ -628,6 +616,7 @@ export function runOps(_ctx) {
       const checkImmediate = () => {
         if (watchSet) {
           for (const jid of watchSet) {
+            if (isJobInflight(jid)) continue;
             const owner = findJobOwner(jid);
             if (!owner || !inScope(owner.name)) continue;
             const snap = tailSnapshot(owner, jid, 'summary');
@@ -660,16 +649,19 @@ export function runOps(_ctx) {
             }
           }
           const active = [...watchSet].filter((jid) => {
-            const inf = inflightJobs.get(jid);
-            if (inf && inScope(inf)) return true;
             const o = findJobOwner(jid);
-            return o && inScope(o.name) && (o.run?.jobId === jid || o.waitingJobs().some((w) => w.jobId === jid));
+            if (!o || !inScope(o.name)) return false;
+            return (
+              isJobInflight(jid) ||
+              o.run?.jobId === jid ||
+              o.line?.activeJobId === jid ||
+              o.waitingJobs().some((w) => w.jobId === jid)
+            );
           });
           if (active.length === 0) return { reason: 'empty', jobIds: [...watchSet] };
         } else {
           const running = [...pool.values()].filter((a) => a.run && inScope(a.name));
-          const scopedInflight = [...inflightJobs.values()].some((agentName) => inScope(agentName));
-          if (running.length === 0 && !scopedInflight) return { reason: 'empty', jobIds: [] };
+          if (running.length === 0 && !hasInflightJob(inScope)) return { reason: 'empty', jobIds: [] };
         }
         return null;
       };

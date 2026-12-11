@@ -1,6 +1,6 @@
 import { MAX_RUN_MS, log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
-import { isCompactCommand, noteSession } from '../support/index.mjs';
+import { isCompactCommand, noteFinishedJob, noteSession } from '../support/index.mjs';
 import { stoppedError } from './process.mjs';
 import { refusedRun } from './runs.mjs';
 
@@ -22,6 +22,7 @@ const TRANSIENT_NET_RE =
   /\b(?:ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|connection reset|connection closed|other side closed|premature close|broken pipe|Transport channel closed|overloaded_error|tls handshake eof|stream disconnected before completion)\b|\bupstream error:\s*(?:terminated|fetch failed|network|socket|timeout|connection|reset|closed|50[0234]|52[0-4]|429|overloaded)\b|\bmodel call failed:[\s\S]*?(?:terminated|fetch failed|ECONN\w+|ETIMEDOUT|UND_ERR_\w+|socket|network|reset|closed|premature|50[0234]|52[0-4]|overloaded|timeout)\b|\b(?:502|503|504)\s+(?:Bad Gateway|Service Unavailable|Gateway Time-?out)\b|\bTypeError:\s*terminated\b|\bstream ended without (?:stop_reason|finish_reason|any message events)\b/i;
 
 async function prepareTurn(client, run, { reset, cwd }) {
+  assertNotCancelled(client, run);
   if (reset) {
     client.sessionId = null;
     client.preferSession = null;
@@ -314,17 +315,28 @@ const refusedWhileStopping = (jobId) =>
   refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled while stopping the process', neverStarted: true });
 
 export async function executeTurn(client, jobId, text, opts) {
+  if (client._cancelledStartingJobs?.delete(jobId)) {
+    throw refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true });
+  }
   if (client._disposed || client._hardStopping || (client._shuttingDown && !client._stopPromise)) {
+    noteFinishedJob(jobId, client.name, 'cancelled');
     throw refusedWhileStopping(jobId);
   }
   if (client._stopPromise) {
     await client._stopPromise.catch(() => {});
-    if (client._disposed || client._hardStopping || client._shuttingDown) throw refusedWhileStopping(jobId);
+    if (client._cancelledStartingJobs?.delete(jobId)) {
+      throw refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true });
+    }
+    if (client._disposed || client._hardStopping || client._shuttingDown) {
+      noteFinishedJob(jobId, client.name, 'cancelled');
+      throw refusedWhileStopping(jobId);
+    }
   }
   if (client.unstable) {
     const message =
       `${client.name} is marked unstable: its process had to be killed ${client.health.count} times in the last ${client.health.windowMinutes} min. ` +
       'It gets no more tasks until a person has looked at it and recovered it.';
+    noteFinishedJob(jobId, client.name, 'unstable');
     throw refusedRun(jobId, 'unstable', message, { health: 'error', text: message });
   }
   const run = client._beginRun(jobId, opts);

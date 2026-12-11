@@ -59,7 +59,9 @@ try {
   check(
     'support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode/grok/stepcode yes, claude no (needs anthropic), and agy/qoder never',
     ['opencode', 'dsh', 'codex', 'pi', 'kimi', 'mcode', 'grok', 'stepcode'].every((t) => support[t].supported) &&
-      !support.claude.supported && !support.agy.supported && !support.qoder.supported && /no way/.test(support.agy.reason) && /no way/.test(support.qoder.reason),
+      !support.claude.supported && support.claude.reasonCode === 'missing_endpoint' &&
+      !support.agy.supported && !support.qoder.supported &&
+      support.agy.reasonCode === 'no_provider_support' && support.qoder.reasonCode === 'no_provider_support',
     JSON.stringify(Object.entries(support).map(([k, v]) => [k, v.supported])),
   );
   check('a CLI that cannot take another provider is refused on an executor', throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'agy'), /cannot use another provider/));

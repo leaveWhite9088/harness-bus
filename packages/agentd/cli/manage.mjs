@@ -1,40 +1,8 @@
 import { existsSync } from 'node:fs';
-import { basename, dirname, extname, resolve } from 'node:path';
+import { basename, extname, resolve } from 'node:path';
 import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
-
-const COMMON_BARE_DEP_DIRS = new Set(['node_modules', '.venv', 'venv', 'vendor', 'target', '.pnpm-store', '.yarn', 'bower_components']);
-
-export function parseSymlinkDirsFlag(raw, cwd, { platform = process.platform } = {}) {
-  const out = [];
-  for (const chunk of String(raw ?? '').split(',')) {
-    const trimmed = chunk.trim();
-    if (!trimmed) continue;
-    if (!/\s/.test(trimmed)) {
-      out.push(trimmed);
-      continue;
-    }
-    if (cwd && existsSync(resolve(cwd, trimmed))) {
-      out.push(trimmed);
-      continue;
-    }
-    const parent = dirname(trimmed);
-    if (cwd && parent !== '.' && parent !== trimmed && /\s/.test(parent) && existsSync(resolve(cwd, parent))) {
-      out.push(trimmed);
-      continue;
-    }
-    const parts = trimmed.split(/\s+/).filter(Boolean);
-    const looksLikeDepToken = (p) =>
-      Boolean((cwd && existsSync(resolve(cwd, p))) || p.includes('/') || p.includes('\\') || COMMON_BARE_DEP_DIRS.has(p.toLowerCase()));
-    const splitLooksValid =
-      parts.length > 1 &&
-      ((cwd && parts.every((p) => existsSync(resolve(cwd, p)))) || (platform === 'win32' && parts.every(looksLikeDepToken)));
-    if (splitLooksValid) out.push(...parts);
-    else out.push(trimmed);
-  }
-  return [...new Set(out)];
-}
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'dir', 'type', 'cli', 'model']);
 
@@ -202,7 +170,14 @@ async function runThreadCli({ rest, flags, io, print }) {
       patch.symlinkDirs = [];
       hasPatch = true;
     } else if (strVal(flags['symlink-dirs'])) {
-      patch.symlinkDirs = parseSymlinkDirsFlag(flags['symlink-dirs'], cwd);
+      patch.symlinkDirs = [
+        ...new Set(
+          String(flags['symlink-dirs'])
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        ),
+      ];
       hasPatch = true;
     }
     if (flags['clear-setup']) {

@@ -33,27 +33,19 @@ export function threadCommandRef(res, invokeCwd = process.cwd()) {
   return quoteRefIfNeeded(topic);
 }
 
-function formatLocalHms(iso) {
+export function formatLocalTime(iso, style = 'datetime') {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(11, 19);
+  if (Number.isNaN(d.getTime())) {
+    const raw = String(iso ?? '');
+    if (style === 'hms') return raw.slice(11, 19);
+    if (style === 'mdhm') return raw.slice(5, 16).replace('T', ' ');
+    return raw;
+  }
   const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function formatLocalDateTime(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso ?? '');
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function formatProviderUnsupportedReason(reason) {
-  const raw = String(reason ?? '').trim();
-  if (!raw) return '协议不匹配';
-  if (/no way to take another provider/i.test(raw)) return '该工具不支持第三方渠道';
-  const needEp = /^needs an?\s+(.+?)\s+endpoint$/i.exec(raw);
-  if (needEp) return `缺少 ${needEp[1]} 协议端点`;
-  return raw;
+  const hms = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  if (style === 'hms') return hms;
+  if (style === 'mdhm') return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hms}`;
 }
 
 function isWideCodePoint(cp) {
@@ -164,13 +156,6 @@ function padModelColumn(rawModel, providerId, targetWidth) {
 function formatIsoRunningPrefix(iso) {
   if (!iso || iso.mode !== 'worktree') return '';
   return iso.ports ? `[隔离 :${iso.ports.start}-${iso.ports.end}]` : '[隔离]';
-}
-
-function formatLocalMdHm(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(5, 16).replace('T', ' ');
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function formatDuration(ms) {
@@ -370,7 +355,7 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
   const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
-    const isQueued = Boolean(res.queued && (res.ahead ?? 0) > 0 && (res.async || (res.timedOut && !res.tail)));
+    const isQueued = res.state ? res.state === 'queued' : Boolean(res.queued && (res.ahead ?? 0) > 0 && res.async);
     const why = isQueued
       ? res.timedOut
         ? `已超出同步等待时限，任务仍在排队队列中（前方还有 ${res.ahead} 个任务等待完成）`
@@ -429,7 +414,7 @@ export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
       continue;
     }
     if (r.timedOut || r.async) {
-      const isQueued = Boolean(r.queued && (r.ahead ?? 0) > 0 && (r.async || (r.timedOut && !r.tail)));
+      const isQueued = r.state ? r.state === 'queued' : Boolean(r.queued && (r.ahead ?? 0) > 0 && r.async);
       if (isQueued) {
         const ref = threadCommandRef(r, invokeCwd);
         lines.push(`--- [${tag}] 已加入排队队列 (前方 ${r.ahead} 个, job=${r.jobId}) ---`);
@@ -614,7 +599,7 @@ export function formatProviderShow(p) {
     for (const s of p.support) {
       const mark = s.supported && s.enabled ? '✓' : '·';
       const state = !s.supported
-        ? `不支持 (${formatProviderUnsupportedReason(s.reason)})`
+        ? `不支持 (${s.reason || '协议不匹配'})`
         : !s.enabled
           ? '未启用'
           : `可用 (${s.protocol})`;
@@ -627,7 +612,7 @@ export function formatProviderShow(p) {
     lines.push(`占用中的会话 (${p.usedBy.length}): ${p.usedBy.join(', ')}`);
   }
   if (p.updatedAt) {
-    lines.push(`更新时间: ${formatLocalDateTime(p.updatedAt)}`);
+    lines.push(`更新时间: ${formatLocalTime(p.updatedAt)}`);
   }
   return lines.join('\n');
 }
@@ -696,11 +681,10 @@ export function formatProviderTest(res) {
 
 export function formatThreadDetail(t) {
   if (!t) return '未找到对应会话。';
-  const displayDir = t.isolation?.mode === 'worktree' && t.workspaceRoot ? t.workspaceRoot : t.cwd;
   const lines = [
     `=== 会话详情: ${t.topic || t.id} ===`,
     `Key: ${t.key}`,
-    `目录: ${displayDir}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
+    `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
     `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
     `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
@@ -806,10 +790,10 @@ export function formatIsolationConfig(res) {
   const fmtHook = (h) => (Array.isArray(h) ? h.join(' ') : h || '(未配置)');
   const lines = [
     `=== 工作区私有隔离配置 (${res?.workspaceId || ''}) ===`,
-    `工作区目录: ${res?.workspaceRoot || ''}`,
+    `配置归属目录: ${res?.workspaceRoot || ''}`,
   ];
-  if (res?.inheritedFrom?.workspaceRoot) {
-    lines.push(`配置来源: 继承自仓库根目录 ${res.inheritedFrom.workspaceRoot}（可单独为当前子目录覆盖）`);
+  if (res?.fromSubDir) {
+    lines.push('说明: 已自动定位至所属 Git 仓库根目录（仓库内所有子目录共享此配置，依赖路径均相对仓库根填写）');
   }
   lines.push(
     `依赖快捷链接白名单: ${c.symlinkDirs?.length ? c.symlinkDirs.join(', ') : '(未开启)'}`,
@@ -828,7 +812,7 @@ export function formatTranscript(res, label = '') {
   if (!entries.length) return `${header}\n(暂无持久化对话记录)`;
   const lines = [header];
   for (const e of entries) {
-    const ts = e.ts ? formatLocalHms(e.ts) : '';
+    const ts = e.ts ? formatLocalTime(e.ts, 'hms') : '';
     const prefix = `[#${e.seq}${ts ? ` ${ts}` : ''}]`;
     if (e.role === 'user') {
       lines.push(`\n${prefix} USER:\n${e.text ?? ''}`);
@@ -928,7 +912,7 @@ export function formatStats(report) {
   if (recent.length) {
     lines.push('', `最近回执 (${recent.length}):`);
     for (const r of recent) {
-      const ts = r.ts ? formatLocalMdHm(r.ts) : '-';
+      const ts = r.ts ? formatLocalTime(r.ts, 'mdhm') : '-';
       const mark = r.status === 'done' ? '✓' : r.status === 'cancelled' ? '·' : '✗';
       const dur = r.durationMs != null ? formatDuration(r.durationMs) : '-';
       const tokText = r.tokens?.total ? ` ${formatTokenCount(r.tokens.total)}tok` : '';

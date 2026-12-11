@@ -2,9 +2,14 @@ export class PromptQueue {
   constructor({ touch = () => {} } = {}) {
     this.touch = touch;
     this.running = false;
+    this.activeJobId = null;
     this.items = [];
     this.inflight = 0;
     this.queuedJobs = new Map();
+  }
+
+  markRunning(jobId) {
+    if (this.activeJobId && (!jobId || this.activeJobId === jobId)) this.activeJobId = null;
   }
 
   _pump() {
@@ -12,12 +17,23 @@ export class PromptQueue {
     const item = this.items.shift();
     if (!item) return;
     this.running = true;
+    this.activeJobId = item.jobId ?? null;
     if (item.jobId) this.queuedJobs.delete(item.jobId);
     Promise.resolve()
       .then(item.run)
-      .then(item.resolve, item.reject)
+      .then(
+        (val) => {
+          this.activeJobId = null;
+          item.resolve(val);
+        },
+        (err) => {
+          this.activeJobId = null;
+          item.reject(err);
+        },
+      )
       .finally(() => {
         this.running = false;
+        this.activeJobId = null;
         this.touch();
         this._pump();
       });
@@ -59,7 +75,7 @@ export class PromptQueue {
     return true;
   }
 
-  clearWaiting() {
+  clearWaiting(onDrop = null) {
     if (!this.items.length) return 0;
     const removed = this.items.splice(0, this.items.length);
     let dropped = 0;
@@ -67,6 +83,7 @@ export class PromptQueue {
       if (item.jobId) {
         this.queuedJobs.delete(item.jobId);
         dropped += 1;
+        onDrop?.(item.jobId);
         item.reject(item.cancelled());
       } else {
         const err = new Error('cancelled before it started');

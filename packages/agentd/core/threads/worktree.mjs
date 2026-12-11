@@ -17,9 +17,10 @@ import {
   withRepoLock,
 } from './git.mjs';
 import { runIsolationHook } from './hooks.mjs';
-import { resolveInside, relativeInside, realAnchor, workspaceIdOf } from './paths.mjs';
+import { pathCompareKey, realAnchor, relativeInside, resolveInside, workspaceIdOf } from './paths.mjs';
 import { allocatePortBlock, releasePortBlock } from './ports.mjs';
-import { hasWorkspaceIsolationConfig, readWorkspaceIsolationConfig } from './workspace-config.mjs';
+import { findWorkspaceByRoot } from './store.mjs';
+import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
 
 const WRITE_ROLES = new Set(['coder', 'debugger', 'tester']);
 
@@ -113,48 +114,9 @@ export function hydrateRoomPorts(ws, th) {
   return changed;
 }
 
-export function resolveWorkspaceIsolationSettings(ws, iso) {
-  if (hasWorkspaceIsolationConfig(ws.id)) {
-    const cfg = readWorkspaceIsolationConfig(ws.id);
-    const anchorSubDir = iso?.repoSubDir && iso.repoSubDir !== '.' ? iso.repoSubDir : '.';
-    return { cfg, anchorSubDir };
-  }
-  if (iso?.repoRoot && iso.repoSubDir && iso.repoSubDir !== '.') {
-    const repoWsId = workspaceIdOf(iso.repoRoot);
-    if (hasWorkspaceIsolationConfig(repoWsId)) {
-      return { cfg: readWorkspaceIsolationConfig(repoWsId), anchorSubDir: '.' };
-    }
-  }
-  return { cfg: readWorkspaceIsolationConfig(ws.id), anchorSubDir: '.' };
-}
-
-function resolveEffectiveSymlinkDirs(repoRoot, anchorSubDir, rawSymlinkDirs = []) {
-  const out = [];
-  for (const rel of rawSymlinkDirs ?? []) {
-    if (!anchorSubDir || anchorSubDir === '.') {
-      out.push(rel);
-      continue;
-    }
-    const anchored = `${anchorSubDir}/${rel}`;
-    try {
-      const anchoredFull = resolveInside(repoRoot, anchored);
-      if (existsSync(anchoredFull)) {
-        out.push(anchored);
-        continue;
-      }
-    } catch {
-    }
-    try {
-      const rootFull = resolveInside(repoRoot, rel);
-      if (existsSync(rootFull)) {
-        out.push(rel);
-        continue;
-      }
-    } catch {
-    }
-    out.push(anchored);
-  }
-  return [...new Set(out)];
+export function isolationConfigForRepo(repoRoot, fallbackWsId = null) {
+  const wsId = repoRoot ? (findWorkspaceByRoot(repoRoot)?.id ?? workspaceIdOf(repoRoot)) : fallbackWsId;
+  return readWorkspaceIsolationConfig(wsId);
 }
 
 export async function decideIsolationMode({ isolate = null, baseRef = null, role = null, cwd }) {
@@ -293,20 +255,15 @@ export function unlinkSafeJunctions(slotPath, linkedDirs = [], { scanNested = tr
   unlinkSymlinksBounded(slotPath, scanNested ? MAX_SYMLINK_SCAN_DEPTH : 0, 0);
 }
 
-function normPathCmp(p) {
-  const s = resolve(String(p)).replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? s.toLowerCase() : s;
-}
-
 function createSafeJunctions(repoRoot, slotPath, symlinkDirs = []) {
   const linked = [];
   const warnings = [];
   const linkType = process.platform === 'win32' ? 'junction' : 'dir';
-  const canonRoot = normPathCmp(realAnchor(repoRoot));
+  const canonRoot = pathCompareKey(realAnchor(repoRoot));
   for (const rel of symlinkDirs ?? []) {
     try {
       const safeSrc = resolveInside(repoRoot, rel);
-      if (normPathCmp(realAnchor(safeSrc)) === canonRoot) {
+      if (pathCompareKey(realAnchor(safeSrc)) === canonRoot) {
         warnings.push(`跳过快捷链接 ${rel}：禁止将主仓根目录本身挂载为快捷链接`);
         continue;
       }
@@ -347,7 +304,7 @@ async function runCleanupHookIfConfigured(ws, iso, { hookEnv = null, hookCwd = n
   if (!ws || !slotPath) return warnings;
   const st = lstatOrNull(slotPath);
   if (!st || !st.isDirectory()) return warnings;
-  const { cfg } = resolveWorkspaceIsolationSettings(ws, iso);
+  const cfg = isolationConfigForRepo(iso.repoRoot, ws.id);
   if (!cfg.cleanup) return warnings;
   const resolvedCwd = hookCwd && existsSync(hookCwd) ? hookCwd : slotPath;
   const hookRes = await runIsolationHook(cfg.cleanup, {
@@ -461,8 +418,8 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
 
   const rebuiltAfterTeardown = Boolean(th.sessionId);
   const effectiveRef = cleanBase ?? iso.baseRef ?? null;
-  const { cfg: wsCfg, anchorSubDir } = resolveWorkspaceIsolationSettings(ws, iso);
-  const effectiveSymlinkDirs = resolveEffectiveSymlinkDirs(iso.repoRoot, anchorSubDir, wsCfg.symlinkDirs);
+  const wsCfg = isolationConfigForRepo(iso.repoRoot, ws.id);
+  const effectiveSymlinkDirs = wsCfg.symlinkDirs ?? [];
 
   // Step A (repo-locked): snapshot base, allocate ports, create worktree, copy ignored configs, mount junctions.
   const built = await withRepoLock(repoLockTarget(iso), async () => {

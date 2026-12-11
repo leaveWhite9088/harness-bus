@@ -38,7 +38,7 @@ export function providerOps(_ctx) {
           .flatMap((t) => usedBy(spec.id, t))
           .filter((key) => {
             const a = pool.get(key);
-            return a && (a.inUse || (a.waitingJobs?.().length ?? 0) > 0);
+            return Boolean(a?.inUse);
           });
         if (busyDropped.length) {
           throw new Error(

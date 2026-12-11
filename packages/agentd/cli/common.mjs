@@ -257,7 +257,18 @@ export function findMissingValueFlag(flags) {
   return null;
 }
 
-const REPEATABLE_CSV_FLAGS = new Set(['symlink-dirs']);
+const REPEATABLE_CSV_FLAGS = new Set([
+  'symlink-dirs',
+  'targets',
+  'models',
+  'add-models',
+  'remove-models',
+  'types',
+  'add-types',
+  'remove-types',
+  'contexts',
+  'context',
+]);
 
 export function parseArgv(argv) {
   const positionals = [];

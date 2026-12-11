@@ -104,10 +104,6 @@ function normalizeIsolationConfig(raw = {}, { strict = false } = {}) {
   return { symlinkDirs, setup, cleanup, hookTimeoutSec, cooldownHours, ttlDays };
 }
 
-export function hasWorkspaceIsolationConfig(workspaceId) {
-  return Boolean(workspaceId && existsSync(configFile(workspaceId)));
-}
-
 export function readWorkspaceIsolationConfig(workspaceId) {
   if (!workspaceId) return { ...DEFAULT_ISOLATION_CONFIG, symlinkDirs: [] };
   const file = configFile(workspaceId);

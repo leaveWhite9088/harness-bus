@@ -6,7 +6,7 @@ import { AGENTS, defaultModelFor, effortOf } from '../env/index.mjs';
 import { cleanInstanceProvider } from '../providers/index.mjs';
 import { buildInstance } from './instances.mjs';
 import { providerChoiceOf } from './registry.mjs';
-import { unmarkEphemeral } from './support/index.mjs';
+import { effectiveModelOf, unmarkEphemeral } from './support/index.mjs';
 
 const PROBE_DIR = join(GLOBAL_DIR, 'probe');
 const modelCache = new Map();
@@ -119,11 +119,11 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
           agent: agent.name,
           type: agent.type,
           ms: Date.now() - t0,
-          model: res.metrics?.modelName ?? res.metrics?.model ?? tmp.currentModel(),
+          model: effectiveModelOf(tmp, { metrics: res.metrics, preferModelName: true }),
           reply: String(res.text ?? '').trim().slice(0, 80),
         };
       } catch (err) {
-        return { ok: false, agent: agent.name, type: agent.type, ms: Date.now() - t0, model: tmp.currentModel(), error: err?.message ?? String(err) };
+        return { ok: false, agent: agent.name, type: agent.type, ms: Date.now() - t0, model: effectiveModelOf(tmp), error: err?.message ?? String(err) };
       }
     },
     { clearQueue: true },

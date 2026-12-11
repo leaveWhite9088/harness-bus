@@ -1,5 +1,6 @@
 import { isRunning, readOfflineProviders } from '../client/index.mjs';
 import { callerMeta, parseJsonOr, runPreflightAsync, withDaemon } from './common.mjs';
+import { formatLocalTime } from './format.mjs';
 
 const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
 const READY_WORD = { authenticated: '已登录', 'channel-ready': '渠道可用', unconfigured: '未就绪', unknown: '无法判断', 'not-installed': '未安装' };
@@ -117,7 +118,7 @@ export function formatAuthReport(report) {
 
   lines.push('');
   if (report.daemon) {
-    lines.push(`守护进程: pid ${report.daemon.pid ?? '?'}${report.daemon.startedAt ? `（启动于 ${report.daemon.startedAt}）` : ''}`);
+    lines.push(`守护进程: pid ${report.daemon.pid ?? '?'}${report.daemon.startedAt ? `（启动于 ${formatLocalTime(report.daemon.startedAt)}）` : ''}`);
     const gaps = (report.results ?? []).map((r) => [r, envGapOf(r)]).filter(([, m]) => m.length);
     for (const [r, missing] of gaps) {
       lines.push(`  ⚠ ${r.type}: 当前终端有 ${missing.join(', ')}，但守护进程的环境里没有；现在派活可能找不到凭证或配置目录。`);
@@ -218,7 +219,7 @@ export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon =
     if (a.url) lines.push(`  链接: ${a.url}`);
     if (a.userCode) lines.push(`  设备码: ${a.userCode}`);
     const sec = a.remainingSec ?? a.expiresInSec;
-    if (typeof sec === 'number') lines.push(`  有效期: 约 ${sec} 秒${a.expiresAt ? `（截止 ${a.expiresAt}）` : ''}`);
+    if (typeof sec === 'number') lines.push(`  有效期: 约 ${sec} 秒${a.expiresAt ? `（截止 ${formatLocalTime(a.expiresAt)}）` : ''}`);
     lines.push('', `请在任意设备浏览器打开上方链接${a.userCode ? '并核对设备码' : ''}完成确认；确认后运行 "hbus auth status ${a.cli}" 或 "hbus auth wait ${a.cli}" 查看结果，取消请运行 "hbus auth cancel ${a.cli}"。`);
     if (winSpawnedDaemon) {
       lines.push('提示: 本次由当前命令新拉起了守护进程；在 Windows 代理短命令沙盒中退出时可能连带回收后台进程，请确保守护进程常驻（例如独立终端运行 "hbus ui" 或以常驻任务启动守护进程）并用 "hbus auth status" 复核仍在等待。');
@@ -226,7 +227,7 @@ export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon =
   } else {
     if (a.detail) lines.push(`  说明: ${a.detail}`);
     if (a.error) lines.push(`  原因: ${a.error}`);
-    if (a.finishedAt) lines.push(`  结束于: ${a.finishedAt}`);
+    if (a.finishedAt) lines.push(`  结束于: ${formatLocalTime(a.finishedAt)}`);
   }
   return lines.join('\n');
 }

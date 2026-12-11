@@ -1,6 +1,49 @@
 import { flattenOptions } from '../../env/index.mjs';
 import { noteSession } from './store.mjs';
 
+function formatDriverModelLabel(driver, raw) {
+  if (raw === null || raw === undefined) return null;
+  if (typeof driver?.formatModelLabel === 'function') return driver.formatModelLabel(raw);
+  const s = String(raw).trim();
+  return s || null;
+}
+
+export function cleanEffortLabel(raw) {
+  const s = String(raw ?? '').trim();
+  return s && s !== 'default' ? s : null;
+}
+
+function agentProviderModel(agent, provider = null) {
+  const specChoice = typeof agent?.spec?.provider === 'function' ? agent.spec.provider() : agent?.spec?.provider;
+  for (const raw of [provider, specChoice]) {
+    const m = raw && typeof raw === 'object' && raw.model ? String(raw.model).trim() : '';
+    if (m) return m;
+  }
+  return null;
+}
+
+export function effectiveModelOf(agent, { fallback = null, metrics = null, provider = null, preferModelName = false } = {}) {
+  const provModel = agentProviderModel(agent, provider);
+  if (provModel) return provModel;
+  const driver = agent?.spec?.driver ?? null;
+  const candidates = preferModelName
+    ? [metrics?.modelName, metrics?.model, agent?.currentModel?.(), fallback]
+    : [metrics?.model, agent?.currentModel?.(), fallback];
+  for (const c of candidates) {
+    const label = formatDriverModelLabel(driver, c);
+    if (label) return label;
+  }
+  return null;
+}
+
+export function effectiveEffortOf(agent, { fallback = null, metrics = null } = {}) {
+  for (const c of [metrics?.effort, agent?.currentEffort?.(), fallback, agent?.preferEffort]) {
+    const cleaned = cleanEffortLabel(c);
+    if (cleaned) return cleaned;
+  }
+  return null;
+}
+
 export function runMetrics(agent, run) {
   const ended = run.endedAt ?? Date.now();
   const durationMs = ended - run.startedAt;
@@ -25,6 +68,8 @@ export function runMetrics(agent, run) {
             : 'error'
           : (run.stopReason || 'end_turn');
 
+  const effectiveModel = effectiveModelOf(agent, { metrics: { model: run.model } });
+  const effectiveEffort = effectiveEffortOf(agent, { metrics: { effort: run.effort } });
   const metrics = {
     jobId: run.jobId,
     durationMs,
@@ -34,9 +79,9 @@ export function runMetrics(agent, run) {
     thinkingChars: run.thoughtChars,
     toolCalls,
     stopReason,
-    model: run.model,
-    modelName: modelName(agent, run.model),
-    effort: run.effort ?? agent.currentEffort?.() ?? agent.preferEffort ?? null,
+    model: effectiveModel,
+    modelName: agentProviderModel(agent) ? effectiveModel : modelName(agent, run.model),
+    effort: effectiveEffort,
     tokens,
     tokensSource: tokens ? 'agent' : 'unavailable',
     tokensPerSecond: tps,

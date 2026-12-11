@@ -14,5 +14,22 @@ export {
   supportedDeviceLoginClis,
   waitDeviceLogin,
 } from './login.mjs';
-export { aliveCount, assertProcessLimit, ensureProcessSlot, findJobOwner, getAgent, maxProcesses, pool, providerChoiceOf, withStartLock } from './registry.mjs';
-export { canCompact, contextOf, forgetProject, injectionFor, isCompactCommand, issueManagedToken, resolveManagedToken, revokeManagedTokens, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';
+export {
+  aliveCount,
+  assertProcessLimit,
+  ensureProcessSlot,
+  findJobOwner,
+  forgetJobsForWorkspace,
+  getAgent,
+  hasInflightJob,
+  isJobInflight,
+  lookupJobOwner,
+  maxProcesses,
+  pool,
+  providerChoiceOf,
+  resetPoolRegistryForTest,
+  trackInflightJob,
+  untrackInflightJob,
+  withStartLock,
+} from './registry.mjs';
+export { canCompact, cleanEffortLabel, contextOf, effectiveEffortOf, effectiveModelOf, forgetProject, injectionFor, isCompactCommand, issueManagedToken, resolveManagedToken, revokeManagedTokens, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';

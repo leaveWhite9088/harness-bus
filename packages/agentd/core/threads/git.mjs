@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { canonicalDir, realAnchor, relativeInside, resolveInside } from './paths.mjs';
+import { canonicalDir, pathCompareKey, relativeInside, resolveInside } from './paths.mjs';
 
 const DEFAULT_GIT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_UNTRACKED_BYTES = 5 * 1024 * 1024;
@@ -21,18 +21,8 @@ const DEPENDENCY_MANIFEST_RE =
 
 const repoLocks = new Map();
 
-const normLockKey = (p) => {
-  let s = resolve(String(p));
-  try {
-    s = realAnchor(s);
-  } catch {
-  }
-  s = s.replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? s.toLowerCase() : s;
-};
-
 export function withRepoLock(repoRoot, fn) {
-  const key = normLockKey(repoRoot);
+  const key = pathCompareKey(repoRoot);
   const prev = repoLocks.get(key) ?? Promise.resolve();
   const next = prev.then(fn, fn);
   const tail = next.then(
@@ -453,11 +443,11 @@ function lstatOrNull(p) {
 
 function removeEmptyParentDirs(repoRoot, filePath) {
   const canonRoot = canonicalDir(repoRoot);
-  const rootCmp = normLockKey(canonRoot);
+  const rootCmp = pathCompareKey(canonRoot);
   const sep = process.platform === 'win32' ? '\\' : '/';
   let cur = dirname(filePath);
   while (cur) {
-    const curCmp = normLockKey(cur);
+    const curCmp = pathCompareKey(cur);
     if (curCmp === rootCmp || !curCmp.startsWith(`${rootCmp}${sep}`)) break;
     try {
       const items = readdirSync(cur);

@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { displayModelLabel, workspaceDir } from '../../core/base/index.mjs';
+import { getDriver } from '@harness-bus/drivers';
+import { workspaceDir } from '../../core/base/index.mjs';
 import { pool } from '../../core/pool/index.mjs';
 import { appendReceipt, computeStats, journalStart, recordInterruptedJobs } from '../../core/records/index.mjs';
 import {
@@ -28,7 +29,6 @@ import {
   formatTranscript,
   threadCommandRef,
 } from '../../cli/format.mjs';
-import { parseSymlinkDirsFlag } from '../../cli/manage.mjs';
 import { parseContextMap } from '../../cli/provider.mjs';
 import { parseJson, runHbus } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -89,7 +89,7 @@ try {
       status: 'done',
       durationMs: 500,
       toolCalls: 1,
-      model: '["opencode-go","deepseek-v4.1-flash"]',
+      model: 'deepseek-v4.1-flash',
     },
     {
       ts: new Date().toISOString(),
@@ -131,26 +131,18 @@ try {
     JSON.stringify({ offlinePs, cliStatus: offlineCliPs.status, cliOut: offlineCliPs.stdout }),
   );
 
-  // R1-3: PowerShell unquoted comma-list resilience + space-containing dirs + repeatable flag safety + context map spacing
+  // R1-3: Multi-value repeatable flags (symlink-dirs/targets/models/types/contexts) + context map spacing
   const dupList = splitListArg('codex codex');
   const uniqList = splitListArg('dsh,claude dsh', { unique: true });
   const ctxSpaceJoin = parseContextMap('m1=200k m2=1m');
   const ctxSpacedEq = parseContextMap('glm-4.7 = 200 k, gpt-5 = 1 m');
   const repParsed = parseArgv(['thread', 'isolation', 'set', '--symlink-dirs', 'backend/node_modules', '--symlink-dirs', 'web/node_modules']);
+  const repTargets = parseArgv(['fanout', '--targets', 'codex', '--targets', 'dsh', 'hi']);
+  const repModels = parseArgv(['provider', 'add', 'demo', '--models', 'm1', '--models', 'm2', '--types', 'codex', '--types', 'dsh']);
   const missingValRep = parseArgv(['thread', 'isolation', 'set', '--symlink-dirs', '--symlink-dirs', 'web/node_modules']);
   const emptyValRep = parseArgv(['thread', 'isolation', 'set', '--symlink-dirs', 'backend/node_modules', '--symlink-dirs=']);
-  mkdirSync(join(wsA, 'backend', 'node_modules'), { recursive: true });
-  mkdirSync(join(wsA, 'web', 'node_modules'), { recursive: true });
-  mkdirSync(join(wsA, 'my deps', 'node_modules'), { recursive: true });
-  mkdirSync(join(wsA, 'custom pkg'), { recursive: true });
-  const psSplitDirs = parseSymlinkDirsFlag('backend/node_modules web/node_modules', wsA, { platform: 'win32' });
-  const psSplitSubThenBare = parseSymlinkDirsFlag('backend/node_modules node_modules', wsA, { platform: 'win32' });
-  const psSplitBareAndSub = parseSymlinkDirsFlag('node_modules web/.venv', wsA, { platform: 'win32' });
-  const realSpaceDir = parseSymlinkDirsFlag('my deps/node_modules', wsA, { platform: 'win32' });
-  const futureSpaceDir = parseSymlinkDirsFlag('future space/node_modules', wsA, { platform: 'win32' });
-  const parentExistsSpaceDir = parseSymlinkDirsFlag('custom pkg/node_modules', wsA, { platform: 'win32' });
   check(
-    'R1-3: comma/space parsing handles PowerShell shims, preserves space dirs (existing & non-existing), keeps missing-value/empty guards, and allows spaced contexts',
+    'R1-3: repeatable multi-value CSV flags work consistently across symlink-dirs/targets/models/types while preserving missing-value guards and spaced contexts',
     dupList.join(',') === 'codex,codex' &&
       uniqList.join(',') === 'dsh,claude' &&
       ctxSpaceJoin.m1 === 200_000 &&
@@ -158,41 +150,32 @@ try {
       ctxSpacedEq['glm-4.7'] === 200_000 &&
       ctxSpacedEq['gpt-5'] === 1_000_000 &&
       repParsed.flags['symlink-dirs'] === 'backend/node_modules,web/node_modules' &&
+      repTargets.flags.targets === 'codex,dsh' &&
+      repModels.flags.models === 'm1,m2' &&
+      repModels.flags.types === 'codex,dsh' &&
       findMissingValueFlag(missingValRep.flags) === 'symlink-dirs' &&
-      emptyValRep.flags['symlink-dirs'] === 'backend/node_modules' &&
-      psSplitDirs.join(',') === 'backend/node_modules,web/node_modules' &&
-      psSplitSubThenBare.join(',') === 'backend/node_modules,node_modules' &&
-      psSplitBareAndSub.join(',') === 'node_modules,web/.venv' &&
-      realSpaceDir.length === 1 &&
-      realSpaceDir[0] === 'my deps/node_modules' &&
-      futureSpaceDir.length === 1 &&
-      futureSpaceDir[0] === 'future space/node_modules' &&
-      parentExistsSpaceDir.length === 1 &&
-      parentExistsSpaceDir[0] === 'custom pkg/node_modules',
+      emptyValRep.flags['symlink-dirs'] === 'backend/node_modules',
     JSON.stringify({
       dupList,
       uniqList,
       ctxSpaceJoin,
       ctxSpacedEq,
       repFlag: repParsed.flags['symlink-dirs'],
+      repTargets: repTargets.flags.targets,
+      repModels: repModels.flags,
       missingVal: findMissingValueFlag(missingValRep.flags),
       emptyVal: emptyValRep.flags['symlink-dirs'],
-      psSplitDirs,
-      psSplitSubThenBare,
-      psSplitBareAndSub,
-      realSpaceDir,
-      futureSpaceDir,
-      parentExistsSpaceDir,
     }),
   );
 
-  // R1-4 & R1-5: displayModelLabel + provider.model wins over claude opus(default) and dsh tuple in view, run, tail, and receipt
+  // R1-4 & R1-5: dsh driver formatModelLabel + provider.model wins over claude opus(default) and dsh tuple in view, run, tail, and receipt
+  const dshFmt = getDriver('dsh').formatModelLabel;
   check(
-    'R1-4/R1-5: displayModelLabel extracts model ID from JSON 2-tuple and leaves normal IDs untouched',
-    displayModelLabel('["opencode-go","deepseek-v4.1-flash"]') === 'deepseek-v4.1-flash' &&
-      displayModelLabel('gpt-5.4') === 'gpt-5.4' &&
-      displayModelLabel(null) === null,
-    JSON.stringify([displayModelLabel('["opencode-go","deepseek-v4.1-flash"]'), displayModelLabel('gpt-5.4')]),
+    'R1-4/R1-5: dsh driver formatModelLabel extracts model ID from JSON 2-tuple and leaves normal IDs untouched',
+    dshFmt('["opencode-go","deepseek-v4.1-flash"]') === 'deepseek-v4.1-flash' &&
+      dshFmt('gpt-5.4') === 'gpt-5.4' &&
+      dshFmt(null) === null,
+    JSON.stringify([dshFmt('["opencode-go","deepseek-v4.1-flash"]'), dshFmt('gpt-5.4')]),
   );
 
   const thClaude = await resolveThread({ cwd: wsA, topic: 'prov-claude', cli: 'claude', effort: 'high' });
@@ -311,7 +294,7 @@ try {
     id: 'backend-stats',
     topic: 'backend-stats',
     workspaceRoot: wsA,
-    cwd: '/tmp/wt/backend-stats',
+    cwd: wsA,
     dir: '.',
     type: 'dsh',
     model: 'deepseek-v4.1-flash',

@@ -201,6 +201,9 @@ export default defineDriver('kimi', {
     return used ? { used, size: readMaxContextSize(found.home), compactions } : null;
   },
 
+  // Kimi Code ACP may omit explicit `completed` updates for read-only tools before starting the next generation turn.
+  implicitToolCompletion: true,
+
   rules() {
     return RULES_IN_PROMPT;
   },

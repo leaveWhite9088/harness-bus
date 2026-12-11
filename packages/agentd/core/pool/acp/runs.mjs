@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { workspacePath } from '../../base/index.mjs';
+import { noteFinishedJob } from '../support/index.mjs';
 import { flushLogs } from './log-writer.mjs';
+import { summarizeOpenTools } from './run-tracker.mjs';
 
 const KEEP_RUNS = 30;
 const KEEP_DURATIONS = 20;
@@ -99,6 +101,7 @@ export class RunLog {
     run.endedAt = Date.now();
     this.run = null;
     if (run.logFile) flushLogs(run.logFile);
+    noteFinishedJob(run.jobId, this.name, run.error ? (run.errorKind || 'error') : 'done');
     const metrics = metricsOf(run);
     // Fed only once per finished run, so a run is never its own baseline and repeated metric reads do not skew it.
     if (!run.error) {
@@ -108,16 +111,12 @@ export class RunLog {
     return metrics;
   }
 
-  tail(jobId, metricsOf) {
+  tail(jobId, metricsOf, { openTools = null, preferLatest = false } = {}) {
     const run = jobId ? this.jobs.get(jobId) : this.run ?? [...this.jobs.values()].pop();
     if (!run) return null;
     const now = Date.now();
-    const openRecs = !run.endedAt && (run.openToolCount ?? 0) > 0 ? (run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
-    const activeOpen = openRecs.at(-1) ?? null;
-    const openToolMs = activeOpen?.startedAt ? Math.max(0, now - activeOpen.startedAt) : 0;
-    const openToolSummary = activeOpen
-      ? `${activeOpen.title || activeOpen.kind || activeOpen.id}${activeOpen.input ? `: ${String(activeOpen.input).slice(0, 80)}` : ''}`
-      : null;
+    const openInfo = summarizeOpenTools(run, run === this.run ? openTools : null, { now, preferLatest });
+    const { openToolMs, openToolSummary } = openInfo;
     const cutoff = now - 60_000;
     const thinkingRecent60s = (run.thoughtEvents ?? []).reduce((sum, e) => (e.at >= cutoff ? sum + e.chars : sum), 0);
     const lastThoughtMs = run.lastThoughtAt != null ? Math.max(0, now - run.lastThoughtAt) : null;
@@ -138,7 +137,7 @@ export class RunLog {
       phase: !run.endedAt
         ? run.upstreamRetry
           ? 'reconnecting'
-          : run.openToolCount > 0
+          : openInfo.count > 0
             ? 'tool'
             : run.lastKind || 'starting'
         : 'finished',
@@ -146,7 +145,7 @@ export class RunLog {
       lastTool: run.lastTool ?? null,
       lastToolInput: run.lastToolInput ?? null,
       toolCalls: run.toolCalls ?? 0,
-      openTools: !run.endedAt ? (run.openToolCount ?? 0) : 0,
+      openTools: openInfo.count,
       openToolMs,
       openToolSummary,
       permissionsGranted: run.permissionsGranted ?? 0,

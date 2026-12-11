@@ -25,12 +25,19 @@ function parseRunTiming(flags, defaultSec) {
   return { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs: Math.max(900_000, (waitMs ?? 0) + 30_000) };
 }
 
+const CANCEL_REASON_TEXT = {
+  no_active_run: '当前会话空闲，没有正在运行的任务',
+  not_running: '该任务已结束或不在运行/排队中',
+};
+
 function providerPatchOf(flags) {
   if (flags.native || flags['clear-provider'] || flags.provider === '') return { provider: null };
   return strVal(flags.provider) ? { provider: String(flags.provider) } : {};
 }
 
 export async function runDispatchCli({ cmd, rest, flags, io, print }) {
+  const cwdFor = (val) => (String(val ?? '').includes('~') && !strVal(flags.cwd) ? {} : { cwd: resolveCwd(flags) });
+
   if (cmd === 'list') {
     const cwd = resolveCwd(flags);
     const data = await withDaemon(async (c) => {
@@ -146,9 +153,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const threadArg = strVal(flags.thread);
-    const hasFullThreadKey = threadArg.includes('~');
-    const cwd = hasFullThreadKey && !strVal(flags.cwd) ? undefined : resolveCwd(flags);
+    const cwdPatch = cwdFor(strVal(flags.thread));
     const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
     const provPatch = providerPatchOf(flags);
     const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
@@ -158,7 +163,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         c.call(
           'run',
           {
-            ...(cwd ? { cwd } : {}),
+            ...cwdPatch,
             ...(flags.thread ? { thread: String(flags.thread) } : {}),
             ...(flags.topic ? { topic: String(flags.topic) } : {}),
             ...(flags.cli ? { cli: String(flags.cli) } : {}),
@@ -249,31 +254,23 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'tail') {
-    const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
-    const target = rest[0] || flags.job || explicitTopic || flags.thread;
-    if (!target) {
+    const explicitJob = strVal(flags.job).trim();
+    const explicitTopic = strVal(flags.topic).trim();
+    const explicitThread = strVal(flags.thread).trim();
+    const positional = String(rest[0] ?? '').trim();
+    if (!positional && !explicitJob && !explicitTopic && !explicitThread) {
       io.err('请指定 jobId、会话主题名或 thread key。');
       return 2;
     }
     const mode = String(flags.mode || (flags.full ? 'full' : 'summary'));
-    const cwd = resolveCwd(flags);
-    const isExplicitTopic = Boolean(explicitTopic && explicitTopic === String(target).trim() && !flags.job && !flags.thread && !rest[0]);
-    const snap = await withDaemon(async (c) => {
-      if (isExplicitTopic) {
-        return c.call('tail', { cwd, topic: target, mode, ...callerMeta() }).catch(() => null);
-      }
-      // Real jobIds always include '~' (workspace~thread-ts-rand), so check jobId first before thread key.
-      const byJob = await c.call('tail', { jobId: target, mode, ...callerMeta() });
-      if (byJob) return byJob;
-      if (String(target).includes('~')) {
-        try {
-          return await c.call('tail', { thread: target, mode, ...callerMeta() });
-        } catch {
-          return null;
-        }
-      }
-      return c.call('tail', { cwd, topic: target, mode, ...callerMeta() }).catch(() => null);
-    });
+    const payload = explicitJob
+      ? { jobId: explicitJob }
+      : explicitTopic
+        ? { cwd: resolveCwd(flags), topic: explicitTopic }
+        : explicitThread
+          ? { ...cwdFor(explicitThread), thread: explicitThread }
+          : { ...cwdFor(positional), target: positional };
+    const snap = await withDaemon((c) => c.call('tail', { ...payload, mode, ...callerMeta() }));
     print(snap, formatTail(snap, mode, { full: Boolean(flags.full) }));
     return snap ? 0 : 1;
   }
@@ -302,70 +299,27 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'cancel') {
-    const explicitTopic = flags.topic && flags.topic !== true ? String(flags.topic).trim() : null;
-    const target = rest[0] || explicitTopic || flags.thread;
+    const explicitTopic = strVal(flags.topic).trim();
+    const explicitThread = strVal(flags.thread).trim();
+    const positional = String(rest[0] ?? '').trim();
+    const target = positional || explicitTopic || explicitThread;
     if (!target) {
       io.err('请指定要取消的任务或会话名称。');
       return 2;
     }
-    const cwd = resolveCwd(flags);
-    const isExplicitTopic = Boolean(explicitTopic && explicitTopic === String(target).trim() && !flags.thread && !rest[0]);
-    const res = await withDaemon(async (c) => {
-      if (flags.remove) {
-        if (!isExplicitTopic && String(target).includes('~')) {
-          try {
-            return await c.call('thread.remove', { thread: target, ...callerMeta() });
-          } catch (err) {
-            if (!/unknown thread/i.test(err?.message ?? '')) throw err;
-            return c.call('thread.remove', { jobId: target, ...callerMeta() });
-          }
-        }
-        try {
-          return await c.call('thread.remove', { cwd, topic: target, ...callerMeta() });
-        } catch (err) {
-          if (!/thread key|unknown thread/i.test(err?.message ?? '')) throw err;
-          return c.call('thread.remove', { jobId: target, ...callerMeta() });
-        }
-      }
-      // Try cancelling by exact jobId first (covers real jobIds with '~', waitingJobs, and cross-cwd tasks).
-      if (!isExplicitTopic) {
-        let unknownJob = false;
-        try {
-          return await c.call('thread.cancel', { jobId: target, ...callerMeta() });
-        } catch (err) {
-          if (!/unknown job/i.test(err?.message ?? '')) throw err;
-          unknownJob = true;
-        }
-        if (String(target).includes('~')) {
-          try {
-            return await c.call('thread.cancel', { thread: target, ...callerMeta() });
-          } catch (err) {
-            if (unknownJob && /unknown thread/i.test(err?.message ?? '') && /~.+-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/.test(String(target))) {
-              return { cancelled: false, jobId: target, reason: 'not running' };
-            }
-            throw err;
-          }
-        }
-      }
-      const byTopic = await c.call('thread.list', { cwd, ...callerMeta() });
-      const found = (byTopic.threads ?? []).find(
-        (t) => t.topic === target || t.id === target || t.activity?.jobId === target || (t.waitingJobs ?? []).some((w) => w.jobId === target),
-      );
-      if (!found) throw new Error(`未找到匹配的会话或任务: ${target}`);
-      const isJob = found.activity?.jobId === target || (found.waitingJobs ?? []).some((w) => w.jobId === target);
-      return c.call('thread.cancel', { thread: found.key, jobId: isJob ? target : undefined, ...callerMeta() });
-    });
+    const payload = explicitTopic && !positional && !explicitThread
+      ? { cwd: resolveCwd(flags), topic: explicitTopic }
+      : explicitThread && !positional
+        ? { ...cwdFor(explicitThread), thread: explicitThread }
+        : { ...cwdFor(target), target };
+    const op = flags.remove ? 'thread.remove' : 'thread.cancel';
+    const res = await withDaemon((c) => c.call(op, { ...payload, ...callerMeta() }));
     if (flags.remove) {
       print(res, `已移除会话: ${res?.removed || target}`);
       return 0;
     }
     if (res?.cancelled === false) {
-      const rawReason = String(res.reason ?? '').trim();
-      const why = /no active (?:session|run)/i.test(rawReason)
-        ? '当前会话空闲，没有正在运行的任务'
-        : /not running/i.test(rawReason)
-          ? '该任务已结束或不在运行/排队中'
-          : rawReason || '未找到运行中的任务';
+      const why = CANCEL_REASON_TEXT[res.reasonCode] || String(res.reason ?? '').trim() || '未找到运行中的任务';
       print(res, `未取消任务: ${target}（${why}）`);
       return 1;
     }

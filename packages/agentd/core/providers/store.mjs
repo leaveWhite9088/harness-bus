@@ -167,7 +167,15 @@ export async function discoverProviderModels({ id, endpoints, apiKey }) {
 export function providerSupport(p) {
   return Object.values(drivers).map((d) => {
     const cap = d.provider;
-    if (!cap) return { type: d.type, label: d.label, supported: false, reason: 'no way to take another provider' };
+    if (!cap) {
+      return {
+        type: d.type,
+        label: d.label,
+        supported: false,
+        reasonCode: 'no_provider_support',
+        reason: '该工具不支持第三方渠道',
+      };
+    }
     const proto = providerProtocolOf(d, p.endpoints);
     const has = Boolean(proto && p.endpoints?.[proto]);
     const needed = Array.isArray(cap.protocols) && cap.protocols.length > 1 ? cap.protocols.join(' / ') : cap.protocol;
@@ -178,7 +186,7 @@ export function providerSupport(p) {
       enabled: (p.types ?? []).includes(d.type),
       protocol: proto || cap.protocol,
       scope: cap.scope,
-      reason: has ? null : `needs an ${needed} endpoint`,
+      ...(has ? { reasonCode: null, reason: null } : { reasonCode: 'missing_endpoint', missingProtocol: needed, reason: `缺少 ${needed} 协议端点` }),
     };
   });
 }
@@ -232,10 +240,10 @@ export async function testProviderAll(id, { model, types } = {}) {
     wanted.map(async (d) => {
       const proto = providerProtocolOf(d, p.endpoints);
       const ep = proto ? endpoints[proto] : null;
-      if (!d.provider) return { type: d.type, ok: false, skipped: 'no way to take another provider', detail: 'no way to take another provider', ms: 0 };
-      if (!ep) return { type: d.type, ok: false, skipped: `needs an ${proto} endpoint`, detail: `needs an ${proto} endpoint, and this provider has none`, ms: 0 };
+      if (!d.provider) return { type: d.type, ok: false, reasonCode: 'no_provider_support', skipped: '该工具不支持第三方渠道', detail: '该工具不支持第三方渠道', ms: 0 };
+      if (!ep) return { type: d.type, ok: false, reasonCode: 'missing_endpoint', missingProtocol: proto, skipped: `缺少 ${proto} 协议端点`, detail: `缺少 ${proto} 协议端点`, ms: 0 };
       if (!ep.ok && ep.status === null) {
-        return { type: d.type, ok: false, skipped: 'endpoint unreachable', detail: `the ${proto} endpoint could not be reached: ${ep.detail}`, ms: 0 };
+        return { type: d.type, ok: false, reasonCode: 'endpoint_unreachable', skipped: '端点无法连通', detail: `${proto} 协议端点无法连通: ${ep.detail}`, ms: 0 };
       }
       const workRoot = mkdtempSync(join(tmpdir(), `provider-test-${d.type}-`));
       try {
