@@ -106,6 +106,7 @@ function dayKey(tsMs) {
 export function computeStats({
   days = null,
   workspace = null,
+  agent: targetAgent = null,
   limit = 20,
   threadsByKey = new Map(),
   workspacesById = new Map(),
@@ -118,6 +119,7 @@ export function computeStats({
   const rawRows = workspace === '__none__' ? [] : readAllReceipts(workspace || null);
   const filtered = [];
   for (const r of rawRows) {
+    if (targetAgent && r.agent !== targetAgent) continue;
     const tsMs = Date.parse(r.ts || '');
     if (cutoff !== null && (!Number.isFinite(tsMs) || tsMs < cutoff)) continue;
     filtered.push({ r, tsMs });

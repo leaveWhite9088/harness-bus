@@ -237,7 +237,13 @@ export function createDeviceLoginManager() {
     rec.url = null;
     rec.userCode = null;
     rec.rawOutput = '';
-    return kill ? terminate(rec).finally(() => notifyWaiters(rec)) : Promise.resolve(notifyWaiters(rec));
+    const failStart = rec.failStart;
+    rec.failStart = null;
+    const settle = () => {
+      if (failStart) failStart(error || detail || `${rec.cli} 登录已终止 (${state})`);
+      notifyWaiters(rec);
+    };
+    return kill ? terminate(rec).finally(settle) : Promise.resolve(settle());
   };
 
   async function start({ cli, region, provider, method, timeoutSec, captureTimeoutMs = DEFAULT_CAPTURE_MS, maxWaitMs, install = currentInstall(), env = process.env } = {}) {
@@ -250,10 +256,10 @@ export function createDeviceLoginManager() {
     const rec = { cli: inv.cli, label: inv.label, state: 'starting', requiresCode: inv.requiresCode, options: inv.options, startedAt: new Date().toISOString(), rawOutput: '', closed: false, closePromise: Promise.resolve(), waiters: new Set() };
     attempts.set(inv.cli, rec);
 
-    let spawnSpec;
+    let child;
     const childEnv = { ...env, ...inv.env };
     try {
-      spawnSpec = spawnCommandSpec(inv.cmd, inv.args);
+      const spawnSpec = spawnCommandSpec(inv.cmd, inv.args);
       if (inv.suppressBrowserPath) {
         rec.emptyPathDir = mkdtempSync(join(tmpdir(), 'hbus-nobrowser-'));
         for (const k of Object.keys(childEnv)) {
@@ -263,19 +269,18 @@ export function createDeviceLoginManager() {
         childEnv.PATH = rec.emptyPathDir;
         if (!childEnv.NO_BROWSER) childEnv.NO_BROWSER = '1';
       }
+      child = spawn(spawnSpec.cmd, spawnSpec.args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: childEnv,
+        windowsHide: true,
+        detached: process.platform !== 'win32',
+        windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
+      });
     } catch (err) {
       rmTemp(rec);
       void transition(rec, 'failed', { error: sanitizeLoginError(err?.message ?? String(err)) });
       throw new Error(rec.error);
     }
-
-    const child = spawn(spawnSpec.cmd, spawnSpec.args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: childEnv,
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-      windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
-    });
     rec.child = child;
     let resolveClose;
     rec.closePromise = new Promise((r) => { resolveClose = r; });
@@ -283,8 +288,9 @@ export function createDeviceLoginManager() {
     const captureMs = clamp(captureTimeoutMs, DEFAULT_CAPTURE_MS, 500, 60_000);
     return new Promise((resolveStart, rejectStart) => {
       let settled = false;
-      const ok = (v) => !settled && ((settled = true), resolveStart(v));
-      const fail = (msg) => !settled && ((settled = true), rejectStart(new Error(msg)));
+      const ok = (v) => !settled && ((settled = true), (rec.failStart = null), resolveStart(v));
+      const fail = (msg) => !settled && ((settled = true), (rec.failStart = null), rejectStart(new Error(msg)));
+      rec.failStart = fail;
 
       const onData = (chunk) => {
         if (rec.state !== 'starting') return;

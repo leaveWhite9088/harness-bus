@@ -222,7 +222,8 @@ function checkManagedCaller(op, args, rawCallerToken) {
       }
       return;
     }
-    if (callerSandboxRoot && !jid.startsWith(`${callerAgent}-`)) {
+    const stripped = jid.replace(/-[0-9a-z]{7,10}-[0-9a-z]{1,4}$/, '');
+    if (callerSandboxRoot && (stripped === jid || stripped !== callerAgent)) {
       deny(actor, ws.id, op, jid, `isolated managed child agent "${actor}" cannot access sibling room job "${jid}"`);
     }
     const sepAt = jid.indexOf(threads.SEP);
@@ -231,7 +232,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
       if (prefixWs !== ws.id) {
         deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot access job outside its workspace`);
       }
-      return;
+      if (!strict) return;
     }
     if (strict) {
       deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot subscribe to unowned job "${jid}"`);
@@ -267,6 +268,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
 
   if (op === 'hello') {
     overrides._scopedWorkspaceId = callerWs?.id ?? '__none__';
+    if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
     return allow();
   }
   if (op === 'role.list' || op === 'role.get') {
@@ -290,9 +292,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
       deny(actor, ws.id, op, String(args.workspace), `managed child agent "${actor}" cannot inspect ${op} outside its workspace`);
     }
     overrides.workspace = ws.id;
+    if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
     return allow(ws);
   }
-  if (op === 'health' || op === 'provider.list') return allow(ws);
+  if (op === 'health' || op === 'provider.list') {
+    if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
+    return allow(ws);
+  }
   if (op === 'subscribe') {
     checkJobBelongsToCaller(args?.jobId, { strict: true });
     return allow(ws);

@@ -7,6 +7,7 @@ const auditFile = () => join(GLOBAL_DIR, 'audit.jsonl');
 const log = (...a) => process.stderr.write(`[agentd] ${a.join(' ')}\n`);
 
 const receiptCache = new Map();
+let auditCache = null;
 
 export function appendReceipt(agent, result, prompt, eventId = null, task = {}) {
   const m = result?.metrics ?? {};
@@ -53,7 +54,17 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
     mkdirSync(workspaceDir(project), { recursive: true });
     const f = fileOf(project);
     appendFileSync(f, JSON.stringify(receipt) + '\n', 'utf8');
-    receiptCache.delete(project);
+    const cached = receiptCache.get(project);
+    if (cached) {
+      try {
+        const st = statSync(f);
+        cached.rows.push(receipt);
+        cached.size = st.size;
+        cached.mtimeMs = st.mtimeMs;
+      } catch {
+        receiptCache.delete(project);
+      }
+    }
   } catch (err) {
     log('could not write receipt:', err.message);
   }
@@ -85,13 +96,15 @@ function readProjectReceipts(project) {
   }
 }
 
-export function readReceipts(limit = 50, project = null) {
-  const tail = (p) => readProjectReceipts(p).slice(-limit);
+export function readReceipts(limit = 50, project = null, agent = null) {
+  const safeLimit = Math.max(1, Math.floor(Number(limit)) || 50);
+  const filterAgent = (rows) => (agent ? rows.filter((r) => r.agent === agent) : rows);
+  const tail = (p) => filterAgent(readProjectReceipts(p)).slice(-safeLimit);
   if (project) return tail(project);
   return workspaceIdsOnDisk()
     .flatMap(tail)
     .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
-    .slice(-limit);
+    .slice(-safeLimit);
 }
 
 export function readAllReceipts(project = null, maxPerProject = 5000) {
@@ -117,7 +130,18 @@ export function appendAudit({ actor = 'unknown', project = null, op = '', target
   };
   try {
     mkdirSync(GLOBAL_DIR, { recursive: true });
-    appendFileSync(auditFile(), JSON.stringify(rec) + '\n', 'utf8');
+    const af = auditFile();
+    appendFileSync(af, JSON.stringify(rec) + '\n', 'utf8');
+    if (auditCache) {
+      try {
+        const st = statSync(af);
+        auditCache.rows.push(rec);
+        auditCache.size = st.size;
+        auditCache.mtimeMs = st.mtimeMs;
+      } catch {
+        auditCache = null;
+      }
+    }
   } catch (err) {
     log('could not write audit:', err.message);
   }
@@ -125,11 +149,17 @@ export function appendAudit({ actor = 'unknown', project = null, op = '', target
 }
 
 export function readAudits(limit = 50, project = null) {
+  const safeLimit = Math.max(1, Math.floor(Number(limit)) || 50);
   try {
-    const rows = readJsonlRows(auditFile());
-    const filtered = project ? rows.filter((r) => r.project === project) : rows;
-    return filtered.slice(-limit);
+    const af = auditFile();
+    const st = statSync(af);
+    if (!auditCache || auditCache.size !== st.size || auditCache.mtimeMs !== st.mtimeMs) {
+      auditCache = { size: st.size, mtimeMs: st.mtimeMs, rows: readJsonlRows(af) };
+    }
+    const filtered = project ? auditCache.rows.filter((r) => r.project === project) : auditCache.rows;
+    return filtered.slice(-safeLimit);
   } catch {
+    auditCache = null;
     return [];
   }
 }

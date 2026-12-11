@@ -63,7 +63,7 @@ export async function initProcess(client) {
   if (client._disposed) throw stoppedError(client.name);
   if (client.initPromise) return client.initPromise;
   const gen = client._shutdownGen ?? 0;
-  const aborted = () => Boolean(client._disposed || (client._shutdownGen ?? 0) !== gen);
+  const aborted = () => Boolean(client._disposed || (client._shutdownGen ?? 0) !== gen || client.run?.cancelRequested);
   // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
   client.initPromise = client.withStartLock(client.type, async () => {
     if (aborted()) throw stoppedError(client.name);
@@ -99,6 +99,15 @@ export async function initProcess(client) {
           return client.capabilities;
         } catch (err) {
           lastErr = err;
+          if (client.child) {
+            revokeManagedTokens(client.name);
+            client.stopping = true;
+            try {
+              await client.transport.stop().catch(() => {});
+            } finally {
+              client.stopping = false;
+            }
+          }
           if (aborted() || err?.stopped || !/ACP exited/.test(err.message) || attempt === START_ATTEMPTS) break;
           log(`[${client.name}] died while starting (attempt ${attempt}/${START_ATTEMPTS}); retrying`);
           await new Promise((r) => setTimeout(r, attempt * 1500));

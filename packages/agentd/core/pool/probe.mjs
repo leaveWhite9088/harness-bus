@@ -19,7 +19,7 @@ let probeSeq = 0;
 export const activeProbeCount = () => activeProbes.size;
 
 export async function shutdownProbes() {
-  await Promise.all([...activeProbes].map((p) => p.shutdown({ clearQueue: true }).catch(() => {})));
+  await Promise.all([...activeProbes].map((p) => p.shutdown({ clearQueue: true, dispose: true }).catch(() => {})));
   activeProbes.clear();
 }
 
@@ -37,7 +37,7 @@ async function withProbeInstance(opts, fn, { clearQueue = false } = {}) {
     return await fn(tmp);
   } finally {
     activeProbes.delete(tmp);
-    await tmp.shutdown(clearQueue ? { clearQueue: true } : undefined).catch(() => {});
+    await tmp.shutdown({ clearQueue: Boolean(clearQueue), dispose: true }).catch(() => {});
     unmarkEphemeral(tmp.name);
     cleanupProbeArtifacts(opts.type, tmp.name);
   }

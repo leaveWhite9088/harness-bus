@@ -1,6 +1,6 @@
 import { CANCEL_GRACE_MS, controlTimeoutMs, idleRunMs, maxRunMs, stuckToolMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
-import { effectiveEffortOf, effectiveModelOf, entry, makeJobId, modelName, noteFinishedJob, noteSession, runMetrics } from '../support/index.mjs';
+import { effectiveEffortOf, effectiveModelOf, entry, makeJobId, modelName, noteFinishedJob, noteSession, revokeManagedTokens, runMetrics } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
 import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess, stoppedError } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
@@ -282,6 +282,7 @@ export class AcpClient {
     }
     run.cancelRequested = true;
     if (!this.sessionId) {
+      revokeManagedTokens(this.name);
       if (this.child) this.transport.abandon(() => stoppedError(this.name, 'cancelled during startup'));
       return { cancelled: true, jobId: run.jobId, startup: true };
     }

@@ -1,6 +1,6 @@
 import { MAX_RUN_MS, log } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
-import { isCompactCommand, noteFinishedJob, noteSession } from '../support/index.mjs';
+import { isCompactCommand, noteFinishedJob, noteSession, revokeManagedTokens } from '../support/index.mjs';
 import { stoppedError } from './process.mjs';
 import { refusedRun } from './runs.mjs';
 
@@ -42,11 +42,12 @@ const appendUser = (client, run, meta, text) =>
 
 async function restartProcessForRecovery(client, sessionId, cwd) {
   const gen = client._shutdownGen ?? 0;
-  const aborted = () => Boolean(client._disposed || client._shuttingDown || (client._shutdownGen ?? 0) !== gen);
+  const aborted = () => Boolean(client._disposed || client._shuttingDown || (client._shutdownGen ?? 0) !== gen || client.run?.cancelRequested);
   if (aborted()) throw stoppedError(client.name);
   client.initPromise = null;
   client.sessions.forgetProcess();
   if (client.child) {
+    revokeManagedTokens(client.name);
     client.stopping = true;
     try { await client.transport.stop(); } finally { client.stopping = false; }
   }
@@ -64,32 +65,54 @@ function assertNotCancelled(client, run) {
   if (run?.cancelRequested || client._disposed || client._hardStopping) throw stoppedError(client.name, 'cancelled');
 }
 
+function remainingHardCapMs(run, hardCapMs) {
+  if (!run?.startedAt) return hardCapMs;
+  return hardCapMs - (Date.now() - run.startedAt);
+}
+
+function hardCapError(client, hardCapMs) {
+  const err = new Error(`${client.name} session/prompt reached hard cap of ${Math.round(hardCapMs / 1000)}s`);
+  err.kind = 'timeout';
+  err.hardCap = true;
+  return err;
+}
+
 async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     assertNotCancelled(client, run);
+    const remCap = remainingHardCapMs(run, hardCapMs);
+    if (remCap <= 0) throw hardCapError(client, hardCapMs);
+    const sidBefore = client.sessionId;
+    const wasPrimed = Boolean(sidBefore && client.primed?.has(sidBefore));
+    const progressBefore = (run?.toolCalls ?? 0) + (run?.text?.length ?? 0) + (run?.thoughtChars ?? 0);
     try {
       return await client._request(
         'session/prompt',
         { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
-        { timeoutMs: hardCapMs, idleMs: timeoutMs, toolLimitMs },
+        { timeoutMs: Math.max(100, remCap), idleMs: Math.min(timeoutMs, Math.max(100, remCap)), toolLimitMs },
       );
     } catch (err) {
       lastErr = err;
+      const progressAfter = (run?.toolCalls ?? 0) + (run?.text?.length ?? 0) + (run?.thoughtChars ?? 0);
+      if (!wasPrimed && sidBefore && progressAfter === progressBefore) {
+        client.rulesChannel?.unprime(sidBefore);
+      }
       if (run?.cancelRequested || client._disposed || client._hardStopping) throw err;
       if (!client.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message)) throw err;
       if (attempt === 3) {
-        // Recover wedged turn lock (e.g. after a silent stall) by restarting once and reattaching the same session.
         const sid = client.sessionId ?? run?.sessionId;
         if (sid && !run?.lockRecovered && !run?.cancelRequested) {
           if (run) run.lockRecovered = true;
           log(`[${client.name}] session lock stayed wedged (${err.message}); restarting process and reattaching ${sid}`);
           await restartProcessForRecovery(client, sid, client.cwd);
           assertNotCancelled(client, run);
+          const remAfter = remainingHardCapMs(run, hardCapMs);
+          if (remAfter <= 0) throw hardCapError(client, hardCapMs);
           return client._request(
             'session/prompt',
             { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
-            { timeoutMs: hardCapMs, idleMs: timeoutMs, toolLimitMs },
+            { timeoutMs: Math.max(100, remAfter), idleMs: Math.min(timeoutMs, Math.max(100, remAfter)), toolLimitMs },
           );
         }
         throw err;
@@ -251,7 +274,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
 function completeTurn(client, run, text, res, meta) {
   client._syncDriverUsage();
   const jobId = run.jobId;
-  run.stopReason = res?.stopReason ?? null;
+  run.stopReason = run.cancelRequested ? 'cancelled' : (res?.stopReason ?? null);
   noteSession(client.name, client.sessionId, { updatedAt: new Date().toISOString() });
   const restThought = run.thought.slice(run.flushedThought).trim();
   if (restThought) {
@@ -275,7 +298,7 @@ function completeTurn(client, run, text, res, meta) {
   });
   const out = {
     text: client.tracker.streamedText.trim(),
-    stopReason: res?.stopReason,
+    stopReason: run.stopReason,
     sessionId: client.sessionId,
     metrics: client._finishRun(run),
   };
