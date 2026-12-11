@@ -3,10 +3,16 @@ import { discoverProviderModels, getProvider, listProviders, providerClis, provi
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
 
-function usedBy(id, type, scopedWorkspaceId = null) {
+function usedBy(id, type, scopedWorkspaceId = null, scopedThreadKey = null) {
   const prefix = scopedWorkspaceId ? `${scopedWorkspaceId}~` : null;
   return [...pool.values()]
-    .filter((a) => providerChoiceOf(a.spec)?.id === id && (!type || a.type === type) && (!prefix || a.name.startsWith(prefix)))
+    .filter(
+      (a) =>
+        providerChoiceOf(a.spec)?.id === id &&
+        (!type || a.type === type) &&
+        (!prefix || a.name.startsWith(prefix)) &&
+        (!scopedThreadKey || a.name === scopedThreadKey),
+    )
     .map((a) => a.name);
 }
 
@@ -16,8 +22,13 @@ export function providerOps(_ctx) {
   return {
     'provider.list': (args = {}) => {
       const scopedWorkspaceId = args?._scopedWorkspaceId ?? null;
+      const scopedThreadKey = args?._scopedThreadKey ?? null;
       return {
-        providers: listProviders().map((p) => ({ ...p, support: providerSupport(p), usedBy: usedBy(p.id, null, scopedWorkspaceId) })),
+        providers: listProviders().map((p) => ({
+          ...p,
+          support: providerSupport(p),
+          usedBy: usedBy(p.id, null, scopedWorkspaceId, scopedThreadKey),
+        })),
         clis: providerClis(),
       };
     },
@@ -27,13 +38,18 @@ export function providerOps(_ctx) {
     'provider.save': async (spec) => {
       const before = spec?.id ? listProviders().find((p) => p.id === spec.id) : null;
       let droppedTypes = [];
+      let configChanged = false;
       if (before) {
-        const nextTypes = Array.isArray(spec.types) ? spec.types.map(String) : before.types;
+        const nextTypes = spec.types === undefined ? before.types : Array.isArray(spec.types) ? spec.types.map(String) : [];
         const nextEndpoints = spec.endpoints ?? {};
         const nextSupport = new Map(
           providerSupport({ endpoints: nextEndpoints, types: nextTypes }).map((s) => [s.type, s.supported && s.enabled]),
         );
         droppedTypes = before.types.filter((t) => !nextSupport.get(t));
+        configChanged =
+          Boolean(String(spec.apiKey ?? '').trim()) ||
+          JSON.stringify(before.endpoints ?? {}) !== JSON.stringify(nextEndpoints) ||
+          JSON.stringify(before.contexts ?? {}) !== JSON.stringify(spec.contexts ?? before.contexts ?? {});
         const busyDropped = droppedTypes
           .flatMap((t) => usedBy(spec.id, t))
           .filter((key) => {
@@ -50,6 +66,12 @@ export function providerOps(_ctx) {
       const { detached } = droppedTypes.length
         ? await threads.detachThreadsForProvider(spec.id, { types: droppedTypes, reason: 'provider_unsupported' })
         : { detached: [] };
+      if (before && configChanged) {
+        const idleBound = [...pool.values()].filter(
+          (a) => providerChoiceOf(a.spec)?.id === spec.id && a.child && !a.inUse && (a.waitingJobs?.().length ?? 0) === 0,
+        );
+        await Promise.all(idleBound.map((a) => a.shutdown({ clearQueue: false }).catch(() => {})));
+      }
       for (const d of detached) {
         publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
       }

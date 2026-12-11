@@ -15,16 +15,20 @@ import { computeMetrics, computeStats, readAudits, readDaemonLog, readReceipts }
 import * as threads from '../../core/threads/index.mjs';
 import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.mjs';
 
+const clampLimit = (v, fallback, max) => Math.max(1, Math.min(Math.floor(Number(v)) || fallback, max));
+
 export function systemOps(ctx) {
   return {
-    hello: ({ _scopedWorkspaceId } = {}) => ({
+    hello: ({ _scopedWorkspaceId, _scopedThreadKey = null } = {}) => ({
       protocol: ctx.protocol,
       epoch: EPOCH,
       pid: process.pid,
       startedAt: ctx.startedAt,
-      threads: _scopedWorkspaceId
-        ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
-        : [...pool.keys()],
+      threads: _scopedThreadKey
+        ? [...pool.keys()].filter((k) => k === _scopedThreadKey)
+        : _scopedWorkspaceId
+          ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
+          : [...pool.keys()],
       types: Object.keys(AGENTS),
       clis: cliAvailability(),
     }),
@@ -50,11 +54,13 @@ export function systemOps(ctx) {
 
     'auth.login.cancel': ({ cli } = {}) => cancelDeviceLogin({ cli }),
 
-    'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, Math.min(Number(limit) || 500, RING_MAX)),
+    'events.since': ({ afterId, limit } = {}) => eventsSince(afterId, clampLimit(limit, 500, RING_MAX)),
 
-    receipts: ({ limit, workspace } = {}) => ({ receipts: readReceipts(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
+    receipts: ({ limit, workspace, _scopedThreadKey = null } = {}) => ({
+      receipts: readReceipts(clampLimit(limit, 50, 500), workspace ?? null, _scopedThreadKey ?? null),
+    }),
 
-    stats: ({ days, workspace, cwd, limit, _scopedWorkspaceId } = {}) => {
+    stats: ({ days, workspace, cwd, limit, _scopedWorkspaceId, _scopedThreadKey = null } = {}) => {
       const allWs = threads.listWorkspaces();
       const workspacesById = new Map();
       const threadsByKey = new Map();
@@ -67,10 +73,10 @@ export function systemOps(ctx) {
         const matched = threads.listWorkspaces({ cwd });
         targetWs = matched[0]?.id ?? '__none__';
       }
-      return computeStats({ days, workspace: targetWs, limit, threadsByKey, workspacesById });
+      return computeStats({ days, workspace: targetWs, agent: _scopedThreadKey ?? null, limit, threadsByKey, workspacesById });
     },
 
-    audits: ({ limit, workspace } = {}) => ({ audits: readAudits(Math.min(Number(limit) || 50, 500), workspace ?? null) }),
+    audits: ({ limit, workspace } = {}) => ({ audits: readAudits(clampLimit(limit, 50, 500), workspace ?? null) }),
 
     metrics: ({ windowSec } = {}) =>
       computeMetrics({
@@ -78,10 +84,12 @@ export function systemOps(ctx) {
         queues: [...pool.values()].map((a) => ({ agent: a.name, inflight: a.inflight ?? 0, waiting: a.waitingJobs?.().length ?? 0 })),
       }),
 
-    health: ({ _scopedWorkspaceId } = {}) => ({
-      threads: (_scopedWorkspaceId
-        ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
-        : [...pool.keys()]
+    health: ({ _scopedWorkspaceId, _scopedThreadKey = null } = {}) => ({
+      threads: (_scopedThreadKey
+        ? [...pool.keys()].filter((k) => k === _scopedThreadKey)
+        : _scopedWorkspaceId
+          ? [...pool.keys()].filter((k) => k.startsWith(`${_scopedWorkspaceId}~`))
+          : [...pool.keys()]
       ).map((name) => getAgent(name).status()),
     }),
 
@@ -94,7 +102,8 @@ export function systemOps(ctx) {
 
     'cli.effort': ({ type, model, refresh = false, provider } = {}) =>
       probeEffort(type, model, { refresh, provider }).catch((err) => {
-        throw enrichAuthError(type, err, provider ? { providerId: provider } : { channels: channelsForCli(type) });
+        const providerId = typeof provider === 'string' ? provider.trim() : provider?.id ? String(provider.id).trim() : null;
+        throw enrichAuthError(type, err, providerId ? { providerId } : { channels: channelsForCli(type) });
       }),
 
     'role.list': ({ cwd = null } = {}) => ({ roles: listRoles({ cwd }) }),

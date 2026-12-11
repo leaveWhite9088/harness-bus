@@ -40,4 +40,8 @@ export class RulesChannel {
     this.primed.add(sessionId);
     return `${this.text.trim()}\n\n---\n\n${text}`;
   }
+
+  unprime(sessionId) {
+    if (sessionId) this.primed.delete(sessionId);
+  }
 }

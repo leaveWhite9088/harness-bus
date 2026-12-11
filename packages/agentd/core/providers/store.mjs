@@ -71,7 +71,8 @@ export function channelsForCli(cli) {
 }
 
 export function getProvider(id) {
-  const p = load().providers[id];
+  const providers = load().providers;
+  const p = Object.hasOwn(providers, id) ? providers[id] : null;
   if (!p) throw new Error(`unknown provider "${id}"`);
   return withTypes(p);
 }
@@ -126,7 +127,7 @@ function parseValidatedEndpoints(endpoints, old, explicitKey, opLabel, emptyErr)
 export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], contexts, types }) {
   if (!ID_RE.test(String(id ?? ''))) throw new Error('provider id: lowercase letters, digits and "-", at most 32, starting with a letter or digit');
   const data = load({ strict: true });
-  const old = data.providers[id];
+  const old = Object.hasOwn(data.providers, id) ? data.providers[id] : null;
   const explicitKey = String(apiKey ?? '').trim();
   const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is required');
@@ -149,14 +150,15 @@ export function saveProvider({ id, name, apiKey, endpoints = {}, models = [], co
 
 export function removeProvider(id) {
   const data = load({ strict: true });
-  if (!data.providers[id]) throw new Error(`unknown provider "${id}"`);
+  if (!Object.hasOwn(data.providers, id)) throw new Error(`unknown provider "${id}"`);
   delete data.providers[id];
   persist(data);
   return { id, removed: true };
 }
 
 export async function discoverProviderModels({ id, endpoints, apiKey }) {
-  const old = id ? load().providers[id] : null;
+  const providers = id ? load().providers : null;
+  const old = providers && Object.hasOwn(providers, id) ? providers[id] : null;
   const explicitKey = String(apiKey ?? '').trim();
   const key = explicitKey || old?.apiKey;
   if (!key) throw new Error('an API key is needed to list the models');

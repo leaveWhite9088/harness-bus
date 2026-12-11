@@ -3,17 +3,18 @@ import { readFileSync, rmSync } from 'node:fs';
 const SHUTDOWN_MS = 10_000;
 
 function removeOwnedEndpoint(endpointFile) {
-  if (!endpointFile) return;
+  if (!endpointFile) return true;
   try {
     const raw = readFileSync(endpointFile, 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed?.pid && parsed.pid !== process.pid) return;
+    if (parsed?.pid && parsed.pid !== process.pid) return false;
   } catch {
   }
   try {
     rmSync(endpointFile, { force: true });
   } catch {
   }
+  return true;
 }
 
 export function startLifecycle({
@@ -42,8 +43,8 @@ export function startLifecycle({
     }
     const owns = typeof ownsEndpoint === 'function' ? Boolean(ownsEndpoint()) : Boolean(ownsEndpoint);
     if (owns) {
-      removeOwnedEndpoint(endpointFile);
-      if (socketPath && process.platform !== 'win32') {
+      const removedOwn = removeOwnedEndpoint(endpointFile);
+      if (removedOwn && socketPath && process.platform !== 'win32') {
         try {
           rmSync(socketPath, { force: true });
         } catch {

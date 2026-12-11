@@ -205,6 +205,7 @@ async function executeRun(params, sock) {
   }
 
   let resolvedMeta = null;
+  let createdThread = false;
   if (!targetKey) {
     if (!cwd) throw new Error('thread key or cwd is required');
     let res;
@@ -232,6 +233,7 @@ async function executeRun(params, sock) {
     }
     targetKey = res.key;
     resolvedMeta = res.thread;
+    createdThread = Boolean(res.created);
     publish(allocEvent('threads.changed', { workspaceId: res.thread.workspaceId, thread: targetKey }));
   }
 
@@ -304,15 +306,27 @@ async function executeRun(params, sock) {
     let effectiveCwd;
     if (prep?.isolated) {
       const wsSlotRoot = threads.worktreeWorkspaceRoot(found.th) || found.th.isolation.slotPath;
-      if (dir !== undefined && dir !== null && String(dir).trim() !== '' && !resolvedMeta) {
-        effectiveCwd = threads.resolveInside(wsSlotRoot, isAbsolute(String(dir)) ? resolve(String(dir)) : resolve(wsSlotRoot, String(dir)));
+      if (dir !== undefined && dir !== null && String(dir).trim() !== '' && !createdThread) {
+        let relTarget = String(dir);
+        if (isAbsolute(relTarget)) {
+          try {
+            relTarget = threads.relativeInside(found.ws.root, relTarget);
+          } catch {
+          }
+        } else if (cwd) {
+          try {
+            const baseCwd = threads.resolveInside(found.ws.root, cwd);
+            relTarget = threads.relativeInside(found.ws.root, resolve(baseCwd, relTarget));
+          } catch {
+          }
+        }
+        effectiveCwd = threads.resolveInside(wsSlotRoot, isAbsolute(relTarget) ? resolve(relTarget) : resolve(wsSlotRoot, relTarget));
       } else {
         effectiveCwd = prep.cwd;
       }
-    } else if (resolvedMeta) {
+    } else if (createdThread && resolvedMeta) {
       effectiveCwd = resolvedMeta.cwd;
     } else if (found) {
-      // A thread stays anchored to the directory where it was created unless `dir` is explicitly given.
       const boundCwd = threads.resolveInside(found.ws.root, found.th.dir || '.');
       if (dir !== undefined && dir !== null && String(dir).trim() !== '') {
         const baseCwd = cwd ? threads.resolveInside(found.ws.root, cwd) : found.ws.root;
@@ -368,11 +382,15 @@ async function executeRun(params, sock) {
         if (rec) rec.reply = reply;
         payloadResult = { ...result, reply };
       }
+      const isCancelled =
+        error?.kind === 'cancelled' ||
+        payloadResult?.stopReason === 'cancelled' ||
+        payloadResult?.metrics?.outcome === 'cancelled';
       const isolation = prep?.isolated
         ? await threads
             .finishThreadIsolationTurn(a.name, {
-              ok: !error,
-              cancelled: error?.kind === 'cancelled',
+              ok: !error && !isCancelled,
+              cancelled: isCancelled,
               neverStarted: Boolean(error?.neverStarted),
               error,
             })
@@ -515,8 +533,12 @@ export function runOps(_ctx) {
           const item = typeof t === 'string' ? { cli: t } : t;
           const itemPrompt = item.prompt || prompt;
           const itemAsync = Boolean(item.async ?? isAsync);
-          const itemIsolate = item.isolate !== undefined ? item.isolate : item.worktree !== undefined ? item.worktree : topIsolate;
-          const itemBase = item.baseRef ?? item.base ?? topBase;
+          const hasItemIso = item.isolate !== undefined || item.worktree !== undefined;
+          const hasItemBase = item.baseRef !== undefined || item.base !== undefined;
+          const rawItemIso = item.isolate !== undefined ? item.isolate : item.worktree;
+          const rawItemBase = item.baseRef ?? item.base;
+          const itemIsolate = hasItemIso ? rawItemIso : hasItemBase && topIsolate === false ? undefined : topIsolate;
+          const itemBase = hasItemBase ? rawItemBase : rawItemIso === false ? undefined : topBase;
           return executeRun(
             {
               ...(item.thread ? { thread: item.thread } : {}),
@@ -626,7 +648,7 @@ export function runOps(_ctx) {
               const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
               const waitProv = providerIdOf(owner, threads.findThreadByKey(owner.name)?.th ?? null);
               const authHint = failed && !hasAuthHint(errMsg) ? formatAuthHint(owner.type, errMsg, authHintOpts(owner.type, waitProv)) : null;
-              const ownerView = threads.getThreadView(owner.name);
+              const ownerView = threads.findThreadByKey(owner.name) ? threads.getThreadView(owner.name) : null;
               const waitIso = ownerView?.isolation
                 ? {
                     ...ownerView.isolation,
@@ -705,9 +727,11 @@ export function runOps(_ctx) {
           if (!inScope(ev.agent ?? owner?.name)) return;
           const cliName = ev.cli ?? owner?.type ?? null;
           const waitProv = ev.providerId ?? providerIdOf(owner, ev.agent ? threads.findThreadByKey(ev.agent)?.th ?? null : null);
-          const authHint = ev.error && !hasAuthHint(ev.error) ? formatAuthHint(cliName, ev.error, authHintOpts(cliName, waitProv)) : null;
+          const cancelledResult = !ev.error && (ev.result?.stopReason === 'cancelled' || ev.result?.metrics?.outcome === 'cancelled');
+          const waitErr = ev.error ?? (cancelledResult ? 'cancelled' : null);
+          const authHint = waitErr && !hasAuthHint(waitErr) ? formatAuthHint(cliName, waitErr, authHintOpts(cliName, waitProv)) : null;
           finish({
-            reason: ev.error ? 'error' : 'done',
+            reason: waitErr ? 'error' : 'done',
             jobId: ev.jobId,
             thread: ev.agent ?? null,
             topic: ev.topic ?? null,
@@ -715,7 +739,7 @@ export function runOps(_ctx) {
             cli: cliName,
             ...(waitProv ? { providerId: waitProv } : {}),
             ...(ev.isolation ? { isolation: ev.isolation } : {}),
-            error: ev.error ?? null,
+            error: waitErr,
             ...(authHint ? { authHint } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,
           });

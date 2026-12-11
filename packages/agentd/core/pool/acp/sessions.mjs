@@ -20,6 +20,7 @@ function isDeadOrCancelled(agent, err) {
   return Boolean(
     agent?._shuttingDown ||
       agent?._disposed ||
+      agent?.run?.cancelRequested ||
       err?.stopped ||
       err?.forced ||
       err?.kind === 'cancelled' ||

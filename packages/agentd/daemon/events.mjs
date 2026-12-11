@@ -80,6 +80,7 @@ export function publishLive(event, payload) {
 }
 
 export function subscribe(sock, jobId) {
+  if (!sock || sock.destroyed || !clients.has(sock)) return;
   if (jobId === '*') {
     allSubscribers.add(sock);
     return;
@@ -100,14 +101,14 @@ export function unsubscribe(sock, jobId) {
 }
 
 export function eventsSince(afterId, limit = 500) {
-  if (!afterId) return { reset: false, epoch: EPOCH, events: ring.slice(-limit), hasMore: ring.length > limit };
+  const safeLimit = Math.max(1, Math.min(Math.floor(Number(limit)) || 500, RING_MAX));
+  if (!afterId) return { reset: false, epoch: EPOCH, events: ring.slice(-safeLimit), hasMore: ring.length > safeLimit };
 
   const dash = String(afterId).lastIndexOf('-');
   const epoch = dash > 0 ? String(afterId).slice(0, dash) : null;
   const fromSeq = dash > 0 ? Number(String(afterId).slice(dash + 1)) : NaN;
 
   if (epoch !== EPOCH || !Number.isFinite(fromSeq)) {
-    // Different daemon lifetime: the caller must reload history from receipts.
     return { reset: true, epoch: EPOCH, events: [], reason: 'epoch-mismatch' };
   }
 
@@ -116,7 +117,7 @@ export function eventsSince(afterId, limit = 500) {
   }
 
   const newer = ring.filter((e) => e.seq > fromSeq);
-  return { reset: false, epoch: EPOCH, events: newer.slice(0, limit), hasMore: newer.length > limit };
+  return { reset: false, epoch: EPOCH, events: newer.slice(0, safeLimit), hasMore: newer.length > safeLimit };
 }
 
 export const addClient = (sock) => clients.add(sock);

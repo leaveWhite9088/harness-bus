@@ -134,28 +134,38 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
   };
 
   const onBound = () => {
-    releaseRecoveryLock();
-    if (!isTcp && process.platform !== 'win32') {
-      try { chmodSync(pipe, 0o600); } catch (err) { log('could not restrict unix socket permissions:', err.message); }
-    }
-    const addr = server.address();
-    const boundPort = isTcp && typeof addr === 'object' && addr ? addr.port : port;
-    const boundHost = isTcp && typeof addr === 'object' && addr ? addr.address : bindHost;
-    const endpoint = isTcp ? `${boundHost}:${boundPort}` : pipe;
     try {
-      atomicWriteJson(endpointFile, {
-        ...info,
-        transport: isTcp ? 'tcp' : 'pipe',
-        path: isTcp ? undefined : pipe,
-        host: isTcp ? boundHost : undefined,
-        port: isTcp ? boundPort : undefined,
-        pid: process.pid,
-        endpoint,
-      });
-    } catch (err) {
-      log('could not publish endpoint file:', err.message);
+      if (!isTcp && process.platform !== 'win32') {
+        try { chmodSync(pipe, 0o600); } catch (err) { log('could not restrict unix socket permissions:', err.message); }
+      }
+      const addr = server.address();
+      const boundPort = isTcp && typeof addr === 'object' && addr ? addr.port : port;
+      const boundHost = isTcp && typeof addr === 'object' && addr ? addr.address : bindHost;
+      const endpoint = isTcp ? `${boundHost}:${boundPort}` : pipe;
+      try {
+        onListening(endpoint);
+      } catch (err) {
+        log('startup failed:', err?.stack ?? err?.message ?? String(err));
+        try { server.close(); } catch {}
+        releaseRecoveryLock();
+        process.exit(1);
+      }
+      try {
+        atomicWriteJson(endpointFile, {
+          ...info,
+          transport: isTcp ? 'tcp' : 'pipe',
+          path: isTcp ? undefined : pipe,
+          host: isTcp ? boundHost : undefined,
+          port: isTcp ? boundPort : undefined,
+          pid: process.pid,
+          endpoint,
+        });
+      } catch (err) {
+        log('could not publish endpoint file:', err.message);
+      }
+    } finally {
+      releaseRecoveryLock();
     }
-    onListening(endpoint);
   };
 
   const listen = () => (isTcp ? server.listen(port, bindHost, onBound) : server.listen(pipe, onBound));
