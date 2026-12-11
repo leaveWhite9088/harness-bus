@@ -69,6 +69,15 @@
       "rules": {
         "no-control-regex": "off"
       }
+    },
+    {
+      "files": [
+        "site/**/*.mjs"
+      ],
+      "env": {
+        "browser": true,
+        "node": false
+      }
     }
   ]
 }

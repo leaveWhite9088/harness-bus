@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Harness Bus — 留在顺手的客户端里，一句话调度本机多款原生 CLI</title>
+    <meta
+      name="description"
+      content="留在你最顺手的 AI 编程客户端里，一句话调度本机多款原生 CLI 接力排障、并行会审或长线开发——完整保留各家原装实力，告别切窗口复制粘贴与套壳妥协。"
+    />
+    <meta property="og:title" content="Harness Bus — 留在顺手的客户端里，一句话调度本机多款原生 CLI" />
+    <meta
+      property="og:description"
+      content="Stay in your favorite AI coding client and summon local native CLIs for relay coding, parallel review, or unattended long-horizon loops — zero wrappers, zero window-switching."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="./media/web-ui-dashboard.png" />
+    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
+    <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('hbus-site-theme');
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          document.documentElement.setAttribute('data-theme', saved === 'dark' || saved === 'light' ? saved : prefersDark ? 'dark' : 'light');
+        } catch (_e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-graph-paper">
+    <a class="skip-link" href="#main" data-i18n="skipToMain">跳至主要内容</a>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#top" aria-label="Harness Bus">
+          <img class="brand-mark show-light" src="./assets/logo.png" alt="" width="32" height="32" />
+          <img class="brand-mark show-dark" src="./assets/logo-dark.png" alt="" width="32" height="32" />
+          <span class="brand-name">Harness Bus</span>
+          <span class="brand-version" id="nav-version">v0.2.7</span>
+        </a>
+
+        <nav class="topnav" aria-label="Primary navigation">
+          <a href="#advantages" data-i18n="navAdvantages">核心优势</a>
+          <a href="#scenarios" data-i18n="navScenarios">适用场景</a>
+          <a href="#ecosystem" data-i18n="navEcosystem">原生工具</a>
+          <a href="#quickstart" data-i18n="navQuickstart">60 秒上手</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <button type="button" class="ctl-text" id="lang-toggle" aria-label="Switch language">
+            <span id="lang-label">EN</span>
+          </button>
+          <button type="button" class="ctl-icon" id="theme-toggle" aria-label="Toggle color theme" title="Toggle theme">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"></path>
+            </svg>
+          </button>
+          <a
+            class="ctl-github"
+            href="https://github.com/leaveWhite9088/harness-bus"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.1-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.95 10.95 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.07.78 2.15 0 1.56-.01 2.81-.01 3.19 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"></path>
+            </svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ==================== HERO: CLASSIC CLIENT-WINDOW SHOWCASE ==================== -->
+      <section class="hero" id="top">
+        <div class="container">
+          <div class="hero-header">
+            <div class="hero-icon-strip" aria-label="Native clients">
+              <span class="hero-icons" id="hero-brand-icons" aria-hidden="true"></span>
+              <span class="hero-kicker-label" id="hero-kicker-text" data-i18n="heroKicker">在你已有的客户端里直接使用 · 原生直连 11 款工具</span>
+            </div>
+
+            <h1 class="hero-title">
+              <span class="hero-line" data-i18n="heroLine1">留在顺手的客户端里，</span>
+              <span class="hero-line">
+                <span data-i18n="heroLine2Prefix">一句话调度本机</span><span class="hero-mark"><span data-i18n="heroLine2Mark">多款原生 CLI</span><svg class="sketch-underline" viewBox="0 0 220 12" preserveAspectRatio="none" aria-hidden="true"><path d="M3 8.5 C 52 3, 128 10.5, 178 5.8 S 208 4.2, 217 7.6" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"></path><path d="M10 10.8 C 72 6.8, 146 11.4, 211 7.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity="0.45"></path></svg></span><span data-i18n="heroLine2Suffix">。</span>
+              </span>
+            </h1>
+
+            <p class="hero-lead" data-i18n="heroLead">
+              不用切窗口、不用复制粘贴，直接让本机多款原装工具帮你并行审代码、隔离写功能、跨端生图，或者离桌跑完数小时闭环。
+            </p>
+
+            <div class="hero-actions">
+              <a class="btn-primary" href="#quickstart" data-i18n="heroCtaStart">60 秒开始使用</a>
+              <button type="button" class="btn-ghost" id="open-video-btn">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5.14v14l11-7-11-7z"></path>
+                </svg>
+                <span data-i18n="heroCtaVideo">观看 27 秒实机演示</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Classic Studio Client Switcher + Single Authentic Window -->
+          <div class="client-showcase">
+            <div class="client-switcher-row">
+              <span class="client-switcher-hint" data-i18n="clientSwitchHint">不想折腾编排工具？留在你顺手的任意客户端里就能用</span>
+              <div class="client-switcher" id="hero-client-switcher" role="tablist" aria-label="Choose your coding client"></div>
+            </div>
+
+            <div class="client-window" id="hero-client-window" data-client="agy">
+              <div class="cw-bar">
+                <span class="cw-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <div class="cw-title-wrap" id="cw-title-wrap"></div>
+                <span class="cw-status">
+                  <span class="cw-status-dot" aria-hidden="true"></span>
+                  <span data-i18n="cwBusReady">Harness Bus 已就绪</span>
+                </span>
+              </div>
+              <div class="cw-body" id="cw-body"></div>
+              <div class="cw-foot">
+                <span id="cw-foot-left"></span>
+                <span id="cw-foot-right"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== CORE ADVANTAGES ==================== -->
+      <section class="section" id="advantages">
+        <div class="container">
+          <div class="section-intro">
+            <h2 class="section-title" data-i18n="advHeading">为什么选 Harness Bus</h2>
+            <p class="section-desc" data-i18n="advSub">
+              模型自己的原生 Harness 总是最适合自己的。我们不造新壳子，只把你本机装好的多款原装工具变成随时听指挥的协同团队。
+            </p>
+          </div>
+
+          <!-- Clean edge-to-edge real screenshots (zero card-in-card padding) -->
+          <div class="proof-rows">
+            <div class="proof-row">
+              <div class="proof-copy">
+                <h3 class="proof-title" data-i18n="proof1Title">一句话并发调度，主对话永远清爽</h3>
+                <p class="proof-text" data-i18n="proof1Body">
+                  不用背复杂参数，直接用日常大白话把任务拆给多家原装工具。后台自动剥离冗长思考与终端刷屏，只把 3000 字内精炼结论汇回当前对话，完整过程独立存档随时复盘。
+                </p>
+              </div>
+              <button
+                type="button"
+                class="proof-media"
+                data-lightbox-src="./assets/features/fanout.jpg"
+                data-lightbox-caption-zh="在原生客户端里一句话调度多款工具并行会审并回传精炼汇总"
+                data-lightbox-caption-en="Delegating a parallel review across multiple native CLIs in plain language"
+                aria-label="Zoom parallel review screenshot"
+              >
+                <picture>
+                  <source srcset="./assets/features/fanout.webp" type="image/webp" />
+                  <img id="fanout-img" src="./assets/features/fanout.jpg" alt="一句话并发会审实景" loading="lazy" />
+                </picture>
+              </button>
+            </div>
+
+            <div class="proof-row proof-row-reverse">
+              <div class="proof-copy">
+                <h3 class="proof-title" data-i18n="proof2Title">平时隐身零打扰，跑偏时一键弹开接管</h3>
+                <p class="proof-text" data-i18n="proof2Body">
+                  日常完全藏在后台不抢注意力；遇到跑很久的大任务、想看清每一步思考与工具调用，或发现方向跑偏时，随时拉起轻量仪表盘全局盯盘，也能直接在底部插话纠偏。
+                </p>
+              </div>
+              <button
+                type="button"
+                class="proof-media"
+                data-lightbox-src="./media/web-ui-dashboard.png"
+                data-lightbox-caption-zh="工程方格纸风格的轻量浏览器仪表盘（hbus ui）"
+                data-lightbox-caption-en="Lightweight graph-paper dashboard for live inspection and takeover"
+                aria-label="Zoom dashboard screenshot"
+              >
+                <img id="webui-img" src="./media/web-ui-dashboard.png" alt="轻量仪表盘实景" loading="lazy" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Hairline comparison matrix directly on graph paper (zero cards) -->
+          <div class="compare-block">
+            <div class="compare-head">
+              <h3 class="compare-title" data-i18n="cmpTitle">和常见多模型玩法有什么不同</h3>
+              <p class="compare-sub" data-i18n="cmpSub">
+                不用折腾改包分身，不局限于某两款工具绑定，也不止于一次性的“顺口问一句”。
+              </p>
+            </div>
+            <div class="compare-scroll">
+              <table class="compare-table" id="compare-table"></table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== USE CASES / SCENARIOS ==================== -->
+      <section class="section" id="scenarios">
+        <div class="container">
+          <div class="section-intro">
+            <h2 class="section-title" data-i18n="scHeading">这些场景，单靠一个模型真的不够用</h2>
+            <p class="section-desc" data-i18n="scSub">
+              从“懂人话指挥 + 狠干活执行”的日常双排，到离开电脑跑数小时长程闭环与科研实验，看看多模型各司其职有多顺手。
+            </p>
+          </div>
+
+          <div class="scenario-tabs" id="scenario-tabs" role="tablist" aria-label="Use cases"></div>
+
+          <div class="scenario-stage" id="scenario-stage">
+            <div class="scenario-left">
+              <p class="scenario-lead" id="sc-summary"></p>
+              <blockquote class="scenario-quote">
+                <p id="sc-prompt"></p>
+                <button type="button" class="quote-copy" id="sc-copy-btn" data-i18n="copyQuote">复制这句话</button>
+              </blockquote>
+            </div>
+            <div class="scenario-right">
+              <div class="scenario-clis" id="sc-clis"></div>
+              <ol class="scenario-flow" id="sc-flow"></ol>
+              <p class="scenario-outcome" id="sc-outcome"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== CLI ECOSYSTEM (README-STYLE PURE BADGE WALL) ==================== -->
+      <section class="section section-center" id="ecosystem">
+        <div class="container">
+          <div class="section-intro section-intro-center">
+            <h2 class="section-title" id="eco-heading" data-i18n="ecoHeading">原生直连 11 款主流工具，持续扩展</h2>
+            <p class="section-desc" data-i18n="ecoSub">
+              已实测覆盖主流 npm 与独立二进制原生 CLI，绝大多数支持进程级无痕第三方中转渠道，也完整兼容各家官方自带登录。
+            </p>
+          </div>
+
+          <div class="badge-wall" id="badge-wall" aria-label="Supported native CLIs"></div>
+
+          <p class="eco-footnote">
+            <a
+              href="https://github.com/leaveWhite9088/harness-bus#cli-matrix"
+              target="_blank"
+              rel="noopener noreferrer"
+              id="eco-matrix-link"
+              data-i18n="ecoMatrixLink"
+            >
+              在 GitHub 查看各工具已验证版本与安装登录速查
+            </a>
+          </p>
+        </div>
+      </section>
+
+      <!-- ==================== 60-SECOND QUICKSTART ==================== -->
+      <section class="section section-center" id="quickstart">
+        <div class="container">
+          <div class="section-intro section-intro-center">
+            <h2 class="section-title" data-i18n="qsHeading">60 秒开始使用</h2>
+            <p class="section-desc" data-i18n="qsSub">
+              仅需 Node.js 22+ 与本机任意一款已登录的原生 CLI。装完直接回原客户端对话，不用改私有配置，也不用重启。
+            </p>
+          </div>
+
+          <div class="quickstart-box">
+            <div class="qs-tabs" role="tablist" aria-label="Install method">
+              <button type="button" class="qs-tab is-active" role="tab" aria-selected="true" data-qs-mode="ai" data-i18n="qsTabAi">
+                发给正在用的 AI 自动装（推荐）
+              </button>
+              <button type="button" class="qs-tab" role="tab" aria-selected="false" data-qs-mode="cli" data-i18n="qsTabCli">
+                手动终端两行安装
+              </button>
+            </div>
+
+            <div class="qs-panel">
+              <div class="qs-command" id="qs-command-display"></div>
+              <button type="button" class="btn-primary qs-copy" id="qs-copy-btn" data-i18n="copyPrompt">
+                复制提示词
+              </button>
+            </div>
+
+            <p class="qs-hint" id="qs-hint"></p>
+          </div>
+
+          <div class="qs-extra-links">
+            <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/SETUP_FOR_AI.md" target="_blank" rel="noopener noreferrer" data-i18n="linkSetup">
+              阅读 AI 自动安装指南
+            </a>
+            <span aria-hidden="true">·</span>
+            <a href="https://github.com/leaveWhite9088/harness-bus#60-%E7%A7%92%E4%B8%8A%E6%89%8B" target="_blank" rel="noopener noreferrer" id="qs-cli-ref-link" data-i18n="linkCmdRef">
+              查看终端命令速查
+            </a>
+            <span aria-hidden="true">·</span>
+            <span class="qs-uninstall-note" data-i18n="qsUninstall">随时可运行 hbus uninstall 一秒无痕卸载</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-left">
+          <img class="brand-mark show-light" src="./assets/logo.png" alt="" width="24" height="24" />
+          <img class="brand-mark show-dark" src="./assets/logo-dark.png" alt="" width="24" height="24" />
+          <strong>Harness Bus</strong>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <span class="footer-note">MIT License</span>
+        </div>
+
+        <div class="footer-links">
+          <a href="https://github.com/leaveWhite9088/harness-bus" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus" target="_blank" rel="noopener noreferrer">npm</a>
+          <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/SETUP_FOR_AI.md" target="_blank" rel="noopener noreferrer" data-i18n="footerSetup">安装指南</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Image Lightbox Modal -->
+    <div class="modal-backdrop" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
+      <div class="modal-box modal-box-image">
+        <div class="modal-head">
+          <p class="modal-title" id="lightbox-caption"></p>
+          <button type="button" class="modal-close" data-close-modal="lightbox" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body-image">
+          <img id="lightbox-img" src="" alt="" />
+        </div>
+      </div>
+    </div>
+
+    <!-- 27s Walkthrough Video Modal -->
+    <div class="modal-backdrop" id="video-modal" role="dialog" aria-modal="true" aria-labelledby="video-modal-title" hidden>
+      <div class="modal-box modal-box-video">
+        <div class="modal-head">
+          <p class="modal-title" id="video-modal-title" data-i18n="videoTitle">27 秒实机演示 · 一句话并行会审与仪表盘接管</p>
+          <button type="button" class="modal-close" data-close-modal="video-modal" aria-label="Close">×</button>
+        </div>
+        <div class="modal-body-video">
+          <video id="demo-video" controls playsinline preload="metadata"></video>
+          <p class="video-fallback">
+            <span data-i18n="videoFallbackText">若当前网络无法直连 GitHub 视频资源，也可前往仓库主页查看：</span>
+            <a id="video-fallback-link" href="https://github.com/leaveWhite9088/harness-bus" target="_blank" rel="noopener noreferrer" data-i18n="videoFallbackLink">
+              在 GitHub 上查看演示
+            </a>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
