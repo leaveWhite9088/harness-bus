@@ -142,7 +142,11 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 
 ## Get Started in 60 Seconds
 
-> **Easiest way (Recommended)**: Send this single sentence to whichever AI coding agent you already use — it will install, verify, and set everything up for you:<br />**"Please install `@leavewhite9088/harness-bus` and initialize it following `SETUP_FOR_AI.md`."**
+**Easiest way (Recommended)**: Copy and send this single sentence to whichever AI coding agent you already use — it will install, verify, and set everything up for you (keeping the quotes around the scoped package name prevents `@`-mention input boxes from turning it into a broken file reference):
+
+```text
+Please globally install the npm package "@leavewhite9088/harness-bus" and initialize it following its SETUP_FOR_AI.md.
+```
 
 Or run two commands yourself (requires [Node.js 22+](https://nodejs.org) and one or more logged-in local coding CLIs):
 
