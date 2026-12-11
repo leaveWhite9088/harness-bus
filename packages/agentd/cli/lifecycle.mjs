@@ -7,7 +7,7 @@ import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, splitListArg, strVal, winCmdSpec, withDaemon } from './common.mjs';
 import { formatStats } from './format.mjs';
-import { formatSkillInstallLines, formatSkillStatusLines, installSkills, statusSkills, uninstallSkills } from './skill-install.mjs';
+import { formatSkillInstallLines, formatSkillStatusLines, installSkills, skillTargets, statusSkills, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
 async function isHarnessBusDashboardListening(port) {
@@ -18,7 +18,7 @@ async function isHarnessBusDashboardListening(port) {
     });
     if (!r.ok) return false;
     const data = await r.json().catch(() => null);
-    return Boolean(data && (data.ok === true || data.service === 'harness-bus' || Array.isArray(data.threads)));
+    return Boolean(data && (data.service === 'harness-bus' || (data.ok === true && Array.isArray(data.threads))));
   } catch {
     return false;
   }
@@ -73,6 +73,15 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   }
 
   if (cmd === 'init') {
+    const onlyTargets = flags.targets !== undefined ? splitListArg(flags.targets, { unique: true }) : null;
+    if (onlyTargets !== null) {
+      const known = new Set(skillTargets().map((t) => t.id));
+      const unknown = onlyTargets.filter((id) => !known.has(id));
+      if (!onlyTargets.length || unknown.length) {
+        io.err(`无效技能目标 --targets: ${unknown.length ? unknown.join(', ') : '(空)'}；可选: ${[...known].join(', ')}`);
+        return 2;
+      }
+    }
     const pre = await runPreflightAsync(['write', '--json']);
     const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout, error: pre.stderr });
     const preflightError =
@@ -80,7 +89,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const skillRows = installSkills({
       all: Boolean(flags.all),
       resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
-      onlyTargets: flags.targets ? splitListArg(flags.targets, { unique: true }) : null,
+      onlyTargets,
     });
     let hello = null;
     let daemonError = null;
@@ -264,8 +273,11 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   }
 
   if (cmd === 'ui') {
-    const rawPort = flags.port !== undefined && flags.port !== true ? flags.port : process.env.BACKEND_PORT ?? 8787;
-    const port = Number(rawPort);
+    const rawPort =
+      flags.port !== undefined && flags.port !== true
+        ? String(flags.port).trim()
+        : process.env.BACKEND_PORT?.trim() || '8787';
+    const port = rawPort ? Number(rawPort) : NaN;
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       io.err(`无效端口号: "${rawPort}"，请指定 1-65535 之间的整数，例如: hbus ui --port 8788`);
       return 2;
@@ -369,7 +381,11 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   if (cmd === 'restart') {
     const script = join(AGENTD_ROOT, 'scripts', 'restart-daemon.mjs');
     const r = spawnSync(process.execPath, [script], { stdio: 'inherit', env: process.env });
-    return r.status ?? 0;
+    if (r.error) {
+      io.err(`重启守护进程失败: ${r.error.message}`);
+      return 1;
+    }
+    return r.status ?? 1;
   }
 
   if (cmd === 'stop') {
@@ -378,7 +394,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       print({ running: false, stopping: false }, '守护进程当前未运行。');
       return 0;
     }
-    const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false });
+    const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false, allowProtocolMismatch: true });
     print(res, `守护进程正在停止 (pid ${res.pid})。`);
     return 0;
   }
@@ -422,15 +438,16 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       }
     }
 
+    const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     const explicitTarget = typeof flags.tag === 'string' ? flags.tag : typeof flags.to === 'string' ? flags.to : null;
     let target = explicitTarget || 'latest';
     if (!explicitTarget) {
       const checkRes = await checkForUpdate({ currentVersion, force: true, timeoutMs: 4000 });
       if (checkRes.ok && !checkRes.hasUpdate && !flags.force) {
-        const skillRows = installSkills({ resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']) });
+        const skillRows = installSkills({ resetCustom: wantResetCustom });
         print(
-          { ok: true, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows },
-          `当前已是最新版本 (${currentVersion})，已同步官方主技能、默认路由表与实战手册（个人 custom.md 已保留）。`,
+          { ok: true, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows, resetCustom: wantResetCustom },
+          `当前已是最新版本 (${currentVersion})，已同步官方主技能、默认路由表与实战手册（${wantResetCustom ? '个人 custom.md 已重置' : '个人 custom.md 已保留'}）。`,
         );
         return 0;
       }
@@ -455,7 +472,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       return inst.status ?? 1;
     }
 
-    if (target !== 'latest') {
+    if (!explicitTarget && target !== 'latest') {
       try {
         writeUpdateCache({ checkedAt: Date.now(), latest: target });
       } catch {}
@@ -465,7 +482,6 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const useLocalHbusEntry = installPrefix !== null && existsSync(localHbusEntry);
     const hbusBin = useLocalHbusEntry ? process.execPath : process.platform === 'win32' ? 'hbus.cmd' : 'hbus';
     const hbusEntryArgs = useLocalHbusEntry ? [localHbusEntry] : [];
-    const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
     // Restart the old daemon first so the upgraded hbus init connects to the matching protocol version.
     const upgradeEnv = { ...process.env, HBUS_NO_UPDATE_CHECK: '1' };
     let restartExitCode = 0;
@@ -497,14 +513,23 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   }
 
   if (cmd === 'uninstall') {
+    const onlyTargets = flags.targets !== undefined ? splitListArg(flags.targets, { unique: true }) : null;
+    if (onlyTargets !== null) {
+      const known = new Set(skillTargets().map((t) => t.id));
+      const unknown = onlyTargets.filter((id) => !known.has(id));
+      if (!onlyTargets.length || unknown.length) {
+        io.err(`无效技能目标 --targets: ${unknown.length ? unknown.join(', ') : '(空)'}；可选: ${[...known].join(', ')}`);
+        return 2;
+      }
+    }
     const removed = uninstallSkills({
-      onlyTargets: flags.targets ? splitListArg(flags.targets, { unique: true }) : null,
+      onlyTargets,
       purgeCustom: Boolean(flags.force),
     });
     let stopped = false;
     if (await isRunning()) {
       try {
-        await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false });
+        await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false, allowProtocolMismatch: true });
         stopped = true;
       } catch {
       }

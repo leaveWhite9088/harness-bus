@@ -81,7 +81,7 @@ export function readPackage(root, name) {
 function summarizeDetected(w, found) {
   const healthy = found.filter((f) => !f.broken);
   const candidates = healthy.length > 0 ? healthy : found;
-  const pick = candidates.find((f) => f.version === w.version) ?? candidates[0] ?? null;
+  const pick = candidates.find((f) => f.explicit) ?? candidates.find((f) => f.version === w.version) ?? candidates[0] ?? null;
   let status = 'missing';
   let missingPlatformDeps = [];
   if (pick) {
@@ -138,16 +138,16 @@ export function detectBinaries(wanted, dirs, { env = process.env, readVersion = 
     const seen = new Set();
     const found = [];
     const match = w.match ?? null;
-    const push = (file, source) => {
+    const push = (file, source, { explicit = false } = {}) => {
       const k = normPathKey(file, platform);
       if (seen.has(k)) return;
       seen.add(k);
       const probed = readVersion === readBinaryVersion ? readBinaryVersion(file, spawnSync, match) : readVersion(file, match);
       if (probed && typeof probed === 'object' && probed.rejected) return;
-      found.push({ dir: file, version: typeof probed === 'string' ? probed : null, source });
+      found.push({ dir: file, version: typeof probed === 'string' ? probed : null, source, ...(explicit ? { explicit: true } : {}) });
     };
     const envKey = binaryEnvKey(w.name);
-    if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey);
+    if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey, { explicit: true });
     for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
       for (const file of findBinaries(d.path, w.name, platform)) push(file, d.label);
     }

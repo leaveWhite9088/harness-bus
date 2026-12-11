@@ -26,7 +26,7 @@ const stopOnly = args.includes('--stop-only');
 
 let c = null;
 try {
-  c = await connect({ spawnOnDemand: false });
+  c = await connect({ spawnOnDemand: false, allowProtocolMismatch: true });
 } catch {
 }
 

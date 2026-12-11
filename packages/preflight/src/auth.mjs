@@ -26,7 +26,7 @@ function stripAnsi(s) {
 
 function splitKeyWords(key) {
   return String(key)
-    .split(/[^A-Za-z0-9]+|(?=[A-Z])/)
+    .split(/[^A-Za-z0-9]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/)
     .map((w) => w.toLowerCase())
     .filter(Boolean);
 }

@@ -35,10 +35,20 @@ function inferSupportsProvider(r) {
  */
 function providerMatchesCli(p, r, supportsProvider) {
   if (!p?.id || !r?.type) return false;
-  if (Array.isArray(p.types)) return p.types.includes(r.type);
+  if (Array.isArray(p.support)) {
+    const entry = p.support.find((s) => s.type === r.type);
+    if (entry) return Boolean(entry.supported && entry.enabled);
+  }
+  if (Array.isArray(p.types) && !p.types.includes(r.type)) return false;
   if (!supportsProvider) return false;
   const cliProtos = Array.isArray(r.providerProtocols) ? r.providerProtocols : [];
-  const provProtos = Array.isArray(p.protocols) ? p.protocols : [];
+  const provProtos = Array.isArray(p.protocols)
+    ? p.protocols
+    : p.endpoints && typeof p.endpoints === 'object'
+      ? Object.entries(p.endpoints)
+          .filter(([, url]) => typeof url === 'string' && url.trim())
+          .map(([proto]) => proto)
+      : [];
   if (!provProtos.length) return true;
   return cliProtos.length ? provProtos.some((proto) => cliProtos.includes(proto)) : true;
 }
@@ -206,7 +216,7 @@ function checkSubFlags(sub, flags, io) {
 function parseTimeoutSec(raw, fallback = null) {
   if (raw == null || raw === '') return { ok: true, value: fallback };
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? { ok: true, value: Math.round(n) } : { ok: false, error: `参数 --timeout 必须为正整数秒数，收到: "${raw}"` };
+  return Number.isInteger(n) && n >= 1 ? { ok: true, value: n } : { ok: false, error: `参数 --timeout 必须为正整数秒数，收到: "${raw}"` };
 }
 
 export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon = false } = {}) {

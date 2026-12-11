@@ -199,8 +199,18 @@ export function uninstallSkills({ homeDir = homedir(), env, onlyTargets = null, 
     }
     const cur = readTextSafe(t.customFile);
     if (!purgeCustom && cur !== null && isCustomized(cur, starterNorm)) {
-      for (const f of [t.skillFile, t.routingFile, t.playbooksFile]) rmSync(f, { force: true });
-      rows.push({ id: t.id, label: t.label, removed: true, customPreserved: true, action: 'removed (kept custom.md)', skillFile: t.skillFile, customFile: t.customFile });
+      const managedFiles = [t.skillFile, t.routingFile, t.playbooksFile];
+      const hadManaged = managedFiles.some((f) => existsSync(f));
+      for (const f of managedFiles) rmSync(f, { force: true });
+      rows.push({
+        id: t.id,
+        label: t.label,
+        removed: hadManaged,
+        customPreserved: true,
+        action: hadManaged ? 'removed (kept custom.md)' : 'not installed (kept custom.md)',
+        skillFile: t.skillFile,
+        customFile: t.customFile,
+      });
       continue;
     }
     rmSync(t.skillDir, { recursive: true, force: true });

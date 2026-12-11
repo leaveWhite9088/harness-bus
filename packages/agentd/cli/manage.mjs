@@ -115,8 +115,9 @@ async function runThreadCli({ rest, flags, io, print }) {
   if (sub === 'probe') {
     if (!target) return fail('请指定要探活的会话主题名或 thread key。');
     const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+    const rpcTimeoutMs = Math.max(900_000, (Number.isFinite(timeoutMs) ? timeoutMs : 0) + 30_000);
     const res = await withDaemon((c) =>
-      c.call('thread.probe', { ...targetSpecOf(target, flags), ...(timeoutMs ? { timeoutMs } : {}), ...callerMeta() }),
+      c.call('thread.probe', { ...targetSpecOf(target, flags), ...(timeoutMs ? { timeoutMs } : {}), ...callerMeta() }, { timeoutMs: rpcTimeoutMs }),
     );
     print(res, `探活完成: ${res?.agent || target}${res?.ok === false ? ` (失败: ${res.error || 'unknown'})` : ' (正常)'}`);
     return res?.ok === false ? 1 : 0;
@@ -196,10 +197,11 @@ async function runThreadCli({ rest, flags, io, print }) {
     }
     const parseStrictInt = (raw, flag) => {
       const text = String(raw ?? '').trim();
-      if (!/^\d+$/.test(text)) {
+      const val = Number(text);
+      if (!/^\d+$/.test(text) || !Number.isSafeInteger(val) || val <= 0) {
         return { ok: false, error: `参数 ${flag} 必须为正整数（收到 "${raw}"）` };
       }
-      return { ok: true, value: Number(text) };
+      return { ok: true, value: val };
     };
     if (flags['hook-timeout'] !== undefined) {
       const p = parseStrictInt(flags['hook-timeout'], '--hook-timeout');
@@ -300,12 +302,14 @@ async function runRoleCli({ rest, flags, io, print }) {
     return 0;
   }
   if (sub === 'add' || sub === 'save' || sub === 'edit') {
-    const explicitId = rest[1] || strVal(flags.id);
+    const flagId = strVal(flags.id).trim();
+    const explicitId = flagId || String(rest[1] ?? '').trim();
+    const promptPositionals = flagId ? rest.slice(1) : rest.slice(2);
     let rawPrompt = strVal(flags.prompt);
-    const hasPipedStdin = !rawPrompt && !flags.file && !flags.stdin && rest.length <= 2 && !process.stdin.isTTY;
+    const hasPipedStdin = !rawPrompt && !flags.file && !flags.stdin && promptPositionals.length === 0 && !process.stdin.isTTY;
     const fromDoc = !rawPrompt && Boolean(flags.file || flags.stdin || hasPipedStdin);
-    if (!rawPrompt && (flags.file || flags.stdin || rest.length > 2 || hasPipedStdin)) {
-      rawPrompt = await resolvePromptText(rest.slice(2), flags);
+    if (!rawPrompt && (flags.file || flags.stdin || promptPositionals.length > 0 || hasPipedStdin)) {
+      rawPrompt = await resolvePromptText(promptPositionals, flags);
     }
     const parsed = fromDoc
       ? parseRoleMarkdown(rawPrompt, { filePath: strVal(flags.file) || null })

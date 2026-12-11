@@ -40,9 +40,9 @@ export async function runCli(
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
   const code = await dispatchCli(positionals, flags, unknownShortFlags, io);
-  if (code === 0 && !asJson && cmd) {
+  if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version && process.stderr.isTTY) {
     const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson });
-    if (notice) io.out(`\n${notice}`);
+    if (notice) io.err(`\n${notice}`);
   }
   return code;
 }
@@ -137,6 +137,10 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   }
 
   if (!cmd) {
+    if (Object.keys(flags).length > 0) {
+      io.err('缺少子命令；运行 "hbus --help" 查看可用命令。');
+      return 2;
+    }
     io.out(helpText());
     return 0;
   }
