@@ -48,14 +48,19 @@ async function readBody(req) {
   } catch {
     throw new HttpError(400, 'body must be UTF-8 text');
   }
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new HttpError(400, 'body must be JSON');
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'body must be a JSON object');
+  }
+  return parsed;
 }
 
-function guard(req, res) {
+function guard(req, res, pathname) {
   if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'host not allowed');
   const origin = req.headers.origin;
   const isAllowedOrigin = Boolean(origin && ALLOWED_ORIGIN && origin === ALLOWED_ORIGIN);
@@ -75,7 +80,7 @@ function guard(req, res) {
   }
 
   const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
-  if (req.url?.startsWith('/api') && secFetchSite === 'cross-site' && !isAllowedOrigin) {
+  if ((pathname === '/api' || pathname.startsWith('/api/')) && secFetchSite === 'cross-site' && !isAllowedOrigin) {
     throw new HttpError(403, 'cross-site API request blocked');
   }
 
@@ -310,12 +315,17 @@ function tryServeStatic(pathname, res, headOnly = false) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    guard(req, res);
+    let url;
+    try {
+      url = new URL(req.url ?? '/', 'http://local');
+    } catch {
+      throw new HttpError(400, 'invalid request url');
+    }
+    guard(req, res, url.pathname);
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       return res.end();
     }
-    const url = new URL(req.url, 'http://local');
     if (req.method === 'GET' && url.pathname === '/api/events') return await events(req, res);
     if ((req.method === 'GET' || req.method === 'HEAD') && tryServeStatic(url.pathname, res, req.method === 'HEAD')) return;
 
