@@ -36,10 +36,7 @@ export function parseContextMap(raw) {
   const normalized = String(raw ?? '')
     .replace(/\s*=\s*/g, '=')
     .replace(/(\d)\s+([km])(?=$|[,\s])/gi, '$1$2');
-  const items = normalized
-    .split(/[,\s]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const items = splitListArg(normalized);
   for (const item of items) {
     const eq = item.lastIndexOf('=');
     if (eq <= 0 || eq === item.length - 1) {

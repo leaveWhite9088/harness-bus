@@ -88,7 +88,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
   hbus thread isolation [show|set|reset] [-C <dir>] [选项] [--json]
       查看或配置当前工作区私有隔离选项（存于本机数据目录，绝不写入代码仓库）：
-      --symlink-dirs <a,b> | --clear-symlink-dirs  配置共享依赖快捷链接白名单（如 node_modules）
+      --symlink-dirs <a,b> | --clear-symlink-dirs  配置共享依赖快捷链接白名单（相对仓库根，如 node_modules；多目录可用引号包裹或重复传参）
       --setup <cmd> | --clear-setup                配置建房后私有初始化钩子
       --cleanup <cmd> | --clear-cleanup            配置拆房前私有清理钩子
       --hook-timeout <秒>                          钩子超时（5-600，默认 120）

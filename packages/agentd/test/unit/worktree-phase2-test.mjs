@@ -24,7 +24,7 @@ const {
   sweepIdle,
 } = await import('../../core/threads/index.mjs');
 const { formatPs } = await import('../../cli/index.mjs');
-const { parseJson, rejectsMatch, runHbus, throwsMatch, withTmp } = await import('../lib/helpers.mjs');
+const { parseJson, rejectsMatch, runHbus, withTmp } = await import('../lib/helpers.mjs');
 const { check } = await import('../lib/scheduler.mjs');
 
 const GIT_ENV = {
@@ -63,7 +63,7 @@ console.log('\n=== worktree isolation phase 2 (junctions, hooks, ports, lifecycl
 // 1. Private workspace isolation config validation & zero repo pollution
 await withTmp('wt2-cfg-', async (repo) => {
   initGitRepo(repo, { 'README.md': '# demo\n' });
-  const def = getWorkspaceIsolationConfig({ cwd: repo });
+  const def = await getWorkspaceIsolationConfig({ cwd: repo });
   check(
     'Phase2-1a: default workspace isolation config has safe defaults and writes zero files to user repo',
     def.config.symlinkDirs.length === 0 &&
@@ -77,7 +77,7 @@ await withTmp('wt2-cfg-', async (repo) => {
     JSON.stringify(def),
   );
 
-  const saved = setWorkspaceIsolationConfig({
+  const saved = await setWorkspaceIsolationConfig({
     cwd: repo,
     symlinkDirs: ['node_modules', 'packages/app/vendor_deps', 'node_modules'],
     setup: 'echo setup',
@@ -98,19 +98,19 @@ await withTmp('wt2-cfg-', async (repo) => {
     JSON.stringify(saved),
   );
 
-  const badChecks = [
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['../outside'] }), /非法快捷链接目录/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['.git'] }), /非法快捷链接目录/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['packages/.git/hooks'] }), /非法快捷链接目录/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['C:/Windows'] }), /非法快捷链接目录/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['/etc/passwd'] }), /非法快捷链接目录/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, hookTimeoutSec: 2 }), /5\.\.600/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, cooldownHours: 0 }), /1\.\.720/),
-    throwsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, ttlDays: 999 }), /1\.\.90/),
-  ];
+  const badChecks = await Promise.all([
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['../outside'] }), /非法快捷链接目录/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['.git'] }), /非法快捷链接目录/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['packages/.git/hooks'] }), /非法快捷链接目录/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['C:/Windows'] }), /非法快捷链接目录/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['/etc/passwd'] }), /非法快捷链接目录/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, hookTimeoutSec: 2 }), /5\.\.600/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, cooldownHours: 0 }), /1\.\.720/),
+    rejectsMatch(() => setWorkspaceIsolationConfig({ cwd: repo, ttlDays: 999 }), /1\.\.90/),
+  ]);
   check('Phase2-1c: invalid symlinkDirs and out-of-range bounds are strictly rejected', badChecks.every(Boolean), JSON.stringify(badChecks));
 
-  const resetRes = setWorkspaceIsolationConfig({ cwd: repo, reset: true });
+  const resetRes = await setWorkspaceIsolationConfig({ cwd: repo, reset: true });
   check(
     'Phase2-1d: reset removes isolation.json cleanly and restores defaults',
     !existsSync(cfgPath) && resetRes.config.symlinkDirs.length === 0 && resetRes.config.setup === null,
@@ -132,7 +132,7 @@ await withTmp('wt2-junc-', async (repo) => {
   mkdirSync(join(repo, 'packages', 'app', 'vendor_deps', 'lib-b'), { recursive: true });
   writeFileSync(join(repo, 'packages', 'app', 'vendor_deps', 'lib-b', 'sentinel.txt'), 'HOST_VENDOR_SENTINEL', 'utf8');
 
-  setWorkspaceIsolationConfig({
+  await setWorkspaceIsolationConfig({
     cwd: repo,
     symlinkDirs: ['node_modules', 'packages/app/vendor_deps'],
   });
@@ -232,7 +232,7 @@ await withTmp('wt2-hooks-', async (repo) => {
       `tid:process.env.HARNESS_BUS_THREAD_ID,ws:process.env.HARNESS_BUS_WORKSPACE_ID,` +
       `base:process.env.HARNESS_BUS_BASE_COMMIT,port:process.env.HARNESS_BUS_PORT,portEnd:process.env.HARNESS_BUS_PORT_END,stdinClosed}));},50);`;
 
-    setWorkspaceIsolationConfig({
+    await setWorkspaceIsolationConfig({
       cwd: repo,
       setup: nodeOneLiner(dumpScript(setupLog)),
       cleanup: nodeOneLiner(dumpScript(cleanupLog)),
@@ -264,7 +264,7 @@ await withTmp('wt2-hooks-', async (repo) => {
     );
 
     // Setup hook failure tears down room cleanly and releases port block
-    setWorkspaceIsolationConfig({
+    await setWorkspaceIsolationConfig({
       cwd: repo,
       setup: nodeOneLiner('console.error("setup boom"); process.exit(7);'),
       cleanup: null,
@@ -283,7 +283,7 @@ await withTmp('wt2-hooks-', async (repo) => {
     );
 
     // Cleanup hook failure records warning but still removes worktree
-    setWorkspaceIsolationConfig({
+    await setWorkspaceIsolationConfig({
       cwd: repo,
       setup: null,
       cleanup: nodeOneLiner('console.error("cleanup warn"); process.exit(3);'),
@@ -366,7 +366,7 @@ await withTmp('wt2-sweep-', async (repo) => {
     'shared.txt': 'line1\nline2\nline3\n',
     'other.txt': 'other-orig\n',
   });
-  setWorkspaceIsolationConfig({ cwd: repo, cooldownHours: 2, ttlDays: 5 });
+  await setWorkspaceIsolationConfig({ cwd: repo, cooldownHours: 2, ttlDays: 5 });
 
   const thYoung = await resolveThread({ cwd: repo, topic: 'sweep-young', role: 'coder' });
   const thNoConflict = await resolveThread({ cwd: repo, topic: 'sweep-clean-drift', role: 'coder' });
@@ -665,9 +665,9 @@ await withTmp('wt2-regress-', async (baseTmp) => {
     !existsSync(deepLink) && !existsSync(slotItselfLink) && readNorm(join(hostTarget, 'keep-deep.txt')) === 'KEEP_DEEP_SENTINEL',
   );
 
-  // (c) Monorepo subpackage anchoring: root isolation.json inherited by subpackage; subpackage isolation.json anchors local & hoisted symlinkDirs + case-insensitive exclusion on win32
+  // (c) Monorepo single repo-root isolation config: root & subpackages share repo-root isolation.json with symlinkDirs relative to repo root
   const webDir = join(repo, 'packages', 'web');
-  setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['node_modules'] });
+  await setWorkspaceIsolationConfig({ cwd: repo, symlinkDirs: ['node_modules'] });
   const thInherit = await resolveThread({ cwd: webDir, topic: 'mono-inherit', role: 'coder' });
   const prepInherit = await prepareThreadExecution(thInherit.key);
   const inheritedRootNm =
@@ -675,9 +675,10 @@ await withTmp('wt2-regress-', async (baseTmp) => {
     readNorm(join(prepInherit.isolation.slotPath, 'node_modules', 'hoisted', 'sentinel.txt')) === 'HOISTED_NM';
   await removeThread(thInherit.key);
 
-  // Now configure subpackage-specific isolation.json (testing lowercase vendor_cache on win32 too)
+  // Configuring from a subpackage updates the single repo-root config (testing lowercase vendor_cache on win32 too)
   const subSymName = process.platform === 'win32' ? 'vendor_cache' : 'Vendor_Cache';
-  setWorkspaceIsolationConfig({ cwd: webDir, symlinkDirs: [subSymName, 'node_modules'], cooldownHours: 10 });
+  const subSymRel = `packages/web/${subSymName}`;
+  const setFromSub = await setWorkspaceIsolationConfig({ cwd: webDir, symlinkDirs: [subSymRel, 'node_modules'], cooldownHours: 10 });
   const thSub = await resolveThread({ cwd: webDir, topic: 'mono-sub', role: 'coder' });
   const prepSub = await prepareThreadExecution(thSub.key);
   const subDiff = await diffThreadWorktree(thSub.key, { includePatch: false });
@@ -688,18 +689,21 @@ await withTmp('wt2-regress-', async (baseTmp) => {
   await removeThread(thSub.key);
 
   // (d) Last thread removed -> isolation.json MUST STILL BE PRESERVED!
-  const cfgAfterRemove = getWorkspaceIsolationConfig({ cwd: webDir });
+  const cfgAfterRemove = await getWorkspaceIsolationConfig({ cwd: webDir });
+  const rootCfgAfterRemove = await getWorkspaceIsolationConfig({ cwd: repo });
   check(
-    'Phase2-8c & 8d: monorepo root/subpackage isolation config anchors properly, excludes case-insensitive symlinkDirs, and survives last-thread removal',
+    'Phase2-8c & 8d: monorepo shares single repo-root isolation config, excludes case-insensitive symlinkDirs, and survives last-thread removal',
     inheritedRootNm &&
+      setFromSub.fromSubDir === true &&
       subMountedOk &&
+      cfgAfterRemove.fromSubDir === true &&
+      cfgAfterRemove.workspaceId === rootCfgAfterRemove.workspaceId &&
       cfgAfterRemove.config.cooldownHours === 10 &&
-      cfgAfterRemove.config.symlinkDirs.includes(subSymName) &&
+      cfgAfterRemove.config.symlinkDirs.includes(subSymRel) &&
       readNorm(join(repo, 'packages', 'web', 'Vendor_Cache', 'item', 'sentinel.txt')) === 'SUB_VENDOR',
-    JSON.stringify({ inheritedRootNm, subMountedOk, subDiff: subDiff.files, cfgAfterRemove: cfgAfterRemove.config }),
+    JSON.stringify({ inheritedRootNm, setFromSub, subMountedOk, subDiff: subDiff.files, cfgAfterRemove: cfgAfterRemove.config }),
   );
-  setWorkspaceIsolationConfig({ cwd: repo, reset: true });
-  setWorkspaceIsolationConfig({ cwd: webDir, reset: true });
+  await setWorkspaceIsolationConfig({ cwd: webDir, reset: true });
 
   // (e) Orphan reverse-inference with spaces in repo path, relative gitdir, and deleted main repo
   const orphanWithSpaces = join(WORKSPACES_DIR, 'ws-space-orphan', 'worktrees', 'rel-gitdir-orphan');

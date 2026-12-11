@@ -2,19 +2,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync } from 'nod
 import { basename, dirname, join, resolve } from 'node:path';
 import { WORKSPACES_DIR } from '../base/index.mjs';
 import { deleteInternalRef, gitExec, safeRmDir, sanitizeRefSegment, withRepoLock } from './git.mjs';
-import { realAnchor } from './paths.mjs';
-import { unlinkSafeJunctions } from './worktree.mjs';
-import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
-
-const normCmp = (p) => {
-  let s = resolve(String(p));
-  try {
-    s = realAnchor(s);
-  } catch {
-  }
-  s = s.replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? s.toLowerCase() : s;
-};
+import { pathCompareKey, realAnchor } from './paths.mjs';
+import { isolationConfigForRepo, unlinkSafeJunctions } from './worktree.mjs';
 
 function lstatOrNull(p) {
   try {
@@ -63,8 +52,8 @@ function inferRepoRootFromWorktree(slotPath) {
 }
 
 export function scanOrphanWorktrees({ registeredSlotPaths = new Set(), isSlotRegistered = null } = {}) {
-  const registered = new Set([...registeredSlotPaths].map((p) => normCmp(p)));
-  const isReg = (p) => (typeof isSlotRegistered === 'function' ? isSlotRegistered(p) : registered.has(normCmp(p)));
+  const registered = new Set([...registeredSlotPaths].map((p) => pathCompareKey(p)));
+  const isReg = (p) => (typeof isSlotRegistered === 'function' ? isSlotRegistered(p) : registered.has(pathCompareKey(p)));
   const orphans = [];
   let scannedWorkspaces = 0;
 
@@ -102,8 +91,8 @@ export function scanOrphanWorktrees({ registeredSlotPaths = new Set(), isSlotReg
 }
 
 export async function pruneOrphanWorktrees({ registeredSlotPaths = new Set(), isSlotRegistered = null, dryRun = false } = {}) {
-  const registered = new Set([...registeredSlotPaths].map((p) => normCmp(p)));
-  const isReg = (p) => (typeof isSlotRegistered === 'function' ? isSlotRegistered(p) : registered.has(normCmp(p)));
+  const registered = new Set([...registeredSlotPaths].map((p) => pathCompareKey(p)));
+  const isReg = (p) => (typeof isSlotRegistered === 'function' ? isSlotRegistered(p) : registered.has(pathCompareKey(p)));
   const { orphans, scannedWorkspaces } = scanOrphanWorktrees({ registeredSlotPaths, isSlotRegistered: isReg });
   if (dryRun || orphans.length === 0) {
     return { orphans, pruned: [], errors: [], scannedWorkspaces, dryRun };
@@ -113,7 +102,7 @@ export async function pruneOrphanWorktrees({ registeredSlotPaths = new Set(), is
   const errors = [];
   for (const item of orphans) {
     try {
-      const wsCfg = readWorkspaceIsolationConfig(item.workspaceId);
+      const wsCfg = isolationConfigForRepo(item.repoRoot, item.workspaceId);
       const runCleanup = async () => {
         if (isReg(item.slotPath)) return 'skipped';
         if (!lstatOrNull(item.slotPath)) return 'pruned';

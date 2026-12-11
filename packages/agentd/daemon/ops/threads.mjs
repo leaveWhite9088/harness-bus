@@ -1,42 +1,48 @@
 import { AGENTS, cliAvailability } from '../../core/env/index.mjs';
-import { aliveCount, findJobOwner, getAgent, maxProcesses, probeThread } from '../../core/pool/index.mjs';
+import { aliveCount, getAgent, lookupJobOwner, maxProcesses, probeThread } from '../../core/pool/index.mjs';
 import { appendAudit, readTranscript } from '../../core/records/index.mjs';
 import * as threads from '../../core/threads/index.mjs';
 import { allocEvent, publish } from '../events.mjs';
 
-function resolveKey(args) {
-  const direct = args?.thread;
-  if (direct) return direct;
-  if (args?.cwd && args?.topic) {
-    const found = threads.findThread({ cwd: args.cwd, topic: args.topic });
-    if (found) return found.key;
-    const isManaged = Boolean(args?._scopedWorkspaceId || args?.callerAgent || args?.caller === 'managed');
-    if (!isManaged) {
-      const elsewhere = threads.findThreadsByTopicAcrossWorkspaces(args.topic);
-      if (elsewhere.length === 1) {
-        throw new Error(
-          `unknown thread "${args.topic}" in "${args.cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
-        );
-      }
-      if (elsewhere.length > 1) {
-        throw new Error(
-          `unknown thread "${args.topic}" in "${args.cwd}"（其他工作区存在 ${elsewhere.length} 个同名会话，请补加 -C <工作区目录> 或使用完整 key，例如: ${elsewhere[0].key}）`,
-        );
-      }
-    }
-    throw new Error(`unknown thread "${args.topic}" in "${args.cwd}"`);
+const isManagedCaller = (args) => Boolean(args?._scopedWorkspaceId || args?.callerAgent || args?.caller === 'managed');
+
+function assertManagedJobScope(args, ownerKey, op, target) {
+  if (!isManagedCaller(args)) return;
+  const callerWsId = args?._scopedWorkspaceId ?? (args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws?.id : null) ?? null;
+  const ownerWsId = ownerKey ? (threads.findThreadByKey(ownerKey)?.ws?.id ?? null) : null;
+  if (!callerWsId || !ownerWsId || callerWsId !== ownerWsId) {
+    const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
+    const detail = `managed child agent "${actor}" cannot cancel job outside its workspace`;
+    appendAudit({ actor, project: callerWsId, op, target: String(target ?? ''), status: 'denied', detail });
+    throw new Error(detail);
   }
-  throw new Error('thread key (or cwd + topic) is required');
+}
+
+function resolveKey(args) {
+  return threads.resolveThreadTarget({
+    thread: args?.thread,
+    cwd: args?.cwd,
+    topic: args?.topic,
+    allowCrossWorkspaceHint: !isManagedCaller(args),
+  }).key;
 }
 
 function resolveRemoveKey(args) {
-  if (args?.thread) return args.thread;
+  if (args?.target) {
+    const raw = String(args.target).trim();
+    const job = lookupJobOwner(raw);
+    if (job) return job.threadKey;
+    return threads.resolveThreadTarget({
+      thread: raw,
+      cwd: args?.cwd,
+      allowCrossWorkspaceHint: !isManagedCaller(args),
+    }).key;
+  }
+  if (args?.thread) return resolveKey(args);
   if (args?.jobId) {
-    const jid = String(args.jobId);
-    const owner = findJobOwner(jid);
-    if (owner) return owner.name;
-    const stripped = jid.replace(/-[0-9a-z]+-[0-9a-z]{4}$/, '');
-    if (stripped !== jid && threads.findThreadByKey(stripped)) return stripped;
+    const jid = String(args.jobId).trim();
+    const job = lookupJobOwner(jid);
+    if (job) return job.threadKey;
     throw new Error(`unknown job "${jid}"`);
   }
   return resolveKey(args);
@@ -69,7 +75,7 @@ export function threadOps(ctx) {
     'thread.get': (args) => threads.getThreadView(resolveKey(args)),
 
     'thread.resolve': async (args) => {
-      const isManaged = Boolean(args?.callerAgent) || args?.caller === 'managed';
+      const isManaged = isManagedCaller(args);
       let res;
       try {
         res = await threads.resolveThread({ ...args, allowMutateExisting: !isManaged });
@@ -123,18 +129,21 @@ export function threadOps(ctx) {
     'thread.new': async (args) => {
       const a = getAgent(resolveKey(args));
       threads.assertThreadConfigured(a.name);
-      if (a.inUse || a.waitingJobs().length > 0) {
+      if (a.inUse) {
         throw new Error(`cannot reset context while thread "${a.name}" is busy; stop the current task or wait for it to finish`);
       }
       const found = threads.findThreadByKey(a.name);
-      if (found && (found.th?.isolation?.mode === 'worktree' || !a.child)) {
-        const resetRes = await threads.resetThreadContextLazy(a.name);
+      if (found) {
+        const resetRes = await threads.resetThreadContext(a.name);
         publish(allocEvent('threads.changed', { workspaceId: resetRes.workspaceId ?? a.project, thread: a.name, sessionId: null }));
         return { thread: a.name, sessionId: null, cwd: resetRes.cwd };
       }
-      const sessionId = await a.newSession(args.cwd);
-      publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name, sessionId }));
-      return { thread: a.name, sessionId, cwd: a.cwd };
+      if (a.child) await a.shutdown({ clearQueue: false }).catch(() => {});
+      a.sessionId = null;
+      a.preferSession = null;
+      if (a.tracker) a.tracker.lastUsage = null;
+      publish(allocEvent('threads.changed', { workspaceId: a.project, thread: a.name, sessionId: null }));
+      return { thread: a.name, sessionId: null, cwd: a.cwd };
     },
 
     'thread.diff': async (args) => {
@@ -192,37 +201,27 @@ export function threadOps(ctx) {
     },
 
     'thread.cancel': (args) => {
+      const cancelByJobId = (jid) => {
+        const job = lookupJobOwner(jid);
+        if (!job) throw new Error(`unknown job "${jid}"`);
+        assertManagedJobScope(args, job.threadKey, 'thread.cancel', jid);
+        if (job.state === 'finished' || !job.agent) {
+          return { cancelled: false, jobId: jid, reasonCode: 'not_running', reason: '该任务已结束或不在运行/排队中' };
+        }
+        return job.agent.cancel(jid);
+      };
+      if (args?.target && !args?.thread && !args?.jobId) {
+        const raw = String(args.target).trim();
+        if (lookupJobOwner(raw)) return cancelByJobId(raw);
+        const key = threads.resolveThreadTarget({
+          thread: raw,
+          cwd: args?.cwd,
+          allowCrossWorkspaceHint: !isManagedCaller(args),
+        }).key;
+        return getAgent(key).cancel();
+      }
       if (!args?.thread && args?.jobId) {
-        const jid = String(args.jobId);
-        const owner = findJobOwner(jid);
-        if (!owner) {
-          const stripped = jid.replace(/-[0-9a-z]{8,9}-[0-9a-z]{1,4}$/, '');
-          const ownerThread = stripped !== jid && !threads.findThreadByKey(jid) ? threads.findThreadByKey(stripped) : null;
-          if (ownerThread) {
-            if (args?.callerAgent || args?.caller === 'managed') {
-              const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
-              if (!callerWs || callerWs.id !== ownerThread.ws.id) {
-                const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
-                const detail = `managed child agent "${actor}" cannot cancel job outside its workspace`;
-                appendAudit({ actor, project: callerWs?.id ?? null, op: 'thread.cancel', target: jid, status: 'denied', detail });
-                throw new Error(detail);
-              }
-            }
-            return { cancelled: false, jobId: jid, reason: 'not running: it is over, or unknown' };
-          }
-          throw new Error(`unknown job "${jid}"`);
-        }
-        if (args?.callerAgent || args?.caller === 'managed') {
-          const callerWs = args?.callerAgent ? threads.findThreadByKey(args.callerAgent)?.ws : null;
-          const ownerWs = threads.findThreadByKey(owner.name)?.ws;
-          if (!callerWs || !ownerWs || callerWs.id !== ownerWs.id) {
-            const actor = args?.callerAgent ? `agent:${args.callerAgent}` : 'managed';
-            const detail = `managed child agent "${actor}" cannot cancel job outside its workspace`;
-            appendAudit({ actor, project: callerWs?.id ?? null, op: 'thread.cancel', target: jid, status: 'denied', detail });
-            throw new Error(detail);
-          }
-        }
-        return owner.cancel(jid);
+        return cancelByJobId(String(args.jobId).trim());
       }
       const key = resolveKey(args);
       return getAgent(key).cancel(args.jobId);

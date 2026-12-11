@@ -3,7 +3,7 @@ import { GLOBAL_DIR, instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS } from '../env/index.mjs';
 import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, providerChoiceOf, withStartLock } from './registry.mjs';
-import { canCompact, contextOf, markEphemeral, saved } from './support/index.mjs';
+import { canCompact, contextOf, effectiveEffortOf, effectiveModelOf, markEphemeral, saved } from './support/index.mjs';
 
 export function buildInstance({ id, type, cwd, project = null, shortId = id, role = null, model = null, effort = null, sessionId = null, onSession = null, systemPrompt = null, provider = null, extraEnv = null, ephemeral = false, probe = false }) {
   const base = AGENTS[type];
@@ -58,24 +58,21 @@ export function listInstances() {
     activity: a.run
       ? (() => {
           const now = Date.now();
-          const openRecs = a.openTools.size ? (a.run.toolTrace ?? []).filter((t) => !t.endedAt) : [];
-          const activeOpen = openRecs.at(-1) ?? null;
+          const openInfo = a.tracker.openToolMetrics(now);
           return {
             jobId: a.run.jobId,
             startedAt: a.run.startedAt,
             elapsedMs: now - a.run.startedAt,
             idleMs: Math.max(0, now - (a.run.lastSignalAt ?? a.run.startedAt)),
-            phase: a.run.upstreamRetry ? 'reconnecting' : a.openTools.size ? 'tool' : (a.tracker.lastKind ?? 'starting'),
+            phase: a.run.upstreamRetry ? 'reconnecting' : openInfo.count ? 'tool' : (a.tracker.lastKind ?? 'starting'),
             upstreamRetry: a.run.upstreamRetry ?? null,
             tool: a.run.lastTool ?? null,
             lastToolInput: a.run.lastToolInput ?? null,
             toolCalls: a.run.toolCalls ?? 0,
-            openTools: a.openTools.size,
-            openToolMs: activeOpen?.startedAt ? Math.max(0, now - activeOpen.startedAt) : a.quietMs,
-            openToolSummary: activeOpen
-              ? `${activeOpen.title || activeOpen.kind || activeOpen.id}${activeOpen.input ? `: ${String(activeOpen.input).slice(0, 80)}` : ''}`
-              : null,
-            quietSince: a.openTools.size ? now - a.quietMs : null,
+            openTools: openInfo.count,
+            openToolMs: openInfo.openToolMs,
+            openToolSummary: openInfo.openToolSummary,
+            quietSince: openInfo.count ? now - a.quietMs : null,
             thinking: a.run.thoughtChars,
             chars: a.run.text.length,
           };
@@ -90,7 +87,7 @@ export function listInstances() {
     compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,
     sessionId: a.sessionId,
     provider: providerChoiceOf(a.spec),
-    model: a.child ? a.currentModel() : null,
-    effort: a.child ? a.currentEffort() : null,
+    model: a.child ? effectiveModelOf(a) : null,
+    effort: a.child ? effectiveEffortOf(a) : null,
   }));
 }

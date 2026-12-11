@@ -18,7 +18,19 @@ function append(project, rec) {
   }
 }
 
-export const journalStart = ({ jobId, agent, project, prompt, taskId = null, attempt = null, retryOf = null, cli = null, topic = null }) => {
+export const journalStart = ({
+  jobId,
+  agent,
+  project,
+  prompt,
+  taskId = null,
+  attempt = null,
+  retryOf = null,
+  cli = null,
+  topic = null,
+  model = null,
+  providerId = null,
+}) => {
   const where = project ?? projectIdOf(agent);
   projectOfJob.set(jobId, where);
   append(where, {
@@ -32,6 +44,8 @@ export const journalStart = ({ jobId, agent, project, prompt, taskId = null, att
     retryOf,
     ...(cli ? { cli: String(cli) } : {}),
     ...(topic ? { topic: String(topic) } : {}),
+    ...(model ? { model: String(model) } : {}),
+    ...(providerId ? { providerId: String(providerId) } : {}),
   });
 };
 
@@ -118,6 +132,8 @@ export function reconcileJournal() {
       retryOf: r.retryOf ?? null,
       ...(r.cli ? { cli: r.cli } : {}),
       ...(r.topic ? { topic: r.topic } : {}),
+      ...(r.model ? { model: r.model } : {}),
+      ...(r.providerId ? { providerId: r.providerId } : {}),
     }));
     if (mine.length) {
       for (const j of mine) interrupted[j.agent] = j;

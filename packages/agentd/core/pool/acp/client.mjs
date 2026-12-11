@@ -1,6 +1,6 @@
 import { CANCEL_GRACE_MS, controlTimeoutMs, idleRunMs, maxRunMs, stuckToolMs } from '../../env/index.mjs';
 import { getProvider } from '../../providers/index.mjs';
-import { entry, modelName, noteSession, runMetrics } from '../support/index.mjs';
+import { effectiveEffortOf, effectiveModelOf, entry, makeJobId, modelName, noteFinishedJob, noteSession, runMetrics } from '../support/index.mjs';
 import { StopHealth } from './health.mjs';
 import { forceStopProcess, handleProcessClose, initProcess, shutdownProcess, spawnProcess, stoppedError } from './process.mjs';
 import { PromptQueue } from './prompt-queue.mjs';
@@ -33,6 +33,7 @@ export class AcpClient {
     this._shutdownGen = 0;
     this._initializing = false;
     this._lastDriverUsageAt = 0;
+    this._cancelledStartingJobs = new Set();
     this.transport = new AcpTransport({
       name,
       onNotification: (m) => this._onNotification(m),
@@ -58,6 +59,7 @@ export class AcpClient {
       getContextSize: () => this.configuredContextSize(),
       onAutoCompact: (info) => this.onCompact?.(info),
       parseSessionWarning: (meta) => this.spec.driver?.parseSessionWarning?.(meta) ?? null,
+      implicitToolCompletion: Boolean(this.spec.driver?.implicitToolCompletion),
     });
     this.onExit = null;
     this.health = new StopHealth();
@@ -111,14 +113,23 @@ export class AcpClient {
   _finishRun(run) { return this.runs.finish(run, (r) => this._metrics(r)); }
   _metrics(run) { return runMetrics(this, run); }
   _modelName(value) { return modelName(this, value); }
-  tail(jobId) { return this.runs.tail(jobId, (r) => this._metrics(r)); }
+  tail(jobId) {
+    return this.runs.tail(jobId, (r) => this._metrics(r), {
+      openTools: this.openTools,
+      preferLatest: this.tracker.implicitToolCompletion,
+    });
+  }
   currentModel() { return this.sessions.currentModel(); }
   currentEffort() { return this.sessions.currentEffort(); }
   ensureReady(cwd) { return this.sessions.ensureReady(cwd); }
   describeModels(opts) { return this.sessions.describeModels(opts); }
-  newSession(cwd) { return this.sessions.newSession(cwd); }
   waitingJobs() { return this.line.waiting(); }
-  clearQueue() { return { agent: this.name, cleared: this.line.clearWaiting() }; }
+  clearQueue() {
+    return {
+      agent: this.name,
+      cleared: this.line.clearWaiting((jobId) => noteFinishedJob(jobId, this.name, 'cancelled')),
+    };
+  }
   shutdown(opts) { return shutdownProcess(this, opts); }
 
   _onNotification(msg) {
@@ -178,7 +189,7 @@ export class AcpClient {
     const explicitTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0;
     const effectiveIdleMs = Math.min(hardCapMs, explicitTimeout ? Number(timeoutMs) : idleRunMs(this.preferEffort));
     const effectiveToolLimitMs = stuckToolMs({ idleMs: effectiveIdleMs, explicitTimeout, hardCapMs });
-    const jobId = `${this.name}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const jobId = makeJobId(this.name);
     const { done, ahead } = this.line.submit(
       jobId,
       display ?? text,
@@ -196,6 +207,7 @@ export class AcpClient {
       callDepth: opts.callDepth ?? 1,
       callChain: opts.callChain ?? null,
     });
+    this.line.markRunning(jobId);
     this.tracker.lastProgressAt = 0;
     return run;
   }
@@ -203,15 +215,16 @@ export class AcpClient {
   status() {
     const lastRun = [...this.jobs.values()].pop();
     const lastAttention = lastRun ? this._metrics(lastRun).attention : [];
+    const model = effectiveModelOf(this);
     return {
       agent: this.name,
       type: this.type,
       label: this.spec.label,
       alive: Boolean(this.child),
       sessionId: this.sessionId,
-      model: this.currentModel(),
-      modelName: this._modelName(this.currentModel()),
-      effort: this.currentEffort() ?? this.preferEffort ?? null,
+      model,
+      modelName: model === this.currentModel() ? this._modelName(this.currentModel()) : model,
+      effort: effectiveEffortOf(this),
       cwd: this.cwd,
       defaultCwd: this.spec.defaultCwd ?? null,
       spawns: this.spawnCount,
@@ -227,13 +240,46 @@ export class AcpClient {
     };
   }
 
+  ownsJob(jobId) {
+    const jid = String(jobId ?? '');
+    if (!jid) return false;
+    return (
+      this.run?.jobId === jid ||
+      this.line.activeJobId === jid ||
+      this.jobs.has(jid) ||
+      this.waitingJobs().some((w) => w.jobId === jid)
+    );
+  }
+
   cancel(jobId = null) {
     if (jobId) {
-      if (this.line.cancelWaiting(jobId)) return { cancelled: true, jobId, queued: true };
-      if (this.run?.jobId !== jobId) return { cancelled: false, jobId, reason: 'not running: it is over, or unknown' };
+      if (this.line.cancelWaiting(jobId)) {
+        noteFinishedJob(jobId, this.name, 'cancelled');
+        return { cancelled: true, jobId, queued: true };
+      }
+      if (this.line.activeJobId === jobId && !this.run) {
+        this._cancelledStartingJobs.add(jobId);
+        noteFinishedJob(jobId, this.name, 'cancelled');
+        return { cancelled: true, jobId, startup: true };
+      }
+      if (this.run?.jobId !== jobId) {
+        return { cancelled: false, jobId, reasonCode: 'not_running', reason: '该任务已结束或不在运行/排队中' };
+      }
     }
     const run = this.run;
-    if (!run) return { cancelled: false, reason: this.sessionId ? 'no active run' : 'no active session' };
+    if (!run) {
+      if (this.line.activeJobId) {
+        const startingId = this.line.activeJobId;
+        this._cancelledStartingJobs.add(startingId);
+        noteFinishedJob(startingId, this.name, 'cancelled');
+        return { cancelled: true, jobId: startingId, startup: true };
+      }
+      return {
+        cancelled: false,
+        reasonCode: 'no_active_run',
+        reason: this.sessionId ? 'no active run' : 'no active session',
+      };
+    }
     run.cancelRequested = true;
     if (!this.sessionId) {
       if (this.child) this.transport.abandon(() => stoppedError(this.name, 'cancelled during startup'));
@@ -244,7 +290,7 @@ export class AcpClient {
       if (this.run === run) this._forceStop(`no answer ${CANCEL_GRACE_MS / 1000}s after the cancel`);
     }, CANCEL_GRACE_MS);
     t.unref?.();
-    return { cancelled: true, sessionId: this.sessionId };
+    return { cancelled: true, jobId: run.jobId, sessionId: this.sessionId };
   }
 
   promote(jobId) {

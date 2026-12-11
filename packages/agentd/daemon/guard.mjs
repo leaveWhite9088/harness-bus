@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
-import { findJobOwner, resolveManagedToken } from '../core/pool/index.mjs';
+import { lookupJobOwner, resolveManagedToken } from '../core/pool/index.mjs';
 import { appendAudit } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
 
@@ -174,16 +174,35 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return { cwd: undefined, dir: undefined };
   };
 
+  const isCallerSelfRef = (raw) => {
+    const s = String(raw ?? '').trim();
+    if (!s) return false;
+    if (s === callerAgent) return true;
+    return Boolean(callerFound && (s === callerFound.th.topic || s === callerFound.th.id));
+  };
+
   const checkThreadBelongsToCaller = (targetKey) => {
-    if (!targetKey) return;
-    const ws = requireCallerWs(String(targetKey));
-    const targetWsId = workspaceIdFromKey(targetKey);
+    if (!targetKey) return null;
+    const raw = String(targetKey).trim();
+    const ws = requireCallerWs(raw);
+    if (callerSandboxRoot) {
+      if (isCallerSelfRef(raw)) return callerAgent;
+      if (raw.includes(threads.SEP)) {
+        const targetWsId = workspaceIdFromKey(raw);
+        if (!targetWsId || targetWsId !== ws.id) {
+          deny(actor, ws.id, op, raw, `managed child agent "${actor}" cannot access thread outside its workspace`);
+        }
+      }
+      deny(actor, ws.id, op, raw, `isolated managed child agent "${actor}" cannot access sibling room or other thread "${raw}"`);
+    }
+    const resolved = raw.includes(threads.SEP)
+      ? raw
+      : (threads.findThread({ cwd: ws.root, topic: raw })?.key ?? null);
+    const targetWsId = resolved ? workspaceIdFromKey(resolved) : null;
     if (!targetWsId || targetWsId !== ws.id) {
-      deny(actor, ws.id, op, String(targetKey), `managed child agent "${actor}" cannot access thread outside its workspace`);
+      deny(actor, ws.id, op, raw, `managed child agent "${actor}" cannot access thread outside its workspace`);
     }
-    if (callerSandboxRoot && String(targetKey) !== callerAgent) {
-      deny(actor, ws.id, op, String(targetKey), `isolated managed child agent "${actor}" cannot access sibling room or other thread "${targetKey}"`);
-    }
+    return resolved;
   };
 
   const checkJobBelongsToCaller = (jobId, { strict = false } = {}) => {
@@ -192,13 +211,13 @@ function checkManagedCaller(op, args, rawCallerToken) {
     if (!jid || jid === '*') {
       deny(actor, ws.id, op, jid || '*', `managed child agent "${actor}" cannot access wildcard or empty job scope`);
     }
-    const owner = findJobOwner(jid);
-    if (owner) {
-      const ownerWsId = workspaceIdFromKey(owner.name);
+    const found = lookupJobOwner(jid);
+    if (found) {
+      const ownerWsId = workspaceIdFromKey(found.threadKey);
       if (!ownerWsId || ownerWsId !== ws.id) {
         deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot access job outside its workspace`);
       }
-      if (callerSandboxRoot && owner.name !== callerAgent) {
+      if (callerSandboxRoot && found.threadKey !== callerAgent) {
         deny(actor, ws.id, op, jid, `isolated managed child agent "${actor}" cannot access sibling room job "${jid}"`);
       }
       return;
@@ -216,6 +235,16 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
     if (strict) {
       deny(actor, ws.id, op, jid, `managed child agent "${actor}" cannot subscribe to unowned job "${jid}"`);
+    }
+  };
+
+  const checkIsolatedTopic = (topicVal, { existingOnly = false } = {}) => {
+    if (!callerSandboxRoot || topicVal === undefined || topicVal === null) return;
+    const wanted = String(topicVal).trim();
+    if (!wanted || isCallerSelfRef(wanted)) return;
+    const ws = requireCallerWs(wanted);
+    if (!existingOnly || threads.findThread({ cwd: ws.root, topic: wanted })) {
+      deny(actor, ws.id, op, wanted, `isolated managed child agent "${actor}" cannot access sibling room topic "${wanted}"`);
     }
   };
 
@@ -270,33 +299,12 @@ function checkManagedCaller(op, args, rawCallerToken) {
   }
   if (op === 'wait') {
     if (Array.isArray(args?.jobIds)) for (const jid of args.jobIds) checkJobBelongsToCaller(jid);
+    if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
     return allow(ws);
   }
 
   if (op === 'run' && args?.reset) {
     deny(actor, ws.id, op, String(args?.thread ?? args?.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
-  }
-
-  const targetKey = args?.thread ?? null;
-  if (targetKey) {
-    checkThreadBelongsToCaller(targetKey);
-    if (op === 'run' && args?.model) {
-      const existing = threads.findThreadByKey(targetKey);
-      const currentModel = existing?.th?.provider?.model ?? existing?.th?.model ?? '';
-      if (existing && String(args.model) !== String(currentModel)) {
-        deny(actor, ws.id, op, String(targetKey), `managed child agent "${actor}" is not allowed to mutate model on existing thread "${targetKey}"`);
-      }
-    }
-  } else if (callerSandboxRoot && args?.topic && !['run', 'fanout'].includes(op)) {
-    const selfTopic = callerFound?.th?.topic;
-    const selfId = callerFound?.th?.id;
-    const wanted = String(args.topic).trim();
-    if (wanted !== selfTopic && wanted !== selfId) {
-      deny(actor, ws.id, op, wanted, `isolated managed child agent "${actor}" cannot access sibling room topic "${wanted}"`);
-    }
-  }
-  if (args?.jobId) {
-    checkJobBelongsToCaller(args.jobId);
   }
 
   const isPathNormOp = op === 'run' || op === 'fanout';
@@ -305,8 +313,45 @@ function checkManagedCaller(op, args, rawCallerToken) {
     Object.assign(overrides, enforceIsolatedDispatch(args, String(args?.thread ?? args?.topic ?? 'run')));
     if (topNorm.cwd !== undefined) overrides.cwd = topNorm.cwd;
     if (topNorm.dir !== undefined) overrides.dir = topNorm.dir;
-  } else if (callerSandboxRoot && topNorm.cwd !== undefined) {
-    overrides.cwd = topNorm.cwd;
+  } else {
+    overrides.cwd = ws.root;
+  }
+
+  const rawTarget = (op === 'thread.cancel' || op === 'tail') && args?.target !== undefined && args?.target !== null
+    ? String(args.target).trim()
+    : '';
+  if (rawTarget) {
+    if (args?.jobId) checkJobBelongsToCaller(args.jobId);
+    if (lookupJobOwner(rawTarget)) {
+      checkJobBelongsToCaller(rawTarget);
+      overrides.jobId = rawTarget;
+      overrides.target = undefined;
+      overrides.thread = undefined;
+      overrides.topic = undefined;
+    } else {
+      overrides.thread = checkThreadBelongsToCaller(rawTarget);
+      overrides.jobId = undefined;
+      overrides.target = undefined;
+      overrides.topic = undefined;
+    }
+  } else {
+    const targetKey = args?.thread ?? null;
+    if (targetKey) {
+      const resolvedKey = checkThreadBelongsToCaller(targetKey);
+      if (resolvedKey && resolvedKey !== targetKey) overrides.thread = resolvedKey;
+      if (op === 'run' && args?.model) {
+        const existing = threads.findThreadByKey(resolvedKey || targetKey);
+        const currentModel = existing?.th?.provider?.model ?? existing?.th?.model ?? '';
+        if (existing && String(args.model) !== String(currentModel)) {
+          deny(actor, ws.id, op, String(resolvedKey || targetKey), `managed child agent "${actor}" is not allowed to mutate model on existing thread "${resolvedKey || targetKey}"`);
+        }
+      }
+    } else if (args?.topic) {
+      checkIsolatedTopic(args.topic, { existingOnly: isPathNormOp });
+    }
+    if (args?.jobId) {
+      checkJobBelongsToCaller(args.jobId);
+    }
   }
 
   if (op === 'fanout' && Array.isArray(args?.targets)) {
@@ -323,15 +368,18 @@ function checkManagedCaller(op, args, rawCallerToken) {
         }
         continue;
       }
-      if (item.thread) checkThreadBelongsToCaller(item.thread);
       if (item.reset) {
         deny(actor, ws.id, op, String(item.thread ?? item.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
       }
       const isoPatch = enforceIsolatedDispatch(item, String(item.thread ?? item.topic ?? 'fanout'));
       const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
       const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
-      if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined || Object.keys(isoPatch).length > 0) {
+      const resolvedItemThread = item.thread ? checkThreadBelongsToCaller(item.thread) : null;
+      if (!item.thread && item.topic) checkIsolatedTopic(item.topic, { existingOnly: true });
+      const threadChanged = Boolean(resolvedItemThread && resolvedItemThread !== item.thread);
+      if (itemNorm.cwd !== undefined || itemNorm.dir !== undefined || Object.keys(isoPatch).length > 0 || threadChanged) {
         const nextItem = { ...item, ...isoPatch };
+        if (threadChanged) nextItem.thread = resolvedItemThread;
         if (itemNorm.cwd !== undefined) nextItem.cwd = itemNorm.cwd;
         if (itemNorm.dir !== undefined) nextItem.dir = itemNorm.dir;
         normalizedTargets.push(nextItem);
@@ -356,7 +404,7 @@ export function scopeArgs(op, args) {
   const { isManaged, actor, overrides } = checkManagedCaller(op, cleanArgs, rawCallerToken);
   const nextArgs = Object.keys(overrides).length ? { ...cleanArgs, ...overrides } : cleanArgs;
 
-  const threadKey = nextArgs?.thread ?? null;
+  const threadKey = nextArgs?.thread ?? nextArgs?.target ?? null;
   if (!threadKey || !THREAD_ARG_OPS.has(op)) return nextArgs;
 
   const found = threads.findThreadByKey(threadKey);

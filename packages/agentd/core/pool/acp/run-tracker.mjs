@@ -48,14 +48,35 @@ function paragraphSeparator(prev, next) {
   return need > 0 ? '\n'.repeat(need) : '';
 }
 
+export function summarizeOpenTools(run, openToolIds = null, { now = Date.now(), preferLatest = false } = {}) {
+  if (!run || run.endedAt) return { count: 0, openToolMs: 0, openToolSummary: null };
+  const openRecs = [];
+  if (openToolIds) {
+    for (const id of openToolIds) {
+      const rec = run.tools?.get(id);
+      if (rec && !rec.endedAt) openRecs.push(rec);
+    }
+  } else if ((run.openToolCount ?? 0) > 0 && run.tools) {
+    for (const rec of run.tools.values()) if (!rec.endedAt) openRecs.push(rec);
+  }
+  const count = openToolIds ? openToolIds.size : openRecs.length || (run.openToolCount ?? 0);
+  const activeOpen = openRecs.length ? (preferLatest ? openRecs.at(-1) : openRecs[0]) : null;
+  const openToolMs = activeOpen?.startedAt ? Math.max(0, now - activeOpen.startedAt) : 0;
+  const openToolSummary = activeOpen
+    ? `${activeOpen.title || activeOpen.kind || activeOpen.id}${activeOpen.input ? `: ${String(activeOpen.input).slice(0, 80)}` : ''}`
+    : null;
+  return { count, openToolMs, openToolSummary };
+}
+
 export class RunTracker {
-  constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null, parseSessionWarning = null }) {
+  constructor({ name, getRun, getContextSize = null, isCompacting = null, onAutoCompact = null, parseSessionWarning = null, implicitToolCompletion = false }) {
     this.name = name;
     this.getRun = getRun;
     this.getContextSize = getContextSize;
     this.isCompacting = isCompacting;
     this.onAutoCompact = onAutoCompact;
     this.parseSessionWarning = parseSessionWarning;
+    this.implicitToolCompletion = Boolean(implicitToolCompletion);
     this.sink = null;
     this.lastSignal = Date.now();
     this.openTools = new Set();
@@ -71,6 +92,8 @@ export class RunTracker {
   begin() {
     this.lastSignal = Date.now();
     this.openTools.clear();
+    const run = this.getRun();
+    if (run) run.openToolCount = 0;
     this.upstreamRetries = 0;
     this.lastUpstreamWarning = null;
   }
@@ -82,6 +105,10 @@ export class RunTracker {
       upstreamRetries: this.upstreamRetries,
       upstreamRetryMessage: this.lastUpstreamWarning,
     };
+  }
+
+  openToolMetrics(now = Date.now()) {
+    return summarizeOpenTools(this.getRun(), this.openTools, { now, preferLatest: this.implicitToolCompletion });
   }
 
   openToolText() {
@@ -127,7 +154,7 @@ export class RunTracker {
     else if (isThoughtChunk) this.lastKind = 'thought';
     else if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') this.lastKind = 'tool';
     const run = this.getRun();
-    const retiredTools = Boolean(run && (isTextChunk || isThoughtChunk) && this.openTools.size > 0);
+    const retiredTools = Boolean(this.implicitToolCompletion && run && (isTextChunk || isThoughtChunk) && this.openTools.size > 0);
     if (retiredTools) this._retireOpenTools(run);
     if (meaningful) {
       const hadRetry = Boolean(this.upstreamRetries || run?.upstreamRetry);
@@ -252,7 +279,7 @@ export class RunTracker {
         if (clippedIn && !rec.input) rec.input = clippedIn;
         if (u.status) rec.status = u.status;
         if (done && !rec.endedAt) rec.endedAt = Date.now();
-        else if (!done && (u.status === 'in_progress' || u.status === 'pending')) rec.endedAt = null;
+        else if (!done && (u.sessionUpdate === 'tool_call' || u.status === 'in_progress' || u.status === 'pending')) rec.endedAt = null;
       }
       if (rec.input) run.lastToolInput = rec.input;
       if (run.sessionId && fullIn) rec.input = fullIn;
@@ -354,20 +381,13 @@ export class RunTracker {
     run.segAt = null;
   }
 
-  // Some ACP CLIs (e.g. Kimi Code) omit explicit `completed` updates for some read-only tool calls
-  // before starting the next LLM generation turn. Retire orphaned open tools once fresh thought/text arrives.
+  // For drivers declaring `implicitToolCompletion`, retire orphaned open tools once fresh thought/text arrives.
   _retireOpenTools(run) {
     const now = Date.now();
     for (const id of this.openTools) {
       const rec = run?.tools?.get(id);
       if (rec) {
         if (!rec.endedAt) rec.endedAt = now;
-        if (!finished(rec.status)) rec.status = 'completed';
-      }
-    }
-    for (const rec of run?.toolTrace ?? []) {
-      if (!rec.endedAt && this.openTools.has(rec.id)) {
-        rec.endedAt = now;
         if (!finished(rec.status)) rec.status = 'completed';
       }
     }

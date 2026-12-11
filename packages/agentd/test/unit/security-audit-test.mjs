@@ -429,7 +429,7 @@ await withTmp('sec-wsA-', async (rootA) =>
 
       mkdirSync(join(wtRepo, 'node_modules', 'pkg'), { recursive: true });
       writeFileSync(join(wtRepo, 'node_modules', 'pkg', 'index.js'), 'export const dep = 1;\n', 'utf8');
-      setWorkspaceIsolationConfig({ cwd: wtRepo, symlinkDirs: ['node_modules'] });
+      await setWorkspaceIsolationConfig({ cwd: wtRepo, symlinkDirs: ['node_modules'] });
 
       const iso1 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-1', role: 'coder' });
       const iso2 = await resolveThread({ cwd: wtRepo, topic: 'iso-sec-2', role: 'coder' });

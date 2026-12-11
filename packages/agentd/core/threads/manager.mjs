@@ -1,16 +1,27 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
-import { displayModelLabel, instanceIdOf, workspacePath } from '../base/index.mjs';
+import { instanceIdOf, workspacePath } from '../base/index.mjs';
 import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
-import { buildInstance, forgetProject as forgetPoolWorkspace, listInstances, pool, unmarkEphemeral } from '../pool/index.mjs';
+import {
+  buildInstance,
+  cleanEffortLabel,
+  effectiveEffortOf,
+  effectiveModelOf,
+  forgetJobsForWorkspace,
+  forgetProject as forgetPoolWorkspace,
+  listInstances,
+  pool,
+  resetPoolRegistryForTest,
+  unmarkEphemeral,
+} from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { appendAudit, forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
-import { deleteInternalRef } from './git.mjs';
+import { deleteInternalRef, detectGitRepo } from './git.mjs';
 import { pruneOrphanWorktrees, scanOrphanWorktrees } from './orphans.mjs';
-import { canonicalDir, realAnchor, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
+import { canonicalDir, pathCompareKey, relativeInside, resolveInside, samePath, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import { releasePortBlock, resetPortBlocksForTest } from './ports.mjs';
 import {
   EPHEMERAL_KEEP_MS,
@@ -36,15 +47,17 @@ import {
   hasActiveWorktree,
   hydrateRoomPorts,
   isWorktreeThread,
+  isolationConfigForRepo,
   isolationEnvFor,
   isolationRulesFor,
   probeRoomDrift,
-  resolveWorkspaceIsolationSettings,
   teardownRoom,
   viewIsolation,
   worktreeWorkCwd,
 } from './worktree.mjs';
-import { hasWorkspaceIsolationConfig, readWorkspaceIsolationConfig, writeWorkspaceIsolationConfig } from './workspace-config.mjs';
+import { readWorkspaceIsolationConfig, writeWorkspaceIsolationConfig } from './workspace-config.mjs';
+
+const isAgentInUse = (agent) => Boolean(agent?.inUse);
 
 function activeCwdOf(ws, th) {
   return isWorktreeThread(th) ? worktreeWorkCwd(th.isolation, th.dir) : resolve(ws.root, th.dir || '.');
@@ -87,6 +100,7 @@ function pruneEmptyWorkspace(ws) {
   // Never wipe user's workspace isolation.json on thread eviction/removal; only explicit reset clears it.
   deleteWorkspace(ws.id);
   forgetPoolWorkspace(ws.id);
+  forgetJobsForWorkspace(ws.id);
   forgetRecordsWorkspace(ws.id);
 }
 
@@ -102,7 +116,7 @@ function persistWorkspace(ws) {
   const busyIds = new Set();
   for (const t of ws.threads) {
     const a = pool.get(keyOf(ws.id, t.id));
-    if ((a && (a.busy || a.inUse || a.inflight > 0)) || hasActiveWorktree(t)) busyIds.add(t.id);
+    if (isAgentInUse(a) || (a && a.inflight > 0) || hasActiveWorktree(t)) busyIds.add(t.id);
   }
   const { dropped } = saveWorkspace(ws, { busyIds });
   for (const t of dropped) {
@@ -129,15 +143,6 @@ const activeTeardownSlots = new Set();
 const lastDriftProbeAt = new Map();
 const DRIFT_PROBE_INTERVAL_MS = 30 * 60 * 1000;
 
-const normSlotCmp = (p) => {
-  let s = resolve(String(p));
-  try {
-    s = realAnchor(s);
-  } catch {
-  }
-  s = s.replace(/[\\/]+$/, '');
-  return process.platform === 'win32' ? s.toLowerCase() : s;
-};
 function withThreadIsoLock(key, fn) {
   const k = String(key);
   const prev = threadIsoLocks.get(k) ?? Promise.resolve();
@@ -159,8 +164,8 @@ export function worktreeWorkspaceRoot(th) {
 }
 
 function cleanEffort(v) {
-  const s = String(v ?? '').trim();
-  return s && s !== 'default' ? s.slice(0, 40) : null;
+  const s = cleanEffortLabel(v);
+  return s ? s.slice(0, 40) : null;
 }
 
 function inferProviderForModel(cli, model, preferProviderId = null) {
@@ -267,6 +272,7 @@ export function initThreads() {
 
 export function resetThreadsForTest() {
   pool.clear();
+  resetPoolRegistryForTest();
   clearMemoryStore();
   resetPortBlocksForTest();
   activeTeardownSlots.clear();
@@ -299,7 +305,7 @@ export function findThread({ key, cwd, topic }) {
   return { ws, th, key: k, agent: pool.get(k) ?? null };
 }
 
-export function findThreadsByTopicAcrossWorkspaces(topic) {
+function findThreadsByTopicAcrossWorkspaces(topic) {
   const trimmed = String(topic ?? '').trim();
   if (!trimmed) return [];
   const matches = [];
@@ -310,9 +316,102 @@ export function findThreadsByTopicAcrossWorkspaces(topic) {
   return matches;
 }
 
+function buildUnknownThreadError(name, cwd = null, { allowCrossWorkspaceHint = true, suggestTopicFlag = false } = {}) {
+  const cleanName = String(name ?? '').trim();
+  if (cwd) {
+    if (allowCrossWorkspaceHint) {
+      const elsewhere = findThreadsByTopicAcrossWorkspaces(cleanName);
+      if (elsewhere.length === 1) {
+        return new Error(
+          `unknown thread "${cleanName}" in "${cwd}"（其他工作区存在同名会话，请补加 -C "${elsewhere[0].ws.root}" 或使用完整 key: ${elsewhere[0].key}）`,
+        );
+      }
+      if (elsewhere.length > 1) {
+        return new Error(
+          `unknown thread "${cleanName}" in "${cwd}"（其他工作区存在 ${elsewhere.length} 个同名会话，请补加 -C <工作区目录> 或使用完整 key，例如: ${elsewhere[0].key}）`,
+        );
+      }
+    }
+    if (suggestTopicFlag) {
+      return new Error(`unknown thread "${cleanName}" in "${cwd}"（若要新建命名会话请改用 --topic ${cleanName}）`);
+    }
+    return new Error(`unknown thread "${cleanName}" in "${cwd}"`);
+  }
+  return new Error(`unknown thread "${cleanName}"`);
+}
+
+export function tryFindThreadTarget({ thread = null, cwd = null, topic = null } = {}) {
+  const direct = thread !== null && thread !== undefined ? String(thread).trim() : '';
+  if (direct) {
+    const byKey = findThreadByKey(direct);
+    if (byKey) return byKey;
+    if (!direct.includes(SEP) && cwd) {
+      try {
+        return findThread({ cwd, topic: direct });
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+  if (cwd && topic) {
+    try {
+      return findThread({ cwd, topic });
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function resolveThreadTarget({
+  thread = null,
+  cwd = null,
+  topic = null,
+  allowCrossWorkspaceHint = true,
+  suggestTopicFlag = false,
+} = {}) {
+  const direct = thread !== null && thread !== undefined ? String(thread).trim() : '';
+  if (direct) {
+    const byKey = findThreadByKey(direct);
+    if (byKey) return { key: byKey.key, found: byKey, source: 'key' };
+    if (pool.has(direct)) return { key: direct, found: null, source: 'pool' };
+    if (!direct.includes(SEP)) {
+      if (cwd) {
+        const matched = findThread({ cwd, topic: direct });
+        if (matched) return { key: matched.key, found: matched, source: 'topic' };
+      }
+      throw buildUnknownThreadError(direct, cwd, { allowCrossWorkspaceHint, suggestTopicFlag });
+    }
+    throw new Error(`unknown thread "${direct}"`);
+  }
+  if (cwd && topic) {
+    const matched = findThread({ cwd, topic });
+    if (matched) return { key: matched.key, found: matched, source: 'topic' };
+    throw buildUnknownThreadError(topic, cwd, { allowCrossWorkspaceHint, suggestTopicFlag: false });
+  }
+  throw new Error('thread key (or cwd + topic) is required');
+}
+
+export function assertIsolationImmutable(th, { isolate = null, baseRef = null, label = null } = {}) {
+  if (!th) return;
+  const display = label || th.topic || th.id;
+  const existingIso = isWorktreeThread(th);
+  if (isolate === true && !existingIso) {
+    throw new Error(`会话 "${display}" 已绑定直通模式，不支持中途热切换为隔离模式；请新建独立主题会话。`);
+  }
+  if (isolate === false && existingIso) {
+    throw new Error(`会话 "${display}" 已绑定隔离工作树模式，不支持中途热切换为直通模式；请新建独立主题会话。`);
+  }
+  if (baseRef && !existingIso) {
+    throw new Error(`会话 "${display}" 不是隔离模式，不支持指定隔离基线 "${baseRef}"。`);
+  }
+}
+
 function viewThread(ws, th, liveByKey) {
   const key = keyOf(ws.id, th.id);
   const live = liveByKey.get(key) ?? null;
+  const agent = pool.get(key) ?? null;
   return {
     key,
     id: th.id,
@@ -323,13 +422,13 @@ function viewThread(ws, th, liveByKey) {
     ephemeral: Boolean(th.ephemeral),
     type: th.type,
     dir: th.dir || '.',
-    cwd: activeCwdOf(ws, th),
+    cwd: resolve(ws.root, th.dir || '.'),
     isolation: viewIsolation(th.isolation),
     role: th.role ?? null,
-    model: th.provider?.model || displayModelLabel(live?.model) || displayModelLabel(th.model) || null,
+    model: effectiveModelOf(agent, { fallback: live?.model ?? th.model, provider: th.provider }),
     preferModel: th.provider ? null : (th.model ?? null),
     effort: th.effort ?? null,
-    activeEffort: cleanEffort(live?.effort) ?? th.effort ?? null,
+    activeEffort: effectiveEffortOf(agent, { fallback: live?.effort ?? th.effort }),
     provider: th.provider ?? null,
     providerDetached: th.providerDetached ?? null,
     sessionId: live?.sessionId ?? th.sessionId ?? null,
@@ -358,16 +457,8 @@ export function listWorkspaces({ cwd = null } = {}) {
       targetRoot = resolve(cwd);
     }
   }
-  const norm = (p) => {
-    let resolved = p;
-    try {
-      resolved = realAnchor(p);
-    } catch {
-    }
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
   return allWorkspaces()
-    .filter((ws) => (!targetRoot ? true : norm(ws.root) === norm(targetRoot)))
+    .filter((ws) => (!targetRoot ? true : samePath(ws.root, targetRoot)))
     .map((ws) => ({
       id: ws.id,
       root: ws.root,
@@ -422,16 +513,7 @@ export function resolveThread({
     if (cleanTopic && existingWs) {
       const existing = existingWs.threads.find((t) => t.topic === cleanTopic || t.id === cleanTopic);
       if (existing) {
-        const existingIso = isWorktreeThread(existing);
-        if (isolate === true && !existingIso) {
-          throw new Error(`会话 "${cleanTopic}" 已绑定直通模式，不支持中途热切换为隔离模式；请新建独立主题会话。`);
-        }
-        if (isolate === false && existingIso) {
-          throw new Error(`会话 "${cleanTopic}" 已绑定隔离工作树模式，不支持中途热切换为直通模式；请新建独立主题会话。`);
-        }
-        if (baseRef && !existingIso) {
-          throw new Error(`会话 "${cleanTopic}" 不是隔离模式，不支持指定隔离基线 "${baseRef}"。`);
-        }
+        assertIsolationImmutable(existing, { isolate, baseRef, label: cleanTopic });
         const key = keyOf(existingWs.id, existing.id);
         await updateThreadUnlocked(key, {
           ...(cli && cli !== existing.type ? { type: cli } : {}),
@@ -569,7 +651,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
-  if (anyChanged && agent && (agent.inUse || (agent.waitingJobs?.().length ?? 0) > 0)) {
+  if (anyChanged && isAgentInUse(agent)) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
   }
 
@@ -638,7 +720,7 @@ export async function detachThreadsForProvider(providerId, { types = null, reaso
         matches.push({ ws, th, key, agent });
       }
     }
-    const busy = matches.filter((m) => m.agent && (m.agent.inUse || (m.agent.waitingJobs?.().length ?? 0) > 0));
+    const busy = matches.filter((m) => isAgentInUse(m.agent));
     if (busy.length) {
       throw new Error(
         `provider "${providerId}" is currently running or queued on: ${busy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
@@ -674,6 +756,25 @@ export function touchThreadByKey(key) {
   return found.th;
 }
 
+async function teardownWorktreeForReset(ws, th, agent) {
+  if (!isWorktreeThread(th)) return false;
+  const hasMetadata = Boolean(hasActiveWorktree(th) || th.isolation?.baseCommit || th.isolation?.ports || th.isolation?.baseRefName);
+  if (!hasMetadata) return false;
+  if (hasActiveWorktree(th)) {
+    const diff = await diffRoom(ws, th, { includePatch: false });
+    if (diff.hasChanges) {
+      throw new Error(
+        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
+      );
+    }
+  }
+  await teardownRoom(ws, th, {
+    stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
+    persist: () => persistWorkspace(ws),
+  });
+  return true;
+}
+
 async function prepareThreadExecutionUnlocked(key, { baseRef = null, reset = false } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
@@ -682,24 +783,15 @@ async function prepareThreadExecutionUnlocked(key, { baseRef = null, reset = fal
     return { isolated: false, rebuilt: false, created: false, cwd: resolve(ws.root, th.dir || '.'), isolation: null };
   }
   const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
-  const busy = Boolean(agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0));
+  const busy = isAgentInUse(agent);
   if (busy && cleanBase && cleanBase !== (th.isolation.baseRef ?? null)) {
     throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，不能中途切换隔离基线`);
   }
-  if (reset && hasActiveWorktree(th)) {
+  if (reset) {
     if (busy) {
       throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，不能重置隔离会话`);
     }
-    const diff = await diffRoom(ws, th, { includePatch: false });
-    if (diff.hasChanges) {
-      throw new Error(
-        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-      );
-    }
-    await teardownRoom(ws, th, {
-      stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-      persist: () => persistWorkspace(ws),
-    });
+    await teardownWorktreeForReset(ws, th, agent);
   }
   const res = await ensureRoomReady(ws, th, {
     baseRef: cleanBase,
@@ -728,7 +820,7 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
     if (!found) return null;
     const { ws, th, agent } = found;
     if (!isWorktreeThread(th) || !hasActiveWorktree(th)) return null;
-    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+    if (isAgentInUse(agent)) {
       return null;
     }
     const diff = await diffRoom(ws, th, { includePatch: false, persist: () => persistWorkspace(ws) });
@@ -768,45 +860,37 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
   });
 }
 
-export function resetThreadContextLazy(key) {
-  return withThreadIsoLock(key, async () => {
-    const found = findThreadByKey(key);
-    if (!found) throw new Error(`unknown thread "${key}"`);
-    const { ws, th, agent } = found;
-    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
-      throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
-    }
-    if (isWorktreeThread(th) && (hasActiveWorktree(th) || th.isolation?.baseCommit || th.isolation?.ports || th.isolation?.baseRefName)) {
-      if (hasActiveWorktree(th)) {
-        const diff = await diffRoom(ws, th, { includePatch: false });
-        if (diff.hasChanges) {
-          throw new Error(
-            `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
-          );
-        }
+export function resetThreadContext(key) {
+  return withResolveLock(() =>
+    withThreadIsoLock(key, async () => {
+      const found = findThreadByKey(key);
+      if (!found) throw new Error(`unknown thread "${key}"`);
+      const { ws, th, agent } = found;
+      if (isAgentInUse(agent)) {
+        throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
       }
-      await teardownRoom(ws, th, {
-        stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
-        persist: () => persistWorkspace(ws),
-      });
-    } else if (agent?.child) {
-      await agent.shutdown({ clearQueue: false }).catch(() => {});
-    }
-    th.sessionId = null;
-    if (agent) {
-      agent.sessionId = null;
-      agent.preferSession = null;
-      if (agent.tracker) agent.tracker.lastUsage = null;
-    }
-    touchThread(ws, th);
-    persistWorkspace(ws);
-    return {
-      thread: key,
-      workspaceId: ws.id,
-      sessionId: null,
-      cwd: resolve(ws.root, th.dir || '.'),
-    };
-  });
+      const toreDown = await teardownWorktreeForReset(ws, th, agent);
+      if (!toreDown && agent?.child) {
+        await agent.shutdown({ clearQueue: false }).catch(() => {});
+      }
+      th.sessionId = null;
+      const threadCwd = resolve(ws.root, th.dir || '.');
+      if (agent) {
+        agent.sessionId = null;
+        agent.preferSession = null;
+        agent.cwd = activeCwdOf(ws, th);
+        if (agent.tracker) agent.tracker.lastUsage = null;
+      }
+      touchThread(ws, th);
+      persistWorkspace(ws);
+      return {
+        thread: key,
+        workspaceId: ws.id,
+        sessionId: null,
+        cwd: threadCwd,
+      };
+    }),
+  );
 }
 
 export async function diffThreadWorktree(key, { maxDiffChars = 8_000, includePatch = true } = {}) {
@@ -832,7 +916,7 @@ export function absorbThreadWorktree(key, { beforeWriteHook = null } = {}) {
     const found = findThreadByKey(key);
     if (!found) throw new Error(`unknown thread "${key}"`);
     const { ws, th, agent } = found;
-    if (agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+    if (isAgentInUse(agent)) {
       throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法收编隔离房间`);
     }
     const res = await absorbRoom(ws, th, {
@@ -853,7 +937,7 @@ export function discardThreadWorktree(key, { force = false } = {}) {
     if (!isWorktreeThread(th)) {
       throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式`);
     }
-    if (!force && agent && (agent.busy || agent.inUse || agent.waitingJobs().length > 0)) {
+    if (!force && isAgentInUse(agent)) {
       throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，无法放弃隔离房间（如需强停请传 --force）`);
     }
     const res = await teardownRoom(ws, th, {
@@ -871,7 +955,7 @@ export async function removeThread(key) {
     if (!found) throw new Error(`unknown thread "${key}"`);
     const { ws, th, agent } = found;
     if (isWorktreeThread(th) && th.isolation?.slotPath) {
-      slotNorm = normSlotCmp(th.isolation.slotPath);
+      slotNorm = pathCompareKey(th.isolation.slotPath);
       activeTeardownSlots.add(slotNorm);
     }
     if (agent) pool.delete(key);
@@ -905,58 +989,31 @@ export async function removeThread(key) {
   return { removed: key };
 }
 
-function findAncestorGitRootSync(startDir) {
-  let cur = startDir;
-  for (let i = 0; i < 64; i += 1) {
-    if (existsSync(join(cur, '.git'))) {
-      try {
-        return canonicalDir(cur);
-      } catch {
-        return cur;
-      }
-    }
-    const parent = dirname(cur);
-    if (!parent || parent === cur) break;
-    cur = parent;
-  }
-  return null;
-}
-
-export function getWorkspaceIsolationConfig({ cwd }) {
+async function resolveIsolationTarget(cwd) {
   if (!cwd) throw new Error('cwd is required');
   const root = canonicalDir(cwd);
-  const ws = findWorkspaceByRoot(root);
-  const wsId = ws?.id ?? workspaceIdOf(root);
-  if (!hasWorkspaceIsolationConfig(wsId)) {
-    const repoRoot = findAncestorGitRootSync(root);
-    const sameRoot =
-      repoRoot && (process.platform === 'win32' ? repoRoot.toLowerCase() === root.toLowerCase() : repoRoot === root);
-    if (repoRoot && !sameRoot) {
-      const repoWs = findWorkspaceByRoot(repoRoot);
-      const repoWsId = repoWs?.id ?? workspaceIdOf(repoRoot);
-      if (hasWorkspaceIsolationConfig(repoWsId)) {
-        return {
-          workspaceId: wsId,
-          workspaceRoot: root,
-          inheritedFrom: { workspaceId: repoWsId, workspaceRoot: repoRoot },
-          config: readWorkspaceIsolationConfig(repoWsId),
-        };
-      }
-    }
-  }
+  const repo = await detectGitRepo(root);
+  const targetRoot = repo.isGit && repo.repoRoot ? repo.repoRoot : root;
+  const ws = findWorkspaceByRoot(targetRoot);
+  return {
+    wsId: ws?.id ?? workspaceIdOf(targetRoot),
+    targetRoot,
+    fromSubDir: !samePath(root, targetRoot),
+  };
+}
+
+export async function getWorkspaceIsolationConfig({ cwd }) {
+  const { wsId, targetRoot, fromSubDir } = await resolveIsolationTarget(cwd);
   return {
     workspaceId: wsId,
-    workspaceRoot: root,
-    inheritedFrom: null,
+    workspaceRoot: targetRoot,
+    ...(fromSubDir ? { fromSubDir: true } : {}),
     config: readWorkspaceIsolationConfig(wsId),
   };
 }
 
-export function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, hookTimeoutSec, cooldownHours, ttlDays, reset = false }) {
-  if (!cwd) throw new Error('cwd is required');
-  const root = canonicalDir(cwd);
-  const ws = findWorkspaceByRoot(root);
-  const wsId = ws?.id ?? workspaceIdOf(root);
+export async function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, hookTimeoutSec, cooldownHours, ttlDays, reset = false }) {
+  const { wsId, targetRoot, fromSubDir } = await resolveIsolationTarget(cwd);
   const isReset = Boolean(reset);
   const config = writeWorkspaceIsolationConfig(
     wsId,
@@ -970,23 +1027,17 @@ export function setWorkspaceIsolationConfig({ cwd, symlinkDirs, setup, cleanup, 
     },
     { reset: isReset },
   );
-  if (isReset) {
-    return {
-      ...getWorkspaceIsolationConfig({ cwd: root }),
-      reset: true,
-    };
-  }
   return {
     workspaceId: wsId,
-    workspaceRoot: root,
-    inheritedFrom: null,
-    reset: false,
+    workspaceRoot: targetRoot,
+    ...(fromSubDir ? { fromSubDir: true } : {}),
+    reset: isReset,
     config,
   };
 }
 
 function isSlotCurrentlyRegistered(slotPath) {
-  const target = normSlotCmp(slotPath);
+  const target = pathCompareKey(slotPath);
   if (activeTeardownSlots.has(target)) return true;
   for (const ws of allWorkspaces()) {
     for (const th of ws.threads) {
@@ -995,7 +1046,7 @@ function isSlotCurrentlyRegistered(slotPath) {
         isWorktreeThread(th) &&
         th.isolation?.slotPath &&
         (th.isolation.baseCommit || threadIsoLocks.has(key)) &&
-        normSlotCmp(th.isolation.slotPath) === target
+        pathCompareKey(th.isolation.slotPath) === target
       ) {
         return true;
       }
@@ -1019,14 +1070,14 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
     for (const th of [...ws.threads]) {
       const key = keyOf(ws.id, th.id);
       const a = pool.get(key);
-      if (a && a.child && !a.busy && !a.inUse && now - a.lastActive > idleMs) {
+      if (a && a.child && !isAgentInUse(a) && now - a.lastActive > idleMs) {
         toStop.push({ key, agent: a });
       }
     }
   }
 
   for (const { key, agent } of toStop) {
-    if (!agent.child || agent.busy || agent.inUse || now - agent.lastActive <= idleMs) continue;
+    if (!agent.child || isAgentInUse(agent) || now - agent.lastActive <= idleMs) continue;
     await agent.shutdown().catch(() => {});
     stopped.push(key);
   }
@@ -1038,8 +1089,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       if (!hasActiveWorktree(th)) continue;
       const key = keyOf(ws.id, th.id);
       const a = pool.get(key);
-      if (a && (a.busy || a.inUse || a.child || a.waitingJobs().length > 0)) continue;
-      const { cfg: wsCfg } = resolveWorkspaceIsolationSettings(ws, th.isolation);
+      if (a && (isAgentInUse(a) || a.child)) continue;
+      const wsCfg = isolationConfigForRepo(th.isolation.repoRoot, ws.id);
       const cooldownMs = wsCfg.cooldownHours * 3600 * 1000;
       const ttlMs = wsCfg.ttlDays * 24 * 3600 * 1000;
       const last = Math.max(
@@ -1060,8 +1111,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       if (!found) return;
       const { ws, th, agent: a } = found;
       if (!hasActiveWorktree(th)) return;
-      if (a && (a.busy || a.inUse || a.child || a.waitingJobs().length > 0)) return;
-      const { cfg: wsCfg } = resolveWorkspaceIsolationSettings(ws, th.isolation);
+      if (a && (isAgentInUse(a) || a.child)) return;
+      const wsCfg = isolationConfigForRepo(th.isolation.repoRoot, ws.id);
       const cooldownMs = wsCfg.cooldownHours * 3600 * 1000;
       const ttlMs = wsCfg.ttlDays * 24 * 3600 * 1000;
       const last = Math.max(
@@ -1126,7 +1177,7 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
         const key = keyOf(ws.id, th.id);
         const a = pool.get(key);
         const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
-        if ((!a || (!a.busy && !a.inUse && !a.child)) && now - last > ephemeralKeepMs) {
+        if ((!a || (!isAgentInUse(a) && !a.child)) && now - last > ephemeralKeepMs) {
           if (a) pool.delete(key);
           releaseWorktreeResources(key, th);
           cleanupThreadState(key, th.type);

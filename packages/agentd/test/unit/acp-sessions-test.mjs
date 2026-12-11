@@ -129,7 +129,9 @@ failing.clear();
       typeof AcpClient.prototype.useSession === 'undefined' &&
       typeof AcpClient.prototype.listSessions === 'undefined' &&
       typeof AcpClient.prototype.deleteSession === 'undefined' &&
-      typeof AcpClient.prototype.renameSession === 'undefined',
+      typeof AcpClient.prototype.renameSession === 'undefined' &&
+      typeof AcpClient.prototype.newSession === 'undefined' &&
+      typeof sLegacy.newSession === 'undefined',
   );
 }
 
@@ -141,9 +143,6 @@ check(
   'describeModels({ forceModel: true }) explicitly re-applies preferModel for ephemeral effort probes',
   calls.some((c) => c.method === 'session/set_config_option' && c.params.configId === 'model' && c.params.value === 'fast'),
 );
-const old = s.sessionId;
-const fresh = await s.newSession('C:/work/a');
-check('a new session (reset context) is a new one, not the remembered one', fresh !== old && s.preferSession === fresh);
 
 {
   calls.length = 0;

@@ -435,9 +435,24 @@ await withTmp('hbus-threads-test-', async (tmp) => {
     const removedByJob = await tOps['thread.remove']({ jobId: liveJobId });
     check('thread.remove accepts jobId and removes owning thread cleanly', removedByJob?.removed === rmByJob.key && !findThreadByKey(rmByJob.key), JSON.stringify(removedByJob));
 
-    const rmByStrip = await resolveThread({ cwd: wsRace, cli: 'codex' });
-    const removedByStrip = await tOps['thread.remove']({ jobId: `${rmByStrip.key}-m9zz-9a8b` });
-    check('thread.remove falls back to jobId thread prefix when job aged out of pool', removedByStrip?.removed === rmByStrip.key && !findThreadByKey(rmByStrip.key), JSON.stringify(removedByStrip));
+    const rmRecent = await resolveThread({ cwd: wsRace, cli: 'codex' });
+    const recentAgent = pool.get(rmRecent.key);
+    const recentJobId = `${rmRecent.key}-m9zz-9a8b`;
+    const recentRun = recentAgent.runs.begin(recentJobId, { sessionId: 'S-REC', model: 'gpt-6-sol' });
+    recentAgent.runs.finish(recentRun, () => ({ outcome: 'done' }));
+    recentAgent.jobs.clear(); // aged out of per-agent jobs map, still in exact recentJobs index
+    let fakeRejected = false;
+    try {
+      await tOps['thread.remove']({ jobId: `${rmRecent.key}-fake-0000` });
+    } catch (err) {
+      fakeRejected = /unknown job/.test(err?.message ?? '');
+    }
+    const removedByRecent = await tOps['thread.remove']({ jobId: recentJobId });
+    check(
+      'thread.remove resolves aged-out exact jobId via recentJobs and rejects unindexed fabricated jobIds without regex guessing',
+      fakeRejected && removedByRecent?.removed === rmRecent.key && !findThreadByKey(rmRecent.key),
+      JSON.stringify({ fakeRejected, removedByRecent }),
+    );
   }
 
   // 25. Probe vs ephemeral user thread isolation, runtime dir cleanup, and busy removeThread journal closure

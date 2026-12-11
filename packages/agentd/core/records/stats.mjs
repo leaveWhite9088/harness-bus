@@ -1,5 +1,5 @@
 import { CLI_TYPES } from '@harness-bus/catalog';
-import { displayModelLabel, projectIdOf } from '../base/index.mjs';
+import { projectIdOf } from '../base/index.mjs';
 import { readAllReceipts } from './receipts.mjs';
 
 const DAY_MS = 86_400_000;
@@ -139,7 +139,7 @@ export function computeStats({
     const sepAt = agent.indexOf('~');
     const topic = r.topic ?? thMeta?.topic ?? (sepAt >= 0 ? agent.slice(sepAt + 1) : agent);
     const cli = String(r.cli || thMeta?.type || inferCliFromTopic(topic) || 'unknown');
-    const model = displayModelLabel(r.model) || displayModelLabel(thMeta?.model) || null;
+    const model = r.model || thMeta?.model || null;
     const status = String(r.status || 'done');
     const durationMs = nonNegNum(r.durationMs);
     const toolCalls = nonNegNum(r.toolCalls) ?? 0;

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { PROJECT_SEP, WORKSPACES_DIR, atomicWriteJson, ensureDir } from '../base/index.mjs';
-import { realAnchor } from './paths.mjs';
+import { samePath } from './paths.mjs';
 
 export const SEP = PROJECT_SEP;
 export const keyOf = (workspaceId, threadId) => `${workspaceId}${SEP}${threadId}`;
@@ -30,19 +30,8 @@ export function getWorkspace(id) {
 }
 
 export function findWorkspaceByRoot(root) {
-  const normalize = (value) => {
-    try {
-      return realAnchor(value);
-    } catch {
-      return value;
-    }
-  };
-  const normalizedRoot = normalize(root);
-  const cmp = process.platform === 'win32' ? normalizedRoot.toLowerCase() : normalizedRoot;
   for (const ws of workspaces.values()) {
-    const normalizedWorkspaceRoot = normalize(ws.root);
-    const wCmp = process.platform === 'win32' ? normalizedWorkspaceRoot.toLowerCase() : normalizedWorkspaceRoot;
-    if (wCmp === cmp) return ws;
+    if (samePath(ws.root, root)) return ws;
   }
   return null;
 }

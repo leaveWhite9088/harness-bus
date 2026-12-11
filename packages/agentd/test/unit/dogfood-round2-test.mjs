@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { RunLog } from '../../core/pool/acp/runs.mjs';
 import { RunTracker } from '../../core/pool/acp/run-tracker.mjs';
 import { listInstances, pool } from '../../core/pool/index.mjs';
+import { providerSupport } from '../../core/providers/index.mjs';
 import {
   getWorkspaceIsolationConfig,
   resetThreadsForTest,
@@ -13,6 +14,7 @@ import {
   setWorkspaceIsolationConfig,
 } from '../../core/threads/index.mjs';
 import { runOps } from '../../daemon/ops/run.mjs';
+import { threadOps } from '../../daemon/ops/threads.mjs';
 import {
   formatFanoutResult,
   formatIsoTurnLine,
@@ -97,11 +99,14 @@ try {
     JSON.stringify({ durStats, durEdgeStats }),
   );
 
-  // R2-2: formatProviderShow localizes both unsupported reasons and renders updatedAt in local timezone
+  // R2-2: providerSupport emits structured Chinese reasons directly; formatProviderShow renders them & local timezone updatedAt
   const sampleIso = '2026-11-22T11:56:51.718Z';
   const d = new Date(sampleIso);
   const pad2 = (n) => String(n).padStart(2, '0');
   const expectLocalDt = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  const realSupport = providerSupport({ endpoints: { openai: 'https://example.test/v1' }, types: ['codex'] });
+  const claudeSup = realSupport.find((s) => s.type === 'claude');
+  const agySup = realSupport.find((s) => s.type === 'agy');
   const provShow = formatProviderShow({
     id: 'opencode-go',
     name: 'opencode-go',
@@ -109,21 +114,20 @@ try {
     endpoints: { openai: 'https://example.test/v1' },
     models: ['deepseek-v4.1-flash'],
     contexts: { 'deepseek-v4.1-flash': 1_000_000 },
-    support: [
-      { type: 'codex', label: 'Codex', supported: true, enabled: true, protocol: 'openai' },
-      { type: 'claude', label: 'Claude Code', supported: false, enabled: false, reason: 'needs an anthropic endpoint' },
-      { type: 'agy', label: 'Antigravity', supported: false, enabled: false, reason: 'no way to take another provider' },
-    ],
+    support: realSupport,
     updatedAt: sampleIso,
   });
   check(
-    'R2-2: formatProviderShow renders Chinese unsupported reasons (capability + missing endpoint) and local timezone updatedAt',
-    provShow.includes('不支持 (该工具不支持第三方渠道)') &&
+    'R2-2: providerSupport emits structured reasonCode + Chinese reasons and formatProviderShow renders them with local updatedAt',
+    claudeSup?.reasonCode === 'missing_endpoint' &&
+      claudeSup?.missingProtocol === 'anthropic' &&
+      agySup?.reasonCode === 'no_provider_support' &&
+      provShow.includes('不支持 (该工具不支持第三方渠道)') &&
       provShow.includes('不支持 (缺少 anthropic 协议端点)') &&
       !provShow.includes('no way to take another provider') &&
       !provShow.includes('needs an anthropic endpoint') &&
       provShow.includes(`更新时间: ${expectLocalDt}`),
-    provShow,
+    JSON.stringify({ claudeSup, agySup, provShow }),
   );
 
   // R2-3 & R2-4: Running + queued visibility across formatPs, formatList, formatThreadDetail, formatRunResult (async & soft-wait), and formatFanoutResult
@@ -159,6 +163,7 @@ try {
   }, { invokeCwd: '/repo/journal' });
   const runSoftWaitQueued = formatRunResult({
     timedOut: true,
+    state: 'queued',
     queued: true,
     ahead: 1,
     tail: null,
@@ -170,8 +175,9 @@ try {
   }, { invokeCwd: '/repo/journal' });
   const runSoftWaitStarted = formatRunResult({
     timedOut: true,
-    queued: true,
-    ahead: 1,
+    state: 'running',
+    queued: false,
+    ahead: 0,
     tail: { phase: 'tool', elapsedMs: 2_000, toolCalls: 1 },
     cli: 'claude',
     topic: 'web-stats-ui',
@@ -245,7 +251,7 @@ try {
     JSON.stringify({ emptyIsoLine, dirtyIsoLine }),
   );
 
-  // R2-6: Monorepo subpackage getWorkspaceIsolationConfig & formatIsolationConfig surface inherited repo-root config
+  // R2-6: Monorepo subpackage get/set/resetWorkspaceIsolationConfig operates directly on single repo-root config
   resetThreadsForTest();
   const monoRepo = join(tmp, 'mono-repo');
   const subWeb = join(monoRepo, 'web');
@@ -255,40 +261,42 @@ try {
   git(monoRepo, 'add', '.');
   git(monoRepo, 'commit', '-m', 'init');
 
-  setWorkspaceIsolationConfig({ cwd: monoRepo, symlinkDirs: ['web/node_modules'], setup: 'echo hi' });
-  const subCfg = getWorkspaceIsolationConfig({ cwd: subWeb });
+  const rootSet = await setWorkspaceIsolationConfig({ cwd: monoRepo, symlinkDirs: ['web/node_modules'], setup: 'echo hi' });
+  const subCfg = await getWorkspaceIsolationConfig({ cwd: subWeb });
   const subCfgText = formatIsolationConfig(subCfg);
-  const subOverrideRes = setWorkspaceIsolationConfig({ cwd: subWeb, symlinkDirs: ['node_modules'] });
-  const subOwnCfg = getWorkspaceIsolationConfig({ cwd: subWeb });
-  const subResetRes = setWorkspaceIsolationConfig({ cwd: subWeb, reset: true });
+  const subWriteRes = await setWorkspaceIsolationConfig({ cwd: subWeb, symlinkDirs: ['web/node_modules', 'node_modules'] });
+  const rootAfterSubWrite = await getWorkspaceIsolationConfig({ cwd: monoRepo });
+  const subResetRes = await setWorkspaceIsolationConfig({ cwd: subWeb, reset: true });
+  const rootAfterSubReset = await getWorkspaceIsolationConfig({ cwd: monoRepo });
   check(
-    'R2-6: subpackage isolation show & reset inherit repo-root config with inheritedFrom metadata when no local override exists',
-    subCfg.inheritedFrom?.workspaceRoot &&
+    'R2-6: subpackage isolation show/set/reset directly share the single repo-root config with fromSubDir note',
+    subCfg.fromSubDir === true &&
+      subCfg.workspaceId === rootSet.workspaceId &&
       subCfg.config.symlinkDirs.join(',') === 'web/node_modules' &&
       subCfg.config.setup === 'echo hi' &&
-      subCfgText.includes('配置来源: 继承自仓库根目录') &&
-      subOverrideRes.inheritedFrom === null &&
-      subOwnCfg.inheritedFrom === null &&
-      subOwnCfg.config.symlinkDirs.join(',') === 'node_modules' &&
+      subCfgText.includes('已自动定位至所属 Git 仓库根目录') &&
+      subWriteRes.fromSubDir === true &&
+      rootAfterSubWrite.config.symlinkDirs.join(',') === 'web/node_modules,node_modules' &&
+      rootAfterSubWrite.config.setup === 'echo hi' &&
       subResetRes.reset === true &&
-      Boolean(subResetRes.inheritedFrom?.workspaceRoot) &&
-      subResetRes.config.symlinkDirs.join(',') === 'web/node_modules' &&
-      subResetRes.config.setup === 'echo hi',
-    JSON.stringify({ subCfg, subOwnCfg, subResetRes }),
+      subResetRes.fromSubDir === true &&
+      rootAfterSubReset.config.symlinkDirs.length === 0 &&
+      rootAfterSubReset.config.setup === null,
+    JSON.stringify({ subCfg, subWriteRes, rootAfterSubWrite, subResetRes }),
   );
 
-  // R2-8: Kimi-style unclosed pending tool calls are retired on next thought/text chunk (before hadRetry flush + forced progress),
+  // R2-8: Kimi-style unclosed pending tool calls are retired on next thought/text chunk (gated by implicitToolCompletion),
   // re-activation clears endedAt, newest open tool is displayed, and wait() stall detection only triggers on genuine idleMs >= stallWarnMs
   const logStore = new RunLog({ name: 'ws-r2~kimi', ephemeral: true, probe: true });
   const rKimi = logStore.begin('job-kimi-1', { sessionId: 'S-KIMI', model: 'deepseek-v4.1-flash' });
   const progressEvents = [];
-  const tracker = new RunTracker({ name: 'ws-r2~kimi', getRun: () => rKimi });
+  const tracker = new RunTracker({ name: 'ws-r2~kimi', getRun: () => rKimi, implicitToolCompletion: true });
   tracker.sink = (_jobId, payload) => progressEvents.push(payload);
   tracker.begin();
   // Simulate Kimi emitting 2 pending Reads that never receive completed updates
   tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'k-read-1', title: 'Read', status: 'pending' });
   tracker.onUpdate({ sessionUpdate: 'tool_call', toolCallId: 'k-read-2', title: 'Grep', status: 'pending' });
-  const snapDuringReads = logStore.tail('job-kimi-1', () => ({}));
+  const snapDuringReads = logStore.tail('job-kimi-1', () => ({}), { openTools: tracker.openTools, preferLatest: true });
   // Make k-read-1 appear 3 minutes old, also simulate an active upstream retry warning before thought chunk arrives
   rKimi.tools.get('k-read-1').startedAt = Date.now() - 180_000;
   tracker.upstreamRetries = 1;
@@ -296,11 +304,11 @@ try {
   const eventsBeforeThought = progressEvents.length;
   tracker.onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { text: 'Analyzing files now...' } });
   const eventsOnThought = progressEvents.slice(eventsBeforeThought);
-  const snapDuringThought = logStore.tail('job-kimi-1', () => ({}));
+  const snapDuringThought = logStore.tail('job-kimi-1', () => ({}), { openTools: tracker.openTools, preferLatest: true });
   // Re-activating the retired tool 'k-read-2' via explicit in_progress update clears endedAt properly
   tracker.onUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 'k-read-2', status: 'in_progress' });
   const reactivatedEndedAt = rKimi.tools.get('k-read-2').endedAt;
-  const snapReactivated = logStore.tail('job-kimi-1', () => ({}));
+  const snapReactivated = logStore.tail('job-kimi-1', () => ({}), { openTools: tracker.openTools, preferLatest: true });
   // Immediately retiring on text chunk without hadRetry still forces a progress push (not throttled for 500ms)
   const eventsBeforeText = progressEvents.length;
   tracker.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Done.' } });
@@ -374,49 +382,43 @@ try {
     JSON.stringify({ warmIdleCancel, wroteCancelOnIdle }),
   );
 
-  // R2-5b: Real CLI `hbus cancel` handles idle threads, finished jobIds (text & --json), colliding topic names, and missing hyphenated thread keys honestly
+  // R2-5b: Real recent finished jobId cancels honestly as not_running, while CLI `hbus cancel` handles idle threads, colliding topics, and unindexed/typo keys without regex guessing
+  const tOps = threadOps({});
+  const cancelRecentFinished = tOps['thread.cancel']({ target: activeJobId });
   const thCollide = await resolveThread({ cwd: monoRepo, topic: 'kimi-wait-refactor-v2', cli: 'kimi' });
   try {
     const cancelIdle = runHbus(['cancel', 'kimi-wait', '-C', monoRepo]);
     const cancelIdleJson = parseJson(runHbus(['cancel', 'kimi-wait', '-C', monoRepo, '--json']).stdout);
     const cancelCollide = runHbus(['cancel', thCollide.key]);
     const ts36 = Date.now().toString(36);
-    const goneExistingJobId = `${thWait.key}-${ts36}-abcd`;
-    const cancelGoneExisting = runHbus(['cancel', goneExistingJobId]);
-    const cancelGoneExistingJson = parseJson(runHbus(['cancel', goneExistingJobId, '--json']).stdout);
-    const goneDeletedJobId = `ws-gone-12345678~old-${ts36}-k2g2`;
-    const cancelGoneDeleted = runHbus(['cancel', goneDeletedJobId]);
-    const cancelGoneDeletedJson = parseJson(runHbus(['cancel', goneDeletedJobId, '--json']).stdout);
+    const fabricatedJobId = `ws-gone-12345678~old-${ts36}-k2g2`;
+    const cancelFabricated = runHbus(['cancel', fabricatedJobId]);
     const cancelTypoThread = runHbus(['cancel', 'ws-demo-12345678~fix-auth-flow']);
     check(
-      'R2-5b: hbus cancel exits 1 with honest text & JSON on idle thread and finished jobIds, without misclassifying colliding or missing hyphenated thread keys',
-      cancelIdle.status === 1 &&
+      'R2-5b: cancel reports structured reasonCode on recent finished jobs and idle threads, and rejects unindexed/fabricated keys without regex guessing',
+      cancelRecentFinished.cancelled === false &&
+        cancelRecentFinished.reasonCode === 'not_running' &&
+        cancelRecentFinished.jobId === activeJobId &&
+        cancelIdle.status === 1 &&
         cancelIdle.stdout.includes('未取消任务: kimi-wait') &&
         cancelIdle.stdout.includes('当前会话空闲') &&
         cancelIdleJson?.cancelled === false &&
+        cancelIdleJson?.reasonCode === 'no_active_run' &&
         cancelCollide.status === 1 &&
         cancelCollide.stdout.includes('当前会话空闲') &&
         !cancelCollide.stdout.includes('该任务已结束') &&
-        cancelGoneExisting.status === 1 &&
-        cancelGoneExisting.stdout.includes('该任务已结束或不在运行/排队中') &&
-        cancelGoneExistingJson?.cancelled === false &&
-        cancelGoneExistingJson?.jobId === goneExistingJobId &&
-        cancelGoneDeleted.status === 1 &&
-        cancelGoneDeleted.stdout.includes('该任务已结束或不在运行/排队中') &&
-        cancelGoneDeletedJson?.cancelled === false &&
-        cancelGoneDeletedJson?.jobId === goneDeletedJobId &&
+        cancelFabricated.status === 1 &&
+        /unknown thread/i.test(cancelFabricated.stderr) &&
         cancelTypoThread.status === 1 &&
         /unknown thread/i.test(cancelTypoThread.stderr) &&
         !cancelTypoThread.stderr.includes('已结束'),
       JSON.stringify({
+        cancelRecentFinished,
         idleStatus: cancelIdle.status,
         idleOut: cancelIdle.stdout,
         idleJson: cancelIdleJson,
         collideOut: cancelCollide.stdout,
-        goneExistingOut: cancelGoneExisting.stdout,
-        goneExistingJson: cancelGoneExistingJson,
-        goneDeletedOut: cancelGoneDeleted.stdout,
-        goneDeletedJson: cancelGoneDeletedJson,
+        fabricatedErr: cancelFabricated.stderr,
         typoErr: cancelTypoThread.stderr,
       }),
     );

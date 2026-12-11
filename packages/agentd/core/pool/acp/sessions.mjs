@@ -266,13 +266,4 @@ export class Sessions {
       };
     });
   }
-
-  async newSession(cwd) {
-    return this.enqueue(async () => {
-      await this.init();
-      this.sessionId = null;
-      this.preferSession = null; // an explicit reset must not fall back to the remembered session
-      return this.ensureReady(cwd);
-    });
-  }
 }
