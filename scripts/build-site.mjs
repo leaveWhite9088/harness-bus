@@ -20,6 +20,7 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
   '.ico': 'image/x-icon',
 };
 
@@ -131,11 +132,34 @@ function startPreviewServer(port) {
     }
 
     const mime = MIME_TYPES[extname(filePath).toLowerCase()] || 'application/octet-stream';
+    const data = readFileSync(filePath);
+    const range = req.headers.range;
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (match) {
+        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), data.length - 1) : data.length - 1;
+        if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && start < data.length) {
+          res.writeHead(206, {
+            'content-type': mime,
+            'accept-ranges': 'bytes',
+            'content-range': `bytes ${start}-${end}/${data.length}`,
+            'content-length': end - start + 1,
+            'cache-control': 'no-cache',
+          });
+          res.end(data.subarray(start, end + 1));
+          return;
+        }
+      }
+    }
+
     res.writeHead(200, {
       'content-type': mime,
+      'accept-ranges': 'bytes',
+      'content-length': data.length,
       'cache-control': 'no-cache',
     });
-    res.end(readFileSync(filePath));
+    res.end(data);
   });
 
   server.listen(port, '127.0.0.1', () => {
