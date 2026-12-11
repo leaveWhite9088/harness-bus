@@ -108,8 +108,30 @@ export function threadOps(ctx) {
     'thread.start': async (args) => {
       const a = getAgent(resolveKey(args));
       threads.assertThreadConfigured(a.name);
-      const prep = await threads.prepareThreadExecution(a.name);
-      await a.serialized(() => a.ensureReady(prep.isolated ? prep.cwd : undefined));
+      let startPromise;
+      const { prep } = await threads.runWithPreparedThread(a.name, {}, (p) => {
+        startPromise = a.serialized(() => a.ensureReady(p.isolated ? p.cwd : undefined));
+        return null;
+      });
+      if (prep.created) {
+        const found = threads.findThreadByKey(a.name);
+        publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name }));
+      }
+      try {
+        await startPromise;
+      } catch (err) {
+        if (prep.isolated && prep.created) {
+          await threads.finishThreadIsolationTurn(a.name, { ok: false, error: err }).catch(() => {});
+          const found = threads.findThreadByKey(a.name);
+          publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name }));
+        }
+        throw err;
+      }
+      if (prep.isolated && !a.busy && !a.inUse && a.waitingJobs().length === 0) {
+        await threads.finishThreadIsolationTurn(a.name, { ok: true }).catch(() => {});
+        const found = threads.findThreadByKey(a.name);
+        publish(allocEvent('threads.changed', { workspaceId: found?.ws?.id ?? a.project, thread: a.name }));
+      }
       return a.status();
     },
 

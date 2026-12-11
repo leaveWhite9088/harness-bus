@@ -38,6 +38,14 @@ export function hasActiveWorktree(th) {
 
 export function worktreeWorkCwd(isolation, dir = '.') {
   if (!isolation || isolation.mode !== 'worktree') return null;
+  const anchor = isolation.repoAnchorDir && isolation.repoAnchorDir !== '.' ? isolation.repoAnchorDir : null;
+  if (anchor) {
+    const cleanDir = String(dir ?? '.').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || '.';
+    let inner = '.';
+    if (cleanDir === anchor) inner = '.';
+    else if (cleanDir.startsWith(`${anchor}/`)) inner = cleanDir.slice(anchor.length + 1);
+    return resolve(isolation.slotPath, inner);
+  }
   const sub = isolation.repoSubDir && isolation.repoSubDir !== '.' ? isolation.repoSubDir : '.';
   return resolve(isolation.slotPath, sub, dir || '.');
 }
@@ -152,11 +160,19 @@ export async function decideIsolationMode({ isolate = null, baseRef = null, role
 }
 
 export function createInitialIsolation({ wsId, wsRoot, threadId, repo, baseRef = null }) {
+  let repoSubDir = '.';
+  let repoAnchorDir = '.';
+  try {
+    repoSubDir = relativeInside(repo.repoRoot, wsRoot);
+  } catch {
+    repoAnchorDir = relativeInside(wsRoot, repo.repoRoot);
+  }
   return {
     mode: 'worktree',
     repoRoot: repo.repoRoot,
     commonDir: repo.commonDir ?? repo.repoRoot,
-    repoSubDir: relativeInside(repo.repoRoot, wsRoot),
+    repoSubDir,
+    ...(repoAnchorDir !== '.' ? { repoAnchorDir } : {}),
     slotPath: worktreeSlotPath(wsId, threadId),
     state: 'removed',
     baseCommit: null,
@@ -329,31 +345,31 @@ async function teardownUnlocked(iso, { roomKey = null, removeMetadata = false, e
   const repoRoot = iso.repoRoot;
   const warnings = [...extraWarnings];
 
-  // Step 3: FIRST unlink all junctions/symlinks safely (never traverse link targets), THEN remove worktree
-  if (lstatOrNull(slotPath)) {
-    unlinkSafeJunctions(slotPath, iso.linkedDirs ?? [], { scanNested: true });
+  try {
     if (lstatOrNull(slotPath)) {
-      const rem = await gitExec(['worktree', 'remove', '--force', slotPath], {
-        cwd: repoRoot,
-        allowFail: true,
-      });
-      if (rem.code !== 0 || lstatOrNull(slotPath)) {
-        unlinkSafeJunctions(slotPath, iso.linkedDirs ?? [], { scanNested: true });
-        safeRmDir(slotPath);
-        await gitExec(['worktree', 'prune'], { cwd: repoRoot, allowFail: true });
+      unlinkSafeJunctions(slotPath, iso.linkedDirs ?? [], { scanNested: true });
+      if (lstatOrNull(slotPath)) {
+        const rem = await gitExec(['worktree', 'remove', '--force', slotPath], {
+          cwd: repoRoot,
+          allowFail: true,
+        });
+        if (rem.code !== 0 || lstatOrNull(slotPath)) {
+          unlinkSafeJunctions(slotPath, iso.linkedDirs ?? [], { scanNested: true });
+          safeRmDir(slotPath);
+          await gitExec(['worktree', 'prune'], { cwd: repoRoot, allowFail: true });
+        }
       }
+      if (lstatOrNull(slotPath)) {
+        warnings.push(`隔离工作树目录仍被占用，未能彻底移除: ${slotPath}`);
+      }
+    } else {
+      await gitExec(['worktree', 'prune'], { cwd: repoRoot, allowFail: true });
     }
-    if (lstatOrNull(slotPath)) {
-      warnings.push(`隔离工作树目录仍被占用，未能彻底移除: ${slotPath}`);
-    }
-  } else {
-    await gitExec(['worktree', 'prune'], { cwd: repoRoot, allowFail: true });
+  } finally {
+    await deleteInternalRef(repoRoot, iso.baseRefName).catch(() => {});
+    if (roomKey) releasePortBlock(roomKey);
+    pruneEmptyWorktreesDir(slotPath);
   }
-
-  // Step 4: delete internal ref & release port block
-  await deleteInternalRef(repoRoot, iso.baseRefName);
-  if (roomKey) releasePortBlock(roomKey);
-  pruneEmptyWorktreesDir(slotPath);
 
   if (!removeMetadata) {
     iso.state = 'removed';
@@ -381,6 +397,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
   const activeOnDisk = Boolean(iso.baseCommit && existsSync(iso.slotPath));
   if (activeOnDisk) {
     if (cleanBase && cleanBase !== iso.baseRef) {
+      await resolveBaseRef(iso.repoRoot, cleanBase);
       const diff = await computeNetDiff(iso.slotPath, iso.baseCommit, {
         includePatch: false,
         excludePaths: iso.linkedDirs ?? [],
@@ -628,6 +645,11 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
   const hookEnv = isolationEnvFor(ws, th);
 
   const merged = await withRepoLock(repoLockTarget(iso), async () => {
+    if (iso.state === 'conflicted') {
+      throw new Error(
+        `会话 "${th.topic || th.id}" 当前处于冲突待解决状态，请先在主目录解决冲突并放弃清理该房间，或回到房间继续修改后再收编`,
+      );
+    }
     if (!iso.baseCommit || !existsSync(iso.slotPath)) {
       throw new Error(`会话 "${th.topic || th.id}" 当前没有活跃的隔离房间可收编`);
     }
@@ -670,9 +692,26 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       hookEnv,
       hookCwd: worktreeWorkCwd(iso, th.dir),
     });
-    const td = await withRepoLock(repoLockTarget(iso), () =>
-      teardownUnlocked(iso, { roomKey, extraWarnings: cleanupWarnings }),
-    );
+    let tornDown = true;
+    let teardownWarnings = [...cleanupWarnings];
+    try {
+      const td = await withRepoLock(repoLockTarget(iso), () =>
+        teardownUnlocked(iso, { roomKey, extraWarnings: cleanupWarnings }),
+      );
+      teardownWarnings = td.warnings;
+    } catch (err) {
+      tornDown = false;
+      teardownWarnings.push(`收编已写入主目录，但拆房未彻底完成: ${err?.message ?? String(err)}`);
+      iso.state = 'removed';
+      iso.baseCommit = null;
+      iso.baseRef = null;
+      iso.baseRefName = null;
+      iso.ports = null;
+      iso.linkedDirs = [];
+      iso.lastDiff = null;
+      iso.conflicts = [];
+      iso.warnings = teardownWarnings;
+    }
     persist();
     return {
       ok: true,
@@ -681,8 +720,8 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       conflicted: false,
       conflicts: [],
       conflictMessages: [],
-      tornDown: true,
-      warnings: td.warnings,
+      tornDown,
+      warnings: teardownWarnings,
       diff: merged.summary,
       dependencySyncRequired: merged.depManifests.length > 0,
       dependencyManifests: merged.depManifests,

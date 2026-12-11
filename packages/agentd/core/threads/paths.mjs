@@ -93,13 +93,15 @@ export function canonicalDir(dir) {
   }
 }
 
+const WIN_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+
 export function resolveInside(root, target = '.') {
   const realRoot = realAnchor(root);
   const raw = String(target ?? '.').trim() || '.';
   const candidate = isAbsolute(raw) ? resolve(raw) : resolve(realRoot, raw);
   const realTarget = realAnchor(candidate);
   const rel = relative(normCmp(realRoot), normCmp(realTarget));
-  if (rel.startsWith('..') || isAbsolute(rel)) {
+  if (rel === '..' || rel.startsWith(`..${sep}`) || (isWin && rel.startsWith('../')) || isAbsolute(rel)) {
     throw new Error(`path "${raw}" escapes workspace root "${realRoot}"`);
   }
   return realTarget;
@@ -120,14 +122,18 @@ export function workspaceIdOf(root) {
 export function threadIdForTopic(topic) {
   const trimmed = String(topic ?? '').trim();
   if (!trimmed) throw new Error('topic cannot be empty');
-  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(trimmed)) return trimmed;
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(trimmed) && !trimmed.endsWith('.') && !WIN_RESERVED_RE.test(trimmed)) {
+    return trimmed;
+  }
   const hash = createHash('sha1').update(trimmed).digest('hex').slice(0, 10);
   const ascii = trimmed
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 18);
-  return ascii ? `${ascii}-${hash.slice(0, 6)}` : `topic-${hash}`;
+    .replace(/^[-_]+|[-_.]+$/g, '')
+    .slice(0, 18)
+    .replace(/[-_.]+$/g, '');
+  const safePrefix = ascii && /^[a-z0-9]/.test(ascii) && !WIN_RESERVED_RE.test(ascii) ? ascii : '';
+  return safePrefix ? `${safePrefix}-${hash.slice(0, 6)}` : `topic-${hash}`;
 }
 
 export function relativeInside(root, target) {

@@ -115,8 +115,9 @@ function releaseWorktreeResources(key, th) {
 function persistWorkspace(ws) {
   const busyIds = new Set();
   for (const t of ws.threads) {
-    const a = pool.get(keyOf(ws.id, t.id));
-    if (isAgentInUse(a) || (a && a.inflight > 0) || hasActiveWorktree(t)) busyIds.add(t.id);
+    const k = keyOf(ws.id, t.id);
+    const a = pool.get(k);
+    if (isAgentInUse(a) || (a && a.inflight > 0) || hasActiveWorktree(t) || threadIsoLocks.has(k)) busyIds.add(t.id);
   }
   const { dropped } = saveWorkspace(ws, { busyIds });
   for (const t of dropped) {
@@ -139,6 +140,8 @@ function withResolveLock(fn) {
 }
 
 const threadIsoLocks = new Map();
+const removingKeys = new Set();
+const removingPromises = new Map();
 const activeTeardownSlots = new Set();
 const lastDriftProbeAt = new Map();
 const DRIFT_PROBE_INTERVAL_MS = 30 * 60 * 1000;
@@ -250,6 +253,10 @@ export function initThreads() {
   const mutated = new Set();
   // Two-pass port hydration: first claim persisted port blocks so older rooms without ports cannot displace them.
   for (const ws of loaded) {
+    if (ws._needsPersist) {
+      delete ws._needsPersist;
+      mutated.add(ws);
+    }
     for (const th of ws.threads) {
       if (!AGENTS[th.type]) continue;
       if (hasActiveWorktree(th) && Number.isInteger(th.isolation?.ports?.start)) {
@@ -275,6 +282,8 @@ export function resetThreadsForTest() {
   resetPoolRegistryForTest();
   clearMemoryStore();
   resetPortBlocksForTest();
+  removingKeys.clear();
+  removingPromises.clear();
   activeTeardownSlots.clear();
   lastDriftProbeAt.clear();
 }
@@ -484,7 +493,7 @@ export function getThreadView(key) {
   return viewThread(found.ws, found.th, liveByKey);
 }
 
-export function resolveThread({
+export async function resolveThread({
   cwd,
   topic = null,
   cli = null,
@@ -497,6 +506,17 @@ export function resolveThread({
   baseRef = null,
   allowMutateExisting = true,
 } = {}) {
+  const preCleanTopic = topic !== null && topic !== undefined ? String(topic).trim() : '';
+  if (preCleanTopic) {
+    try {
+      const preRoot = canonicalDir(cwd);
+      const preWsId = findWorkspaceByRoot(preRoot)?.id ?? workspaceIdOf(preRoot);
+      const candidateKey = keyOf(preWsId, threadIdForTopic(preCleanTopic));
+      const pendingRemoval = removingPromises.get(candidateKey);
+      if (pendingRemoval) await pendingRemoval.catch(() => {});
+    } catch {
+    }
+  }
   return withResolveLock(async () => {
     const root = canonicalDir(cwd);
     const relDir = relativeInside(root, dir);
@@ -545,7 +565,7 @@ export function resolveThread({
     if (cleanTopic) {
       const baseId = threadIdForTopic(cleanTopic);
       id = baseId;
-      for (let n = 2; ws.threads.some((t) => t.id === id); n += 1) id = `${baseId}-${n}`;
+      for (let n = 2; ws.threads.some((t) => t.id === id) || removingKeys.has(keyOf(ws.id, id)); n += 1) id = `${baseId}-${n}`;
       checkId('thread', id);
     } else {
       id = `run-${chosenCli}-${randomBytes(3).toString('hex')}`;
@@ -651,7 +671,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
-  if (anyChanged && isAgentInUse(agent)) {
+  if (anyChanged && (isAgentInUse(agent) || threadIsoLocks.has(key))) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
   }
 
@@ -720,7 +740,7 @@ export async function detachThreadsForProvider(providerId, { types = null, reaso
         matches.push({ ws, th, key, agent });
       }
     }
-    const busy = matches.filter((m) => isAgentInUse(m.agent));
+    const busy = matches.filter((m) => isAgentInUse(m.agent) || threadIsoLocks.has(m.key));
     if (busy.length) {
       throw new Error(
         `provider "${providerId}" is currently running or queued on: ${busy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
@@ -893,22 +913,30 @@ export function resetThreadContext(key) {
   );
 }
 
-export async function diffThreadWorktree(key, { maxDiffChars = 8_000, includePatch = true } = {}) {
-  const found = findThreadByKey(key);
-  if (!found) throw new Error(`unknown thread "${key}"`);
-  const { ws, th } = found;
-  const diff = await diffRoom(ws, th, { maxDiffChars, includePatch, persist: () => persistWorkspace(ws) });
-  const depNotice =
-    diff.dependencyManifests?.length > 0
-      ? `涉及依赖清单变动（${diff.dependencyManifests.join(', ')}），收编后请在主目录按需同步依赖。`
-      : null;
-  return {
-    thread: key,
-    topic: th.topic ?? null,
-    workspaceRoot: ws.root,
-    ...diff,
-    ...(depNotice ? { dependencyNotice: depNotice } : {}),
-  };
+export function diffThreadWorktree(key, { maxDiffChars = 8_000, includePatch = true } = {}) {
+  return withThreadIsoLock(key, async () => {
+    const found = findThreadByKey(key);
+    if (!found) throw new Error(`unknown thread "${key}"`);
+    const { ws, th } = found;
+    const diff = await diffRoom(ws, th, {
+      maxDiffChars,
+      includePatch,
+      persist: () => {
+        if (findThreadByKey(key)) persistWorkspace(ws);
+      },
+    });
+    const depNotice =
+      diff.dependencyManifests?.length > 0
+        ? `涉及依赖清单变动（${diff.dependencyManifests.join(', ')}），收编后请在主目录按需同步依赖。`
+        : null;
+    return {
+      thread: key,
+      topic: th.topic ?? null,
+      workspaceRoot: ws.root,
+      ...diff,
+      ...(depNotice ? { dependencyNotice: depNotice } : {}),
+    };
+  });
 }
 
 export function absorbThreadWorktree(key, { beforeWriteHook = null } = {}) {
@@ -948,45 +976,52 @@ export function discardThreadWorktree(key, { force = false } = {}) {
   });
 }
 
-export async function removeThread(key) {
-  let slotNorm = null;
-  const removed = await withResolveLock(async () => {
-    const found = findThreadByKey(key);
-    if (!found) throw new Error(`unknown thread "${key}"`);
-    const { ws, th, agent } = found;
-    if (isWorktreeThread(th) && th.isolation?.slotPath) {
-      slotNorm = pathCompareKey(th.isolation.slotPath);
-      activeTeardownSlots.add(slotNorm);
-    }
-    if (agent) pool.delete(key);
-    ws.threads = ws.threads.filter((t) => t.id !== th.id);
-    if (ws.threads.length > 0) {
-      ws.updatedAt = new Date().toISOString();
-      persistWorkspace(ws);
-    }
-    return { ws, wsId: ws.id, th, type: th.type, agent };
-  });
-  try {
-    // Stop any busy child and let run completion handlers close the journal before forgetting workspace state.
-    if (removed.agent) {
-      await removed.agent.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
-      await new Promise((r) => setImmediate(r));
-    }
-    if (isWorktreeThread(removed.th)) {
-      await withThreadIsoLock(key, () =>
-        teardownRoom(removed.ws, removed.th, { removeMetadata: true, persist: () => {} }).catch(() => {}),
-      );
-    }
-    releaseWorktreeResources(key, removed.th);
-    await withResolveLock(async () => {
-      cleanupThreadState(key, removed.type);
-      const ws = getWorkspace(removed.wsId);
-      if (ws && ws.threads.length === 0) pruneEmptyWorkspace(ws);
+export function removeThread(key) {
+  const run = withThreadIsoLock(key, async () => {
+    let slotNorm = null;
+    const removed = await withResolveLock(async () => {
+      const found = findThreadByKey(key);
+      if (!found) throw new Error(`unknown thread "${key}"`);
+      const { ws, th, agent } = found;
+      if (isWorktreeThread(th) && th.isolation?.slotPath) {
+        slotNorm = pathCompareKey(th.isolation.slotPath);
+        activeTeardownSlots.add(slotNorm);
+      }
+      removingKeys.add(key);
+      if (agent) pool.delete(key);
+      ws.threads = ws.threads.filter((t) => t.id !== th.id);
+      if (ws.threads.length > 0) {
+        ws.updatedAt = new Date().toISOString();
+        persistWorkspace(ws);
+      }
+      return { ws, wsId: ws.id, th, type: th.type, agent };
     });
-  } finally {
-    if (slotNorm) activeTeardownSlots.delete(slotNorm);
-  }
-  return { removed: key };
+    try {
+      if (removed.agent) {
+        await removed.agent.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
+        await new Promise((r) => setImmediate(r));
+      }
+      if (isWorktreeThread(removed.th)) {
+        await teardownRoom(removed.ws, removed.th, { removeMetadata: true, persist: () => {} }).catch(() => {});
+      }
+      releaseWorktreeResources(key, removed.th);
+      await withResolveLock(async () => {
+        cleanupThreadState(key, removed.type);
+        const ws = getWorkspace(removed.wsId);
+        if (ws && ws.threads.length === 0) pruneEmptyWorkspace(ws);
+      });
+    } finally {
+      removingKeys.delete(key);
+      if (slotNorm) activeTeardownSlots.delete(slotNorm);
+    }
+    return { removed: key };
+  });
+  removingPromises.set(key, run);
+  const cleanupPromise = () => {
+    if (removingPromises.get(key) === run) removingPromises.delete(key);
+  };
+  run.then(cleanupPromise, cleanupPromise);
+  return run;
 }
 
 async function resolveIsolationTarget(cwd) {
@@ -1173,8 +1208,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
     for (const ws of allWorkspaces()) {
       const expiredIds = new Set();
       for (const th of ws.threads) {
-        if (!th.ephemeral || hasActiveWorktree(th)) continue;
         const key = keyOf(ws.id, th.id);
+        if (!th.ephemeral || hasActiveWorktree(th) || threadIsoLocks.has(key)) continue;
         const a = pool.get(key);
         const last = a?.lastActive ?? Date.parse(th.lastActiveAt || th.createdAt || 0);
         if ((!a || (!isAgentInUse(a) && !a.child)) && now - last > ephemeralKeepMs) {

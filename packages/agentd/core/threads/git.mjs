@@ -1,7 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { killTree } from '../base/index.mjs';
 import { canonicalDir, pathCompareKey, relativeInside, resolveInside } from './paths.mjs';
 
 const DEFAULT_GIT_TIMEOUT_MS = 30_000;
@@ -76,6 +77,67 @@ export function gitExec(args, { cwd, env = null, input = null, timeoutMs = DEFAU
       child.stdin.on('error', () => {});
       child.stdin.end(input);
     }
+  });
+}
+
+function gitDiffPreview(args, { cwd, env = null, timeoutMs = DEFAULT_GIT_TIMEOUT_MS, maxDiffChars = DEFAULT_MAX_DIFF_CHARS } = {}) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn('git', args, {
+      cwd,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', ...(env ?? {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    let patch = '';
+    let totalChars = 0;
+    let stderr = '';
+    let timedOut = false;
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        killTree(child);
+      } catch {
+      }
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      totalChars += chunk.length;
+      if (patch.length < maxDiffChars) {
+        patch += chunk.slice(0, maxDiffChars - patch.length);
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < 4000) stderr += chunk.slice(0, 4000 - stderr.length);
+    });
+    child.on('error', (err) => {
+      finish(rejectPromise, new Error(`git ${args[0] ?? ''} failed: ${err.message}`));
+    });
+    child.on('close', (code) => {
+      if (timedOut) {
+        finish(rejectPromise, new Error(`git ${args[0] ?? ''} timed out after ${timeoutMs}ms`));
+        return;
+      }
+      if (code !== 0) {
+        const detail = String(stderr || 'git diff failed').trim();
+        finish(rejectPromise, new Error(`git ${args[0] ?? ''} failed (${code ?? 1}): ${detail.slice(0, 400)}`));
+        return;
+      }
+      const omitted = Math.max(0, totalChars - maxDiffChars);
+      finish(resolvePromise, {
+        patch: omitted > 0 ? `${patch}\n... (差异已截断，省略 ${omitted} 字符)` : patch,
+        patchTruncated: omitted > 0,
+        patchOmittedChars: omitted,
+      });
+    });
   });
 }
 
@@ -358,18 +420,17 @@ export async function computeNetDiff(
   let patchTruncated = false;
   let patchOmittedChars = 0;
   if (includePatch) {
-    const pRes = await gitExec(['--no-optional-locks', 'diff', '--no-ext-diff', '--find-renames', '--no-color', baseCommit, snap.commitHash], {
-      cwd: worktreeRoot,
-      env: extraEnv,
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    if (pRes.stdout.length > maxDiffChars) {
-      patchOmittedChars = pRes.stdout.length - maxDiffChars;
-      patch = `${pRes.stdout.slice(0, maxDiffChars)}\n... (差异已截断，省略 ${patchOmittedChars} 字符)`;
-      patchTruncated = true;
-    } else {
-      patch = pRes.stdout;
-    }
+    const pRes = await gitDiffPreview(
+      ['--no-optional-locks', 'diff', '--no-ext-diff', '--find-renames', '--no-color', baseCommit, snap.commitHash],
+      {
+        cwd: worktreeRoot,
+        env: extraEnv,
+        maxDiffChars,
+      },
+    );
+    patch = pRes.patch;
+    patchTruncated = pRes.patchTruncated;
+    patchOmittedChars = pRes.patchOmittedChars;
   }
 
   return {
@@ -488,6 +549,7 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
   const rollbackCheckout = [];
   const createdByAbsorb = [];
   const deleteSet = new Set(changes.filter((c) => c.status === 'D').map((c) => c.path));
+  const deleteSetLower = new Set([...deleteSet].map((p) => p.toLowerCase()));
 
   for (const ch of changes) {
     const leaf = resolveLeafNoFollow(repoRoot, ch.path);
@@ -496,7 +558,9 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
       rollbackCheckout.push(ch.path);
     } else if (ch.status === 'A') {
       const existing = lstatOrNull(leaf);
-      if (existing && !deleteSet.has(ch.path)) {
+      const sameDeletedCase =
+        (process.platform === 'win32' || process.platform === 'darwin') && deleteSetLower.has(ch.path.toLowerCase());
+      if (existing && !deleteSet.has(ch.path) && !sameDeletedCase) {
         throw new Error(
           `收编中止：主目录中已存在未被起点快照追踪的本地文件或目录 "${ch.path}"，为避免静默覆盖已取消收编`,
         );
@@ -506,6 +570,23 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
     } else {
       toCheckout.push(ch.path);
       rollbackCheckout.push(ch.path);
+    }
+  }
+
+  const checkedAncestors = new Set();
+  for (const rel of toCheckout) {
+    const parts = String(rel).replace(/\\/g, '/').split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const ancRel = parts.slice(0, i).join('/');
+      if (deleteSet.has(ancRel)) break;
+      if (checkedAncestors.has(ancRel)) continue;
+      checkedAncestors.add(ancRel);
+      const ancSt = lstatOrNull(resolveLeafNoFollow(repoRoot, ancRel));
+      if (ancSt && !ancSt.isDirectory()) {
+        throw new Error(
+          `收编中止：主目录中已存在未被起点快照追踪的本地文件或目录 "${ancRel}"，为避免静默覆盖已取消收编`,
+        );
+      }
     }
   }
 
