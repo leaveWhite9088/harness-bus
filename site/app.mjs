@@ -32,7 +32,7 @@ const COPY = {
     proof2Title: '平时隐身零打扰，跑偏时一键弹开接管',
     proof2Body:
       '日常完全藏在后台不抢注意力；遇到跑很久的大任务、想看清每一步思考与工具调用，或发现方向跑偏时，随时拉起轻量仪表盘全局盯盘，也能直接在底部插话纠偏。',
-    proof2Alt: '轻量工程方格纸仪表盘实景',
+    proof2Alt: '轻量仪表盘实时盯盘与插话接管实机演示',
     cmpTitle: '和常见多模型玩法有什么不同',
     cmpSub: '不用折腾改包分身，不局限于某两款工具绑定，也不止于一次性的“顺口问一句”。',
     scHeading: '这些场景，单靠一个模型真的不够用',
@@ -91,7 +91,7 @@ const COPY = {
     proof2Title: 'Invisible until needed, live dashboard takeover anytime',
     proof2Body:
       'Zero clutter during everyday coding. When a long run is underway or an agent drifts, open the lightweight dashboard on demand to inspect live traces and tool calls — and step directly into the chat to steer it back.',
-    proof2Alt: 'Lightweight graph-paper dashboard view',
+    proof2Alt: 'Lightweight graph-paper dashboard live inspection and takeover demo',
     cmpTitle: 'How it compares to other multi-model setups',
     cmpSub: 'No fragile client patching, no fixed two-tool lock-in, and built to handle real multi-hour execution — not just one-off questions.',
     scHeading: 'Where one model alone hits a ceiling',
@@ -1150,10 +1150,10 @@ function applyLanguage(lang) {
   const kickerEl = document.getElementById('hero-kicker-text');
   if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 11);
 
-  const fanoutImg = document.getElementById('fanout-img');
-  if (fanoutImg) fanoutImg.alt = t('proof1Alt');
-  const webuiImg = document.getElementById('webui-img');
-  if (webuiImg) webuiImg.alt = t('proof2Alt');
+  const fanoutVideo = document.getElementById('fanout-video');
+  if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));
+  const webuiVideo = document.getElementById('webui-video');
+  if (webuiVideo) webuiVideo.setAttribute('aria-label', t('proof2Alt'));
 
   renderHeroBrandIcons();
   renderHeroClientShowcase();
@@ -1186,6 +1186,14 @@ function closeModal(id) {
   if (!modal || modal.hidden) return;
   modal.hidden = true;
   document.body.style.overflow = '';
+  if (id === 'lightbox') {
+    const lbVideo = document.getElementById('lightbox-video');
+    if (lbVideo instanceof HTMLVideoElement) {
+      lbVideo.pause();
+      lbVideo.removeAttribute('src');
+      lbVideo.load();
+    }
+  }
   if (id === 'video-modal') {
     const video = document.getElementById('demo-video');
     if (video instanceof HTMLVideoElement) video.pause();
@@ -1196,13 +1204,70 @@ function closeModal(id) {
   }
 }
 
-function openLightbox(src, caption) {
+function openLightbox({ imageSrc, videoSrc, poster, caption }) {
   const img = document.getElementById('lightbox-img');
+  const video = document.getElementById('lightbox-video');
   const cap = document.getElementById('lightbox-caption');
-  img.src = src;
-  img.alt = caption;
+
+  if (videoSrc && video instanceof HTMLVideoElement) {
+    img.hidden = true;
+    img.removeAttribute('src');
+    video.hidden = false;
+    video.poster = poster || '';
+    video.src = videoSrc;
+    video.currentTime = 0;
+    video.play().catch(() => {});
+  } else if (imageSrc) {
+    if (video instanceof HTMLVideoElement) {
+      video.pause();
+      video.hidden = true;
+      video.removeAttribute('src');
+    }
+    img.hidden = false;
+    img.src = imageSrc;
+    img.alt = caption;
+  }
+
   cap.textContent = caption;
   openModal('lightbox');
+}
+
+function setupProofVideos() {
+  const videos = Array.from(document.querySelectorAll('.proof-video')).filter(
+    (node) => node instanceof HTMLVideoElement,
+  );
+  if (videos.length === 0) return;
+
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reducedMotion) {
+    for (const video of videos) {
+      video.removeAttribute('autoplay');
+      video.pause();
+    }
+    return;
+  }
+
+  if (typeof IntersectionObserver !== 'function') {
+    for (const video of videos) video.play().catch(() => {});
+    return;
+  }
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const video = entry.target;
+        if (!(video instanceof HTMLVideoElement)) continue;
+        if (entry.isIntersecting) {
+          video.play().catch(() => {});
+        } else {
+          video.pause();
+        }
+      }
+    },
+    { threshold: 0.15 },
+  );
+
+  for (const video of videos) observer.observe(video);
 }
 
 function openVideoModal() {
@@ -1253,14 +1318,16 @@ function bindEvents() {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
 
-    const zoomEl = target.closest('[data-lightbox-src]');
+    const zoomEl = target.closest('[data-lightbox-src], [data-lightbox-video]');
     if (zoomEl) {
-      const src = zoomEl.dataset.lightboxSrc;
+      const imageSrc = zoomEl.dataset.lightboxSrc || '';
+      const videoSrc = zoomEl.dataset.lightboxVideo || '';
+      const poster = zoomEl.dataset.lightboxPoster || '';
       const caption =
         state.lang === 'zh'
           ? zoomEl.dataset.lightboxCaptionZh || ''
           : zoomEl.dataset.lightboxCaptionEn || zoomEl.dataset.lightboxCaptionZh || '';
-      if (src) openLightbox(src, caption);
+      if (imageSrc || videoSrc) openLightbox({ imageSrc, videoSrc, poster, caption });
       return;
     }
 
@@ -1294,6 +1361,7 @@ async function init() {
   } catch {}
 
   applyLanguage(detectInitialLang());
+  setupProofVideos();
 }
 
 init();

@@ -144,7 +144,7 @@
             </p>
           </div>
 
-          <!-- Clean edge-to-edge real screenshots (zero card-in-card padding) -->
+          <!-- Clean edge-to-edge live demo clips (zero card-in-card padding) -->
           <div class="proof-rows">
             <div class="proof-row">
               <div class="proof-copy">
@@ -156,15 +156,27 @@
               <button
                 type="button"
                 class="proof-media"
-                data-lightbox-src="./assets/features/fanout.jpg"
+                data-lightbox-video="./media/fanout-demo.mp4"
+                data-lightbox-poster="./assets/features/fanout.jpg"
                 data-lightbox-caption-zh="在原生客户端里一句话调度多款工具并行会审并回传精炼汇总"
                 data-lightbox-caption-en="Delegating a parallel review across multiple native CLIs in plain language"
-                aria-label="Zoom parallel review screenshot"
+                aria-label="Zoom parallel review demo"
               >
-                <picture>
-                  <source srcset="./assets/features/fanout.webp" type="image/webp" />
-                  <img id="fanout-img" src="./assets/features/fanout.jpg" alt="一句话并发会审实景" loading="lazy" />
-                </picture>
+                <video
+                  class="proof-video"
+                  id="fanout-video"
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  poster="./assets/features/fanout.jpg"
+                  width="1354"
+                  height="822"
+                  aria-label="一句话并发会审实机演示"
+                >
+                  <source src="./media/fanout-demo.mp4" type="video/mp4" />
+                </video>
               </button>
             </div>
 
@@ -178,12 +190,27 @@
               <button
                 type="button"
                 class="proof-media"
-                data-lightbox-src="./media/web-ui-dashboard.png"
+                data-lightbox-video="./media/webui-demo.mp4"
+                data-lightbox-poster="./assets/features/webui.jpg"
                 data-lightbox-caption-zh="工程方格纸风格的轻量浏览器仪表盘（hbus ui）"
                 data-lightbox-caption-en="Lightweight graph-paper dashboard for live inspection and takeover"
-                aria-label="Zoom dashboard screenshot"
+                aria-label="Zoom dashboard demo"
               >
-                <img id="webui-img" src="./media/web-ui-dashboard.png" alt="轻量仪表盘实景" loading="lazy" />
+                <video
+                  class="proof-video"
+                  id="webui-video"
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                  preload="metadata"
+                  poster="./assets/features/webui.jpg"
+                  width="1464"
+                  height="826"
+                  aria-label="轻量仪表盘实时盯盘与插话接管实机演示"
+                >
+                  <source src="./media/webui-demo.mp4" type="video/mp4" />
+                </video>
               </button>
             </div>
           </div>
@@ -321,7 +348,7 @@
       </div>
     </footer>
 
-    <!-- Image Lightbox Modal -->
+    <!-- Media Lightbox Modal (HD Video / Image) -->
     <div class="modal-backdrop" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
       <div class="modal-box modal-box-image">
         <div class="modal-head">
@@ -329,7 +356,8 @@
           <button type="button" class="modal-close" data-close-modal="lightbox" aria-label="Close">×</button>
         </div>
         <div class="modal-body-image">
-          <img id="lightbox-img" src="" alt="" />
+          <img id="lightbox-img" src="" alt="" hidden />
+          <video id="lightbox-video" controls autoplay loop muted playsinline hidden></video>
         </div>
       </div>
     </div>
