@@ -8,6 +8,7 @@ import { RunLog } from '../../core/pool/acp/runs.mjs';
 import { RunTracker, summarizeOpenTools } from '../../core/pool/acp/run-tracker.mjs';
 import { buildInstance, issueManagedToken, lookupJobOwner, pool } from '../../core/pool/index.mjs';
 import {
+  canonicalDir,
   getThreadView,
   prepareThreadExecution,
   resetThreadsForTest,
@@ -214,17 +215,18 @@ try {
   const isoReset = await tOps['thread.new']({ thread: iso1.key });
   const isoAgent = pool.get(iso1.key);
   const isoViewAfter = getThreadView(iso1.key);
+  const monoCanon = canonicalDir(mono);
   check(
     'Reset-1: thread.new unifies warm direct subdir, pool-only, and worktree resets while view.cwd always reports true project directory',
     stoppedWarm &&
       subReset.sessionId === null &&
-      subReset.cwd === resolve(mono, 'packages/subapp') &&
-      agSubDirect.cwd === resolve(mono, 'packages/subapp') &&
+      subReset.cwd === resolve(monoCanon, 'packages/subapp') &&
+      agSubDirect.cwd === resolve(monoCanon, 'packages/subapp') &&
       bareReset.sessionId === null &&
       barePoolAgent.sessionId === null &&
-      isoViewBefore.cwd === mono &&
-      isoViewAfter.cwd === mono &&
-      isoReset.cwd === mono &&
+      isoViewBefore.cwd === monoCanon &&
+      isoViewAfter.cwd === monoCanon &&
+      isoReset.cwd === monoCanon &&
       isoAgent.cwd === isoViewAfter.isolation.slotPath,
     JSON.stringify({
       stoppedWarm,
