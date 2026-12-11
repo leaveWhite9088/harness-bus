@@ -28,7 +28,9 @@ export function threadCommandRef(res, invokeCwd = process.cwd()) {
   const topic = res?.topic ? String(res.topic) : '';
   const key = res?.thread ? String(res.thread) : '';
   const wsRoot = res?.workspaceRoot || res?.isolation?.workspaceRoot || res?.isolation?.repoRoot || res?.repoRoot || null;
-  if (topic && (!wsRoot || sameDirPath(wsRoot, invokeCwd))) return quoteRefIfNeeded(topic);
+  if (topic && !topic.includes('~') && !topic.startsWith('-') && (!wsRoot || sameDirPath(wsRoot, invokeCwd))) {
+    return quoteRefIfNeeded(topic);
+  }
   if (key) return quoteRefIfNeeded(key);
   return quoteRefIfNeeded(topic);
 }
@@ -501,7 +503,13 @@ export function formatModels({ cli, catalog, effort = null, providers = [], auth
   }
   const defaultModel = catalog?.default || catalog?.current || null;
   if (defaultModel) lines.push(`默认模型: ${defaultModel}`);
-  const matching = (providers ?? []).filter((p) => Array.isArray(p.types) && p.types.includes(cli));
+  const matching = (providers ?? []).filter((p) => {
+    if (Array.isArray(p.support)) {
+      const entry = p.support.find((s) => s.type === cli);
+      if (entry) return Boolean(entry.supported && entry.enabled);
+    }
+    return Array.isArray(p.types) && p.types.includes(cli);
+  });
   const list = catalog?.models ?? [];
   if (!list.length) {
     if (matching.length) {

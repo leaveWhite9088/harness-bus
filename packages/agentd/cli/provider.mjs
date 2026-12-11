@@ -112,6 +112,7 @@ async function resolveApiKey(flags, readStdin) {
   let source = null;
   if (hasDirect) {
     apiKey = String(flags['api-key']).trim();
+    if (!apiKey) throw new Error('--api-key 不能为空');
     source = 'flag';
   } else if (hasEnv) {
     const varName = String(flags['api-key-env']).trim();
@@ -410,6 +411,11 @@ export async function runProviderCli({
           c.call('provider.discover', { id, endpoints: nextEndpoints, ...(apiKey ? { apiKey } : {}), ...getMeta() }),
         );
         const remoteModels = Array.isArray(disc.models) ? disc.models : [];
+        const discErrors = disc.errors && typeof disc.errors === 'object' ? Object.entries(disc.errors) : [];
+        if (remoteModels.length === 0 && discErrors.length > 0) {
+          const errDetail = discErrors.map(([k, v]) => `${k}: ${v}`).join('; ');
+          throw new Error(`远端未探测到可用模型（${errDetail}）`);
+        }
         discoveredCount = remoteModels.length;
         if (!modelsPatch.replaced) {
           const seen = new Set(nextModels);

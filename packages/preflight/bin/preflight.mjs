@@ -23,27 +23,61 @@ import {
   writeManifest,
 } from '../src/index.mjs';
 
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on('error', (err) => {
+    if (err?.code === 'EPIPE') process.exit(0);
+  });
+}
+
+function exitClean(code) {
+  process.exitCode = code;
+  const done = () => process.exit(code);
+  const flushErr = () => {
+    if (!process.stderr.writable || process.stderr.destroyed) done();
+    else process.stderr.write('', done);
+  };
+  if (!process.stdout.writable || process.stdout.destroyed) flushErr();
+  else process.stdout.write('', flushErr);
+}
+
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(`--${n}`);
-const value = (n) => {
-  const i = args.indexOf(`--${n}`);
-  return i >= 0 ? args[i + 1] : null;
+const optOf = (n) => {
+  const prefix = `--${n}=`;
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === `--${n}`) {
+      const next = args[i + 1];
+      return next && !next.startsWith('-') ? { value: next, valueIdx: i + 1, missing: false } : { value: null, valueIdx: -1, missing: true };
+    }
+    if (a.startsWith(prefix)) {
+      const v = a.slice(prefix.length).trim();
+      return v ? { value: v, valueIdx: -1, missing: false } : { value: null, valueIdx: -1, missing: true };
+    }
+  }
+  return { value: null, valueIdx: -1, missing: false };
 };
-const command = args.find((a) => !a.startsWith('-') && a !== value('type')) ?? 'check';
+const typeOpt = optOf('type');
+const command = args.find((a, idx) => !a.startsWith('-') && idx !== typeOpt.valueIdx) ?? 'check';
 const wantsHelp = flag('help') || flag('h') || args.includes('-h');
 
 if (wantsHelp || !['check', 'write', 'install', 'probe', 'health', 'auth'].includes(command)) {
   console.log(readHelp());
-  process.exit(wantsHelp ? 0 : 2);
-}
-
-const types = value('type') ? value('type').split(',').map((s) => s.trim()).filter(Boolean) : null;
-for (const t of types ?? []) {
-  if (!drivers[t]) {
-    console.error(`unknown CLI "${t}"; known: ${Object.keys(drivers).join(', ')}`);
-    process.exit(2);
+  exitClean(wantsHelp ? 0 : 2);
+} else if (typeOpt.missing) {
+  console.error('missing value for --type');
+  exitClean(2);
+} else {
+  const types = typeOpt.value ? typeOpt.value.split(',').map((s) => s.trim()).filter(Boolean) : null;
+  const badType = (types ?? []).find((t) => !drivers[t]);
+  if (badType) {
+    console.error(`unknown CLI "${badType}"; known: ${Object.keys(drivers).join(', ')}`);
+    exitClean(2);
   }
 }
+
+const types = typeOpt.value ? typeOpt.value.split(',').map((s) => s.trim()).filter(Boolean) : null;
+if (process.exitCode !== undefined || wantsHelp) await new Promise(() => {});
 
 const node = process.env.MCODE_NODE_BIN || process.execPath;
 
@@ -56,26 +90,31 @@ function look() {
 
 let { roots, detected, binaries } = look();
 
+const infoOut = flag('json') ? (...m) => console.error(...m) : (...m) => console.log(...m);
+
 if (command === 'install') {
   const plan = installPlan({ detected, prefix: ownPrefix(), types, pin: flag('pin') });
   const missingBins = Object.values(binaries).filter((b) => b.status === 'missing' && (!types || b.types.some((t) => types.includes(t))));
   if (missingBins.length) {
-    console.log(`note: ${missingBins.map((b) => b.name).join(', ')} is a standalone binary (not an npm package): install it with its own installer.`);
+    infoOut(`note: ${missingBins.map((b) => b.name).join(', ')} is a standalone binary (not an npm package): install it with its own installer.`);
   }
   if (!plan.packages.length) {
-    console.log('nothing to install' + (flag('pin') ? '' : ' (packages found at another version are left alone; --pin installs the verified one too)'));
+    infoOut('nothing to install' + (flag('pin') ? '' : ' (packages found at another version are left alone; --pin installs the verified one too)'));
   } else {
-    console.log(`would install into ${plan.prefix}/node_modules:`);
-    for (const p of plan.packages) console.log(`  ${p.name}@${p.version}  (${p.status})`);
-    console.log(`  command: ${plan.command.cmd} ${plan.command.args.join(' ')}`);
+    infoOut(`would install into ${plan.prefix}/node_modules:`);
+    for (const p of plan.packages) infoOut(`  ${p.name}@${p.version}  (${p.status})`);
+    infoOut(`  command: ${plan.command.cmd} ${plan.command.args.join(' ')}`);
     if (!flag('yes')) {
-      console.log('\nthis changes nothing without --yes: it downloads from the npm registry and runs the packages\' install scripts.');
-      process.exit(0);
+      if (flag('json')) console.log(JSON.stringify({ dryRun: true, plan, missingBins: missingBins.map((b) => b.name) }, null, 2));
+      else console.log('\nthis changes nothing without --yes: it downloads from the npm registry and runs the packages\' install scripts.');
+      exitClean(0);
+      await new Promise(() => {});
     }
-    const code = runInstall(plan);
+    const code = runInstall(plan, { stdio: flag('json') ? ['ignore', 'ignore', 'inherit'] : 'inherit' });
     if (code !== 0) {
       console.error(`\nnpm exited with ${code}; nothing was recorded`);
-      process.exit(code);
+      exitClean(code);
+      await new Promise(() => {});
     }
     ({ roots, detected, binaries } = look());
   }
@@ -93,7 +132,8 @@ if (command === 'health') {
       else console.log(`✗ ${r.type.padEnd(9)} failed (${r.ms}ms): ${r.error}`);
     }
   }
-  process.exit(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
+  exitClean(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
+  await new Promise(() => {});
 }
 
 if (command === 'auth') {
@@ -107,21 +147,24 @@ if (command === 'auth') {
     }),
   );
   console.log(flag('json') ? JSON.stringify({ node, results }, null, 2) : formatAuthReport({ results }));
-  process.exit(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
+  exitClean(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
+  await new Promise(() => {});
 }
 
 if (command === 'probe') {
-  console.log(`probing ${chosenDrivers.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)\n`);
-  const results = await runProbes({ drivers: chosenDrivers, detected, binaries, node, log: (l) => console.log(l) });
-  console.log('');
+  infoOut(`probing ${chosenDrivers.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)\n`);
+  const results = await runProbes({ drivers: chosenDrivers, detected, binaries, node, log: (l) => infoOut(l) });
+  infoOut('');
   for (const r of results) {
-    console.log(r.skipped ? `- ${r.type.padEnd(9)} skipped, ${r.skipped}` : `${r.ok ? '✓' : '✗'} ${r.type.padEnd(9)} ${r.checks.map((c) => `${c.ok ? '✓' : '✗'}${c.id}`).join('  ')}`);
+    infoOut(r.skipped ? `- ${r.type.padEnd(9)} skipped, ${r.skipped}` : `${r.ok ? '✓' : '✗'} ${r.type.padEnd(9)} ${r.checks.map((c) => `${c.ok ? '✓' : '✗'}${c.id}`).join('  ')}`);
   }
-  console.log('');
+  infoOut('');
   if (results.some((r) => !r.skipped && !r.ok)) process.exitCode = 1;
 }
 
-const rows = summarize(drivers, detected, process.env, readProbes(), binaries);
+const summaryDrivers =
+  command === 'check' && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
+const rows = summarize(summaryDrivers, detected, process.env, readProbes(), binaries);
 
 if (command === 'write' || (command === 'install' && flag('yes'))) {
   const file = writeManifest(manifestPath(), buildManifest({ node, detected, binaries }));
@@ -137,7 +180,7 @@ if (flag('json')) {
   }
 }
 
-process.exit(flag('strict') && rows.some((r) => r.status === 'missing' || r.status === 'broken') ? 1 : process.exitCode ?? 0);
+exitClean(flag('strict') && rows.some((r) => r.status === 'missing' || r.status === 'broken') ? 1 : process.exitCode ?? 0);
 
 function readHelp() {
   return [

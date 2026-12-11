@@ -252,7 +252,7 @@ function spawnDaemon() {
   }
 }
 
-export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150, endpoint } = {}) {
+export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150, endpoint, allowProtocolMismatch = false } = {}) {
   const target = endpoint ?? resolveEndpoint();
   let sock = await tryConnect(800, target);
   if (!sock && spawnOnDemand) {
@@ -277,7 +277,7 @@ export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 1
     throw err;
   }
   client.epoch = hello.epoch ?? null;
-  if (hello.protocol !== PROTOCOL) {
+  if (!allowProtocolMismatch && hello.protocol !== PROTOCOL) {
     try {
       client.close();
     } catch {

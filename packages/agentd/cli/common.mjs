@@ -248,7 +248,7 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
 }
 
 const FLAG_TOKEN_RE = /^-(?:-|[A-Za-z])/;
-const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*$/;
+const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*(?:=.*)?$/;
 
 export function findMissingValueFlag(flags) {
   for (const [k, v] of Object.entries(flags ?? {})) {
@@ -299,8 +299,12 @@ export function parseArgv(argv) {
     }
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
-      if (eq > 2) assignFlag(a.slice(2, eq), a.slice(eq + 1));
-      else {
+      if (eq > 2) {
+        const key = a.slice(2, eq);
+        const rawVal = a.slice(eq + 1);
+        if (BOOL_FLAGS.has(key)) flags[key] = !['false', '0'].includes(rawVal.trim().toLowerCase());
+        else assignFlag(key, rawVal);
+      } else {
         const key = a.slice(2);
         if (BOOL_FLAGS.has(key)) flags[key] = true;
         else takeValue(key);
@@ -312,7 +316,8 @@ export function parseArgv(argv) {
     else if (a === '-C') takeValue('cwd');
     else if (a.startsWith('-C=')) flags.cwd = a.slice(3);
     else if (a === '-n') takeValue('n');
-    else if (SHORT_FLAG_RE.test(a)) unknownShortFlags.push(a);
+    else if (a.startsWith('-n=')) assignFlag('n', a.slice(3));
+    else if (SHORT_FLAG_RE.test(a)) unknownShortFlags.push(a.split('=')[0]);
     else positionals.push(a);
   }
   return { positionals, flags, unknownShortFlags };
@@ -357,8 +362,8 @@ export function callerMeta() {
   };
 }
 
-export async function withDaemon(fn, { start = true } = {}) {
-  const client = await connect({ spawnOnDemand: start });
+export async function withDaemon(fn, { start = true, allowProtocolMismatch = false } = {}) {
+  const client = await connect({ spawnOnDemand: start, allowProtocolMismatch });
   try {
     return await fn(client);
   } finally {

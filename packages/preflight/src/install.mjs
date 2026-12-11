@@ -15,10 +15,10 @@ export function installPlan({ detected, prefix, types = null, pin = false }) {
   };
 }
 
-export function runInstall(plan, { spawn = spawnSync, platform = process.platform } = {}) {
+export function runInstall(plan, { spawn = spawnSync, platform = process.platform, stdio = 'inherit' } = {}) {
   if (!plan.command) return 0;
   mkdirSync(plan.prefix, { recursive: true });
   const spec = spawnCommandSpec(plan.command.cmd, plan.command.args, platform);
-  const r = spawn(spec.cmd, spec.args, { stdio: 'inherit', windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
+  const r = spawn(spec.cmd, spec.args, { stdio, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
   return r.status ?? 1;
 }
