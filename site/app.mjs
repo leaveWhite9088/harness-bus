@@ -11,6 +11,8 @@ const COPY = {
     navScenarios: '适用场景',
     navEcosystem: '原生工具',
     navQuickstart: '60 秒上手',
+    mobileMenuOpen: '展开导航菜单',
+    mobileMenuClose: '收起导航菜单',
     heroKicker: (n) => `在你已有的客户端里直接使用 · 原生直连 ${n} 款工具`,
     heroLine1: '留在顺手的客户端里，',
     heroLine2Prefix: '一句话调度本机',
@@ -37,7 +39,8 @@ const COPY = {
     cmpSub: '不用折腾改包分身，不局限于某两款工具绑定，也不止于一次性的“顺口问一句”。',
     scHeading: '这些场景，单靠一个模型真的不够用',
     scSub: '从“懂人话指挥 + 狠干活执行”的日常双排，到离开电脑跑数小时长程闭环与科研实验，看看多模型各司其职有多顺手。',
-    scClisLabel: '推荐阵容：',
+    scClisLabel: '协作阵容',
+    scPromptLabel: '留在原客户端里，直接这样说',
     ecoHeading: (n) => `原生直连 ${n} 款主流工具，持续扩展`,
     ecoSub: '已实测覆盖主流 npm 与独立二进制原生 CLI，绝大多数支持进程级无痕第三方中转渠道，也完整兼容各家官方自带登录。',
     ecoMatrixLink: '在 GitHub 查看各工具已验证版本与安装登录速查',
@@ -70,6 +73,8 @@ const COPY = {
     navScenarios: 'Use Cases',
     navEcosystem: 'Supported CLIs',
     navQuickstart: 'Get Started',
+    mobileMenuOpen: 'Open navigation menu',
+    mobileMenuClose: 'Close navigation menu',
     heroKicker: (n) => `Works inside your existing client · ${n} local native CLIs`,
     heroLine1: 'Stay in your favorite client.',
     heroLine2Prefix: 'Summon ',
@@ -96,7 +101,8 @@ const COPY = {
     cmpSub: 'No fragile client patching, no fixed two-tool lock-in, and built to handle real multi-hour execution — not just one-off questions.',
     scHeading: 'Where one model alone hits a ceiling',
     scSub: 'From plain-language director + rigorous coder pairs to unattended benchmark loops and research workflows — let every native harness do what it does best.',
-    scClisLabel: 'Typical lineup:',
+    scClisLabel: 'Lineup',
+    scPromptLabel: 'Say this right inside your client',
     ecoHeading: (n) => `Native support for ${n} leading CLIs, and growing`,
     ecoSub: 'Verified across both npm packages and standalone binaries. Most support process-isolated third-party providers alongside official built-in logins.',
     ecoMatrixLink: 'See verified versions, install commands & login reference on GitHub',
@@ -653,17 +659,6 @@ async function copyText(text, button, restoreLabel) {
   }
 }
 
-function cliChipStyle(type) {
-  const spec = state.catalog?.clis?.find((c) => c.type === type);
-  if (!spec?.theme) return {};
-  return {
-    '--chip-bg': spec.theme.light.bg,
-    '--chip-ink': spec.theme.light.ink,
-    '--chip-dark-bg': spec.theme.dark.bg,
-    '--chip-dark-ink': spec.theme.dark.ink,
-  };
-}
-
 function cliLabel(type) {
   const spec = state.catalog?.clis?.find((c) => c.type === type);
   return spec?.badgeLabel || spec?.label || type;
@@ -715,6 +710,10 @@ function renderHeroClientShowcase() {
           onClick: () => {
             state.heroClient = client.key;
             renderHeroClientShowcase();
+            const activeTab = document.querySelector('#hero-client-switcher .client-tab.is-active');
+            if (activeTab instanceof HTMLElement && typeof activeTab.scrollIntoView === 'function') {
+              activeTab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
           },
         },
         makeDualIcon(client.key, 'client-tab-icon'),
@@ -981,12 +980,19 @@ function renderComparisonTable() {
       el(
         'tr',
         {},
-        el('th', { scope: 'row', text: row[0] }),
-        ...row.slice(1).map((cell, offset) => {
-          const isOurs = offset + 1 === lastCol;
-          if (!isOurs) return el('td', { text: cell });
-          return el('td', { className: 'col-ours' }, el('span', { className: 'compare-check', text: '✓', 'aria-hidden': 'true' }), cell);
-        }),
+          el('th', { scope: 'row', text: row[0] }),
+          ...row.slice(1).map((cell, offset) => {
+            const colIdx = offset + 1;
+            const isOurs = colIdx === lastCol;
+            const label = data.headers[colIdx] || '';
+            if (!isOurs) return el('td', { 'data-label': label, text: cell });
+            return el(
+              'td',
+              { className: 'col-ours', 'data-label': label },
+              el('span', { className: 'compare-check', text: '✓', 'aria-hidden': 'true' }),
+              cell,
+            );
+          }),
       ),
     ),
   );
@@ -997,24 +1003,35 @@ function renderComparisonTable() {
 function renderScenarios() {
   const tabsWrap = document.getElementById('scenario-tabs');
   tabsWrap.replaceChildren(
-    ...SCENARIOS.map((sc) => {
+    ...SCENARIOS.map((sc, idx) => {
       const active = sc.key === state.scenario;
-      return el('button', {
-        type: 'button',
-        className: `sc-tab${active ? ' is-active' : ''}`,
-        role: 'tab',
-        'aria-selected': String(active),
-        text: sc[state.lang].tab,
-        onClick: () => {
-          state.scenario = sc.key;
-          renderScenarios();
+      return el(
+        'button',
+        {
+          type: 'button',
+          className: `sc-tab${active ? ' is-active' : ''}`,
+          role: 'tab',
+          'aria-selected': String(active),
+          onClick: () => {
+            state.scenario = sc.key;
+            renderScenarios();
+            const btn = document.querySelector('#scenario-tabs .sc-tab.is-active');
+            if (btn instanceof HTMLElement && typeof btn.scrollIntoView === 'function') {
+              btn.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+            }
+          },
         },
-      });
+        el('span', { className: 'sc-tab-num', text: String(idx + 1).padStart(2, '0'), 'aria-hidden': 'true' }),
+        el('span', { className: 'sc-tab-label', text: sc[state.lang].tab }),
+      );
     }),
   );
 
   const activeSc = SCENARIOS.find((s) => s.key === state.scenario) || SCENARIOS[0];
   const copy = activeSc[state.lang];
+
+  const titleEl = document.getElementById('sc-active-title');
+  if (titleEl) titleEl.textContent = copy.tab;
 
   document.getElementById('sc-summary').textContent = copy.summary;
   document.getElementById('sc-prompt').textContent = `“${copy.prompt}”`;
@@ -1027,23 +1044,38 @@ function renderScenarios() {
   clisWrap.replaceChildren(
     el('span', { className: 'scenario-cli-label', text: t('scClisLabel') }),
     ...activeSc.clis.map((type) =>
-      el('span', { className: 'cli-chip', text: cliLabel(type), style: cliChipStyle(type) }),
+      el(
+        'span',
+        { className: 'cli-chip' },
+        makeDualIcon(type, 'cli-chip-icon'),
+        el('span', { text: cliLabel(type) }),
+      ),
     ),
   );
 
   const flowWrap = document.getElementById('sc-flow');
   flowWrap.replaceChildren(
-    ...copy.steps.map((step) =>
+    ...copy.steps.map((step, idx) =>
       el(
         'li',
         { className: 'scenario-step' },
-        el('h4', { className: 'scenario-step-title', text: step.title }),
-        el('p', { className: 'scenario-step-desc', text: step.desc }),
+        el('span', { className: 'scenario-step-num', text: String(idx + 1), 'aria-hidden': 'true' }),
+        el(
+          'div',
+          { className: 'scenario-step-body' },
+          el('h4', { className: 'scenario-step-title', text: step.title }),
+          el('p', { className: 'scenario-step-desc', text: step.desc }),
+        ),
       ),
     ),
   );
 
-  document.getElementById('sc-outcome').textContent = copy.outcome;
+  const outcomeEl = document.getElementById('sc-outcome');
+  const cleanOutcome = copy.outcome.replace(/^✓\s*/, '');
+  outcomeEl.replaceChildren(
+    el('span', { className: 'sc-outcome-check', text: '✓', 'aria-hidden': 'true' }),
+    el('span', { text: cleanOutcome }),
+  );
 }
 
 function renderBadgeWall() {
@@ -1131,6 +1163,16 @@ function renderQuickstart() {
       : 'https://github.com/leaveWhite9088/harness-bus#60-%E7%A7%92%E4%B8%8A%E6%89%8B';
 }
 
+function setMobileNavOpen(open) {
+  const nav = document.getElementById('mobile-nav');
+  const toggle = document.getElementById('mobile-nav-toggle');
+  if (!nav || !toggle) return;
+  nav.hidden = !open;
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.classList.toggle('is-open', open);
+  toggle.setAttribute('aria-label', open ? t('mobileMenuClose') : t('mobileMenuOpen'));
+}
+
 function applyLanguage(lang) {
   state.lang = lang;
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -1154,6 +1196,12 @@ function applyLanguage(lang) {
   if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));
   const webuiVideo = document.getElementById('webui-video');
   if (webuiVideo) webuiVideo.setAttribute('aria-label', t('proof2Alt'));
+
+  const mobileNavToggle = document.getElementById('mobile-nav-toggle');
+  if (mobileNavToggle) {
+    const isOpen = mobileNavToggle.getAttribute('aria-expanded') === 'true';
+    mobileNavToggle.setAttribute('aria-label', isOpen ? t('mobileMenuClose') : t('mobileMenuOpen'));
+  }
 
   renderHeroBrandIcons();
   renderHeroClientShowcase();
@@ -1294,6 +1342,26 @@ function bindEvents() {
     applyTheme(state.theme === 'dark' ? 'light' : 'dark');
   });
 
+  const mobileNavToggle = document.getElementById('mobile-nav-toggle');
+  if (mobileNavToggle) {
+    mobileNavToggle.addEventListener('click', () => {
+      const open = mobileNavToggle.getAttribute('aria-expanded') === 'true';
+      setMobileNavOpen(!open);
+    });
+  }
+
+  const mobileNav = document.getElementById('mobile-nav');
+  if (mobileNav) {
+    mobileNav.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && target.closest('a')) setMobileNavOpen(false);
+    });
+  }
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 920) setMobileNavOpen(false);
+  });
+
   for (const tab of document.querySelectorAll('[data-qs-mode]')) {
     tab.addEventListener('click', () => {
       state.qsMode = tab.dataset.qsMode;
@@ -1339,6 +1407,12 @@ function bindEvents() {
 
     if (target.classList.contains('modal-backdrop') && target.id) {
       closeModal(target.id);
+      return;
+    }
+
+    const mobileNavEl = document.getElementById('mobile-nav');
+    if (mobileNavEl && !mobileNavEl.hidden && !target.closest('.topbar')) {
+      setMobileNavOpen(false);
     }
   });
 
@@ -1346,6 +1420,7 @@ function bindEvents() {
     if (event.key === 'Escape') {
       closeModal('lightbox');
       closeModal('video-modal');
+      setMobileNavOpen(false);
     }
   });
 }
