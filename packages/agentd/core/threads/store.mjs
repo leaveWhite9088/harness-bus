@@ -127,12 +127,29 @@ export function loadWorkspacesFromDisk() {
       if (!existsSync(file)) continue;
       const raw = JSON.parse(readFileSync(file, 'utf8'));
       if (!raw || typeof raw !== 'object' || !raw.root) continue;
+      let cleanedStaleIso = false;
       const loaded = Array.isArray(raw.threads)
         ? raw.threads.map((t) => {
             const copy = { ...t, ephemeral: Boolean(t.ephemeral) };
-            if (copy.isolation?.mode === 'worktree' && copy.isolation.state === 'active') {
+            if (copy.isolation?.mode === 'worktree') {
               const aliveOnDisk = Boolean(copy.isolation.baseCommit && existsSync(copy.isolation.slotPath));
-              copy.isolation = { ...copy.isolation, state: aliveOnDisk ? 'pending_review' : 'removed' };
+              if (!aliveOnDisk && (copy.isolation.state !== 'removed' || copy.isolation.baseCommit || copy.isolation.ports || copy.isolation.baseRefName)) {
+                cleanedStaleIso = true;
+                copy.isolation = {
+                  ...copy.isolation,
+                  state: 'removed',
+                  baseCommit: null,
+                  baseRef: null,
+                  baseRefName: null,
+                  ports: null,
+                  linkedDirs: [],
+                  lastDiff: null,
+                  conflicts: [],
+                };
+              } else if (aliveOnDisk && copy.isolation.state === 'active') {
+                cleanedStaleIso = true;
+                copy.isolation = { ...copy.isolation, state: 'pending_review' };
+              }
             }
             return copy;
           })
@@ -149,6 +166,7 @@ export function loadWorkspacesFromDisk() {
         updatedAt: raw.updatedAt || new Date().toISOString(),
         threads: pruneThreadList(loaded, { busyIds: protectedIds }),
       };
+      if (cleanedStaleIso) ws._needsPersist = true;
       workspaces.set(ws.id, ws);
     } catch (err) {
       process.stderr.write(`[threads] 读取工作区 ${name} 失败: ${err?.message ?? err}\n`);
