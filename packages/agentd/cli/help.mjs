@@ -1,4 +1,5 @@
 import { cliCapabilityGroups } from '@harness-bus/catalog';
+import { mcpHelpText } from './mcp.mjs';
 import { providerHelpText } from './provider.mjs';
 
 const CLI_GROUPS = cliCapabilityGroups();
@@ -28,6 +29,7 @@ export function helpText() {
     '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名会话（默认折叠已结束临时会话，加 --all 显示全部）',
     '  hbus stats [-C <dir>] [--all] [--days <N>] [--limit <N>] [--json]  查看回执、耗时与 Token 汇总统计',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
+    '  hbus mcp [-C <dir>]                             启动标准 stdio MCP 服务（供支持 MCP 的客户端直连）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
@@ -321,5 +323,6 @@ const SUB_HELP = Object.assign(Object.create(null), {
 
 export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
+  if (sub === 'mcp') return mcpHelpText();
   return Object.hasOwn(SUB_HELP, sub) ? SUB_HELP[sub] : null;
 }
