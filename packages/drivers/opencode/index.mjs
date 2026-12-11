@@ -3,7 +3,12 @@ import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, packageBin, p
 const PKG = 'opencode-ai';
 
 function parseOpencodeConfig(env) {
-  try { return JSON.parse(env.OPENCODE_CONFIG_CONTENT || '{}'); } catch { return {}; }
+  try {
+    const parsed = JSON.parse(env?.OPENCODE_CONFIG_CONTENT || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function parseOpencodeStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {

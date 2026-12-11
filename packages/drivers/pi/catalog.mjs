@@ -50,10 +50,16 @@ function catalogOf(cli) {
   let list = null;
   try {
     const dir = findPiAiCatalogDir(cli);
-    if (!dir) throw new Error('pi-ai catalog not found');
+    if (!dir) return null;
     list = [];
     for (const file of readdirSync(dir).filter((f) => f.endsWith('.json') && !f.startsWith('.')).sort()) {
-      const data = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      let data;
+      try {
+        data = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      } catch {
+        continue;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
       for (const [groupApi, group] of Object.entries(data)) {
         if (!group || typeof group !== 'object') continue;
         for (const m of Object.values(group)) {
@@ -75,8 +81,8 @@ function catalogOf(cli) {
   } catch {
     list = null;
   }
-  catalogs.set(pkg, list);
-  return list;
+  if (Array.isArray(list) && list.length > 0) catalogs.set(pkg, list);
+  return list && list.length > 0 ? list : null;
 }
 
 const levelsOf = ({ reasoning, map }) => (reasoning ? LEVELS.filter((l) => map?.[l] !== null && (l === 'xhigh' || l === 'max' ? map?.[l] !== undefined : true)) : []);

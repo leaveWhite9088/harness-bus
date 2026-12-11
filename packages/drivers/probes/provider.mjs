@@ -59,7 +59,11 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
           body: JSON.stringify({ model, input: 'Reply with the word OK.', max_output_tokens: 16 }),
           signal: AbortSignal.timeout(timeoutMs),
         });
+        const respMsg = extractErrorMessage(await respRes.text());
         if (respRes.ok) return { ok: true, status: respRes.status, detail: 'answered (responses)', ms: Date.now() - t0 };
+        if (respRes.status !== 404) {
+          return { ok: false, status: respRes.status, detail: scrub(clip(respMsg), [apiKey]), ms: Date.now() - t0 };
+        }
       } catch {}
     }
     return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
