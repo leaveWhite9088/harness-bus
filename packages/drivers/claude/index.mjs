@@ -9,8 +9,9 @@ const CLI = '@anthropic-ai/claude-code';
 function settingsEnv() {
   try {
     const file = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
-    const env = JSON.parse(readFileSync(file, 'utf8'))?.env ?? {};
-    return Object.fromEntries(Object.entries(env).map(([k, v]) => [k, String(v)]));
+    const env = JSON.parse(readFileSync(file, 'utf8'))?.env;
+    if (!env || typeof env !== 'object' || Array.isArray(env)) return {};
+    return Object.fromEntries(Object.entries(env).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
   } catch {
     return {};
   }
@@ -65,6 +66,7 @@ export default defineDriver('claude', {
         ANTHROPIC_BASE_URL: normalizeAnthropicBase(endpoint),
         ANTHROPIC_AUTH_TOKEN: provider.apiKey,
         ANTHROPIC_API_KEY: null,
+        CLAUDE_CODE_OAUTH_TOKEN: null,
         ANTHROPIC_MODEL: model || null,
         ANTHROPIC_DEFAULT_HAIKU_MODEL: model || null,
         ANTHROPIC_DEFAULT_SONNET_MODEL: model || null,

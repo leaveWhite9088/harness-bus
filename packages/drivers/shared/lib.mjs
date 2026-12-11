@@ -127,12 +127,17 @@ export function parseToml(file) {
     for (const rawLine of readFileSync(file, 'utf8').split(/\r?\n/)) {
       const line = stripTomlComment(rawLine).trim();
       if (!line) continue;
+      if (/^\[\[[^\]]+\]\]$/.test(line)) {
+        section = null;
+        continue;
+      }
       const sec = /^\[([^\]]+)\]$/.exec(line);
       if (sec) {
         section = sec[1].trim();
         if (!sections.has(section)) sections.set(section, {});
         continue;
       }
+      if (section === null) continue;
       const kv = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line);
       if (!kv) continue;
       const target = section ? sections.get(section) : root;

@@ -83,8 +83,8 @@ export class PiRpc {
     });
     child.on('close', (code) => {
       this.log(`pi exited (code=${code})`);
-      if (this.child && this.child !== child) return;
-      if (this.child === child) this.child = null;
+      if (this.child !== child) return;
+      this.child = null;
       this.streaming = false;
       for (const { reject } of this.pending.values()) reject(new Error(`${this.label} pi rpc exited`));
       this.pending.clear();
@@ -98,7 +98,10 @@ export class PiRpc {
     const child = this.child;
     if (!child) return;
     try {
-      child.stdin.end();
+      child.stdin?.end();
+    } catch {
+    }
+    try {
       killTree(child);
     } catch {
     }
@@ -124,7 +127,13 @@ export class PiRpc {
           });
     this.stop();
     await exited;
-    if (this.child === child) this.child = null;
+    if (this.child === child) {
+      this.child = null;
+      this.streaming = false;
+      for (const { reject } of this.pending.values()) reject(new Error(`${this.label} pi rpc stopped`));
+      this.pending.clear();
+      for (const w of this.settledWaiters.splice(0)) w(false);
+    }
   }
 
   addListener(fn) {
@@ -198,7 +207,11 @@ export class PiRpc {
           reject(err);
         },
       });
-      this.write({ id, type, ...params });
+      if (!this.write({ ...params, id, type })) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error(`${this.label} ${type} write failed`));
+      }
     });
   }
 

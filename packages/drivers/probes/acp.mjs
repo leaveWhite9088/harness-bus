@@ -59,13 +59,13 @@ export class AcpProcess {
       } catch {
         continue;
       }
-      // Method-first routing prevents bidirectional JSON-RPC id collisions (server requests may reuse id=1).
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) continue;
       if (typeof msg.method === 'string') {
         if (msg.method === 'session/update') {
           const u = msg.params?.update;
           if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) this.text += u.content.text;
         } else if (msg.method === 'session/request_permission' && msg.id != null) {
-          const opts = msg.params?.options ?? [];
+          const opts = (Array.isArray(msg.params?.options) ? msg.params.options : []).filter((o) => o && typeof o === 'object');
           const pick = opts.find((o) => /allow/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ?? opts[0];
           this._write({ jsonrpc: '2.0', id: msg.id, result: { outcome: pick ? { outcome: 'selected', optionId: pick.optionId } : { outcome: 'cancelled' } } });
         } else if (msg.id != null) {

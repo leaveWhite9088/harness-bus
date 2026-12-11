@@ -4,14 +4,20 @@ import { findPiAiCatalogDir, modelProfileFor } from './catalog.mjs';
 const PKG = '@earendil-works/pi-coding-agent';
 const isPathLine = (l) => /^[/\\]/.test(l) || /^[A-Za-z]:[\\/]/.test(l);
 
+const ANSI_RE = new RegExp(`${String.fromCharCode(0x1b)}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+const stripAnsi = (s) => String(s ?? '').replace(ANSI_RE, '');
+
 function parsePiModelsStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
-  const rows = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !/^warning\b/i.test(l) && !/^no models available/i.test(l) && !isPathLine(l) && !/^provider\s+model\b/i.test(l))
+  const combined = stripAnsi(text);
+  if (/no models available/i.test(combined)) return { state: 'unauthenticated', detail: '该 CLI 报告没有可用模型（未登录）' };
+  const lines = stripAnsi(stdout).split(/\r?\n/).map((l) => l.trim());
+  const headerIdx = lines.findIndex((l) => /^provider\s+model\b/i.test(l));
+  if (headerIdx < 0) return { state: 'unknown', detail: '该 CLI 没有给出可判读的模型列表' };
+  const rows = lines
+    .slice(headerIdx + 1)
+    .filter((l) => l && !/^warning\b/i.test(l) && !/^no models available/i.test(l) && !isPathLine(l))
     .filter((l) => l.split(/\s+/).length >= 3);
   if (rows.length) return { state: 'authenticated', detail: `该 CLI 列出了 ${rows.length} 个可用模型` };
-  if (/no models available/i.test(text)) return { state: 'unauthenticated', detail: '该 CLI 报告没有可用模型（未登录）' };
   return { state: 'unknown', detail: '该 CLI 没有给出可判读的模型列表' };
 }
 

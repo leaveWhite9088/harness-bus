@@ -77,6 +77,7 @@ const idOf = (file) => {
 };
 
 function findSessionFile(sessionId) {
+  if (!sessionId || typeof sessionId !== 'string') return null;
   try {
     const walk = (dir) => {
       for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -84,7 +85,7 @@ function findSessionFile(sessionId) {
         if (e.isDirectory()) {
           const hit = walk(p);
           if (hit) return hit;
-        } else if (e.name.includes(sessionId)) {
+        } else if (e.name.endsWith('.jsonl') && idOf(e.name) === sessionId) {
           return p;
         }
       }
@@ -118,7 +119,7 @@ class AdapterPi extends PiRpc {
       }
       return;
     }
-    this.cwd = cwd || DEFAULT_CWD;
+    this.cwd = cwd || this.cwd || DEFAULT_CWD;
     this.sessionId = null;
     this.sessionFile = null;
     this.activeAcpId = null;
@@ -323,7 +324,7 @@ async function emitUsage(sessionId) {
 async function ensureSession(sessionId, cwd) {
   rpc.ensureStarted(cwd);
 
-  if (rpc.activeAcpId === sessionId && rpc.sessionFile) return;
+  if (rpc.activeAcpId === sessionId) return;
 
   const path = map[sessionId] ?? findSessionFile(sessionId);
   if (!path) throw new Error(`unknown session ${sessionId}`);
@@ -398,7 +399,8 @@ async function handle(method, params, id) {
       const st = await rpc.state();
       rpc.sessionId = st?.sessionId ?? null;
       rpc.sessionFile = st?.sessionFile ?? null;
-      const acpId = st?.sessionFile ? idOf(st.sessionFile) : st.sessionId;
+      const acpId = st?.sessionFile ? idOf(st.sessionFile) : st?.sessionId;
+      if (!acpId) throw new Error('backend returned no session id');
       rpc.activeAcpId = acpId;
       map[acpId] = st?.sessionFile ?? null;
       saveMap();
@@ -520,22 +522,25 @@ async function handle(method, params, id) {
     }
 
     default:
-      replyError(id, -32601, `Method not found: ${method}`);
+      if (id != null) replyError(id, -32601, `Method not found: ${method}`);
   }
 }
 
 let buf = '';
 let inflight = 0;
 let ended = false;
+let exiting = false;
+
+function shutdownAndExit() {
+  if (exiting) return;
+  exiting = true;
+  Promise.resolve(rpc.stopAndWait(1500))
+    .catch(() => {})
+    .finally(() => process.exit(0));
+}
 
 function maybeExit() {
-  if (ended && inflight === 0) {
-    try {
-      rpc.stop();
-    } catch {
-    }
-    process.exit(0);
-  }
+  if (ended && inflight === 0) shutdownAndExit();
 }
 
 export function startAcpAdapter() {
@@ -554,7 +559,7 @@ export function startAcpAdapter() {
       } catch {
         continue;
       }
-      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) continue;
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.method !== 'string') continue;
       inflight++;
       handle(msg.method, msg.params, msg.id)
         .catch((err) => {
@@ -574,12 +579,7 @@ export function startAcpAdapter() {
   });
 
   for (const sig of ['SIGINT', 'SIGTERM']) {
-    process.on(sig, () => {
-      try {
-        rpc.stop();
-      } catch {}
-      process.exit(0);
-    });
+    process.on(sig, shutdownAndExit);
   }
 
   log('ready');

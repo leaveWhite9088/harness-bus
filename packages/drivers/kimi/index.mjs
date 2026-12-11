@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { RULES_IN_PROMPT, defineDriver, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, parseToml, providerModels, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@moonshot-ai/kimi-code';
 const OFFICIAL_KIMI_RE = /^https?:\/\/(?:api\.moonshot\.(?:cn|ai)|api\.kimi\.(?:com|ai))(?:\/|$)/i;
@@ -28,7 +28,8 @@ function readKimiEndpointInfo(opts = {}) {
 
 function findWireFile(sessionId, env = {}) {
   if (!sessionId) return null;
-  const home = env.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
+  const e = env ?? {};
+  const home = e.KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || join(homedir(), '.kimi-code');
   const sessionsRoot = join(home, 'sessions');
   if (!existsSync(sessionsRoot)) return null;
   try {
@@ -137,7 +138,7 @@ export default defineDriver('kimi', {
           `[models.${q(m)}]`,
           `provider = ${q(provider.id)}`,
           `model = ${q(m)}`,
-          `max_context_size = ${provider.contexts?.[m] || 262144}`,
+          `max_context_size = ${contextWindowOf(provider, m, 262144)}`,
           'capabilities = ["image_in", "thinking"]',
           '',
         ]),
@@ -168,9 +169,11 @@ export default defineDriver('kimi', {
       if (rec?.type !== 'turn.ended') continue;
       if (sinceMs && rec.time && rec.time < sinceMs - 1000) return null;
       if (rec.reason === 'failed' && rec.error?.message) {
-        const secret = env.SCAFFOLD_PROVIDER_KEY;
-        const msg = String(rec.error.message);
-        return secret && String(secret).length > 6 ? msg.split(String(secret)).join('***') : msg;
+        const e = env ?? {};
+        const secrets = [e.SCAFFOLD_PROVIDER_KEY, e.KIMI_API_KEY, e.MOONSHOT_API_KEY].filter((s) => s && String(s).length > 6);
+        let msg = String(rec.error.message);
+        for (const secret of secrets) msg = msg.split(String(secret)).join('***');
+        return msg;
       }
       return null;
     }
