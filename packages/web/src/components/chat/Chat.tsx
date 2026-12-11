@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpToLine, ChevronRight, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Logo } from '@/components/ui/logo';
 import { Button, Dot } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
@@ -76,7 +76,7 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
   );
 }
 
-const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|上游重连熔断自愈|自动提醒)/;
+const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|网络闪断自动重试|上游重连熔断自愈|静默卡死自愈|自动提醒)/;
 
 export function Chat() {
   const { thread } = useSelectedThread();
@@ -86,6 +86,15 @@ export function Chat() {
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const jumping = useRef(false);
+  const lastScrollTop = useRef(0);
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearJump = () => {
+    jumping.current = false;
+    if (jumpTimer.current) {
+      clearTimeout(jumpTimer.current);
+      jumpTimer.current = null;
+    }
+  };
   const threadKey = thread?.key ?? '';
   const [view, setView] = useState<{ key: string; away: boolean; retrying: boolean; visibleCount: number }>({
     key: threadKey,
@@ -135,20 +144,30 @@ export function Chat() {
 
   useLayoutEffect(() => {
     stick.current = true;
-    jumping.current = false;
+    clearJump();
+    lastScrollTop.current = scroller.current?.scrollTop ?? 0;
   }, [threadKey]);
+
+  useEffect(() => clearJump, []);
 
   const onScroll = () => {
     const s = scroller.current;
     if (!s) return;
-    const far = s.scrollHeight - s.scrollTop - s.clientHeight;
+    const prevTop = lastScrollTop.current;
+    const curTop = s.scrollTop;
+    lastScrollTop.current = curTop;
+    const far = s.scrollHeight - curTop - s.clientHeight;
     if (jumping.current) {
-      if (far < 80) {
-        jumping.current = false;
-        stick.current = true;
-        patchView({ away: false });
+      if (curTop < prevTop - 2) {
+        clearJump();
+      } else {
+        if (far < 80) {
+          clearJump();
+          stick.current = true;
+          patchView({ away: false });
+        }
+        return;
       }
-      return;
     }
     stick.current = far < 80;
     patchView({ away: far > 160 });
@@ -157,8 +176,13 @@ export function Chat() {
   const jump = () => {
     const s = scroller.current;
     if (!s) return;
+    clearJump();
     stick.current = true;
     jumping.current = true;
+    lastScrollTop.current = s.scrollTop;
+    jumpTimer.current = setTimeout(() => {
+      clearJump();
+    }, 800);
     patchView({ away: false });
     s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' });
   };
@@ -182,7 +206,7 @@ export function Chat() {
     }
   };
 
-  const list = groupBlocks(items);
+  const list = useMemo(() => groupBlocks(items), [items]);
   const { visible, hiddenCount } = sliceVisibleBlocks(list, visibleCount);
   const waitingJobs = thread?.waitingJobs ?? [];
   const isBusy = Boolean(thread?.busy);
@@ -247,7 +271,15 @@ export function Chat() {
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} tabIndex={-1} aria-live="polite" className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1">
+        <div
+          ref={scroller}
+          onScroll={onScroll}
+          onWheel={clearJump}
+          onTouchStart={clearJump}
+          tabIndex={-1}
+          aria-live="polite"
+          className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1"
+        >
           <div ref={content}>
             {!thread && threadsQuery.isError ? (
               <NoticeCard

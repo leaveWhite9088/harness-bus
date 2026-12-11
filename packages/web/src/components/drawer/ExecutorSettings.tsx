@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useConfirm } from '@/components/ui/confirm';
 import { Button, Field, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
@@ -56,6 +56,18 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const [probed, setProbed] = useState('');
   const modelEffort = useModelEffort(activeType, chosenModel, v.provider, v.providerModel, probed === probeKey);
   const effortSource = lazy ? modelEffort.data : catalog?.effort;
+  const lastEffortErrRef = useRef<unknown>(null);
+
+  useEffect(() => {
+    if (!lazy || probed !== probeKey || !modelEffort.isError || !modelEffort.error) {
+      lastEffortErrRef.current = null;
+      return;
+    }
+    if (lastEffortErrRef.current !== modelEffort.error) {
+      lastEffortErrRef.current = modelEffort.error;
+      toast((modelEffort.error as Error).message || '探测推理强度失败');
+    }
+  }, [lazy, probed, probeKey, modelEffort.isError, modelEffort.error]);
 
   const defaultModel = catalog?.default || catalog?.current;
   const options = [
@@ -206,7 +218,12 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             onChange: (x) => draft.set({ effort: x }),
             disabled: lazy && modelEffort.isFetching,
             loading: lazy && modelEffort.isFetching,
-            onOpen: lazy ? () => setProbed(probeKey) : undefined,
+            onOpen: lazy
+              ? () => {
+                  if (probed !== probeKey) setProbed(probeKey);
+                  else if (modelEffort.isError || !(modelEffort.data?.options?.length)) void modelEffort.refetch();
+                }
+              : undefined,
             options: effortOptions(effortSource?.options, effortSource?.current, v.effort),
           }}
           base={{

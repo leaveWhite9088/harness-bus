@@ -215,8 +215,10 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                                 title={`${d.date}: ${d.total} 次（成功 ${d.done} / 失败 ${d.failed}），Token ${compactNumber(d.tokens)}`}
                               >
                                 <span className="text-[10px] text-muted tabular-nums">{d.total}</span>
-                                <div className="flex w-full max-w-7 flex-col justify-end overflow-hidden rounded-sm bg-accent/80" style={{ height: `${h}%` }}>
-                                  {failRatio > 0 ? <div className="w-full bg-danger" style={{ height: `${failRatio}%` }} /> : null}
+                                <div className="flex min-h-0 w-full flex-1 items-end justify-center">
+                                  <div className="flex w-full max-w-7 flex-col justify-end overflow-hidden rounded-sm bg-accent/80" style={{ height: `${h}%` }}>
+                                    {failRatio > 0 ? <div className="w-full bg-danger" style={{ height: `${failRatio}%` }} /> : null}
+                                  </div>
                                 </div>
                                 <span className="text-[10px] text-muted tabular-nums">{d.date.slice(5)}</span>
                               </div>

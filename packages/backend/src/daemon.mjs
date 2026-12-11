@@ -13,6 +13,7 @@ let opening = null;
 let openingSpawn = false;
 let reconnectTimer = null;
 let everConnected = false;
+let notifyReconnect = false;
 let shuttingDown = false;
 const listeners = new Set();
 let shouldReconnectFn = () => listeners.size > 0;
@@ -42,7 +43,10 @@ function scheduleReconnect() {
 }
 
 export function ensureReconnect() {
-  if (!client || client.closed) scheduleReconnect();
+  if (!client || client.closed) {
+    notifyReconnect = true;
+    scheduleReconnect();
+  }
 }
 
 async function open({ spawnOnDemand = true } = {}) {
@@ -63,13 +67,15 @@ async function open({ spawnOnDemand = true } = {}) {
   c.socket.once('close', () => {
     if (client === c) client = null;
     if (shuttingDown) return;
+    notifyReconnect = true;
     emitLocal('daemon.disconnected', { ts: new Date().toISOString() });
     scheduleReconnect();
   });
-  const wasConnectedBefore = everConnected;
+  const shouldNotify = everConnected || notifyReconnect;
   everConnected = true;
+  notifyReconnect = false;
   client = c;
-  if (wasConnectedBefore) {
+  if (shouldNotify) {
     emitLocal('reconnected', { ts: new Date().toISOString() });
   }
   return c;

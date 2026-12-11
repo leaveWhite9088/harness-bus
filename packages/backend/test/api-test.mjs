@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const SERVER_BIN = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const HBUS_BIN = fileURLToPath(new URL('../../agentd/cli/hbus.mjs', import.meta.url));
+const AGENTD_BIN = fileURLToPath(new URL('../../agentd/daemon/agentd.mjs', import.meta.url));
 const PORT = 18000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
 let failed = false;
@@ -99,6 +100,15 @@ try {
       check(label, r.status === code, String(r.status));
     }
 
+    const crossSiteDotApi = await httpStatus(PORT, '/x/../api/threads', { 'sec-fetch-site': 'cross-site' });
+    const crossSiteCurApi = await httpStatus(PORT, '/./api/health', { 'sec-fetch-site': 'cross-site' });
+    const crossSiteApiDocs = await httpStatus(PORT, '/api-docs', { 'sec-fetch-site': 'cross-site' });
+    check(
+      'Sec-Fetch-Site: cross-site blocks dot-segment /api paths while allowing non-API /api-docs page',
+      crossSiteDotApi === 403 && crossSiteCurApi === 403 && crossSiteApiDocs === 200,
+      `${crossSiteDotApi}/${crossSiteCurApi}/${crossSiteApiDocs}`,
+    );
+
     const crossSitePage = await fetch(BASE + '/', { headers: { 'sec-fetch-site': 'cross-site' } });
     check(
       'GET / with Sec-Fetch-Site: cross-site still serves dashboard HTML with no-store (200)',
@@ -162,6 +172,27 @@ try {
 
     const noPrompt = await api('POST', `/api/threads/${ek}/run`, {});
     check('run without prompt is 400', noPrompt.status === 400);
+
+    const nullBody = await fetch(BASE + `/api/threads/${ek}/run`, {
+      method: 'POST',
+      headers: { 'x-harness-bus': '1', 'content-type': 'application/json' },
+      body: 'null',
+    });
+    const strBody = await fetch(BASE + '/api/roles/bad-str', {
+      method: 'PUT',
+      headers: { 'x-harness-bus': '1', 'content-type': 'application/json' },
+      body: '"hello"',
+    });
+    const arrBody = await fetch(BASE + '/api/threads', {
+      method: 'POST',
+      headers: { 'x-harness-bus': '1', 'content-type': 'application/json' },
+      body: '[]',
+    });
+    check(
+      'non-object JSON bodies (null/string/array) return 400 instead of TypeError or spread corruption',
+      nullBody.status === 400 && strBody.status === 400 && arrBody.status === 400,
+      `${nullBody.status}/${strBody.status}/${arrBody.status}`,
+    );
 
     const patched = await api('PATCH', `/api/threads/${ek}`, { role: 'coder', type: 'dsh' });
     check('PATCH /api/threads/:key updates role and switches CLI', patched.status === 200 && patched.body?.role === 'coder' && patched.body?.type === 'dsh');
@@ -313,21 +344,50 @@ try {
         const ac2 = new AbortController();
         const noSpawnSse = await fetch(`http://127.0.0.1:${PORT2}/api/events`, { signal: ac2.signal });
         const reader = noSpawnSse.body?.getReader();
+        const dec = new TextDecoder();
         let sseChunk = '';
-        if (reader) {
-          const dec = new TextDecoder();
-          for (let i = 0; i < 4 && !sseChunk.includes('daemon.disconnected'); i++) {
-            const next = await reader.read();
-            if (next.done) break;
+        const readUntil = async (needle, timeoutMs = 6000) => {
+          if (!reader) return false;
+          const deadline = Date.now() + timeoutMs;
+          while (!sseChunk.includes(needle) && Date.now() < deadline) {
+            const left = Math.max(50, deadline - Date.now());
+            const next = await Promise.race([
+              reader.read(),
+              new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), left)),
+            ]);
+            if (next.timeout || next.done) break;
             sseChunk += dec.decode(next.value, { stream: true });
           }
-        }
-        ac2.abort();
+          return sseChunk.includes(needle);
+        };
+        const gotDisconn = await readUntil('daemon.disconnected', 4000);
         check(
           'GET /api/events stays 200 event-stream and emits daemon.disconnected when daemon is down',
-          noSpawnSse.status === 200 && /event-stream/.test(noSpawnSse.headers.get('content-type') ?? '') && sseChunk.includes('daemon.disconnected'),
+          noSpawnSse.status === 200 && /event-stream/.test(noSpawnSse.headers.get('content-type') ?? '') && gotDisconn,
           String(noSpawnSse.status),
         );
+
+        const noDaemonDir = join(wsRoot, 'no-daemon-data');
+        const lateEnv = { ...process.env, AGENTD_DATA_DIR: noDaemonDir, AGENTD_PIPE: deadPipe };
+        delete lateEnv.AGENTD_PORT;
+        const lateDaemon = spawn(process.execPath, [AGENTD_BIN], { env: lateEnv, stdio: 'ignore', windowsHide: true });
+        try {
+          const gotReconn = await readUntil('event: reconnected', 8000);
+          check(
+            'cold-start SSE emits reconnected when external daemon later comes online',
+            gotReconn,
+            gotReconn ? 'reconnected' : sseChunk.slice(-120),
+          );
+        } finally {
+          ac2.abort();
+          spawnSync(process.execPath, [HBUS_BIN, 'stop'], {
+            env: { ...lateEnv, HBUS_NO_UPDATE_CHECK: '1' },
+            stdio: 'ignore',
+            timeout: 8000,
+            windowsHide: true,
+          });
+          if (lateDaemon.exitCode === null && lateDaemon.signalCode === null) lateDaemon.kill();
+        }
       },
     );
 

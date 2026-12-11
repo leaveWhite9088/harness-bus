@@ -24,6 +24,8 @@ export function useConversation(thread: ThreadItem | undefined) {
     sessionId: null as string | null,
     echoed: [] as string[],
     starts: new Map<string, number>(),
+    toolIndex: new Map<string, number>(),
+    toolKeys: new Map<string, string>(),
     liveAt: null as number | null,
     pullInflight: false,
     pullQueued: false,
@@ -45,16 +47,52 @@ export function useConversation(thread: ThreadItem | undefined) {
   };
   const next = () => `i${++st.current.counter}`;
   const commit = () => setItems([...st.current.items]);
-  const dropLive = () => {
-    st.current.items = st.current.items.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
+  const rebuildToolIndex = () => {
+    const s = st.current;
+    s.toolIndex.clear();
+    for (let i = 0; i < s.items.length; i += 1) {
+      const it = s.items[i];
+      if (it.kind === 'tool') {
+        const key = s.toolKeys.get(it.id);
+        if (key) s.toolIndex.set(key, i);
+      }
+    }
   };
-  const syncLive = (thought: string, text: string, who: string) => {
-    const upsert = (id: string, item: Item | null) => {
+  const dropLive = () => {
+    const s = st.current;
+    const before = s.items.length;
+    s.items = s.items.filter((i) => !((i.kind === 'assistant' || i.kind === 'thought') && i.live));
+    if (s.items.length !== before) {
+      rebuildToolIndex();
+      return true;
+    }
+    return false;
+  };
+  const syncLive = (thought: string, text: string, who: string): boolean => {
+    let changed = false;
+    const upsert = (id: string, item: Extract<Item, { text: string }> | null) => {
       const idx = st.current.items.findIndex((i) => i.id === id);
       if (!item) {
-        if (idx >= 0) st.current.items.splice(idx, 1);
-      } else if (idx >= 0) st.current.items[idx] = item;
-      else st.current.items.push(item);
+        if (idx >= 0) {
+          st.current.items.splice(idx, 1);
+          rebuildToolIndex();
+          changed = true;
+        }
+      } else if (idx >= 0) {
+        const prev = st.current.items[idx];
+        const same =
+          prev.kind !== 'tool' &&
+          prev.kind === item.kind &&
+          prev.text === item.text &&
+          (prev.kind !== 'assistant' || (item.kind === 'assistant' && prev.who === item.who));
+        if (!same) {
+          st.current.items[idx] = item;
+          changed = true;
+        }
+      } else {
+        st.current.items.push(item);
+        changed = true;
+      }
     };
     upsert('live-thought', thought ? { id: 'live-thought', kind: 'thought', text: thought, live: true } : null);
     if (text) {
@@ -64,6 +102,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       st.current.liveAt = null;
       upsert('live-assistant', null);
     }
+    return changed;
   };
 
   const threadKey = thread?.key ?? '';
@@ -83,12 +122,16 @@ export function useConversation(thread: ThreadItem | undefined) {
     if (g !== s.gen) return false;
     setLoadError(null);
     const entries = r.entries ?? [];
-    if (entries.some((e) => e.role === 'assistant' || e.role === 'thought' || e.role === 'error')) dropLive();
+    const droppedLive = entries.some((e) => e.role === 'assistant' || e.role === 'thought' || e.role === 'error')
+      ? dropLive()
+      : false;
 
+    let addedOrUpdated = false;
     const who = cur.topic || cur.id;
     for (const e of entries) {
       if (e.seq <= s.lastSeq) continue;
       s.lastSeq = e.seq;
+      addedOrUpdated = true;
       const at0 = e.ts ? Date.parse(e.ts) : NaN;
       if (e.role === 'user' && e.jobId && Number.isFinite(at0)) s.starts.set(e.jobId, at0);
       const tookMs = e.jobId && s.starts.has(e.jobId) && Number.isFinite(at0) ? at0 - (s.starts.get(e.jobId) as number) : undefined;
@@ -109,31 +152,47 @@ export function useConversation(thread: ThreadItem | undefined) {
         const rawStatus = String(e.status ?? '').toLowerCase();
         const done = DONE_TOOL_STATUS.has(rawStatus);
         const state: 'run' | 'done' | 'fail' = !done ? 'run' : FAILED_TOOL_STATUS.has(rawStatus) ? 'fail' : 'done';
-        const at = e.toolCallId ? s.items.findIndex((i) => i.kind === 'tool' && i.toolCallId === e.toolCallId) : -1;
+        const toolKey = e.toolCallId ? `${e.jobId ?? ''}\0${e.toolCallId}` : '';
+        const cachedAt = toolKey ? (s.toolIndex.get(toolKey) ?? -1) : -1;
+        const at =
+          cachedAt >= 0 && s.items[cachedAt]?.kind === 'tool' && s.toolKeys.get(s.items[cachedAt].id) === toolKey
+            ? cachedAt
+            : -1;
         const output = e.output ? `${e.output}` : '';
-        const fmtDetail = (base: string) => (output ? `${base}${base ? '\n\n' : ''}— 输出 —\n${output}` : base);
+        const fmtDetail = (base: string, out: string) => (out ? `${base}${base ? '\n\n' : ''}— 输出 —\n${out}` : base);
         if (at >= 0) {
           const old = s.items[at] as Extract<Item, { kind: 'tool' }>;
-          const base = e.input && (!old.detail || old.detail === '{}') ? e.input : old.detail;
+          const nextInput = e.input && (!old.input || old.input === '{}') ? e.input : (old.input ?? '');
+          const nextOutput = output || old.output || '';
           s.items[at] = {
             ...old,
             state,
             endedAt: done && Number.isFinite(at0) ? at0 : old.endedAt,
             name: e.title || old.name,
-            detail: fmtDetail(base),
+            input: nextInput,
+            output: nextOutput,
+            detail: fmtDetail(nextInput, nextOutput),
           };
         } else if (e.title || !done || e.input || output) {
-          s.items.push({
-            id: next(),
+          const itemId = next();
+          const inputText = e.input ?? '';
+          const idx = s.items.push({
+            id: itemId,
             kind: 'tool',
             name: e.title || e.kind || '工具',
-            detail: fmtDetail(e.input ?? ''),
+            input: inputText,
+            output,
+            detail: fmtDetail(inputText, output),
             result: false,
             toolCallId: e.toolCallId,
             state,
             startedAt: Number.isFinite(at0) ? at0 : undefined,
             endedAt: done && Number.isFinite(at0) ? at0 : undefined,
-          });
+          }) - 1;
+          if (toolKey) {
+            s.toolIndex.set(toolKey, idx);
+            s.toolKeys.set(itemId, toolKey);
+          }
         }
       } else if (e.role === 'thought') {
         s.items.push({ id: next(), kind: 'thought', text: e.text ?? '', chars: e.chars });
@@ -145,10 +204,29 @@ export function useConversation(thread: ThreadItem | undefined) {
           who: e.interrupted ? '被中断' : '出错',
           tookMs: e.interrupted ? undefined : tookMs,
         });
-      } else if (!(e.text ?? '').trim() && s.items.some((i) => i.kind === 'assistant')) {
-        const idx = s.items.map((i) => i.kind).lastIndexOf('assistant');
-        const was = s.items[idx] as Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
-        s.items[idx] = { ...was, tookMs: was.tookMs ?? tookMs };
+      } else if (!(e.text ?? '').trim()) {
+        let idx = -1;
+        for (let i = s.items.length - 1; i >= 0; i -= 1) {
+          if (s.items[i].kind === 'assistant') {
+            idx = i;
+            break;
+          }
+        }
+        if (idx >= 0) {
+          const was = s.items[idx] as Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
+          s.items[idx] = { ...was, tookMs: was.tookMs ?? tookMs };
+        } else {
+          const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
+          const startAt = Number.isFinite(began) ? began : e.jobId ? s.starts.get(e.jobId) : undefined;
+          s.items.push({
+            id: next(),
+            kind: 'assistant',
+            text: e.text ?? '',
+            who,
+            tookMs: e.piece ? undefined : (e.durationMs ?? tookMs),
+            at: startAt ?? (Number.isFinite(at0) ? at0 : undefined),
+          });
+        }
       } else {
         const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
         const startAt = Number.isFinite(began) ? began : e.jobId ? s.starts.get(e.jobId) : undefined;
@@ -163,12 +241,16 @@ export function useConversation(thread: ThreadItem | undefined) {
       }
     }
 
+    let settledChanged = false;
     if (!cur.busy) {
       const settled = settleOrphanedTools(s.items);
-      if (settled.changed) s.items = settled.items;
+      if (settled.changed) {
+        s.items = settled.items;
+        settledChanged = true;
+      }
     }
 
-    commit();
+    if (addedOrUpdated || droppedLive || settledChanged) commit();
     return Boolean(r.hasMore) && entries.length > 0;
   }, []);
 
@@ -207,6 +289,8 @@ export function useConversation(thread: ThreadItem | undefined) {
       turn: null,
     });
     s.starts.clear();
+    s.toolIndex.clear();
+    s.toolKeys.clear();
     return g;
   }, []);
 
@@ -271,9 +355,7 @@ export function useConversation(thread: ThreadItem | undefined) {
   useEffect(() => {
     if (busy) return;
     const s = st.current;
-    const beforeLen = s.items.length;
-    dropLive();
-    const dropped = s.items.length !== beforeLen;
+    const dropped = dropLive();
     const settled = settleOrphanedTools(s.items);
     if (settled.changed) s.items = settled.items;
     if (dropped || settled.changed) commit();
@@ -302,12 +384,12 @@ export function useConversation(thread: ThreadItem | undefined) {
         if (!active || g !== s.gen || epoch !== s.doneEpoch) return;
         if (tail.running && tail.upstreamRetry) phaseOf(`上游重连中 (${tail.upstreamRetry.count})：${tail.upstreamRetry.message.slice(0, 60)}`);
         else if (tail.running && s.turn?.phase.startsWith('上游重连中')) phaseOf('处理中');
-        syncLive(
+        const liveChanged = syncLive(
           tail.running ? (tail.pendingThought ?? '').trim() : '',
           tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '',
           cur.topic || cur.id,
         );
-        commit();
+        if (liveChanged) commit();
       } finally {
         if (g === s.gen) s.liveInflight = false;
       }
@@ -325,14 +407,9 @@ export function useConversation(thread: ThreadItem | undefined) {
   useEffect(() => {
     const t = st.current.turn;
     if (!t || t.phase === '正在发送' || busy) return;
-    const elapsed = Date.now() - t.startedAt;
-    if (elapsed >= 3000) {
-      putTurn(null);
-      return;
-    }
     const timer = setTimeout(() => {
       if (!threadRef.current?.busy && st.current.turn && st.current.turn.phase !== '正在发送') putTurn(null);
-    }, 3000 - elapsed);
+    }, 3000);
     return () => clearTimeout(timer);
   }, [busy, turn?.startedAt, turn?.phase]);
 
@@ -380,6 +457,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       const rollbackOptimistic = () => {
         if (!mine) return;
         s.items = s.items.filter((i) => i.id !== mine);
+        rebuildToolIndex();
         const idx = s.echoed.lastIndexOf(trimmed);
         if (idx >= 0) s.echoed.splice(idx, 1);
         commit();

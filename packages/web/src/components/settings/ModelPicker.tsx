@@ -23,6 +23,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [customModel, setCustomModel] = useState('');
+  const [usePicker, setUsePicker] = useState(() => Boolean(id && ids(value).length));
   const chosen = ids(value);
   const chosenRef = useRef(chosen);
   const contextsRef = useRef(contexts);
@@ -47,6 +48,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
       const r = await api<{ models: string[]; contexts?: Record<string, number>; errors: Record<string, string> }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
       if (mine !== seq.current) return;
       setFound(r.models);
+      if (r.models.length) setUsePicker(true);
       const latestContexts = contextsRef.current;
       const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !latestContexts[m]);
       if (stated.length) onContextsRef.current({ ...latestContexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
@@ -76,6 +78,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   }, [ready, discover]);
 
   const list = [...new Set([...(found ?? []), ...chosen])];
+  const showPicker = Boolean((found?.length ?? 0) > 0 || (usePicker && list.length > 0));
   const shown = list.filter((m) => m.toLowerCase().includes(filter.trim().toLowerCase()));
   const toggle = (m: string, on: boolean) => onChange((on ? [...chosen, m] : chosen.filter((x) => x !== m)).join(', '));
   const addCustom = () => {
@@ -85,7 +88,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
     setCustomModel('');
   };
 
-  if (!list.length) {
+  if (!showPicker) {
     return (
       <Field label="模型">
         <div className="grid gap-1">
@@ -134,7 +137,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
             value={customModel}
             onChange={(e) => setCustomModel(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
                 addCustom();
               }

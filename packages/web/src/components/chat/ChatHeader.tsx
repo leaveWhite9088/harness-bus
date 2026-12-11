@@ -29,6 +29,12 @@ export function ChatHeader() {
   const [diffDialog, setDiffDialog] = useState<{ key: string; baseCommit: string | null } | null>(null);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const live = useActivity(thread?.busy ? thread.key : undefined);
+  const curKey = thread?.key ?? '';
+  const curBaseCommit = thread?.isolation?.baseCommit ?? null;
+
+  if (diffDialog && (diffDialog.key !== curKey || diffDialog.baseCommit !== curBaseCommit)) {
+    setDiffDialog(null);
+  }
 
   if (!thread) {
     return (
@@ -89,7 +95,6 @@ export function ChatHeader() {
   const isKnownClean = Boolean(thread.isolation?.lastDiff && !thread.isolation.lastDiff.hasChanges);
   const busyOrLocked = Boolean(thread.busy || waitingCount > 0 || creating || isoActing !== null);
   const absorbDisabled = busyOrLocked || isConflicted || isKnownClean;
-  const curBaseCommit = thread.isolation?.baseCommit ?? null;
   const diffOpen = Boolean(diffDialog && diffDialog.key === thread.key && diffDialog.baseCommit === curBaseCommit);
 
   const absorbHint = busyOrLocked
