@@ -23,6 +23,8 @@
     "daemon:stop": "npm run daemon:stop -w @harness-bus/agentd",
     "backend": "npm start -w @harness-bus/backend",
     "web": "npm run dev -w @harness-bus/web",
+    "site:build": "node scripts/build-site.mjs",
+    "site:preview": "node scripts/build-site.mjs --serve",
     "preflight": "node packages/preflight/bin/preflight.mjs",
     "release:check": "node scripts/release.mjs --check",
     "catalog:sync": "node scripts/catalog-sync.mjs",
