@@ -60,6 +60,13 @@ const COPY = {
     linkSetup: '阅读 AI 自动安装指南',
     linkCmdRef: '查看终端命令速查',
     qsUninstall: '随时可运行 hbus uninstall 一秒无痕卸载',
+    commHeading: '加入 Harness Bus 交流群',
+    commSub: '分享多模型搭配思路、提新工具驱动建议，或者遇到问题随时进群和大家一起交流。',
+    commIdLabel: 'QQ 群号',
+    copyQqId: '复制群号',
+    commHint: '手机端可直接复制群号，桌面端用手机 QQ 扫码或点击二维码放大',
+    commQrAlt: 'Harness Bus QQ 交流群二维码（群号 680994752）',
+    footerCommunity: '交流群',
     footerSetup: '安装指南',
     videoTitle: '27 秒实机演示 · 一句话并行会审与仪表盘接管',
     videoFallbackText: '若当前网络无法直连 GitHub 视频资源，也可前往仓库主页查看：',
@@ -122,6 +129,13 @@ const COPY = {
     linkSetup: 'Read AI Setup Guide',
     linkCmdRef: 'CLI command reference',
     qsUninstall: 'Run hbus uninstall anytime for a spotless exit',
+    commHeading: 'Join the Harness Bus Community',
+    commSub: 'Share multi-model workflows, suggest new CLI drivers, or swap real-world feedback in our QQ group.',
+    commIdLabel: 'QQ Group',
+    copyQqId: 'Copy ID',
+    commHint: 'Tap Copy ID on mobile, or scan / click the QR code to zoom on desktop',
+    commQrAlt: 'Harness Bus QQ Community Group QR Code (ID: 680994752)',
+    footerCommunity: 'Community',
     footerSetup: 'Setup Guide',
     videoTitle: '27s Live Walkthrough · Parallel review & dashboard takeover',
     videoFallbackText: 'If GitHub video assets are unreachable on your network, watch directly on GitHub:',
@@ -1196,6 +1210,8 @@ function applyLanguage(lang) {
   if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));
   const webuiVideo = document.getElementById('webui-video');
   if (webuiVideo) webuiVideo.setAttribute('aria-label', t('proof2Alt'));
+  const qqQrImg = document.getElementById('qq-qr-img');
+  if (qqQrImg) qqQrImg.alt = t('commQrAlt');
 
   const mobileNavToggle = document.getElementById('mobile-nav-toggle');
   if (mobileNavToggle) {
@@ -1379,6 +1395,13 @@ function bindEvents() {
     const text = isAi ? t('aiPromptPlain') : t('cliCommands');
     copyText(text, event.currentTarget, () => (state.qsMode === 'ai' ? t('copyPrompt') : t('copyCmd')));
   });
+
+  const qqCopyBtn = document.getElementById('qq-copy-btn');
+  if (qqCopyBtn) {
+    qqCopyBtn.addEventListener('click', (event) => {
+      copyText('680994752', event.currentTarget, () => t('copyQqId'));
+    });
+  }
 
   document.getElementById('open-video-btn').addEventListener('click', openVideoModal);
 

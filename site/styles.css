@@ -2127,6 +2127,104 @@ button {
   font-weight: 600;
 }
 
+/* ==================== COMMUNITY QQ GROUP ==================== */
+.section-compact {
+  padding: 64px 0;
+}
+
+.community-band {
+  max-width: 740px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 28px 44px;
+  align-items: center;
+}
+
+.community-title {
+  margin: 0 0 10px;
+  font-size: clamp(1.32rem, 2.1vw, 1.62rem);
+  line-height: 1.28;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.community-desc {
+  margin: 0 0 20px;
+  font-size: 0.96rem;
+  line-height: 1.72;
+  color: var(--ink-2);
+}
+
+.community-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.community-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.community-id-label {
+  font-weight: 600;
+}
+
+.community-id code {
+  font-family: var(--font-mono);
+  font-size: 0.96rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-2);
+  background: var(--raised);
+  color: var(--ink);
+}
+
+.community-copy-btn {
+  min-height: 32px;
+  padding: 5px 14px;
+}
+
+.community-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.community-qr {
+  display: block;
+  width: 176px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: #f9f9f9;
+  box-shadow: var(--shadow-soft);
+  overflow: hidden;
+  cursor: zoom-in;
+  flex-shrink: 0;
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.community-qr:hover {
+  transform: translateY(-2px);
+}
+
+.community-qr img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
 /* ==================== FOOTER ==================== */
 .footer {
   border-top: 1px solid var(--line);
@@ -2271,7 +2369,8 @@ button {
 /* ==================== RESPONSIVE ==================== */
 @media (hover: none) {
   .proof-media:hover,
-  .badge-item:hover {
+  .badge-item:hover,
+  .community-qr:hover {
     transform: none;
   }
 }
@@ -2775,6 +2874,25 @@ button {
     padding: 0 16px 16px;
     font-size: 0.83rem;
     line-height: 1.58;
+  }
+
+  .section-compact {
+    padding: 48px 0;
+  }
+
+  .community-band {
+    grid-template-columns: 1fr;
+    gap: 24px;
+    text-align: center;
+  }
+
+  .community-meta {
+    justify-content: center;
+  }
+
+  .community-qr {
+    width: 196px;
+    margin-inline: auto;
   }
 
   .modal-backdrop {

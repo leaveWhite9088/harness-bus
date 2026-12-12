@@ -205,17 +205,22 @@ hbus uninstall                                                    # 无痕卸载
 
 ---
 
+## 交流群
+
+欢迎加入 **Harness Bus 交流群**（QQ 群号：`680994752`），一起交流多模型协作玩法、驱动适配与实战反馈：
+
+<p align="center">
+  <img src="assets/qq-group-qr.png" alt="Harness Bus QQ 交流群二维码（群号 680994752）" width="240" />
+</p>
+
+---
+
 ## 贡献者
-
-**核心维护与协作**：
-
-- [@leaveWhite9088](https://github.com/leaveWhite9088)（项目发起人 / 主导开发）
-- [@mumuxsy](https://github.com/mumuxsy)（核心协作者）
 
 感谢每一位参与贡献与实战反馈的开发者：
 
 <a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
+  <img src="https://contrib.rocks/image?repo=leavewhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
 </a>
 
 ---
