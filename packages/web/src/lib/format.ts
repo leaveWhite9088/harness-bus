@@ -114,9 +114,24 @@ export interface IsolationBadgeInfo {
   hasActiveRoom: boolean;
 }
 
+function activeRoom(iso: ThreadIsolation | null | undefined) {
+  return Boolean(iso?.mode === 'worktree' && iso.baseCommit && iso.state !== 'removed');
+}
+
+export function comparisonPeers(current: ThreadItem, threads: ThreadItem[]) {
+  if (!activeRoom(current.isolation)) return [];
+  return threads.filter((t) => t.key !== current.key && t.workspaceId === current.workspaceId &&
+    t.isolation?.repoRoot === current.isolation?.repoRoot && activeRoom(t.isolation));
+}
+
+export function sameRoom(a: ThreadItem, b: ThreadItem | undefined) {
+  return a.key === b?.key && activeRoom(b.isolation) && a.isolation?.baseCommit === b.isolation?.baseCommit &&
+    a.isolation?.createdAt === b.isolation?.createdAt;
+}
+
 export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): IsolationBadgeInfo | null {
   if (!iso || iso.mode !== 'worktree') return null;
-  const hasActiveRoom = Boolean(iso.baseCommit && iso.state !== 'removed');
+  const hasActiveRoom = activeRoom(iso);
   const portText = iso.ports ? `:${iso.ports.start}-${iso.ports.end}` : null;
   const lastDiff = iso.lastDiff ?? null;
   const diffText = lastDiff

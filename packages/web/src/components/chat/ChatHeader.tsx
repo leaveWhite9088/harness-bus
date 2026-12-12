@@ -8,8 +8,8 @@ import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
-import { ISOLATION_TONE_CLASSES, formatIsolationBadge, threadLlm, took } from '@/lib/format';
-import type { ThreadAbsorbResponse, ThreadDiscardResponse } from '@/lib/types';
+import { ISOLATION_TONE_CLASSES, comparisonPeers, formatIsolationBadge, sameRoom, threadLlm, took } from '@/lib/format';
+import type { ThreadAbsorbResponse, ThreadDiscardResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
 import { IsolationDialog } from './IsolationDialog';
@@ -17,7 +17,7 @@ import { IsolationDialog } from './IsolationDialog';
 export function ChatHeader() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { thread } = useSelectedThread();
+  const { thread, threads } = useSelectedThread();
   const { data: catalog } = useCatalog(thread?.type);
   const providerName = useProviderName();
   const drawer = useUi((s) => s.drawer);
@@ -26,13 +26,10 @@ export function ChatHeader() {
   const [clearingKey, setClearingKey] = useState<string | null>(null);
   const [isoActs, setIsoActs] = useState<Record<string, 'absorb' | 'discard'>>({});
   const isoInFlight = useRef<Set<string>>(new Set());
-  const [diffDialog, setDiffDialog] = useState<{ key: string; baseCommit: string | null } | null>(null);
+  const [diffDialog, setDiffDialog] = useState<{ current: ThreadItem; peer?: ThreadItem } | null>(null);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const live = useActivity(thread?.busy ? thread.key : undefined);
-  const curKey = thread?.key ?? '';
-  const curBaseCommit = thread?.isolation?.baseCommit ?? null;
-
-  if (diffDialog && (diffDialog.key !== curKey || diffDialog.baseCommit !== curBaseCommit)) {
+  if (diffDialog && !sameRoom(diffDialog.current, thread)) {
     setDiffDialog(null);
   }
 
@@ -95,7 +92,8 @@ export function ChatHeader() {
   const isKnownClean = Boolean(thread.isolation?.lastDiff && !thread.isolation.lastDiff.hasChanges);
   const busyOrLocked = Boolean(thread.busy || waitingCount > 0 || creating || isoActing !== null);
   const absorbDisabled = busyOrLocked || isConflicted || isKnownClean;
-  const diffOpen = Boolean(diffDialog && diffDialog.key === thread.key && diffDialog.baseCommit === curBaseCommit);
+  const peers = comparisonPeers(thread, threads);
+  const peer = peers.find((t) => diffDialog?.peer && sameRoom(diffDialog.peer, t));
 
   const absorbHint = busyOrLocked
     ? '会话正在运行、排队或处理中，结束后方可操作'
@@ -119,16 +117,33 @@ export function ChatHeader() {
       return { ...prev, [key]: kind };
     });
 
-  const absorbIsolation = async (): Promise<boolean> => {
-    const key = thread.key;
-    const label = thread.topic || thread.id;
-    if (isoInFlight.current.has(key) || thread.isolation?.state === 'conflicted') return false;
+  const canApply = async (target: ThreadItem, absorb: boolean) => {
+    try {
+      await qc.refetchQueries({ queryKey: ['threads'], exact: true }, { throwOnError: true });
+    } catch (error) {
+      toast((error as Error).message);
+      return false;
+    }
+    const latest = qc.getQueryData<ThreadsResponse>(['threads'])?.threads.find((t) => t.key === target.key);
+    if (!latest || !sameRoom(target, latest) || latest.lastActiveAt !== target.lastActiveAt ||
+      latest.busy || latest.waiting > 0 || useUi.getState().creatingSession[target.key] ||
+      (absorb && latest.isolation?.state === 'conflicted')) {
+      toast('会话状态已变化，请重新查看改动');
+      return false;
+    }
+    return !isoInFlight.current.has(target.key);
+  };
+
+  const absorbIsolation = async (target: ThreadItem): Promise<boolean> => {
+    const key = target.key;
+    const label = target.topic || target.id;
+    if (isoInFlight.current.has(key) || target.isolation?.state === 'conflicted') return false;
     const ok = await confirm({
       title: `收编隔离改动「${label}」？`,
-      description: '将通过三方融合把隔离房间的净改动无痕回流到主目录当前分支，成功后自动拆除隔离房间；如遇行级冲突将交回主目录处理。',
+      description: `${target.type} · ${target.workspaceRoot}\n只将「${label}」的改动合入当前分支。成功后拆除该工作树，冲突需在主目录解决。`,
       confirmText: '确认收编',
     });
-    if (!ok || isoInFlight.current.has(key)) return false;
+    if (!ok || !(await canApply(target, true))) return false;
     isoInFlight.current.add(key);
     setThreadIsoAct(key, 'absorb');
     let tornDown = false;
@@ -136,7 +151,7 @@ export function ChatHeader() {
       const res = await api<ThreadAbsorbResponse>('POST', `/api/threads/${enc(key)}/absorb`);
       if (res.absorbed) {
         tornDown = true;
-        setDiffDialog((cur) => (cur?.key === key ? null : cur));
+        setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
         const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
         if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
         else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
@@ -162,24 +177,24 @@ export function ChatHeader() {
     }
   };
 
-  const discardIsolation = async (): Promise<boolean> => {
-    const key = thread.key;
-    const label = thread.topic || thread.id;
+  const discardIsolation = async (target: ThreadItem): Promise<boolean> => {
+    const key = target.key;
+    const label = target.topic || target.id;
     if (isoInFlight.current.has(key)) return false;
     const ok = await confirm({
       title: `放弃隔离房间「${label}」？`,
-      description: '隔离房间内所有未收编的改动将被彻底丢弃并拆除房间，主目录不会受到任何影响；会话上下文记忆仍保留，下次发消息会自动重铺。',
+      description: `${target.type} · ${target.workspaceRoot}\n「${label}」中未收编的改动将被永久丢弃。主目录和其他工作树不受影响，会话上下文保留。`,
       confirmText: '放弃并拆房',
       danger: true,
     });
-    if (!ok || isoInFlight.current.has(key)) return false;
+    if (!ok || !(await canApply(target, false))) return false;
     isoInFlight.current.add(key);
     setThreadIsoAct(key, 'discard');
     let done = false;
     try {
       const res = await api<ThreadDiscardResponse>('POST', `/api/threads/${enc(key)}/discard`, {});
       done = true;
-      setDiffDialog((cur) => (cur?.key === key ? null : cur));
+      setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
       toast(res.warnings?.length ? `已放弃并拆除隔离房间（${res.warnings[0]}）` : '已放弃并拆除隔离房间');
       return true;
     } catch (e) {
@@ -278,16 +293,19 @@ export function ChatHeader() {
             ) : null}
           </div>
           {isoBadge.hasActiveRoom ? (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button size="sm" onClick={() => setDiffDialog({ key: thread.key, baseCommit: curBaseCommit })}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" onClick={() => setDiffDialog({ current: thread })}>
                 查看改动
               </Button>
+              {peers.length > 0 ? (
+                <Button size="sm" onClick={() => setDiffDialog({ current: thread, peer: peers[0] })}>对比改动</Button>
+              ) : null}
               <Button
                 size="sm"
                 variant={isConflicted ? 'outline' : 'primary'}
                 title={absorbHint}
                 disabled={absorbDisabled}
-                onClick={() => void absorbIsolation()}
+                onClick={() => void absorbIsolation(thread)}
               >
                 {isoActing === 'absorb' ? <Spinner /> : null}
                 收编
@@ -302,23 +320,25 @@ export function ChatHeader() {
                 }
                 title={discardHint}
                 disabled={busyOrLocked}
-                onClick={() => void discardIsolation()}
+                onClick={() => void discardIsolation(thread)}
               >
                 {isoActing === 'discard' ? <Spinner /> : null}
                 放弃
               </Button>
             </div>
           ) : null}
-          <IsolationDialog
-            thread={thread}
-            badge={isoBadge}
-            creating={creating}
-            open={diffOpen}
-            onOpenChange={(o) => setDiffDialog(o ? { key: thread.key, baseCommit: curBaseCommit } : null)}
-            acting={isoActing}
-            onAbsorb={absorbIsolation}
-            onDiscard={discardIsolation}
-          />
+          {diffDialog ? (
+            <IsolationDialog
+              thread={thread}
+              peers={peers}
+              peer={peer}
+              onCompare={(next) => setDiffDialog({ current: thread, peer: next })}
+              onClose={() => setDiffDialog(null)}
+              actions={isoActs}
+              onAbsorb={absorbIsolation}
+              onDiscard={discardIsolation}
+            />
+          ) : null}
         </div>
       ) : null}
     </header>

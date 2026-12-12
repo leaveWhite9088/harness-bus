@@ -3,11 +3,33 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, effortOptions, formatIsolationBadge, formatPercent, modelLabel, modelName, parseSize, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, formatIsolationBadge, formatPercent, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
 import type { Item, ModelCatalog, ThreadItem } from '../src/lib/types.ts';
+
+test('worktree comparison only offers other live rooms from the same project and repository', () => {
+  const room = (key: string, changes = {}) => ({
+    key, workspaceId: 'project',
+    isolation: { mode: 'worktree', state: 'pending_review', repoRoot: '/repo', baseCommit: key, createdAt: 'first', ...changes },
+  } as ThreadItem);
+  const current = room('a');
+  const other = room('b');
+  const conflict = room('c', { state: 'conflicted' });
+  const peers = comparisonPeers(current, [
+    current, other, conflict, room('d', { repoRoot: '/repo/child' }), room('e', { baseCommit: null }),
+    room('f', { state: 'removed' }), { ...room('g'), workspaceId: 'unrelated' }, { ...room('h'), isolation: null },
+  ]);
+  assert.deepEqual(peers, [other, conflict]);
+  assert.deepEqual(comparisonPeers({ ...current, isolation: null }, [other]), []);
+  assert.equal(sameRoom(other, { ...other, busy: true }), true);
+  assert.equal(sameRoom(other, room('b', { createdAt: 'rebuilt' })), false);
+  assert.equal(sameRoom(other, room('b', { baseCommit: 'changed' })), false);
+  assert.equal(sameRoom(other, room('b', { state: 'removed' })), false);
+  assert.equal(sameRoom(other, room('a', { baseCommit: 'b' })), false);
+  assert.equal(sameRoom(other, undefined), false);
+});
 
 test('storage helpers safely read, write, remove, and survive throwing storage backends', () => {
   const backing = new Map<string, string>();
