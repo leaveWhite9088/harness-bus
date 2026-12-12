@@ -146,7 +146,7 @@ export function formatAuthReport(report) {
 /** One line per installed CLI, for the doctor report. */
 export function formatAuthBrief(report) {
   const rows = (report?.results ?? []).filter((r) => r.installed);
-  if (!rows.length) return ['  · (没有已安装的原生 CLI)'];
+  if (!rows.length) return ['  · (暂无安装完整的工具可检查登录状态)'];
   const lines = rows.map((r) => {
     const ready = effectiveReadiness(r);
     const head = rowHead(r, ready);
@@ -158,8 +158,7 @@ export function formatAuthBrief(report) {
         ? `${head} ${r.login ? `可运行 "${r.login}" 登录官方` : '可完成官方登录'}，或通过 "hbus ui" / "hbus provider add" 配置第三方渠道`
         : `${head} ${r.login ? `在终端运行 "${r.login}" 完成官方登录` : '在终端完成官方登录'}（不支持第三方渠道）`;
     }
-    if (supportsProvider) return `${head} ${r.login ? `可运行 "${r.login}" 登录官方，或配置第三方渠道` : '原生登录态未确认，也可配置第三方渠道'}`;
-    return `${head} ${r.detail || (r.login ? `在终端运行 "${r.login}" 登录` : '原生登录态未确认')}`;
+    return `${head} 登录状态未确认，运行 "hbus auth ${r.type}" 查看详情`;
   });
   for (const r of rows) {
     const missing = envGapOf(r);
@@ -168,8 +167,8 @@ export function formatAuthBrief(report) {
   return lines;
 }
 
-export async function collectAuthReport({ types = [], allowDaemon = true } = {}) {
-  const prePromise = runPreflightAsync(['auth', '--json', ...(types.length ? ['--type', types.join(',')] : [])]);
+export async function collectAuthReport({ types = [], allowDaemon = true, preflight = null } = {}) {
+  const prePromise = preflight ? null : runPreflightAsync(['auth', '--json', ...(types.length ? ['--type', types.join(',')] : [])]);
   const daemonPromise = allowDaemon
     ? (async () => {
         let daemon = null;
@@ -190,9 +189,9 @@ export async function collectAuthReport({ types = [], allowDaemon = true } = {})
     : Promise.resolve({ daemon: null, providers: readOfflineProviders() });
 
   const [pre, { daemon, providers }] = await Promise.all([prePromise, daemonPromise]);
-  const data = parseJsonOr(pre.stdout, null);
+  const data = preflight ?? parseJsonOr(pre.stdout, null);
   if (!data?.results) {
-    return { ok: false, error: String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim(), report: null };
+    return { ok: false, error: String(pre?.stderr || pre?.stdout || `preflight exited with code ${pre?.status}`).trim(), report: null };
   }
   return { ok: true, error: null, report: mergeAuthReport({ preflight: data, daemon, providers }) };
 }

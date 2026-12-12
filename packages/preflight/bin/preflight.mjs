@@ -84,7 +84,15 @@ const node = process.env.MCODE_NODE_BIN || process.execPath;
 function look() {
   const roots = defaultRoots(node);
   const detected = detectPackages(wantedPackages(), roots);
-  const binaries = detectBinaries(wantedBinaries(), defaultBinDirs());
+  const dirs = defaultBinDirs();
+  const binaries = detectBinaries(wantedBinaries(), dirs);
+  const optional = Object.values(drivers).flatMap((d) => {
+    const name = d.auth?.status?.optionalBin;
+    return name ? [{ name, types: [d.type] }] : [];
+  });
+  for (const b of Object.values(detectBinaries(optional, dirs, { readVersion: () => null }))) {
+    if (b.dir) binaries[b.name] = b;
+  }
   return { roots: roots.map((r) => ({ ...r, exists: existsSync(r.path) })), detected, binaries };
 }
 
@@ -136,16 +144,20 @@ if (command === 'health') {
   await new Promise(() => {});
 }
 
-if (command === 'auth') {
+async function authResults(rows, checkFiles) {
   const install = installFrom(detected, node, binaries);
-  const statusOf = Object.fromEntries(summarize(drivers, detected, process.env, null, binaries).map((r) => [r.type, r.status]));
-  const results = await Promise.all(
+  const statusOf = Object.fromEntries(rows.map((r) => [r.type, r.status]));
+  return Promise.all(
     chosenDrivers.map(async (d) => {
       const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
-      const probe = await probeAuthAsync(d, { env: process.env, install, installed });
+      const probe = await probeAuthAsync(d, { install, installed, checkFiles });
       return { ...probe, guidance: authGuidance(d, probe) };
     }),
   );
+}
+
+if (command === 'auth') {
+  const results = await authResults(summarize(drivers, detected, process.env, null, binaries), true);
   console.log(flag('json') ? JSON.stringify({ node, results }, null, 2) : formatAuthReport({ results }));
   exitClean(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
   await new Promise(() => {});
@@ -172,7 +184,8 @@ if (command === 'write' || (command === 'install' && flag('yes'))) {
 }
 
 if (flag('json')) {
-  console.log(JSON.stringify({ node, roots, rows }, null, 2));
+  const auth = flag('with-auth') ? { node, results: await authResults(rows, false) } : undefined;
+  console.log(JSON.stringify({ node, roots, rows, auth }, null, 2));
 } else {
   console.log((command === 'check' ? '' : '\n') + formatReport({ node, roots, rows }));
   if (rows.some((r) => r.status === 'missing' || r.status === 'broken') && command === 'check') {

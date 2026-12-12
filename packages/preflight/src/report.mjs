@@ -29,14 +29,24 @@ export function hintsFor(type, env = process.env) {
 export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {
   return Object.values(drivers).map((d) => {
     const info = describeDriverInstall(d);
-    const pkgs = d.packages.map(
-      (p) => detected?.[p.name] ?? { name: p.name, wanted: p.version, version: null, status: 'missing', source: null, dir: null },
-    );
+    const nativeName = d.auth?.status?.optionalBin;
+    const nativePkg = d.auth?.status?.pkg;
+    const nativeBin = binaries[nativeName]?.dir;
+    const pkgs = d.packages.map((p) => {
+      const pkg = detected?.[p.name] ?? { name: p.name, wanted: p.version, version: null, status: 'missing', source: null, dir: null };
+      if (nativeBin && p.name === nativePkg && (pkg.status === 'missing' || pkg.status === 'broken')) {
+        return { ...pkg, providedBy: nativeBin };
+      }
+      return pkg;
+    });
     const bins = (d.binaries ?? []).map((b) => binaries[b.name] ?? { name: b.name, wanted: b.version, version: null, status: 'missing', source: null, dir: null });
     const items = [...pkgs, ...bins];
-    const status = worst(items.map((p) => p.status));
+    const status = worst(items.map((p) => p.providedBy ? 'unknown' : p.status));
+    const repair = pkgs.filter((p) => !p.providedBy && ['missing', 'broken'].includes(p.status))
+      .map((p) => ({ name: p.name, version: p.wanted }));
+    const adapter = d.packages.find((p) => p.role === 'adapter');
     const missingPlatformHints = pkgs
-      .filter((p) => p?.missingPlatformDeps?.length)
+      .filter((p) => !p.providedBy && p?.missingPlatformDeps?.length)
       .map(
         (p) =>
           `${p.name} 缺少当前平台二进制可选包 (${p.missingPlatformDeps.join(' / ')})，通常是 npm 下载可选依赖失败导致；请重新安装对应包或检查网络/镜像源`,
@@ -46,6 +56,11 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
       label: info.label,
       kind: info.kind,
       status,
+      ...(adapter ? {
+        adapter: adapter.name,
+        native: { name: nativeName, installed: Boolean(nativeBin || (detected?.[nativePkg]?.dir && detected[nativePkg].status !== 'broken')), required: Boolean(nativePkg) },
+      } : {}),
+      ...(repair.length ? { repairCommand: describeDriverInstall({ ...d, packages: repair }).installCommand } : {}),
       packages: items.map((p) => ({
         name: p.name,
         wanted: p.wanted,
@@ -53,6 +68,7 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
         status: p.status,
         source: p.source,
         dir: p.dir,
+        ...(p.providedBy ? { providedBy: p.providedBy } : {}),
         ...(p.missingPlatformDeps?.length ? { missingPlatformDeps: p.missingPlatformDeps } : {}),
       })),
       verified: d.verified,
@@ -85,12 +101,12 @@ export function formatReport({ node, roots, rows }) {
   for (const row of rows) {
     lines.push(`${MARK[row.status]} ${row.type.padEnd(9)} ${NOTE[row.status]}`);
     for (const p of row.packages) {
-      const at = p.version ? `${p.version} (${p.source})` : '-';
+      const at = p.providedBy || (p.version ? `${p.version} (${p.source})` : '-');
       lines.push(`    ${p.name.padEnd(40)} found ${at.padEnd(22)} verified ${p.wanted}`);
     }
     if (row.status !== 'ok') lines.push(`    verified on ${row.verified.on}: ${row.verified.note}`);
     if ((row.status === 'missing' || row.status === 'broken') && row.installHint) {
-      lines.push(`    install: ${row.installHint}`);
+      lines.push(`    install: ${row.repairCommand || row.installHint}`);
     }
     lines.push(`    behaviour: ${describeBehaviour(row.behaviour)}`);
     for (const h of row.hints) lines.push(`    hint: ${h}`);
