@@ -114,11 +114,38 @@ const tool = () => { const tid = 't' + Math.random(); upd({ sessionUpdate: 'tool
   const silentMidRes = await run('silent-mid-turn', 700);
   check(
     'mid-turn silent stall (after real progress) restarts on same session S1 once and auto-continues cleanly',
-    !(silentMidRes instanceof Error) && /healed-after-silent-stall/.test(silentMidRes.text) && silentMidRes.sessionId === 'S1' && silentMidRes.metrics?.health !== 'error',
+    !(silentMidRes instanceof Error) && launches === 2 && /healed-after-silent-stall/.test(silentMidRes.text) && silentMidRes.sessionId === 'S1' && silentMidRes.metrics?.health !== 'error',
     JSON.stringify({ err: silentMidRes?.message, text: silentMidRes?.text, health: silentMidRes?.metrics?.health }),
   );
 
   await a.shutdown();
+});
+
+await withTmp('agentd-reconnect-', async (dir) => {
+  for (const warnings of [3, 1]) {
+    const script = writeFakeAcp(dir, {
+      setup: 'let pending;',
+      onPrompt: `
+        pending = m.id;
+        say('partial');
+        for (let i = 1; i <= ${warnings}; i += 1) {
+          upd({ sessionUpdate: 'session_info_update', _meta: { codex: { error: { message: 'Reconnecting... ' + i + '/5', willRetry: true } } } });
+        }`,
+      onCancel: "endTurn(pending, 'cancelled');",
+    });
+    const client = buildInstance({ id: 'reconnect-' + warnings, type: 'codex', cwd: dir });
+    client.spec.launch = () => ({ cmd: process.execPath, args: [script], env: {}, missing: [] });
+    try {
+      const err = await client.startPrompt('reconnect', { timeoutMs: 500 }).done.catch((e) => e);
+      check(
+        `after ${warnings} reconnect warning(s) per prompt, exhausting both network retries never spends the silent stall retry`,
+        err.kind === 'timeout' && Boolean(err.upstreamStall) === (warnings === 3) && client.spawnCount === 3,
+        JSON.stringify({ launches: client.spawnCount, error: err.message }),
+      );
+    } finally {
+      await client.shutdown();
+    }
+  }
 });
 
 console.log(process.exitCode ? '\n=> ✗ NUDGE BROKEN' : '\n=> ✓ NUDGE OK');
