@@ -140,13 +140,11 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && hadProgress;
       const baseEligible = !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap;
-      const upstreamStallRecover =
-        baseEligible &&
-        retries < MAX_NET_RETRIES &&
-        (err.upstreamStall || (!err.forced && err.kind === 'timeout' && (run.upstreamRetries ?? 0) > 0));
+      const upstreamStall = err.upstreamStall || (!err.forced && err.kind === 'timeout' && (run.upstreamRetries ?? 0) > 0);
+      const upstreamStallRecover = baseEligible && upstreamStall && retries < MAX_NET_RETRIES;
       const silentMidTurnRecover =
         baseEligible &&
-        !upstreamStallRecover &&
+        !upstreamStall &&
         !err.forced &&
         err.kind === 'timeout' &&
         hadProgress &&
