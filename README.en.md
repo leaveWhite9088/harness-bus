@@ -205,17 +205,22 @@ hbus uninstall                                                      # Cleanly re
 
 ---
 
+## Community
+
+Join the **Harness Bus QQ Group** (ID: `680994752`) to share multi-model workflows, suggest new CLI drivers, or exchange real-world feedback:
+
+<p align="center">
+  <img src="assets/qq-group-qr.png" alt="Harness Bus QQ Group QR Code (ID: 680994752)" width="240" />
+</p>
+
+---
+
 ## Contributors
-
-**Maintainers & Collaborators**:
-
-- [@leaveWhite9088](https://github.com/leaveWhite9088) (Creator & Lead Maintainer)
-- [@mumuxsy](https://github.com/mumuxsy) (Core Collaborator)
 
 Thanks to everyone who contributed code, issues, and feedback:
 
 <a href="https://github.com/leaveWhite9088/harness-bus/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=leaveWhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
+  <img src="https://contrib.rocks/image?repo=leavewhite9088/harness-bus" height="36" alt="Harness Bus contributors" />
 </a>
 
 ---
