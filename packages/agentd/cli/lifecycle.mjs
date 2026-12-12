@@ -28,6 +28,20 @@ function formatDoctorCliLines(rows) {
   return (rows ?? []).flatMap((r) => {
     const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
     const pkgs = Array.isArray(r.packages) ? r.packages : [];
+    if (r.adapter) {
+      const adapter = pkgs.find((p) => p.name === r.adapter);
+      const cli = pkgs.find((p) => p.name !== r.adapter);
+      const native = r.native.installed ? '原生命令已安装' : r.native.required ? '缺少原生命令' : '未找到原生命令（渠道可用时无需安装）';
+      const cliVersion = cli?.version && !cli.providedBy ? ` ${cli.version}（已验证 ${cli.wanted}）` : '';
+      const state = adapter.status === 'missing' ? '缺少 ACP 适配器' : adapter.status === 'broken' ? 'ACP 适配器不完整' : '已装 ACP 适配器';
+      const version = adapter.version ? ` ${adapter.version}` : '';
+      return [
+        `  ${mark} ${r.type.padEnd(10)} ${native}${cliVersion}，${state} ${adapter.name}${version}（已验证 ${adapter.wanted}）`,
+        ...(r.status === 'broken' ? r.hints.map((h) => `      ${h}`) : []),
+        ...(r.repairCommand ? [`      安装/修复: ${r.repairCommand}`] : []),
+        ...(!r.native.installed && r.installNote ? [`      ${r.installNote}`] : []),
+      ];
+    }
     const wantedList = pkgs.map((p) => p.wanted).filter(Boolean);
     const verifiedText = wantedList.length ? `已验证 ${wantedList.join(' + ')}` : '';
     if (r.status === 'missing') {
@@ -82,7 +96,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         return 2;
       }
     }
-    const pre = await runPreflightAsync(['write', '--json']);
+    const pre = await runPreflightAsync(['write', '--json', '--with-auth']);
     const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout, error: pre.stderr });
     const preflightError =
       pre.status !== 0 ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim() : null;
@@ -100,42 +114,53 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
 
     const rows = preData?.rows ?? [];
-    const readyClis = rows.filter((r) => r.status && r.status !== 'missing' && r.status !== 'broken').map((r) => r.type);
+    const auth = preData.auth ? (await collectAuthReport({ preflight: preData.auth })).report : null;
+    const installed = new Set(hello?.clis?.filter((c) => c.installed).map((c) => c.type));
+    const nativeReady = (r) => r.readiness === 'authenticated' && !r.daemonEnvGap && !r.daemonDirEnvGap;
+    const ready = (auth?.results ?? []).filter((r) => r.usable && installed.has(r.type) && (r.channels.length || nativeReady(r)));
+    const readyClis = ready.map((r) => r.type);
     const brokenRows = rows.filter((r) => r.status === 'broken');
     const brokenClis = brokenRows.map((r) => r.type);
     const missingClis = rows.filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
-    const sampleCli = readyClis[1] || readyClis[0] || null;
-    const icebreaker = sampleCli ? `用 hbus 查看本机可用工具，顺便让 ${sampleCli} 帮我快速扫一眼当前项目结构。` : null;
+    const sample = ready.find(nativeReady);
+    const route = sample ? `--cli ${sample.type} --native` : ready.length ? `--cli ${ready[0].type} --provider ${ready[0].channels[0]}` : null;
+    const icebreaker = route ? `请用 hbus run ${route} "快速介绍当前项目结构，不修改文件"` : null;
 
     const payload = {
       ok: !daemonError && !preflightError,
       readyClis,
       brokenClis,
       missingClis,
+      preflight: { rows },
+      auth,
       ...(preflightError ? { preflightError } : {}),
       skills: skillRows,
       daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
       icebreaker,
     };
 
+    const adapterRows = rows.filter((r) => r.adapter && (r.native.installed || r.packages.some((p) => p.status !== 'missing')));
+    const absent = missingClis.filter((type) => !adapterRows.some((r) => r.type === type));
     const nextStepLines = icebreaker
-      ? [`破冰一试 —— 回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
-      : initInstallGuideLines(rows);
+      ? [`回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
+      : !preflightError && absent.length === rows.length ? initInstallGuideLines(rows) : [];
 
     const lines = [
       '=== Harness Bus 初始化完成 ===',
       ...(preflightError ? [`✗ 环境预检失败: ${preflightError}`] : []),
-      `已就绪原生工具 (${readyClis.length}): ${readyClis.length ? readyClis.join(', ') : '(暂未检测到可用工具，请按下方指引先安装并登录至少一款支持的编码 CLI)'}`,
+      `已就绪原生工具 (${readyClis.length}): ${readyClis.join(', ') || '(暂无已确认可用的工具)'}`,
+      ...formatDoctorCliLines(adapterRows),
+      ...(auth ? formatAuthBrief(auth) : []),
       ...(brokenRows.length
         ? [
             `安装不完整工具 (${brokenRows.length}): ${brokenClis.join(', ')}`,
-            ...brokenRows.flatMap((r) => [
+            ...brokenRows.filter((r) => !r.adapter).flatMap((r) => [
               ...(r.hints ?? []).map((h) => `  ✗ ${r.type}: ${h}`),
               ...(r.installHint ? [`  → ${r.type} 安装/修复: ${r.installHint}`] : []),
             ]),
           ]
         : []),
-      ...(missingClis.length ? [`未安装工具: ${missingClis.join(', ')}（运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
+      ...(absent.length ? [`未安装工具: ${absent.join(', ')}（运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
       '',
       '技能分发结果:',
       ...formatSkillInstallLines(skillRows),
@@ -154,9 +179,8 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   if (cmd === 'doctor') {
     const targetCli = flags.probe ? rest[0] || (flags.cli ? String(flags.cli) : null) : null;
     const wantPruneWorktrees = Boolean(flags['prune-worktrees']);
-    const [pre, authRes, hRes, running] = await Promise.all([
-      runPreflightAsync(['check', '--json']),
-      collectAuthReport({ allowDaemon: true }),
+    const [pre, hRes, running] = await Promise.all([
+      runPreflightAsync(['check', '--json', '--with-auth']),
       flags.probe ? runPreflightAsync(['health', '--json', ...(targetCli ? ['--type', targetCli] : [])]) : Promise.resolve(null),
       isRunning(),
     ]);
@@ -192,9 +216,9 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         }
       }
     }
-    const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout });
+    const { auth, ...preData } = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout });
     const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
-    const authReport = authRes.ok ? authRes.report : null;
+    const authReport = auth ? (await collectAuthReport({ preflight: auth })).report : null;
     const skills = statusSkills();
     const payload = {
       daemonRunning,

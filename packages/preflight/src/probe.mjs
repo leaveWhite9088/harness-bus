@@ -14,7 +14,7 @@ export const piAdapterPath = () =>
 
 export const installFrom = (detected, node, binaries = {}) => ({
   node,
-  dir: (name) => detected[name]?.dir ?? null,
+  dir: (name) => detected[name]?.status === 'broken' ? null : detected[name]?.dir ?? null,
   version: (name) => detected[name]?.version ?? null,
   bin: (name) => binaries[name]?.dir ?? null,
   binVersion: (name) => binaries[name]?.version ?? null,

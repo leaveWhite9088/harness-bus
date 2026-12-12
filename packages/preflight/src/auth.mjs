@@ -333,7 +333,7 @@ function runStatusCommandAsync(driver, spec, { install = null, env = process.env
   });
 }
 
-function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
+function finalizeProbe(driver, spec, { env, home, installed, fs, status, checkFiles = true }) {
   const base = { type: driver?.type ?? null, label: driver?.label ?? null, installed, state: 'unknown', source: null, detail: '', checks: [] };
   const checks = [];
 
@@ -363,14 +363,14 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status }) {
   const dir = authDirOf(spec, env, home);
   const credHits = [];
   const credNotes = [];
-  for (const entry of spec.credentials ?? []) {
+  for (const entry of checkFiles ? spec.credentials ?? [] : []) {
     for (const candidate of expandEntryPaths(dir, entry, home, fs)) {
       const ev = evidenceOf(candidate.file, fs);
       if (ev.state === 'credentials') credHits.push(candidate.label);
       else if (ev.state === 'empty' || ev.state === 'unreadable') credNotes.push(`${candidate.label}: ${ev.detail ?? '没有凭证'}`);
     }
   }
-  checks.push({
+  if (checkFiles) checks.push({
     id: 'file',
     ok: credHits.length > 0,
     files: credHits,
@@ -463,11 +463,11 @@ export function probeAuth(driver, { env = process.env, home = homedir(), install
   return finalizeProbe(driver, spec, { env, home, installed, fs, status });
 }
 
-export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs } = {}) {
+export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, checkFiles = true } = {}) {
   const { spec, done } = initProbe(driver, installed);
   if (done) return done;
   const status = spec.status ? await runStatusCommandAsync(driver, spec, { install, env }) : null;
-  return finalizeProbe(driver, spec, { env, home, installed, fs, status });
+  return finalizeProbe(driver, spec, { env, home, installed, fs, status, checkFiles });
 }
 
 /** What a person should do about it. Empty when nothing is wrong. */
