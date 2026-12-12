@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from '@/components/ui/toast';
 import { api, enc } from '@/lib/api';
-import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, StatsReport, ThreadDiffResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
+import type { ModelCatalog, Provider, ProviderCli, RoleTemplate, StatsReport, ThreadDiffResponse, ThreadsResponse } from '@/lib/types';
 import { useUi } from '@/store';
 
 export const useThreadsQuery = () =>
@@ -11,7 +11,7 @@ export const useThreadsQuery = () =>
     queryFn: () => api<ThreadsResponse>('GET', '/api/threads'),
   });
 
-export function useSelectedThread(): { thread: ThreadItem | undefined; sel: string } {
+export function useSelectedThread() {
   const { data } = useThreadsQuery();
   const sel = useUi((s) => s.sel);
   const select = useUi((s) => s.select);
@@ -25,7 +25,7 @@ export function useSelectedThread(): { thread: ThreadItem | undefined; sel: stri
     }
   }, [data, found, sel, select]);
 
-  return { thread: found, sel: found?.key ?? sel };
+  return { thread: found, sel: found?.key ?? sel, threads: data?.threads ?? [] };
 }
 
 export const useCliTypes = () => {
