@@ -132,8 +132,9 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
   const isAborted = () =>
     client.run !== run || run.cancelRequested || client._shuttingDown || client._disposed || (client._shutdownGen ?? 0) !== startGen;
   for (;;) {
+    let result;
     try {
-      return await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
+      result = await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
     } catch (err) {
       const retries = run.netRetries ?? 0;
       const stallRetries = run.stallRetries ?? 0;
@@ -207,7 +208,11 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       client.tracker.lastKind = null;
       client.tracker.textMark = client.tracker.streamedText.length;
       currentPrompt = hadProgress ? NET_CONTINUE : promptText;
+      continue;
     }
+    const failure = !run.cancelRequested && result?.stopReason !== 'cancelled' && client.spec.driver?.promptError?.(result);
+    if (failure) throw Object.assign(new Error(failure), { source: 'cli' });
+    return result;
   }
 }
 
