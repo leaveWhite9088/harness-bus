@@ -20,7 +20,7 @@ function extractUpstreamWarning(u, parseSessionWarning = null) {
   const meta = u._meta;
   if (!meta || typeof meta !== 'object') return null;
   const driverWarn = parseSessionWarning?.(meta);
-  if (driverWarn) return driverWarn;
+  if (driverWarn) return driverWarn.willRetry ? driverWarn : null;
   const jbFail = meta.jetbrains?.air?.sessionFailure;
   if (jbFail && typeof jbFail === 'object' && jbFail.severity === 'warning' && (jbFail.title || jbFail.details)) {
     const raw = [jbFail.title, jbFail.details].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();

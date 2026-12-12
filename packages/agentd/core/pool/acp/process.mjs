@@ -88,7 +88,7 @@ export async function initProcess(client) {
           }
           const init = await client._request('initialize', {
             protocolVersion: 1,
-            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } },
+            clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...client.spec?.driver?.clientCapabilities },
           });
           if (aborted()) {
             await client.transport.stop();

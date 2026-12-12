@@ -167,7 +167,9 @@ check(
   await sleep(110);
   tWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { codex: { error: { message: 'Reconnecting... 1/5', additionalDetails: 'tls handshake eof', willRetry: true } } } });
   tWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { codex: { threadStatus: { type: 'active' } } } });
-  tWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', title: 'Reconnecting... 2/5', details: 'stream disconnected' } } } } });
+  tWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', category: 'unknown', title: 'notice' } } } } });
+  check('a Codex notice does not count as another reconnect', tWarn.quiet().upstreamRetries === 1);
+  tWarn.onUpdate({ sessionUpdate: 'session_info_update', _meta: { jetbrains: { air: { sessionFailure: { severity: 'warning', category: 'connection', title: 'Reconnecting... 2/5', details: 'private-details' } } } } });
   const qDuringWarn = tWarn.quiet();
   const snapDuringWarn = logStore.tail('job-warn-1', () => ({ outcome: null }));
   tWarn.onUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'recovered text' } });
@@ -183,7 +185,7 @@ check(
   check(
     'session_info_update retry warnings surface via driver hook, AcpClient wiring, or generic meta without resetting idle timer and clear on real progress',
     qDuringWarn.forMs >= 100 && qDuringWarn.upstreamRetries === 2 && snapDuringWarn.phase === 'reconnecting' && snapDuringWarn.upstreamRetry?.count === 2 &&
-      /stream disconnected/.test(snapDuringWarn.upstreamRetry?.message ?? '') &&
+      !/private-details/.test(snapDuringWarn.upstreamRetry?.message ?? '') &&
       warnEvents.some((e) => e.upstreamRetry?.count === 1 && /tls handshake eof/.test(e.upstreamRetry.message)) &&
       qAfterRecover.upstreamRetries === 0 && snapAfterRecover.upstreamRetry === null && snapAfterRecover.phase === 'text' &&
       tGenericWarn.quiet().upstreamRetries === 1 &&

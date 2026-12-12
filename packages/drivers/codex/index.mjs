@@ -75,6 +75,11 @@ function parseCodexStatus(stdout, stderr, text = `${stdout}\n${stderr}`) {
 }
 
 function parseCodexSessionWarning(meta) {
+  const failure = meta?.jetbrains?.air?.sessionFailure;
+  if (failure?.severity === 'warning') {
+    if (!['connection', 'service', 'limit', 'access', 'request'].includes(failure.category)) return { willRetry: false };
+    return { message: 'Codex 正在重试上游请求', willRetry: true };
+  }
   const codexErr = meta?.codex?.error;
   if (!codexErr || typeof codexErr !== 'object' || !codexErr.willRetry) return null;
   const raw = [codexErr.message, codexErr.additionalDetails].filter(Boolean).join(' — ').replace(/\s+/g, ' ').trim();
@@ -82,6 +87,20 @@ function parseCodexSessionWarning(meta) {
 }
 
 export default defineDriver('codex', {
+  clientCapabilities: { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } },
+
+  promptError(result) {
+    const failure = result?._meta?.jetbrains?.air?.sessionFailure;
+    if (failure?.severity !== 'error') return null;
+    switch (failure.category) {
+      case 'access': return 'Codex 拒绝访问，请检查账号或渠道权限。';
+      case 'limit': return 'Codex 已达到使用限制，请检查额度或上下文长度。';
+      case 'connection': return 'Codex 连接中断，请检查网络。';
+      case 'request': return 'Codex 拒绝了本次请求，请检查请求参数。';
+      default: return 'Codex 服务返回错误，请检查所选模型和账号或渠道是否匹配。';
+    }
+  },
+
   auth: {
     status: { parse: parseCodexStatus },
   },
