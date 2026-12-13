@@ -245,7 +245,10 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
     ...(providers.length ? [`第三方渠道: ${providers.map((p) => `${p.id}(${(p.types ?? []).join('/')})`).join(', ')}`] : []),
     '',
     '推荐角色 (--role):',
-    ...roles.map((r) => `  - ${r.id.padEnd(12)} ${r.name}${r.type ? ` [默认 ${r.type}]` : ''}${r.source && r.source !== 'builtin' ? ` (${r.source})` : ''}: ${r.role || ''}`.trimEnd()),
+    ...roles.flatMap((r) => {
+      const head = `  - ${r.id.padEnd(12)} ${r.name}${r.type ? ` [默认 ${r.type}]` : ''}${r.source && r.source !== 'builtin' ? ` (${r.source})` : ''}: ${r.role || ''}`.trimEnd();
+      return r.cautions ? [head, `      派活注意: ${r.cautions}`] : [head];
+    }),
     '',
   ];
   const threads = workspaces.flatMap((w) => w.threads ?? []);

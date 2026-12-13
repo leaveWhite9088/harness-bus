@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLOBAL_DIR } from '../../core/base/index.mjs';
+import { formatList } from '../../cli/format.mjs';
+import { parseRoleMarkdown } from '../../cli/manage.mjs';
 import { executorRules, executorRulesFor, getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { withTmp } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -19,17 +21,29 @@ const expected = ['architect', 'coder', 'debugger', 'researcher', 'reviewer', 't
 check('six official built-in roles are available', expected.every((id) => roles.some((r) => r.id === id && r.source === 'builtin')), roles.map((r) => r.id).join(', '));
 
 const rev = getRole('reviewer');
-check('reviewer role carries name, description, preferred CLI, and prompt', Boolean(rev?.name && rev?.role && rev?.type && rev?.prompt.length > 40));
+check('reviewer role carries name, description, preferred CLI, cautions, and prompt', Boolean(rev?.name && rev?.role && rev?.type && rev?.cautions && rev?.prompt.length > 40));
+check('all six built-in roles carry concise dispatch cautions', expected.every((id) => Boolean(getRole(id)?.cautions?.length > 10)));
 
 const composed = executorRulesFor('reviewer');
 check('executorRulesFor merges base executor rules with role prompt', composed.includes('## 基本边界') && composed.includes(rev.prompt));
+check('executorRulesFor keeps dispatcher cautions out of executor system prompt', !composed.includes(rev.cautions));
+check('executor base rules separate verified facts from unverified claims', base.includes('尚未验证') && base.includes('硬伤'));
+
+const listRendered = formatList({ clis: ['codex'], roles });
+check('formatList renders role dispatch cautions for the coordinator', listRendered.includes('派活注意:') && listRendered.includes(rev.cautions));
+
+const parsedRole = parseRoleMarkdown('---\nname: 盲审员\nrole: 独立核查\ncautions: 隐去主控观点并只给原始材料\ntype: codex\n---\n\n只读检查。\n', { filePath: '/tmp/blind-check.md' });
+check('parseRoleMarkdown extracts cautions from YAML frontmatter', parsedRole.id === 'blind-check' && parsedRole.cautions === '隐去主控观点并只给原始材料');
+check('parseRoleMarkdown returns undefined cautions when key is omitted and empty string when explicitly blank', parseRoleMarkdown('---\nname: 简洁\n---\n\n正文\n').cautions === undefined && parseRoleMarkdown('---\nname: 简洁\ncautions:\n---\n\n正文\n').cautions === '');
 
 await withTmp('hbus-role-ws-', async (wsTmp) => {
   const wsRoles = join(wsTmp, '.harness-bus', 'roles');
   mkdirSync(wsRoles, { recursive: true });
-  writeFileSync(join(wsRoles, 'reviewer.md'), '---\nname: 本地审查员\nrole: 项目专属安全审查\ntype: codex\n---\n\n仅关注本项目鉴权与越权问题。\n', 'utf8');
+  writeFileSync(join(wsRoles, 'reviewer.md'), '\uFEFF---  \r\nname: 本地审查员\r\nrole: 项目专属安全审查\r\ncautions: "只给鉴权相关文件，隐藏主控结论_ONLY_COORDINATOR"\r\ntype: codex\r\n--- \r\n\r\n仅关注本项目鉴权与越权问题。\r\n', 'utf8');
   const localRev = getRole('reviewer', { cwd: wsTmp });
-  check('workspace .harness-bus/roles overrides built-in role with highest precedence', localRev?.source === 'workspace' && localRev?.type === 'codex' && localRev?.prompt.includes('鉴权'));
+  const localComposed = executorRulesFor('reviewer', { cwd: wsTmp });
+  check('workspace .harness-bus/roles parses BOM/trailing-space/CRLF frontmatter cleanly and overrides cautions', localRev?.source === 'workspace' && localRev?.type === 'codex' && localRev?.cautions === '只给鉴权相关文件，隐藏主控结论_ONLY_COORDINATOR' && localRev?.prompt === '仅关注本项目鉴权与越权问题。');
+  check('executorRulesFor keeps BOM/CRLF workspace cautions out of executor system prompt', localComposed.includes('仅关注本项目鉴权与越权问题。') && !localComposed.includes('ONLY_COORDINATOR'));
 });
 
 // P1-2: user roles persist strictly inside AGENTD_DATA_DIR/global/roles without mutating built-in contexts/templates
@@ -38,10 +52,20 @@ const builtInTesterFile = join(builtInDir, 'tester.md');
 const builtInTesterBefore = readFileSync(builtInTesterFile, 'utf8');
 const userRolesDir = join(GLOBAL_DIR, 'roles');
 
-saveRole({ id: 'p1-custom', name: 'P1 Custom', prompt: 'custom rules' });
+saveRole({ id: 'p1-custom', name: 'P1 Custom', cautions: '仅给最小复现样本', prompt: 'custom rules' });
 check(
   'P1-2: saving custom role writes only into global/roles and never touches contexts/templates',
-  existsSync(join(userRolesDir, 'p1-custom.md')) && !existsSync(join(builtInDir, 'p1-custom.md')) && getRole('p1-custom')?.prompt === 'custom rules',
+  existsSync(join(userRolesDir, 'p1-custom.md')) && !existsSync(join(builtInDir, 'p1-custom.md')) && getRole('p1-custom')?.prompt === 'custom rules' && getRole('p1-custom')?.cautions === '仅给最小复现样本',
+);
+saveRole({ id: 'p1-custom', name: 'P1 Custom Updated', prompt: 'updated rules' });
+check(
+  'P1-2c: saveRole preserves existing cautions when caller omits cautions field',
+  getRole('p1-custom')?.cautions === '仅给最小复现样本' && getRole('p1-custom')?.prompt === 'updated rules',
+);
+saveRole({ id: 'p1-custom', name: 'P1 Custom Cleared', cautions: '', prompt: 'cleared rules' });
+check(
+  'P1-2d: saveRole clears cautions when empty string is explicitly provided',
+  getRole('p1-custom')?.cautions === '' && !readFileSync(join(userRolesDir, 'p1-custom.md'), 'utf8').includes('cautions:'),
 );
 saveRole({ id: 'tester', name: 'Overridden Tester', prompt: 'overridden tester rules' });
 check(

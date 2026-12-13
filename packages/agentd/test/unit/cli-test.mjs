@@ -822,24 +822,48 @@ try {
   const roleRm = runHbus(['role', 'remove', 'b2-audit']);
   check(
     'Batch 2 #2: hbus role --help, role add --prompt, and role remove work cleanly',
-    roleHelp.status === 0 && roleHelp.stdout.includes('hbus role — 角色模板管理') && roleAdd.status === 0 && roleRm.status === 0,
+    roleHelp.status === 0 && roleHelp.stdout.includes('hbus role — 角色模板管理') && roleHelp.stdout.includes('--cautions') && roleAdd.status === 0 && roleRm.status === 0,
     JSON.stringify({ help: roleHelp.status, add: roleAdd.status, rm: roleRm.status }),
   );
 
   await withTmp('hbus-role-md-', (roleMdTmp) => {
     const roleMdFile = join(roleMdTmp, 'sec-review.md');
-    writeFileSync(roleMdFile, '---\nname: 安全复核官\nrole: 专查越权与注入\ncli: claude\n---\n\n请只读审查并按风险分级输出。\n', 'utf8');
+    writeFileSync(roleMdFile, '---\nname: 安全复核官\nrole: 专查越权与注入\ncautions: 仅提供变更文件与调用入口，不剧透主控判断\ncli: claude\n---\n\n请只读审查并按风险分级输出。\n', 'utf8');
     const mdImport = runHbus(['role', 'add', '--file', roleMdFile, '--json']);
     const mdShow = runHbus(['role', 'show', 'sec-review', '--json']);
+    const mdShowText = runHbus(['role', 'show', 'sec-review']);
+    const mdListText = runHbus(['role', 'list']);
     const mdShowJson = parseJson(mdShow.stdout);
+    const mdOverride = runHbus(['role', 'add', '--file', roleMdFile, '--cautions', '覆盖后的派活注意', '--json']);
+    const roleMdNoCaution = join(roleMdTmp, 'sec-review-body.md');
+    writeFileSync(roleMdNoCaution, '---\nname: 安全复核官\nrole: 专查越权与注入\ncli: claude\n---\n\n更新后的只读审查正文。\n', 'utf8');
+    const mdKeepCaution = runHbus(['role', 'add', 'sec-review', '--file', roleMdNoCaution, '--json']);
+    const mdClearCaution = runHbus(['role', 'add', 'sec-review', '--prompt', '更新后的只读审查正文。', '--cautions', '', '--json']);
+    const mdMissingCaution = runHbus(['role', 'add', 'sec-review', '--prompt', '正文', '--cautions']);
     const mdRm = runHbus(['role', 'remove', 'sec-review']);
     check(
-      'hbus role add --file imports markdown frontmatter cleanly and role show returns stripped prompt',
+      'hbus role add --file imports markdown frontmatter cleanly and role show returns stripped prompt and cautions',
       mdImport.status === 0 && parseJson(mdImport.stdout)?.id === 'sec-review' &&
         mdShow.status === 0 && mdShowJson?.name === '安全复核官' && mdShowJson?.role === '专查越权与注入' &&
+        mdShowJson?.cautions === '仅提供变更文件与调用入口，不剧透主控判断' &&
         mdShowJson?.type === 'claude' && mdShowJson?.prompt === '请只读审查并按风险分级输出。' &&
-        !String(mdShowJson?.prompt ?? '').includes('---') && mdRm.status === 0,
-      JSON.stringify({ importStatus: mdImport.status, showStatus: mdShow.status, show: mdShowJson, rmStatus: mdRm.status }),
+        !String(mdShowJson?.prompt ?? '').includes('---') &&
+        mdShowText.stdout.includes('派活注意: 仅提供变更文件与调用入口，不剧透主控判断') &&
+        mdListText.stdout.includes('派活注意: 仅提供变更文件与调用入口，不剧透主控判断') &&
+        mdOverride.status === 0 && parseJson(mdOverride.stdout)?.cautions === '覆盖后的派活注意' &&
+        mdKeepCaution.status === 0 && parseJson(mdKeepCaution.stdout)?.cautions === '覆盖后的派活注意' &&
+        mdClearCaution.status === 0 && parseJson(mdClearCaution.stdout)?.cautions === '' &&
+        mdMissingCaution.status === 2 &&
+        mdRm.status === 0,
+      JSON.stringify({
+        importStatus: mdImport.status,
+        show: mdShowJson,
+        override: parseJson(mdOverride.stdout)?.cautions,
+        kept: parseJson(mdKeepCaution.stdout)?.cautions,
+        cleared: parseJson(mdClearCaution.stdout)?.cautions,
+        missing: mdMissingCaution.status,
+        rmStatus: mdRm.status,
+      }),
     );
   });
 

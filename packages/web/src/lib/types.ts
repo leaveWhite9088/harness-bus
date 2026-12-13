@@ -53,6 +53,7 @@ export interface RoleTemplate {
   id: string;
   name: string;
   role: string;
+  cautions?: string;
   dir: string;
   type: string;
   model: string;

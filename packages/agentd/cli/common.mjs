@@ -59,6 +59,7 @@ export const VALUE_FLAGS = new Set([
   'api-key-env',
   'base',
   'base-url',
+  'cautions',
   'cleanup',
   'cli',
   'context',
@@ -150,7 +151,7 @@ export const COMMAND_SPECS = {
     subcommands: { help: 1, list: 1, ls: 1, show: 2, get: 2, discover: 2, probe: 2, add: 2, save: 2, update: 2, set: 2, edit: 2, remove: 2, rm: 2, test: 2 },
   },
   role: {
-    flags: ['cwd', 'id', 'name', 'role', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin', 'json'],
+    flags: ['cwd', 'id', 'name', 'role', 'cautions', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin', 'json'],
     subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
   },
   thread: {

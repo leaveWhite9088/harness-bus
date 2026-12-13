@@ -108,10 +108,11 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus role list [-C <dir>] [--json]                            列出全部内置、全局与当前目录角色
   hbus role show <id> [-C <dir>] [--json]                       查看单个角色详情与系统提示词
   hbus role add|save [id] (--file <角色.md> | --prompt <内容> | --stdin)
-                          [--name <名称>] [--role <说明>] [--cli <cli>] [--model <m>] [--dir <d>] [--json]
+                          [--name <名称>] [--role <说明>] [--cautions <派活注意>] [--cli <cli>] [--model <m>] [--dir <d>] [--json]
       新增或更新用户级自定义角色：
-      - 传入 --file <路径.md> 时，可省略 id（自动取文件名），并自动解析文档内 YAML frontmatter（name/role/cli/type/model/dir）与首行标题
-      - 显式传入的 --name / --role / --cli / --model / --dir 会覆盖 frontmatter 同名字段
+      - 传入 --file <路径.md> 时，可省略 id（自动取文件名），并自动解析文档内 YAML frontmatter（name/role/cautions/cli/type/model/dir）与首行标题
+      - cautions 仅在 hbus list / hbus role 中供主控派活参考，不会注入子代理提示词；省略时保留已有值，传 --cautions "" 可显式清空
+      - 显式传入的 --name / --role / --cautions / --cli / --model / --dir 会覆盖 frontmatter 同名字段
   hbus role remove <id> [--json]                                删除用户级自定义角色`,
 
   list: `hbus list — 查看本机可用能力

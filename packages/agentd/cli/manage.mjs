@@ -4,7 +4,7 @@ import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDa
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
-const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'dir', 'type', 'cli', 'model']);
+const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'cautions', 'dir', 'type', 'cli', 'model']);
 
 function unquoteScalar(raw) {
   const s = String(raw ?? '').trim();
@@ -35,7 +35,8 @@ export function parseRoleMarkdown(raw, { filePath = null } = {}) {
       const key = line.slice(0, at).trim().toLowerCase();
       if (!ROLE_FM_KEYS.has(key)) continue;
       const val = unquoteScalar(line.slice(at + 1));
-      if (val) meta[key] = val;
+      if (key === 'cautions') meta.cautions = val;
+      else if (val) meta[key] = val;
     }
     body = fm[2].trim();
   }
@@ -49,6 +50,7 @@ export function parseRoleMarkdown(raw, { filePath = null } = {}) {
     id: meta.id ? slugifyRoleId(meta.id) : stemId,
     name: meta.name || headingName || '',
     role: meta.role || meta.description || '',
+    cautions: Object.hasOwn(meta, 'cautions') ? meta.cautions : undefined,
     dir: meta.dir || '',
     type: meta.type || meta.cli || '',
     model: meta.model || '',
@@ -290,7 +292,10 @@ async function runRoleCli({ rest, flags, io, print }) {
   };
   if (sub === 'list') {
     const res = await withDaemon((c) => c.call('role.list', { cwd, ...callerMeta() }));
-    const lines = res.roles.map((r) => `  - ${r.id.padEnd(12)} ${r.name} [${r.source}] (${r.type || 'auto'}): ${r.role}`);
+    const lines = res.roles.flatMap((r) => {
+      const head = `  - ${r.id.padEnd(12)} ${r.name} [${r.source}] (${r.type || 'auto'}): ${r.role}`;
+      return r.cautions ? [head, `      派活注意: ${r.cautions}`] : [head];
+    });
     print(res, `角色列表 (${res.roles.length}):\n${lines.join('\n')}`);
     return 0;
   }
@@ -298,7 +303,8 @@ async function runRoleCli({ rest, flags, io, print }) {
     const id = rest[1] || flags.id;
     if (!id) return fail('请指定要查看的角色 id，例如: hbus role show reviewer');
     const res = await withDaemon((c) => c.call('role.get', { id: String(id), cwd, ...callerMeta() }));
-    print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}\n\n${res.prompt}`);
+    const cautionLine = res.cautions ? `\n派活注意: ${res.cautions}` : '';
+    print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}${cautionLine}\n\n${res.prompt}`);
     return 0;
   }
   if (sub === 'add' || sub === 'save' || sub === 'edit') {
@@ -313,16 +319,18 @@ async function runRoleCli({ rest, flags, io, print }) {
     }
     const parsed = fromDoc
       ? parseRoleMarkdown(rawPrompt, { filePath: strVal(flags.file) || null })
-      : { id: '', name: '', role: '', dir: '', type: '', model: '', prompt: rawPrompt };
+      : { id: '', name: '', role: '', cautions: undefined, dir: '', type: '', model: '', prompt: rawPrompt };
 
     const id = explicitId || parsed.id;
     if (!id) return fail('请指定角色 id（或传入以英文命名的 --file <角色.md>），例如: hbus role add auditor --file ./auditor.md');
     if (!parsed.prompt.trim()) return fail('请提供角色提示词内容（--file <角色.md>、--prompt <文本> 或 --stdin）。');
+    const cautions = flags.cautions !== undefined ? strVal(flags.cautions) : parsed.cautions;
     const res = await withDaemon((c) =>
       c.call('role.save', {
         id: String(id),
         name: strVal(flags.name) || parsed.name || String(id),
         role: strVal(flags.role) || parsed.role,
+        ...(cautions !== undefined ? { cautions } : {}),
         dir: strVal(flags.dir) || parsed.dir || '.',
         type: strVal(flags.cli) || parsed.type,
         model: strVal(flags.model) || parsed.model,
