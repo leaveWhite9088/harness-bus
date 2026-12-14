@@ -207,7 +207,9 @@ hbus uninstall                                                      # Cleanly re
 
 ## Community
 
-Join the **Harness Bus QQ Group** (ID: `680994752`) to share multi-model workflows, suggest new CLI drivers, or exchange real-world feedback:
+- **GitHub Discussions**: Share multi-model workflows, ask questions, or discuss ideas publicly in [Discussions](https://github.com/leaveWhite9088/harness-bus/discussions) (English & Chinese welcome).
+- **GitHub Issues & Contributions**: Report bugs or request new native CLI drivers via [Issues](https://github.com/leaveWhite9088/harness-bus/issues/new/choose). Before opening a PR for a large feature, please review [CONTRIBUTING.md](.github/CONTRIBUTING.md).
+- **QQ Group (Chinese real-time chat)**: Join the **Harness Bus QQ Group** (ID: `680994752`) to swap tips and real-world feedback:
 
 <p align="center">
   <img src="assets/qq-group-qr.png" alt="Harness Bus QQ Group QR Code (ID: 680994752)" width="240" />
@@ -229,5 +231,8 @@ Thanks to everyone who contributed code, issues, and feedback:
   <a href="SETUP_FOR_AI.md">AI Setup Guide</a> ·
   <a href="ARCHITECTURE.md">Architecture</a> ·
   <a href="AGENTS.md">Engineering Rules</a> ·
+  <a href=".github/CONTRIBUTING.md">Contributing</a> ·
+  <a href=".github/SECURITY.md">Security</a> ·
+  <a href=".github/CODE_OF_CONDUCT.md">Code of Conduct</a> ·
   <a href="reports/report.md">Quality &amp; Security Report</a>
 </p>

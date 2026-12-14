@@ -2194,6 +2194,10 @@ button {
   padding: 5px 14px;
 }
 
+.community-link-btn {
+  text-decoration: none;
+}
+
 .community-hint {
   margin: 0;
   font-size: 0.82rem;

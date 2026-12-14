@@ -1,1 +1,11 @@
 blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞私密上报 / Report a Security Vulnerability
+    url: https://github.com/leaveWhite9088/harness-bus/security/advisories/new
+    about: 发现越权、密钥泄露、路径逃逸等安全风险请走私密通道，切勿公开发布 / Privately report security vulnerabilities instead of opening a public issue
+  - name: 问答、玩法分享与开放讨论 / Q&A, Workflows & Discussions
+    url: https://github.com/leaveWhite9088/harness-bus/discussions
+    about: 使用咨询、多模型搭配思路、路线探讨请前往 GitHub Discussions / Ask questions, share setups, or brainstorm ideas in Discussions
+  - name: 贡献指南与产品边界 / Contributing Guide & Scope
+    url: https://github.com/leaveWhite9088/harness-bus/blob/main/.github/CONTRIBUTING.md
+    about: 动笔提交 PR 前请先查看产品边界、本地验证命令与驱动接入流程 / Read our project scope, verification commands, and driver guide before coding

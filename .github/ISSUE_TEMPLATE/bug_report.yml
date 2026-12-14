@@ -1,38 +1,54 @@
-name: 故障反馈
-description: 反馈 Harness Bus 运行异常、驱动适配或界面问题
+name: 故障反馈 / Bug Report
+description: 反馈运行异常、驱动适配、跨平台兼容或仪表盘问题 / Report a bug, driver issue, or UI error
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！如涉及**安全漏洞**（如越权绕过、密钥泄露、路径逃逸等），请勿公开发布，改走 [私密漏洞上报入口](https://github.com/leaveWhite9088/harness-bus/security/advisories/new)。  
+        Thanks for reporting! For **security vulnerabilities**, please report privately via [Security Advisories](https://github.com/leaveWhite9088/harness-bus/security/advisories/new).
+
   - type: textarea
     id: summary
     attributes:
-      label: 现象描述
-      description: 简述你遇到了什么问题，以及预期行为。
+      label: 现象描述 / What happened?
+      description: 简述遇到的问题及预期行为。/ Briefly describe the issue and what you expected to happen.
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤
+      label: 复现步骤 / Steps to reproduce
       placeholder: |
-        1. 执行了什么操作或命令
-        2. 看到了什么报错或异常表现
+        1. 执行了什么操作或命令 / Command or action taken
+        2. 出现了什么报错或异常表现 / Observed error or behavior
     validations:
       required: true
 
   - type: input
     id: env
     attributes:
-      label: 运行环境
-      description: 操作系统、Node.js 版本与 Harness Bus 版本
-      placeholder: 例如：Windows 11 / macOS 15，Node v22.x，hbus 0.2.1
+      label: 运行环境 / Environment
+      description: 操作系统、Node.js 版本、Harness Bus 版本及涉及的原生 CLI 版本 / OS, Node.js version, Harness Bus version, and relevant CLI version
+      placeholder: 例如 / e.g. Windows 11 / macOS 15 / Ubuntu 24.04, Node v22.x, hbus 0.2.x, codex 2.x
     validations:
       required: true
 
   - type: textarea
-    id: preflight
+    id: diagnostics
     attributes:
-      label: 本机预检或报错输出（选填，注意脱敏）
-      description: 建议附上 `hbus preflight` 或相关错误日志，提交前请确认不包含任何密钥或隐私信息。
+      label: 体检输出或错误日志（选填，注意脱敏）/ Diagnostics or logs (optional, redacted)
+      description: 建议附上 `hbus doctor`（或 `hbus doctor --probe`）与 `hbus logs` 相关输出；提交前请确认已移除任何密钥与隐私路径。/ Attach redacted `hbus doctor` or `hbus logs` output. Never include real API keys or tokens.
       render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认 / Pre-submission checklist
+      options:
+        - label: 我已确认内容中不包含真实 API Key、令牌或其他敏感隐私信息 / I have removed all API keys, tokens, and sensitive personal paths
+          required: true
+        - label: 我已搜索现有 Issues 与 Discussions，确认不是重复反馈 / I searched existing Issues and Discussions to avoid duplicates
+          required: false

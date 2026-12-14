@@ -1,0 +1,40 @@
+name: 新原生工具驱动适配 / New CLI Driver Request
+description: 申请接入新的原生 AI 编程 CLI 驱动或讨论驱动适配方案 / Request or propose a driver for a new native AI coding CLI
+title: "[Driver]: "
+labels: ["enhancement", "driver"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Harness Bus 通过零内部依赖的可插拔驱动层原生直连多款 CLI。提供以下信息可大幅加快评估与适配进度。  
+        Harness Bus connects to native coding CLIs via pluggable drivers. Sharing the details below helps us evaluate and onboard the tool quickly.
+
+  - type: input
+    id: tool_name
+    attributes:
+      label: 工具名称与官方仓库/文档 / CLI name & official link
+      placeholder: 例如 / e.g. Foo Code (https://github.com/...)
+    validations:
+      required: true
+
+  - type: textarea
+    id: install_and_protocol
+    attributes:
+      label: 安装方式与协议能力 / Distribution & protocol support
+      description: 说明如何安装（npm 包还是独立二进制）、如何登录，以及是否原生支持 ACP / JSON-RPC 等无头交互协议。/ How is it installed (npm vs standalone binary), how does login work, and does it support ACP / JSON-RPC headless protocols?
+    validations:
+      required: true
+
+  - type: textarea
+    id: provider_and_env
+    attributes:
+      label: 第三方渠道与环境变量隔离（选填）/ Third-party providers & env isolation (optional)
+      description: 是否支持通过进程级环境变量或独立配置目录接入第三方 OpenAI / Anthropic 兼容渠道？/ Can third-party endpoints be injected strictly via process-scoped env vars or isolated config dirs?
+
+  - type: checkboxes
+    id: willingness
+    attributes:
+      label: 协作意愿（选填）/ Collaboration (optional)
+      options:
+        - label: 我有该工具的本机可用环境，可协助实机验证 / I have local access to this CLI and can help test
+        - label: 对齐方案后，我愿意参考 CONTRIBUTING.md 提交驱动 PR / I am interested in submitting a driver PR once scoped
