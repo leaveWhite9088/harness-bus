@@ -25,7 +25,7 @@ const check = (name, ok, detail = '') => {
 
 console.log('\n=== catalog ===\n');
 
-check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 11 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
+check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 12 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
 check(
   'DEFAULT_CLI_ORDER covers CLI_TYPES exactly with zero duplicates',
   DEFAULT_CLI_ORDER.length === CLI_TYPES.length &&
@@ -108,15 +108,16 @@ check(
 );
 
 check(
-  'buildSkillTargetSpecs generates all 12 targets with dynamic skillName, legacy agy migration, and verified provenance',
+  'buildSkillTargetSpecs generates all 13 targets with dynamic skillName, legacy agy migration, and verified provenance',
   (() => {
     const targets = buildSkillTargetSpecs('/home/me', {});
     const customTargets = buildSkillTargetSpecs('/home/me', {}, 'custom-skill');
     const agy = targets.find((t) => t.id === 'agy');
     const agyCustom = customTargets.find((t) => t.id === 'agy');
     const pi = targets.find((t) => t.id === 'pi');
+    const doubao = targets.find((t) => t.id === 'doubao');
     return (
-      targets.length === 12 &&
+      targets.length === 13 &&
       targets[0].id === 'shared' &&
       targets[0].alwaysInstall === true &&
       CLI_TYPES.every((t) => targets.some((x) => x.id === t)) &&
@@ -124,7 +125,8 @@ check(
       agy?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'harness-bus') &&
       agyCustom?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'custom-skill') &&
       pi?.detectDir === join('/home/me', '.pi') &&
-      pi?.skillDir === join('/home/me', '.pi', 'agent', 'skills', 'harness-bus')
+      pi?.skillDir === join('/home/me', '.pi', 'agent', 'skills', 'harness-bus') &&
+      doubao?.skillDir === join('/home/me', 'Doubao', 'skills', 'harness-bus')
     );
   })(),
 );
@@ -157,14 +159,14 @@ check(
 const groups = cliCapabilityGroups();
 check(
   'cliCapabilityGroups derives accurate capability breakdowns from CLI_SPECS',
-  groups.total === 11 &&
-    groups.skillTargetTotal === 12 &&
-    groups.npmTypes.length === 8 &&
+  groups.total === 12 &&
+    groups.skillTargetTotal === 13 &&
+    groups.npmTypes.length === 9 &&
     groups.binaryTypes.length === 3 &&
     groups.providerTypes.length === 9 &&
-    groups.nativeOnlyTypes.join(',') === 'agy,qoder' &&
-    groups.statusCommandTypes.length === 7 &&
-    groups.deviceLoginTypes.length === 6 &&
+    groups.nativeOnlyTypes.join(',') === 'agy,qoder,doubao' &&
+    groups.statusCommandTypes.length === 8 &&
+    groups.deviceLoginTypes.length === 7 &&
     groups.openaiChatTypes.includes('dsh') &&
     !groups.openaiChatTypes.includes('codex'),
   JSON.stringify(groups),

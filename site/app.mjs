@@ -161,7 +161,7 @@ const COMPARE_DATA = {
         '强绑单一客户端及特定版本，原客户端升级易断',
         '只打通固定双排，换主控或换工具就不适用',
         '多工具可呼出，但偏单次问答式调用',
-        '任意客户端平等当主控，自由点将 11 款原装工具，不改包',
+        '任意客户端平等当主控，自由点将 12 款原装工具，不改包',
       ],
       [
         '原装实力保留',
@@ -201,7 +201,7 @@ const COMPARE_DATA = {
         'Locked to one desktop app & specific versions',
         'Hardwired to a single pair; cannot swap hosts or roster',
         'Can call multiple CLIs, but mainly one-shot Q&A',
-        'Any client can lead; summon 11 local native CLIs freely with zero client patching',
+        'Any client can lead; summon 12 local native CLIs freely with zero client patching',
       ],
       [
         'Native Fidelity',
@@ -1212,7 +1212,7 @@ function applyLanguage(lang) {
   }
 
   const kickerEl = document.getElementById('hero-kicker-text');
-  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 11);
+  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 12);
 
   const fanoutVideo = document.getElementById('fanout-video');
   if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));

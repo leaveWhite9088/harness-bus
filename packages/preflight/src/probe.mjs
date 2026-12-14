@@ -71,7 +71,11 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
           AGENTD_VERIFY_BACKEND_TIMEOUT_MS: String(Math.max(3_000, timeoutMs - 1_500)),
         },
       });
-      const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, timeoutMs);
+      const init = await proc.request(
+        'initialize',
+        { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+        timeoutMs,
+      );
       const ms = Date.now() - t0;
       if (init.error) {
         const stderr = proc.stderr.slice(-3).join(' | ');

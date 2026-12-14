@@ -116,7 +116,7 @@ const rows = summarize(
   bOk,
 );
 const row = (t) => rows.find((r) => r.type === t);
-check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
+check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && row('doubao').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
 check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok/stepcode login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('stepcode').hints.length === 1 && row('mcode').hints.length === 0);
 
 const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
@@ -129,7 +129,7 @@ check('the manifest is written as JSON (folders created)', JSON.parse(readFileSy
 
 const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
-check('everything missing: all nine packages, pinned', all.packages.length === 9 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
+check('everything missing: all ten packages, pinned', all.packages.length === 10 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
 check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
 const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
 check('--type narrows it to the packages that CLI needs', onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent');
@@ -708,6 +708,28 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
 
   const agyProbe = probeAuth(drivers.agy, { env: {}, home: base, install, fs: noFiles });
   check('agy: truthfully reports unknown with desktop/keychain explanation instead of false-positiving', agyProbe.state === 'unknown' && /钥匙串/.test(agyProbe.detail));
+
+  let doubaoSeenEnv = null;
+  const doubaoRun = (stdout, stderr = '', status = 0) => (_c, _a, opts) => {
+    doubaoSeenEnv = opts?.env ?? null;
+    return { status, stdout, stderr };
+  };
+  const doubaoOk = probeAuth(drivers.doubao, { env: {}, home: base, install, fs: noFiles, run: doubaoRun('登录成功，账号已通过验证\n用户 ID：u1\n') });
+  const doubaoOut = probeAuth(drivers.doubao, { env: {}, home: base, install, fs: noFiles, run: doubaoRun('', 'login_required: 当前未登录，请运行 `doubao login` 登录\n', 4) });
+  const doubaoOutEn = probeAuth(drivers.doubao, { env: {}, home: base, install, fs: noFiles, run: doubaoRun('not logged in\n', '', 1) });
+  const doubaoUnk = probeAuth(drivers.doubao, { env: {}, home: base, install, fs: noFiles, run: doubaoRun('unexpected output') });
+  check(
+    'doubao: parses auth status output accurately (including English negation) and passes DOUBAO_CLI_NO_UPDATE_CHECK=1',
+    doubaoOk.state === 'authenticated' &&
+      doubaoOk.source === 'cli' &&
+      doubaoOut.state === 'unauthenticated' &&
+      doubaoOutEn.state === 'unauthenticated' &&
+      doubaoUnk.state === 'unknown' &&
+      doubaoSeenEnv?.DOUBAO_CLI_NO_UPDATE_CHECK === '1' &&
+      doubaoOk.supportsProvider === false &&
+      doubaoOk.deviceLogin === true,
+    JSON.stringify({ doubaoOk, doubaoOut, doubaoOutEn, doubaoUnk, envFlag: doubaoSeenEnv?.DOUBAO_CLI_NO_UPDATE_CHECK }),
+  );
 
   check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');
   check('a driver without an auth spec is unknown rather than guessed', probeAuth({ type: 'x', label: 'X' }).state === 'unknown');

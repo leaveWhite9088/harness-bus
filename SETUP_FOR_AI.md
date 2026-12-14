@@ -46,8 +46,8 @@ hbus init --json
 ```
 该命令会自动完成：
 <!-- BEGIN:CLI_SUMMARY_BULLETS -->
-1. 只读离线体检本机已安装的 **11 款原生编码工具**（8 款 npm 分发：`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`；3 款独立二进制：`agy`、`grok`、`stepcode`；其中 9 款支持进程级第三方渠道，`agy` 与 `qoder` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` / `STEP_BIN` 覆盖；
-2. 自动识别本机已存在的 **12 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_CONFIG_DIR`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
+1. 只读离线体检本机已安装的 **12 款原生编码工具**（9 款 npm 分发：`claude`、`codex`、`doubao`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`；3 款独立二进制：`agy`、`grok`、`stepcode`；其中 9 款支持进程级第三方渠道，`agy` 与 `qoder` 与 `doubao` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` / `STEP_BIN` 覆盖；
+2. 自动识别本机已存在的 **13 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`、`doubao`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_CONFIG_DIR`、`GROK_HOME`、`STEP_CODING_AGENT_DIR` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
 <!-- END:CLI_SUMMARY_BULLETS -->
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
 4. 按本机实际已就绪的工具与模型，生成因人而异的自然语言破冰引导（`onboarding`）。
@@ -84,7 +84,7 @@ hbus init --json
 | 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
 | 查看/修改会话配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
-| 排查本机环境、11 款 CLI 已验证版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
+| 排查本机环境、12 款 CLI 已验证版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
@@ -94,7 +94,7 @@ hbus init --json
 
 ---
 
-## 11 款原生 CLI 已验证版本与安装速查（自动同步）
+## 12 款原生 CLI 已验证版本与安装速查（自动同步）
 
 > 下表由 `packages/catalog/clis.json` 在发版与门禁阶段自动生成并校验一致性（零手工维护）。已安装 `hbus` 后亦可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本与官方已验证版本的实时对比及精确安装命令。
 
@@ -112,4 +112,5 @@ hbus init --json
 | `qoder` | Qoder | `1.1.109` | `npm install -g @qoder-ai/qodercli@1.1.109` | `qodercli login` |
 | `grok` | Grok Build | `grok 1.0.50` | 按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径） | `grok login` |
 | `stepcode` | Step Code | `step 0.1.9` | 按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep） | `step login` |
+| `doubao` | Doubao CLI | `2.40.2` | `npm install -g @bytedance/doubao-cli@2.40.2`（安装时需允许 npm postinstall 脚本下载原生运行时（首次安装或有旧实例运行时可加 --foreground-scripts）） | `doubao login` |
 <!-- END:CLI_VERSIONS_TABLE -->

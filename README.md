@@ -103,12 +103,13 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.109" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.40.2" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-dark.svg" /><img src="assets/badges/more-light.svg" height="31" alt="持续扩展更多原生 CLI" /></picture></a>
 </p>
 
-<p align="center"><sub>兼容 npm 分发与独立二进制 CLI · 绝大多数支持进程级无痕第三方中转渠道（<code>agy</code> / <code>qoder</code> 走官方自带登录）</sub></p>
+<p align="center"><sub>兼容 npm 分发与独立二进制 CLI · 绝大多数支持进程级无痕第三方中转渠道（<code>agy</code> / <code>qoder</code> / <code>doubao</code> 走官方自带登录）</sub></p>
 <!-- END:CLI_BADGES -->
 
 <a id="cli-matrix"></a>
@@ -132,6 +133,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 | `grok` | Grok Build | `1.0.50` | 按 xAI Grok Build 官方指引获取独立二进制（可用 `GROK_BIN` 指定路径） | `grok login` |
 | `stepcode` | Step Code | `0.1.9` | 按阶跃星辰 Step Code 官方指引获取 `step` 二进制（可用 `STEP_BIN` 指定路径） | `step login` |
 | `qoder` | Qoder | `1.1.109` | `npm install -g @qoder-ai/qodercli@1.1.109` | `qodercli login` |
+| `doubao` | Doubao CLI | `2.40.2` | `npm install -g @bytedance/doubao-cli@2.40.2`（安装时需允许 npm `postinstall` 脚本下载原生运行时） | `doubao login` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
 <!-- END:CLI_MATRIX -->

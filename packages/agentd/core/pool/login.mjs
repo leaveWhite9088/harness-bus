@@ -15,6 +15,10 @@ const EXPIRY_RE = /\bexpires?\s+in\s+(\d+)\s*(s|sec|secs|second|seconds|m|min|mi
 const INTERACTIVE_RE = /\b(?:requires an interactive terminal|not a tty|tty required|raw mode is not supported)\b/i;
 const AUTH_URL_HINT_RE = /device|oauth|authorize|login|auth|user_code/i;
 const CALLBACK_PARAM_RE = /^(?:redirect_uri|callback|callback_url|return_to|next)$/i;
+const QR_IMAGE_LINE_RE = /^[ \t]*QR_IMAGE=[ \t]*(\S[^\n]*?)[ \t]*\n/m;
+const QR_IMAGE_EOF_RE = /^[ \t]*QR_IMAGE=[ \t]*(\S[^\n]*?)[ \t]*$/m;
+const ALREADY_LOGGED_IN_RE = /already\s+logged\s*in|登录成功|账号已通过验证|(?<![未无没不])已登录/i;
+const NOT_LOGGED_IN_RE = /\b(?:not\s+logged\s*in|login[_ ]required)\b|未登录|未检测到/i;
 
 const ACTIVE = new Set(['starting', 'waiting']);
 const DEFAULT_CAPTURE_MS = 20_000;
@@ -59,7 +63,7 @@ export function sanitizeLoginError(raw, fallback = '设备码登录启动失败'
   return tail.length > 240 ? `${tail.slice(0, 237)}...` : tail;
 }
 
-export function parseDeviceLoginOutput(rawText, { requiresCode = true } = {}) {
+export function parseDeviceLoginOutput(rawText, { requiresCode = true, qrImage = false, requireQrNewline = false } = {}) {
   const text = stripAnsi(rawText);
   const lines = text.split('\n').map((l) => l.replace(LINE_DECOR_RE, '').trim()).filter(Boolean);
 
@@ -90,12 +94,19 @@ export function parseDeviceLoginOutput(rawText, { requiresCode = true } = {}) {
     }
   }
 
+  let qrImagePath = null;
+  if (qrImage) {
+    const m = (requireQrNewline ? QR_IMAGE_LINE_RE : QR_IMAGE_EOF_RE).exec(text);
+    const candidate = m ? m[1].trim() : '';
+    if (candidate && !/[\r\n\0]/.test(candidate)) qrImagePath = candidate;
+  }
+
   const exp = EXPIRY_RE.exec(text);
   const expNum = exp ? Number(exp[1]) : NaN;
   const unit = exp ? exp[2][0].toLowerCase() : '';
   const expiresInSec = Number.isFinite(expNum) && expNum > 0 ? Math.round(expNum * (unit === 'h' ? 3600 : unit === 'm' ? 60 : 1)) : null;
 
-  return { url: chosen?.raw ?? null, userCode, expiresInSec, loopbackDetected, interactiveError: INTERACTIVE_RE.test(text) };
+  return { url: chosen?.raw ?? null, userCode, qrImage: qrImagePath, expiresInSec, loopbackDetected, interactiveError: INTERACTIVE_RE.test(text) };
 }
 
 function checkOption(name, raw) {
@@ -172,6 +183,7 @@ export function buildDeviceLoginInvocation(cli, { region, provider, method } = {
     env: { ...(spec.env ?? {}) },
     suppressBrowserPath: Boolean(spec.suppressBrowserPath),
     requiresCode: spec.requiresCode !== false,
+    qrImage: Boolean(spec.qrImage),
     options,
   };
 }
@@ -190,8 +202,9 @@ export function createDeviceLoginManager() {
       ...(Object.keys(rec.options).length ? { options: { ...rec.options } } : {}),
       ...(rec.state === 'waiting'
         ? {
-            url: rec.url,
+            ...(rec.url ? { url: rec.url } : {}),
             ...(rec.userCode ? { userCode: rec.userCode } : {}),
+            ...(rec.qrImage ? { qrImage: rec.qrImage } : {}),
             expiresInSec: rec.expiresInSec,
             expiresAt: rec.expiresAt,
             remainingSec: Math.max(0, Math.ceil((rec.expiresAtMs - Date.now()) / 1000)),
@@ -236,11 +249,12 @@ export function createDeviceLoginManager() {
     clearTimeout(rec.expiryTimer);
     rec.url = null;
     rec.userCode = null;
+    rec.qrImage = null;
     rec.rawOutput = '';
     const failStart = rec.failStart;
     rec.failStart = null;
     const settle = () => {
-      if (failStart) failStart(error || detail || `${rec.cli} 登录已终止 (${state})`);
+      if (failStart && state !== 'succeeded') failStart(error || detail || `${rec.cli} 登录已终止 (${state})`);
       notifyWaiters(rec);
     };
     return kill ? terminate(rec).finally(settle) : Promise.resolve(settle());
@@ -253,7 +267,7 @@ export function createDeviceLoginManager() {
       throw new Error(`${inv.cli} 已有进行中的设备码登录（状态: ${existing.state}），请运行 "hbus auth status ${inv.cli}" 查看进度，或先运行 "hbus auth cancel ${inv.cli}" 取消后再重新发起`);
     }
 
-    const rec = { cli: inv.cli, label: inv.label, state: 'starting', requiresCode: inv.requiresCode, options: inv.options, startedAt: new Date().toISOString(), rawOutput: '', closed: false, closePromise: Promise.resolve(), waiters: new Set() };
+    const rec = { cli: inv.cli, label: inv.label, state: 'starting', requiresCode: inv.requiresCode, expectQrImage: Boolean(inv.qrImage), qrImage: null, options: inv.options, startedAt: new Date().toISOString(), rawOutput: '', closed: false, closePromise: Promise.resolve(), waiters: new Set() };
     attempts.set(inv.cli, rec);
 
     let child;
@@ -295,13 +309,14 @@ export function createDeviceLoginManager() {
       const onData = (chunk) => {
         if (rec.state !== 'starting') return;
         if (rec.rawOutput.length < MAX_BUF) rec.rawOutput += String(chunk ?? '').slice(0, MAX_BUF - rec.rawOutput.length);
-        const parsed = parseDeviceLoginOutput(rec.rawOutput, { requiresCode: rec.requiresCode });
-        if (parsed.loopbackDetected && !parsed.url) {
+        const parsed = parseDeviceLoginOutput(rec.rawOutput, { requiresCode: rec.requiresCode, qrImage: rec.expectQrImage, requireQrNewline: true });
+        if (parsed.loopbackDetected && !parsed.url && !parsed.qrImage) {
           const msg = `${rec.cli} 输出了本机回环回调链接，不属于设备码登录，已中止`;
           void transition(rec, 'failed', { error: msg, kill: true }).finally(() => fail(msg));
           return;
         }
-        if (!parsed.url || (rec.requiresCode && !parsed.userCode)) return;
+        const ready = rec.expectQrImage ? Boolean(parsed.qrImage) : Boolean(parsed.url && (!rec.requiresCode || parsed.userCode));
+        if (!ready) return;
 
         clearTimeout(rec.captureTimer);
         const parsedSec = parsed.expiresInSec ?? DEFAULT_EXPIRY_SEC;
@@ -311,13 +326,14 @@ export function createDeviceLoginManager() {
           : clamp(Math.min(parsedSec, reqSec), DEFAULT_EXPIRY_SEC, MIN_EXPIRY_SEC, MAX_EXPIRY_SEC) * 1000;
 
         rec.state = 'waiting';
-        rec.url = parsed.url;
-        rec.userCode = parsed.userCode ?? null;
+        rec.url = rec.expectQrImage ? null : (parsed.url ?? null);
+        rec.userCode = rec.expectQrImage ? null : (parsed.userCode ?? null);
+        rec.qrImage = parsed.qrImage ?? null;
         rec.rawOutput = '';
         rec.expiresInSec = Math.max(1, Math.ceil(ttlMs / 1000));
         rec.expiresAtMs = Date.now() + ttlMs;
         rec.expiresAt = new Date(rec.expiresAtMs).toISOString();
-        rec.expiryTimer = setTimeout(() => void transition(rec, 'expired', { detail: '设备码授权已超时，请重新发起登录', kill: true }), ttlMs);
+        rec.expiryTimer = setTimeout(() => void transition(rec, 'expired', { detail: rec.expectQrImage ? '扫码登录已超时，请重新发起登录' : '设备码授权已超时，请重新发起登录', kill: true }), ttlMs);
         rec.expiryTimer.unref?.();
         ok(snapshot(rec));
       };
@@ -329,8 +345,9 @@ export function createDeviceLoginManager() {
 
       rec.captureTimer = setTimeout(() => {
         if (rec.state !== 'starting') return;
-        const parsed = parseDeviceLoginOutput(rec.rawOutput, { requiresCode: rec.requiresCode });
-        const msg = parsed.interactiveError ? `${rec.cli} 需要交互式终端，无法在无头模式下完成登录` : `等待 ${rec.cli} 输出设备码授权信息超时（${Math.round(captureMs / 1000)}s）`;
+        const parsed = parseDeviceLoginOutput(rec.rawOutput, { requiresCode: rec.requiresCode, qrImage: rec.expectQrImage });
+        const kindLabel = rec.expectQrImage ? '扫码登录二维码' : '设备码授权信息';
+        const msg = parsed.interactiveError ? `${rec.cli} 需要交互式终端，无法在无头模式下完成登录` : `等待 ${rec.cli} 输出${kindLabel}超时（${Math.round(captureMs / 1000)}s）`;
         void transition(rec, 'failed', { error: msg, kill: true }).finally(() => fail(msg));
       }, captureMs);
       rec.captureTimer.unref?.();
@@ -345,6 +362,11 @@ export function createDeviceLoginManager() {
       child.once('close', (code, signal) => {
         rec.closed = true; rmTemp(rec); resolveClose();
         if (rec.state === 'starting') {
+          const clean = stripAnsi(rec.rawOutput);
+          if (code === 0 && ALREADY_LOGGED_IN_RE.test(clean) && !NOT_LOGGED_IN_RE.test(clean)) {
+            void transition(rec, 'succeeded', { detail: `${rec.cli} 已处于登录状态，无需重复登录` }).finally(() => ok(snapshot(rec)));
+            return;
+          }
           const msg = sanitizeLoginError(rec.rawOutput, `${rec.cli} 登录进程提前退出（exit=${code ?? 'null'}${signal ? `, signal=${signal}` : ''}）`);
           void transition(rec, 'failed', { error: msg });
           fail(msg);

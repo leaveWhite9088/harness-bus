@@ -346,6 +346,79 @@ check(
       `model=${sCC.currentModel()} resumes=${resumeCount} sets=${setCalls}`,
     );
   }
+
+  // session/load resume (including agentCapabilities fallback), history replay suppression & error cleanup
+  {
+    const loadCalls = [];
+    let failLoad = false;
+    const client = new AcpClient('doubao-load-guard', {
+      type: 'doubao',
+      defaultCwd: 'C:/work/doubao',
+      sessionId: 'DB-S1',
+      driver: { capabilities: { rules: 'prompt', compact: '/compact' } },
+      launch: () => ({ cmd: 'fake', args: [], env: {}, missing: [] }),
+    });
+    client._init = async () => {
+      client.capabilities = { loadSession: true, sessionCapabilities: { list: {} } };
+      return client.capabilities;
+    };
+    client._request = async (method, params) => {
+      loadCalls.push({ method, params });
+      if (method === 'session/load') {
+        if (failLoad) throw new Error('Resource not found');
+        // Simulate ACP v1 session/load replaying prior messages/tools + config options before returning empty {}
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'old user turn' } } },
+        });
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'old-tool-1', title: 'Old Read', status: 'in_progress' } },
+        });
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: 'old-tool-1', status: 'completed' } },
+        });
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OLD_HISTORY_REPLY' } } },
+        });
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: OPTIONS() } },
+        });
+        return {};
+      }
+      if (method === 'session/new') return { sessionId: 'DB-S2', configOptions: OPTIONS() };
+      if (method === 'session/prompt') {
+        client._onNotification({
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'FRESH_TURN_OK' } } },
+        });
+        return { stopReason: 'end_turn' };
+      }
+      return {};
+    };
+    const res = await client.prompt('follow up');
+    // Force session/load error -> fallback to session/new must not keep loadingSession stuck true
+    client.sessions.forgetProcess();
+    client.preferSession = 'DB-MISSING';
+    failLoad = true;
+    const resAfterErr = await client.prompt('after failed load');
+    check(
+      'session/load auto-routes via agentCapabilities, suppresses replay while preserving config_option_update, and resets loadingSession on error',
+      loadCalls.some((c) => c.method === 'session/load' && c.params.sessionId === 'DB-S1' && c.params.cwd === 'C:/work/doubao') &&
+        !loadCalls.some((c) => c.method === 'session/resume') &&
+        res.text === 'FRESH_TURN_OK' &&
+        !res.text.includes('OLD_HISTORY_REPLY') &&
+        res.metrics.toolCalls === 0 &&
+        client.currentModel() === 'cli-default' &&
+        resAfterErr.text === 'FRESH_TURN_OK' &&
+        resAfterErr.sessionId === 'DB-S2' &&
+        client.sessions.loadingSession === false,
+      JSON.stringify({ calls: loadCalls.map((c) => c.method), text: res.text, tools: res.metrics.toolCalls, resAfterErr: resAfterErr.text, loading: client.sessions.loadingSession }),
+    );
+  }
 }
 
 console.log(process.exitCode ? '\n=> ✗ SESSIONS BROKEN' : '\n=> ✓ SESSIONS OK');

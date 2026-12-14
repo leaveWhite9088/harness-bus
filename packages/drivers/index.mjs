@@ -2,6 +2,7 @@ import { describeCliInstall } from '@harness-bus/catalog';
 import agy from './agy/index.mjs';
 import claude from './claude/index.mjs';
 import codex from './codex/index.mjs';
+import doubao from './doubao/index.mjs';
 import dsh from './dsh/index.mjs';
 import grok from './grok/index.mjs';
 import kimi from './kimi/index.mjs';
@@ -11,7 +12,7 @@ import pi from './pi/index.mjs';
 import qoder from './qoder/index.mjs';
 import stepcode from './stepcode/index.mjs';
 
-export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok, stepcode };
+export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok, stepcode, doubao };
 export const driverTypes = Object.keys(drivers);
 export const getDriver = (type) => drivers[type] ?? null;
 

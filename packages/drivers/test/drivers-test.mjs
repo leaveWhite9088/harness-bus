@@ -45,7 +45,7 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the eleven CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode', driverTypes.join());
+check('the twelve CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
@@ -83,6 +83,13 @@ check('pi: paths() gives its cli.js for the dispatcher', getDriver('pi').paths(f
 check('kimi: node main.mjs acp, with auto-update off and workspace trusted', L('kimi').cmd === 'N:/node.exe' && L('kimi').args.join(' ') === 'P:/modules/@moonshot-ai/kimi-code/dist/main.mjs acp' && L('kimi').env.KIMI_CODE_NO_AUTO_UPDATE === '1' && L('kimi').env.KIMI_CODE_TRUST_WORKSPACE === '1');
 check('agy: its own binary, acp with permissions skipped for headless runs', L('agy').cmd === 'B:/bin/agy.exe' && L('agy').args.join(' ') === 'acp --dangerously-skip-permissions');
 check('qoder: node bundle/qodercli.js --acp --yolo', L('qoder').cmd === 'N:/node.exe' && L('qoder').args.join(' ') === 'P:/modules/@qoder-ai/qodercli/bundle/qodercli.js --acp --yolo');
+check(
+  'doubao: node scripts/run.cjs acp serve --yolo with update check disabled',
+  L('doubao').cmd === 'N:/node.exe' &&
+    L('doubao').args.join(' ') === 'P:/modules/@bytedance/doubao-cli/scripts/run.cjs acp serve --yolo' &&
+    L('doubao').env.DOUBAO_CLI_NO_UPDATE_CHECK === '1' &&
+    getDriver('doubao').capabilities.resumeMethod === 'session/load',
+);
 check(
   'grok: its own binary, agent --always-approve --no-leader stdio without suppressing user MCPs',
   L('grok').cmd === 'B:/bin/grok.exe' &&
@@ -131,6 +138,7 @@ check('dsh: no channel, the text goes in front of the first prompt', R('dsh').pr
 check('kimi: no channel, the text goes in front of the first prompt', R('kimi').prefix === true && R('kimi').args.length === 0);
 check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
 check('stepcode: rules go in front of the first prompt for reliable rule retention', R('stepcode').prefix === true && R('stepcode').args.length === 0);
+check('doubao: rules go in front of the first prompt', R('doubao').prefix === true && R('doubao').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
@@ -154,11 +162,12 @@ check(
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
-check('providers: every CLI except agy and qoder takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode' && !getDriver('agy').provider && !getDriver('qoder').provider);
+check('providers: every CLI except agy, qoder and doubao takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode' && !getDriver('agy').provider && !getDriver('qoder').provider && !getDriver('doubao').provider);
 check('providers: applyProvider skips a CLI that takes none', (() => {
   const r1 = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
   const r2 = applyProvider({ driver: getDriver('qoder'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
-  return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '');
+  const r3 = applyProvider({ driver: getDriver('doubao'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
+  return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '') && r3.ok === false && /no way/.test(r3.skipped ?? '');
 })());
 const applied = Object.fromEntries(withProvider.map((t) => [t, getDriver(t).provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', dir: 'C:/cfg', env: {} })]));
 check('providers: every provider-capable CLI declares protocol and process-only scope without global hooks', withProvider.every((t) => ['anthropic', 'openai'].includes(getDriver(t).provider.protocol) && getDriver(t).provider.scope === 'process' && !applied[t].global));
@@ -450,7 +459,7 @@ await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
-check('nine npm packages in all', wanted.length === 9, String(wanted.length));
+check('ten npm packages in all', wanted.length === 10, String(wanted.length));
 const bins = wantedBinaries();
 check(
   'standalone binaries are listed separately from npm packages',
@@ -1351,8 +1360,8 @@ check(
 {
   const deviceLoginTypes = driverTypes.filter((t) => Boolean(getDriver(t).auth?.deviceLogin)).sort();
   check(
-    'auth: only the six empirically verified device-code CLIs declare auth.deviceLogin',
-    deviceLoginTypes.join() === 'codex,grok,kimi,mcode,opencode,qoder',
+    'auth: only the seven empirically verified headless-login CLIs declare auth.deviceLogin',
+    deviceLoginTypes.join() === 'codex,doubao,grok,kimi,mcode,opencode,qoder',
     deviceLoginTypes.join(),
   );
   check(
@@ -1373,7 +1382,7 @@ check(
 // Install catalog: every driver derives exact verified version and install guidance from a single source of truth
 {
   const catalog = cliCatalog();
-  check('catalog: cliCatalog covers all 11 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
+  check('catalog: cliCatalog covers all 12 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
   check(
     'catalog: every npm driver derives npm install -g pkg@version and every standalone binary declares install.note',
     catalog.every((c) => {
@@ -1553,10 +1562,20 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (!line.trim()) return;
   const m = JSON.parse(line);
-  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-probe', version: '1.0' } } });
-  else if (m.method === 'session/new' || m.method === 'session/resume') {
+  if (m.method === 'initialize') {
+    if (process.env.REQUIRE_CLIENT_INFO === '1' && !m.params?.clientInfo?.name) {
+      out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'clientInfo.name required' } });
+      return;
+    }
+    const caps = process.env.LOAD_ONLY === '1' ? { loadSession: true, sessionCapabilities: {} } : {};
+    out({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'fake-probe', version: '1.0' }, agentCapabilities: caps } });
+  } else if (m.method === 'session/new' || m.method === 'session/resume' || m.method === 'session/load') {
+    if (process.env.LOAD_ONLY === '1' && m.method === 'session/resume') {
+      out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Method not found: session/resume' } });
+      return;
+    }
     cwd = m.params?.cwd || cwd;
-    out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S-PROBE-1' } });
+    out({ jsonrpc: '2.0', id: m.id, result: m.method === 'session/load' ? {} : { sessionId: 'S-PROBE-1' } });
   } else if (m.method === 'session/prompt') {
     const prompt = (m.params?.prompt ?? []).map((p) => p.text ?? '').join('');
     const markerMatch = /ZEBRA-[A-Z0-9]+/.exec(prompt);
@@ -1571,13 +1590,22 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });`,
     'utf8',
   );
-  const makeFakeDriver = (failToolRead) => ({
+  const makeFakeDriver = (failToolRead, extraEnv = {}, capabilities = undefined) => ({
     type: 'fake',
     packages: [{ name: '@fake/cli', version: '1.0.0' }],
-    launch: () => ({ cmd: process.execPath, args: [fakeAcp], env: failToolRead ? { FAIL_TOOL_READ: '1' } : {}, missing: [] }),
+    ...(capabilities ? { capabilities } : {}),
+    launch: () => ({ cmd: process.execPath, args: [fakeAcp], env: { ...(failToolRead ? { FAIL_TOOL_READ: '1' } : {}), ...extraEnv }, missing: [] }),
     rules: () => ({ args: [], env: {}, meta: null, prefix: true }),
   });
   const okProbe = await probeDriver({ driver: makeFakeDriver(false), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-ok'), promptTimeoutMs: 10_000 });
+  const loadProbe = await probeDriver({
+    driver: makeFakeDriver(false, { REQUIRE_CLIENT_INFO: '1', LOAD_ONLY: '1' }),
+    install: full,
+    piAdapterPath: '',
+    workRoot: join(tmp, 'w-load'),
+    promptTimeoutMs: 10_000,
+    includeToolProbe: false,
+  });
   const failProbe = await probeDriver({ driver: makeFakeDriver(true), install: full, piAdapterPath: '', workRoot: join(tmp, 'w-fail'), promptTimeoutMs: 10_000 });
   const noToolRoot = join(tmp, 'w-notool');
   const noToolProbe = await probeDriver({
@@ -1591,6 +1619,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   check(
     'probeDriver verifies start, rules.new, rules.resume, and read-only headless tool.read (failing cleanly when read is blocked, and skipping when includeToolProbe=false)',
     okProbe.ok === true &&
+      loadProbe.ok === true &&
       okProbe.checks.map((c) => c.id).join(',') === 'start,rules.new,rules.resume,tool.read' &&
       failProbe.ok === false &&
       failProbe.checks.find((c) => c.id === 'tool.read')?.ok === false &&

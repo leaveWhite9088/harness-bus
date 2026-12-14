@@ -38,6 +38,7 @@ const QUIET_HELP_ENV = {
   STEPCODE_DISABLE_UPDATE_CHECK: '1',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
   OPENCODE_DISABLE_AUTOUPDATE: '1',
+  DOUBAO_CLI_NO_UPDATE_CHECK: '1',
   NO_UPDATE_NOTIFIER: '1',
 };
 
@@ -65,6 +66,11 @@ export const CLI_FLAG_CONTRACTS = {
       expect: ['--mode', '--include-live-events', '--approval-mode', '--non-interactive-approval', '--no-approve', '--no-update-check', 'login'],
       target: 'binary',
     },
+  ],
+  doubao: [
+    { args: ['--help'], expect: ['acp', 'login', 'auth'] },
+    { args: ['acp', 'serve', '--help'], expect: ['--yolo', '--permission-mode', '--model', '--effort'] },
+    { args: ['login', '--help'], expect: ['--qr='] },
   ],
 };
 

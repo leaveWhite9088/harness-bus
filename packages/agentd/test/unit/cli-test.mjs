@@ -331,9 +331,10 @@ await withTmp('hbus-home-', async (fakeHome) => {
     ['stepcode', join(customEnv.STEP_CODING_AGENT_DIR, 'skills', 'harness-bus')],
   ];
   check(
-    'skillTargets covers dsh, mcode and stepcode (12 targets total) and honors custom CLI home env vars',
-    envTargets.length === 12 &&
+    'skillTargets covers dsh, mcode, stepcode and doubao (13 targets total) and honors custom CLI home env vars',
+    envTargets.length === 13 &&
       expectedSkillDirs.every(([id, dir]) => envTargets.some((t) => t.id === id && t.skillDir === dir)) &&
+      envTargets.some((t) => t.id === 'doubao' && t.skillDir === join(fakeHome, 'Doubao', 'skills', 'harness-bus')) &&
       ['dsh', 'mcode', 'stepcode'].every((id) => envInstall.some((r) => r.id === id && r.installed)) &&
       [customEnv.DSH_HOME, customEnv.MINIMAX_DATA_DIR, customEnv.STEP_CODING_AGENT_DIR].every((d) => existsSync(join(d, 'skills', 'harness-bus', 'SKILL.md'))),
     JSON.stringify(envTargets.map((t) => [t.id, t.skillDir])),
@@ -344,8 +345,8 @@ await withTmp('hbus-home-', async (fakeHome) => {
     .filter((t) => !(typeof t.verified?.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.verified.on) && (typeof t.verified.version === 'string' || typeof t.verified.note === 'string')))
     .map((t) => t.id);
   check(
-    'skillTargets preserves verification provenance metadata (date + version or note) on all 12 targets',
-    envTargets.length === 12 && missingProvenance.length === 0,
+    'skillTargets preserves verification provenance metadata (date + version or note) on all 13 targets',
+    envTargets.length === 13 && missingProvenance.length === 0,
     JSON.stringify({ count: envTargets.length, missingProvenance }),
   );
 });
@@ -408,8 +409,8 @@ await withTmp('hbus-drift-', async (driftHome) => {
   );
   const statusLines = formatSkillStatusLines(statusSkills({ homeDir: driftHome, env: {} }));
   check(
-    'doctor skill section lists all 12 targets and marks the undetected ones',
-    statusLines.length === 12 && statusLines.filter((l) => l.includes('未探测到')).length === skippedIds.length,
+    'doctor skill section lists all 13 targets and marks the undetected ones',
+    statusLines.length === 13 && statusLines.filter((l) => l.includes('未探测到')).length === skippedIds.length,
     statusLines.join('\n'),
   );
 });
@@ -935,8 +936,8 @@ await withTmp('hbus-doc-meta-', (docDir) => {
   const claudeRow = rows.find((r) => r.type === 'claude');
   const grokRow = rows.find((r) => r.type === 'grok');
   check(
-    'hbus doctor --json exposes driver-derived verified versions and install hints for all 11 CLIs',
-    docJsonRes.status === 0 && rows.length === 11 &&
+    'hbus doctor --json exposes driver-derived verified versions and install hints for all 12 CLIs',
+    docJsonRes.status === 0 && rows.length === 12 &&
       rows.every((r) => typeof r.installHint === 'string' && r.installHint.length > 0 && Array.isArray(r.packages) && r.packages.every((p) => p.wanted)) &&
       Boolean(claudeRow?.installCommand?.includes('@agentclientprotocol/claude-agent-acp@') && claudeRow?.installCommand?.includes('@anthropic-ai/claude-code@')) &&
       grokRow?.kind === 'binary' && /GROK_BIN/.test(grokRow?.installHint ?? ''),

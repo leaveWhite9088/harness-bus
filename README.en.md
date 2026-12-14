@@ -103,12 +103,13 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.109" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.40.2" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.8.0" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
 </p>
 
-<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> use built-in login)</sub></p>
+<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> &amp; <code>doubao</code> use built-in login)</sub></p>
 <!-- END:CLI_BADGES -->
 
 <a id="cli-matrix"></a>
@@ -132,6 +133,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 | `grok` | Grok Build | `1.0.50` | Install standalone binary from xAI Grok Build (override path via `GROK_BIN`) | `grok login` |
 | `stepcode` | Step Code | `0.1.9` | Install standalone `step` binary from StepFun (override path via `STEP_BIN`) | `step login` |
 | `qoder` | Qoder | `1.1.109` | `npm install -g @qoder-ai/qodercli@1.1.109` | `qodercli login` |
+| `doubao` | Doubao CLI | `2.40.2` | `npm install -g @bytedance/doubao-cli@2.40.2` (Requires npm `postinstall` scripts to download the native runtime) | `doubao login` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.8.0` | `npm install -g @earendil-works/pi-coding-agent@1.8.0` | `pi auth login <provider>` |
 <!-- END:CLI_MATRIX -->

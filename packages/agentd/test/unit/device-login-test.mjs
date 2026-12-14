@@ -29,18 +29,20 @@ console.log('\n=== device-code login handoff ===\n');
   const lb1 = parseDeviceLoginOutput('Open http://localhost:1455/auth?state=abc', { requiresCode: false });
   const lb2 = parseDeviceLoginOutput('Open https://auth.example.test/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A9999%2Fcb', { requiresCode: false });
   const tty = parseDeviceLoginOutput('"pi auth login" requires an interactive terminal');
+  const qr = parseDeviceLoginOutput('请使用豆包 App 扫码登录\n\x1b[32mQR_IMAGE=C:\\Temp\\doubao-qr-123.png\x1b[0m\n等待扫码...', { requiresCode: false, qrImage: true });
+  const qrOff = parseDeviceLoginOutput('QR_IMAGE=/tmp/doubao-qr.png', { requiresCode: false, qrImage: false });
   const scrubbed = sanitizeLoginError('err https://qoder.com/device?challenge=S1&machine_token=S2 user_code=ABCD-1234');
   check(
-    'parser rejects loopback callbacks, detects TTY errors, and scrubs sensitive URLs/codes',
-    lb1.loopbackDetected && !lb1.url && lb2.loopbackDetected && !lb2.url && tty.interactiveError && !scrubbed.includes('S1') && !scrubbed.includes('ABCD-1234'),
-    JSON.stringify({ lb1, lb2, tty, scrubbed }),
+    'parser rejects loopback callbacks, detects TTY errors, parses QR_IMAGE when enabled, and scrubs sensitive URLs/codes',
+    lb1.loopbackDetected && !lb1.url && lb2.loopbackDetected && !lb2.url && tty.interactiveError && qr.qrImage === 'C:\\Temp\\doubao-qr-123.png' && !qrOff.qrImage && !scrubbed.includes('S1') && !scrubbed.includes('ABCD-1234'),
+    JSON.stringify({ lb1, lb2, tty, qr, qrOff, scrubbed }),
   );
 }
 
 await withTmp('device-login-test-', async (tmp) => {
   // 2. Invocation & option validation across supported and excluded CLIs
   const supported = supportedDeviceLoginClis().sort().join();
-  check('supportedDeviceLoginClis returns exact 6 verified CLIs', supported === 'codex,grok,kimi,mcode,opencode,qoder', supported);
+  check('supportedDeviceLoginClis returns exact 7 verified CLIs', supported === 'codex,doubao,grok,kimi,mcode,opencode,qoder', supported);
 
   const pkgRoot = join(tmp, 'pkgs');
   const mk = (rel, body = '// fake') => {
@@ -52,6 +54,7 @@ await withTmp('device-login-test-', async (tmp) => {
   mk('@moonshot-ai/kimi-code/dist/main.mjs');
   mk('@minimax-ai/code/cli.js');
   mk('@qoder-ai/qodercli/bundle/qodercli.js');
+  mk('@bytedance/doubao-cli/scripts/run.cjs');
   mk('opencode-ai/package.json', JSON.stringify({ name: 'opencode-ai', bin: { opencode: 'bin/opencode.exe' } }));
   mk('opencode-ai/bin/opencode.exe');
   const fakeBins = { codex: mk('bins/codex.exe'), grok: mk('bins/grok.exe') };
@@ -60,10 +63,18 @@ await withTmp('device-login-test-', async (tmp) => {
   const kimiInv = buildDeviceLoginInvocation('kimi', { region: 'global' }, { install: fakeInstall, env: {} });
   const ocInv = buildDeviceLoginInvocation('opencode', {}, { install: fakeInstall, env: {} });
   const qoderInv = buildDeviceLoginInvocation('qoder', {}, { install: fakeInstall, env: {} });
+  const doubaoInv = buildDeviceLoginInvocation('doubao', {}, { install: fakeInstall, env: {} });
   check(
-    'invocation builds verified args/env/defaults for supported CLIs',
-    kimiInv.suppressBrowserPath && kimiInv.args.slice(-3).join(' ') === 'login --region global' && ocInv.args.join('|') === 'auth|login|-p|openai|-m|ChatGPT Pro/Plus (headless)' && !qoderInv.requiresCode,
-    JSON.stringify({ kimi: kimiInv.args, oc: ocInv.args, qoderReqCode: qoderInv.requiresCode }),
+    'invocation builds verified args/env/defaults for supported CLIs including doubao QR handoff',
+    kimiInv.suppressBrowserPath &&
+      kimiInv.args.slice(-3).join(' ') === 'login --region global' &&
+      ocInv.args.join('|') === 'auth|login|-p|openai|-m|ChatGPT Pro/Plus (headless)' &&
+      !qoderInv.requiresCode &&
+      doubaoInv.qrImage === true &&
+      !doubaoInv.requiresCode &&
+      doubaoInv.args.slice(-2).join(' ') === 'login --qr=png' &&
+      doubaoInv.env.DOUBAO_CLI_NO_UPDATE_CHECK === '1',
+    JSON.stringify({ kimi: kimiInv.args, oc: ocInv.args, qoderReqCode: qoderInv.requiresCode, doubao: doubaoInv }),
   );
 
   check(
@@ -86,11 +97,26 @@ if (m === 'ok') { console.log('https://auth.example.test/device\\ncode: ABCD-987
 else if (m === 'hold') { console.error('Open: https://auth.example.test/device?user_code=HOLD-1111\\nCode: HOLD-1111'); setInterval(() => {}, 10_000); }
 else if (m === 'loopback') { console.log('http://127.0.0.1:1455/cb'); setInterval(() => {}, 10_000); }
 else if (m === 'silent') { setInterval(() => {}, 10_000); }
+else if (m === 'qr-ok') {
+  const p = process.env.FAKE_QR_PATH || '/tmp/doubao-qr.png';
+  const mid = Math.max(1, Math.floor(p.length / 2));
+  process.stdout.write('QR_IMAGE=   \\nDocs: https://www.doubao.com\\nQR_IMAGE=' + p.slice(0, mid));
+  setTimeout(() => { process.stdout.write(p.slice(mid) + '\\n'); setTimeout(() => process.exit(0), 200); }, 40);
+}
+else if (m === 'already') { console.log('登录成功，账号已通过验证'); process.exit(0); }
+else if (m === 'not-logged-exit0') { console.log('未检测到已登录账号'); process.exit(0); }
 else if (m === 'fail') { console.error('boom https://secret.test/x?token=TOPSECRET'); process.exit(1); }\n`);
   const fakeKimiDir = join(tmp, 'fake-kimi');
   mkdirSync(join(fakeKimiDir, 'dist'), { recursive: true });
   writeFileSync(join(fakeKimiDir, 'dist', 'main.mjs'), readFileSync(fakeScript, 'utf8'));
-  const mgrInstall = { node: process.execPath, dir: (n) => (n === '@moonshot-ai/kimi-code' ? fakeKimiDir : null), bin: () => null };
+  const fakeDoubaoDir = join(tmp, 'fake-doubao');
+  mkdirSync(join(fakeDoubaoDir, 'scripts'), { recursive: true });
+  writeFileSync(join(fakeDoubaoDir, 'scripts', 'run.cjs'), `import(${JSON.stringify(new URL(`file:///${fakeScript.replace(/\\/g, '/')}`).href)});\n`);
+  const mgrInstall = {
+    node: process.execPath,
+    dir: (n) => (n === '@moonshot-ai/kimi-code' ? fakeKimiDir : n === '@bytedance/doubao-cli' ? fakeDoubaoDir : null),
+    bin: () => null,
+  };
   const mgr = createDeviceLoginManager();
 
   const pathFile = join(tmp, 'path.txt');
@@ -133,6 +159,30 @@ else if (m === 'fail') { console.error('boom https://secret.test/x?token=TOPSECR
     'lifecycle: rejects loopback/timeout, scrubs early errors, and shutdownAll terminates children',
     /回环回调/.test(lbErr) && /超时/.test(toErr) && !failErr.includes('TOPSECRET') && mgr.activeCount() === 0 && !isProcessAlive(sdPid),
     JSON.stringify({ lbErr, toErr, failErr, active: mgr.activeCount(), alive: isProcessAlive(sdPid) }),
+  );
+
+  // 3b. Doubao QR image handoff (chunk-split + blank prefix + unrelated URL) + already-logged-in exit-0 + negated exit-0 guard
+  const fakeQrPath = join(tmp, 'doubao-qr-full-path.png');
+  const qrStart = await mgr.start({ cli: 'doubao', install: mgrInstall, env: { ...process.env, FAKE_MODE: 'qr-ok', FAKE_QR_PATH: fakeQrPath } });
+  const qrFmt = formatDeviceLoginAttempt(qrStart);
+  const qrDone = await mgr.wait({ cli: 'doubao', timeoutMs: 5_000 });
+  const alreadyStart = await mgr.start({ cli: 'doubao', install: mgrInstall, env: { ...process.env, FAKE_MODE: 'already' } });
+  const negatedExitErr = await mgr
+    .start({ cli: 'doubao', install: mgrInstall, env: { ...process.env, FAKE_MODE: 'not-logged-exit0' } })
+    .then(() => '', (e) => e.message);
+  check(
+    'doubao QR lifecycle: waits for full newline-terminated QR_IMAGE across chunks, ignores blank/URL noise, wipes on completion, and guards already-logged-in exit-0',
+    qrStart.state === 'waiting' &&
+      qrStart.qrImage === fakeQrPath &&
+      !qrStart.url &&
+      qrFmt.includes('等待扫码确认') &&
+      qrFmt.includes(`二维码图片: ${fakeQrPath}`) &&
+      qrDone.state === 'succeeded' &&
+      !qrDone.qrImage &&
+      alreadyStart.state === 'succeeded' &&
+      /无需重复登录/.test(alreadyStart.detail ?? '') &&
+      Boolean(negatedExitErr),
+    JSON.stringify({ qrStart, qrDone, alreadyStart, negatedExitErr }),
   );
 
   // 4. Managed child agent fail-closed guard

@@ -106,7 +106,7 @@ function guidanceFor(r) {
       : g,
   );
   if (r.deviceLogin) {
-    base.push(`支持无头设备码交接: 运行 "hbus auth login ${r.type}" 获取官方授权链接后在浏览器自行确认`);
+    base.push(`支持无头登录交接: 运行 "hbus auth login ${r.type}" 获取官方授权链接或登录二维码后自行确认`);
   }
   return base;
 }
@@ -139,7 +139,7 @@ export function formatAuthReport(report) {
     lines.push('守护进程: 未运行，或版本较旧读不到它的环境（下次调用会按当前终端环境拉起，凭证环境变量会被继承）。');
   }
 
-  lines.push('', '提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI（支持设备码的工具可手动运行 "hbus auth login <cli>" 获取链接后在浏览器自行确认）。');
+  lines.push('', '提示: 已绑定第三方渠道的 CLI 可直接通过 "--provider" 派活，无需登录官方账号；hbus 不会替你登录任何 CLI（支持无头交接的工具可手动运行 "hbus auth login <cli>" 获取授权链接或登录二维码后自行确认）。');
   return lines.join('\n');
 }
 
@@ -220,16 +220,24 @@ function parseTimeoutSec(raw, fallback = null) {
 
 export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon = false } = {}) {
   if (!a) return '当前没有设备码登录记录。';
-  const lines = [heading || `=== 设备码登录交接（${a.label || a.cli} / ${a.cli}）===`, `  状态: ${LOGIN_STATE_WORD[a.state] ?? a.state}`];
+  const isQr = Boolean(a.qrImage);
+  const stateWord = a.state === 'waiting' && isQr ? '等待扫码确认' : (LOGIN_STATE_WORD[a.state] ?? a.state);
+  const defaultHeading = isQr ? `=== 扫码登录交接（${a.label || a.cli} / ${a.cli}）===` : `=== 设备码登录交接（${a.label || a.cli} / ${a.cli}）===`;
+  const lines = [heading || defaultHeading, `  状态: ${stateWord}`];
   if (a.options && Object.keys(a.options).length) {
     lines.push(`  参数: ${Object.entries(a.options).map(([k, v]) => `${k}=${v}`).join(', ')}`);
   }
   if (a.state === 'waiting') {
     if (a.url) lines.push(`  链接: ${a.url}`);
     if (a.userCode) lines.push(`  设备码: ${a.userCode}`);
+    if (a.qrImage) lines.push(`  二维码图片: ${a.qrImage}`);
     const sec = a.remainingSec ?? a.expiresInSec;
     if (typeof sec === 'number') lines.push(`  有效期: 约 ${sec} 秒${a.expiresAt ? `（截止 ${formatLocalTime(a.expiresAt)}）` : ''}`);
-    lines.push('', `请在任意设备浏览器打开上方链接${a.userCode ? '并核对设备码' : ''}完成确认；确认后运行 "hbus auth status ${a.cli}" 或 "hbus auth wait ${a.cli}" 查看结果，取消请运行 "hbus auth cancel ${a.cli}"。`);
+    if (isQr && !a.url) {
+      lines.push('', `请打开上方二维码图片并使用对应官方 App 扫码确认；确认后运行 "hbus auth status ${a.cli}" 或 "hbus auth wait ${a.cli}" 查看结果，取消请运行 "hbus auth cancel ${a.cli}"。`);
+    } else {
+      lines.push('', `请在任意设备浏览器打开上方链接${a.userCode ? '并核对设备码' : ''}完成确认；确认后运行 "hbus auth status ${a.cli}" 或 "hbus auth wait ${a.cli}" 查看结果，取消请运行 "hbus auth cancel ${a.cli}"。`);
+    }
     if (winSpawnedDaemon) {
       lines.push('提示: 本次由当前命令新拉起了守护进程；在 Windows 代理短命令沙盒中退出时可能连带回收后台进程，请确保守护进程常驻（例如独立终端运行 "hbus ui" 或以常驻任务启动守护进程）并用 "hbus auth status" 复核仍在等待。');
     }
@@ -247,19 +255,24 @@ function formatDeviceLoginStatus(data) {
     if (!data.attempt) {
       return `${data.label || data.cli} (${data.cli}): 当前没有设备码登录记录（${data.supported ? `可运行 "hbus auth login ${data.cli}" 发起` : '该工具不支持无头设备码交接'}）。`;
     }
-    return formatDeviceLoginAttempt(data.attempt, `=== 设备码登录状态（${data.label || data.cli} / ${data.cli}）===`);
+    const heading = data.attempt.qrImage
+      ? `=== 扫码登录状态（${data.label || data.cli} / ${data.cli}）===`
+      : `=== 设备码登录状态（${data.label || data.cli} / ${data.cli}）===`;
+    return formatDeviceLoginAttempt(data.attempt, heading);
   }
   const lines = ['=== 设备码登录状态 ==='];
   if (!data?.attempts?.length) {
     lines.push('  (当前没有进行中或近期的设备码登录)');
   } else {
     for (const a of data.attempts) {
+      const stateWord = a.state === 'waiting' && a.qrImage ? '等待扫码确认' : (LOGIN_STATE_WORD[a.state] ?? a.state);
       const extra = a.state === 'waiting' ? `剩余约 ${a.remainingSec ?? a.expiresInSec ?? '?'}s${a.userCode ? `，设备码 ${a.userCode}` : ''}` : (a.detail || a.error || '');
-      lines.push(`  - ${String(a.cli).padEnd(10)} ${(LOGIN_STATE_WORD[a.state] ?? a.state).padEnd(8)} ${extra}`.trimEnd());
+      lines.push(`  - ${String(a.cli).padEnd(10)} ${stateWord.padEnd(8)} ${extra}`.trimEnd());
       if (a.state === 'waiting' && a.url) lines.push(`      链接: ${a.url}`);
+      if (a.state === 'waiting' && a.qrImage) lines.push(`      二维码图片: ${a.qrImage}`);
     }
   }
-  if (data?.supported?.length) lines.push('', `支持设备码交接的工具: ${data.supported.join(', ')}`);
+  if (data?.supported?.length) lines.push('', `支持无头登录交接的工具: ${data.supported.join(', ')}`);
   return lines.join('\n');
 }
 
@@ -312,7 +325,8 @@ export async function runAuthCli({ cmd, rest, flags, io, print }) {
       if (sub === 'wait') {
         const waitMs = parsedTimeout.value * 1000;
         const res = await withDaemon((c) => c.call('auth.login.wait', { ...callerMeta(), cli, timeoutMs: waitMs }, { timeoutMs: waitMs + 15_000 }), { start: false });
-        const heading = res?.timedOut ? `=== 等待超时（仍在等待浏览器确认：${res.label || res.cli} / ${res.cli}）===` : `=== 设备码登录结果（${res.label || res.cli} / ${res.cli}）===`;
+        const waitLabel = res?.qrImage ? '仍在等待扫码确认' : '仍在等待浏览器确认';
+        const heading = res?.timedOut ? `=== 等待超时（${waitLabel}：${res.label || res.cli} / ${res.cli}）===` : `=== 登录结果（${res.label || res.cli} / ${res.cli}）===`;
         print(res, formatDeviceLoginAttempt(res, heading));
         return res?.state === 'succeeded' ? 0 : 1;
       }

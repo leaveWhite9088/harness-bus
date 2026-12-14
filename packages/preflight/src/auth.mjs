@@ -265,12 +265,13 @@ function runStatusCommand(driver, spec, { install = null, env = process.env, run
   let r;
   try {
     const s = spawnCommandSpec(cmd.cmd, cmd.args);
+    const childEnv = spec.status.env ? { ...env, ...spec.status.env } : env;
     r = run(s.cmd, s.args, {
       encoding: 'utf8',
       timeout: spec.status.timeoutMs ?? 10_000,
       windowsHide: true,
       windowsVerbatimArguments: s.windowsVerbatimArguments,
-      env,
+      env: childEnv,
     });
   } catch (err) {
     return { state: 'unknown', detail: `无法执行 ${cmd.cmd}: ${err?.message ?? String(err)}`, command: cmd };
@@ -298,12 +299,13 @@ function runStatusCommandAsync(driver, spec, { install = null, env = process.env
       clearTimeout(timer);
       resolveDone(res);
     };
+    const childEnv = spec.status.env ? { ...env, ...spec.status.env } : env;
     const child = spawn(s.cmd, s.args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
       windowsVerbatimArguments: s.windowsVerbatimArguments,
-      env,
+      env: childEnv,
     });
     let stdout = '';
     let stderr = '';

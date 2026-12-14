@@ -88,6 +88,7 @@ export async function initProcess(client) {
           }
           const init = await client._request('initialize', {
             protocolVersion: 1,
+            clientInfo: { name: 'harness-bus', version: '1.0.0' },
             clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...client.spec?.driver?.clientCapabilities },
           });
           if (aborted()) {

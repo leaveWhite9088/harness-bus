@@ -80,7 +80,7 @@ hbus fanout --spec-file tasks.json
 | `hbus ps` / `tail` 显示 `reconnecting`（上游重连中） | 观察重连次数与原因提示（来自 ACP `session_info_update`） | 守护进程在连续重连达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次）且无进展时会自动熔断取消并重启重挂会话自愈；若自愈后仍失败，检查网络/中转站状态或改用替代渠道与其他已就绪工具 |
 | 会话提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲会话并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
 | 报错未登录 / Authentication required / 401 | 核对命令行返回的「渠道鉴权提示」或「登录提示」与 `hbus provider list` | 走第三方渠道报错只排查渠道密钥/端点（`hbus provider test <id>`），不催登官方；走原生登录报错时，**直接把登录指引转告用户**或改用已配渠道（用户明确要求官方登录且工具支持设备码时，按下方「六、设备码官方登录两步交接」执行）；**不要擅自自动发起登录或反复重试** |
-| 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 11 款工具的本机版本、官方已验证版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
+| 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 12 款工具的本机版本、官方已验证版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
 | 子项目目录没独立成组 / 找不到刚建的会话 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
 | Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
 | 长期会话上下文占用偏高（如 >75%） | 查看 `hbus list` 或任务完成回执中的 `ctx` 比例 | 在阶段验收收口时向原会话直接发送 `/compact` 穿透触发原生压缩（`dsh` 依赖自身自动压缩）；若上下文已跑偏待空闲后加 `--reset` |
@@ -94,7 +94,7 @@ hbus fanout --spec-file tasks.json
 当用户给出第三方中转站的 `baseUrl` 和 `apiKey` 希望由你代配时，直接使用 `hbus provider` 命令完成全流程（全部写入 `~/.harness-bus` 并以进程级隔离注入子进程，**严禁改写宿主全局配置，也严禁在回复中复述明文 API Key**）：
 
 <!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->
-1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`grok`/`mcode`/`stepcode` 双协议均支持；`agy`/`qoder` 仅走自带登录）。
+1. **先摸清协议对应关系**：运行 `hbus provider list` 可见支持第三方渠道的原生 CLI 及其协议要求（`claude` 需 `--anthropic`；`codex`/`dsh`/`kimi`/`opencode`/`pi` 需 `--openai`；`grok`/`mcode`/`stepcode` 双协议均支持；`agy`/`qoder`/`doubao` 仅走自带登录）。
 <!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->
 2. **只给了地址和密钥、不知精确模型 ID 时，先探测或直接加 `--discover`**：
    ```bash
@@ -122,10 +122,10 @@ hbus fanout --spec-file tasks.json
 ## 六、设备码官方登录两步交接（仅用户明确要求时使用）
 
 <!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->
-`hbus` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 6 款工具（`codex` / `grok` / `kimi` / `mcode` / `opencode` / `qoder`）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：
+`hbus` 绝不会替用户自动登录，也不会在体检或派活报错时自动触发登录；仅当用户明确要求登录支持无头设备码的 7 款工具（`codex` / `doubao` / `grok` / `kimi` / `mcode` / `opencode` / `qoder`）时，严格按下面两步配合（避免代理一边阻塞等待、用户一边看不到链接而卡死）：
 <!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->
 
-1. **第一步（立刻交接链接与设备码）**：运行 `hbus auth login <cli>`（可选参数：`kimi` 支持 `--region mainland-cn|global`，`mcode` 支持 `--region cn|global`，`opencode` 默认 `openai` 无头预设或显式传 `--provider <p> --method <m>`）。命令几秒内即返回官方授权链接与一次性设备码（`qoder` 为一键远程确认链接，无单独设备码）。**拿到输出后立刻把链接与设备码发给用户，停下来等待用户在自己的浏览器完成确认——切勿在用户还没看到链接时紧接着调用 `hbus auth wait`。**
+1. **第一步（立刻交接链接/设备码或登录二维码）**：运行 `hbus auth login <cli>`（可选参数：`kimi` 支持 `--region mainland-cn|global`，`mcode` 支持 `--region cn|global`，`opencode` 默认 `openai` 无头预设或显式传 `--provider <p> --method <m>`）。命令几秒内即返回官方授权链接与一次性设备码（`qoder` 为一键远程确认链接，无单独设备码；`doubao` 输出本地临时二维码图片路径 `qrImage` 供豆包 App 扫码确认）。**拿到输出后立刻把链接/设备码或二维码图片路径发给用户，停下来等待用户自行完成确认——切勿在用户还没看到链接或二维码时紧接着调用 `hbus auth wait`。**
    - **Windows 沙盒防呆**：在 Windows 宿主代理的短命令沙盒里，若本机尚未运行常驻守护进程，短命令退出时会连带回收刚顺带拉起的守护进程与登录轮询子进程；发起前先以常驻后台方式拉起守护进程（或请用户在独立终端运行 `hbus ui` 保持常驻），并在发完链接后顺手执行一次 `hbus auth status <cli>` 确认后台确实处于 `waiting` 状态再把链接交给用户。
 2. **第二步（用户确认后验收或取消）**：用户告知已在浏览器点完确认后，运行 `hbus auth status <cli>`（或 `hbus auth wait <cli> --timeout 60`）确认状态为已完成即可继续派活；若用户中途放弃或需切换区域，运行 `hbus auth cancel <cli>` 立即结束并回收后台进程。
 <!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->

@@ -46,6 +46,27 @@ export class Sessions {
     this.preferEffort = spec.effort ?? null;
     this.models = null;
     this.configOptions = [];
+    this.loadingSession = false;
+  }
+
+  _resumeMethod() {
+    const declared = this.agent.spec?.driver?.capabilities?.resumeMethod;
+    if (declared) return declared;
+    if (this.agent.capabilities && !this.agent.capabilities.sessionCapabilities?.resume && this.agent.capabilities.loadSession) {
+      return 'session/load';
+    }
+    return 'session/resume';
+  }
+
+  async _requestResume(params) {
+    const method = this._resumeMethod();
+    if (method !== 'session/load') return this.request(method, params);
+    this.loadingSession = true;
+    try {
+      return await this.request(method, params);
+    } finally {
+      this.loadingSession = false;
+    }
   }
 
   forgetProcess() {
@@ -83,7 +104,7 @@ export class Sessions {
   async _refreshSession() {
     if (!this.sessionId) return;
     try {
-      const res = await this.request('session/resume', {
+      const res = await this._requestResume({
         sessionId: this.sessionId,
         cwd: this.cwd,
         mcpServers: [],
@@ -233,7 +254,7 @@ export class Sessions {
 
     let resumed = true;
     try {
-      const res = await this.request('session/resume', { sessionId, cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
+      const res = await this._requestResume({ sessionId, cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
       this.sessionId = res?.sessionId ?? sessionId;
       this.cwd = wantCwd;
       this.models = res?.models ?? this.models;

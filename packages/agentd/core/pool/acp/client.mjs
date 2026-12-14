@@ -137,6 +137,7 @@ export class AcpClient {
     const u = msg.params?.update;
     if (!u) return;
     if (u.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) this.configOptions = u.configOptions;
+    if (this.sessions.loadingSession) return;
     this.tracker.onUpdate(u, msg.params?.sessionId ?? null);
     if ((u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') && Date.now() - this._lastDriverUsageAt >= 2000) {
       this._lastDriverUsageAt = Date.now();

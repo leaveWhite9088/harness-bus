@@ -187,7 +187,11 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   let proc = null;
   try {
     proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args, ...ap.args], env, cwd });
-    const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 90_000);
+    const init = await proc.request(
+      'initialize',
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      90_000,
+    );
     if (init.error) return out(false, `did not start: ${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}`);
     const sess = await proc.request('session/new', { cwd, mcpServers: [] }, 90_000);
     const sid = sess.result?.sessionId;

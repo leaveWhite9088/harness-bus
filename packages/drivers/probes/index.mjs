@@ -55,7 +55,11 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
   let proc = null;
   try {
     proc = start();
-    const init = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 120_000);
+    const init = await proc.request(
+      'initialize',
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      120_000,
+    );
     add('start', !init.error, init.error ? `${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}` : `${init.result?.agentInfo?.name ?? '?'} ${init.result?.agentInfo?.version ?? ''}`.trim());
     if (init.error) return finish();
 
@@ -72,14 +76,21 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     await sleep(1200);
 
     proc = start();
-    const init2 = await proc.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, 120_000);
+    const init2 = await proc.request(
+      'initialize',
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      120_000,
+    );
     if (init2.error) {
       add('rules.resume', false, `initialize failed: ${init2.error.message}`);
       return finish();
     }
-    const res = await proc.request('session/resume', { sessionId, cwd, mcpServers: [], ...meta }, 120_000);
+    const resumeMethod =
+      driver.capabilities?.resumeMethod ||
+      (!init2.result?.agentCapabilities?.sessionCapabilities?.resume && init2.result?.agentCapabilities?.loadSession ? 'session/load' : 'session/resume');
+    const res = await proc.request(resumeMethod, { sessionId, cwd, mcpServers: [], ...meta }, 120_000);
     if (res.error) {
-      add('rules.resume', false, `session/resume failed: ${res.error.message}`);
+      add('rules.resume', false, `${resumeMethod} failed: ${res.error.message}`);
       return finish();
     }
     await sleep(400);
