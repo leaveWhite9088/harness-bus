@@ -93,7 +93,7 @@
       "packages": [
         {
           "name": "@minimax-ai/code",
-          "version": "0.8.7"
+          "version": "0.8.8"
         }
       ],
       "nodeModuleDirs": [
@@ -208,7 +208,7 @@
       "packages": [
         {
           "name": "@deepseek-ai/dsh",
-          "version": "0.2.2-rc.5"
+          "version": "0.3.0-rc.1"
         }
       ],
       "verified": {
@@ -380,12 +380,12 @@
       "packages": [
         {
           "name": "@agentclientprotocol/claude-agent-acp",
-          "version": "0.116.0",
+          "version": "0.117.1",
           "role": "adapter"
         },
         {
           "name": "@anthropic-ai/claude-code",
-          "version": "2.1.337"
+          "version": "2.1.346"
         }
       ],
       "verified": {
@@ -475,7 +475,7 @@
       "packages": [
         {
           "name": "@agentclientprotocol/codex-acp",
-          "version": "2.13.0",
+          "version": "2.14.1",
           "role": "adapter"
         }
       ],
@@ -587,7 +587,7 @@
       "packages": [
         {
           "name": "@earendil-works/pi-coding-agent",
-          "version": "1.8.0"
+          "version": "1.10.0"
         }
       ],
       "verified": {
@@ -670,7 +670,7 @@
       "packages": [
         {
           "name": "@moonshot-ai/kimi-code",
-          "version": "2.9.1"
+          "version": "2.10.0"
         }
       ],
       "verified": {
@@ -863,7 +863,7 @@
       "packages": [
         {
           "name": "@qoder-ai/qodercli",
-          "version": "1.1.109"
+          "version": "1.1.112"
         }
       ],
       "verified": {
