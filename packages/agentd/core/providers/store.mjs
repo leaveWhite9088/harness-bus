@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -223,7 +224,17 @@ export function providerForSpawn({ driver, name, choice, env, probe = false, eph
 
 export function cleanupInstanceProvider(name) {
   if (!name) return;
-  try { rmSync(workspacePath(name, 'provider-config', safeInstOf(name)), { recursive: true, force: true }); } catch {}
+  try { rmSync(workspacePath(name, 'provider-config', safeInstOf(name)), { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); } catch {}
+}
+
+export async function cleanupTempDir(dir, { rmImpl = rm, maxRetries = 8, retryDelay = 100 } = {}) {
+  if (!dir) return false;
+  try {
+    await rmImpl(dir, { recursive: true, force: true, maxRetries, retryDelay });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function testProviderAll(id, { model, types } = {}) {
@@ -251,7 +262,7 @@ export async function testProviderAll(id, { model, types } = {}) {
       try {
         return await testProvider({ driver: d, install, piAdapterPath: PI_ADAPTER_PATH, provider: p, model: testModel, workRoot, timeoutMs: 120_000 });
       } finally {
-        rmSync(workRoot, { recursive: true, force: true });
+        await cleanupTempDir(workRoot);
       }
     }),
   );

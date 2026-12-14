@@ -4,6 +4,7 @@ export {
   checkEndpoint,
   cleanInstanceProvider,
   cleanupInstanceProvider,
+  cleanupTempDir,
   discoverProviderModels,
   getProvider,
   listProviders,

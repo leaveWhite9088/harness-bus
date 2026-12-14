@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { cliCapabilityGroups } from '@harness-bus/catalog';
+import { CLI_SPECS, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, splitListArg, strVal, winCmdSpec, withDaemon } from './common.mjs';
@@ -65,19 +65,126 @@ function formatDoctorCliLines(rows) {
   });
 }
 
-function initInstallGuideLines(rows) {
-  const byType = new Map((rows ?? []).map((r) => [r.type, r]));
-  const picked = ['codex', 'claude', 'opencode'].map((t) => byType.get(t)).filter(Boolean);
-  const sample = picked.length ? picked : (rows ?? []).slice(0, 3);
-  return [
-    '下一步 —— 当前尚无已就绪的可派活原生 CLI，请先安装并登录至少一款再运行 "hbus init"：',
-    ...sample.map((r) => {
-      const cmd = r.installHint || '';
-      const login = r.login ? `；登录: ${r.login}` : '';
-      return `  - ${String(r.label || r.type).padEnd(12)} ${cmd}${login}`;
-    }),
-    `  （运行 "hbus doctor" 可查看全部 ${cliCapabilityGroups().total} 款工具的已验证版本号与精确安装命令；安装或修复完成后运行 "hbus init && hbus doctor --probe" 验证。）`,
-  ];
+const CLI_LABELS = new Map(CLI_SPECS.map((c) => [c.type, c.label]));
+const labelOf = (entry) => entry?.label || CLI_LABELS.get(entry?.type) || entry?.type || '';
+
+function displayTargetName(entry, { nativeReady, providersById }) {
+  const label = labelOf(entry);
+  if (nativeReady(entry)) return label;
+  const chId = entry.channels?.[0];
+  const model = chId ? providersById.get(chId)?.models?.[0] : null;
+  return model ? `${label}（${model}）` : label;
+}
+
+function orderedMissingLabels(rows, excludeTypes = new Set(), limit = 4) {
+  const rank = new Map(DEFAULT_CLI_ORDER.map((t, i) => [t, i]));
+  return (rows ?? [])
+    .filter((r) => (!r.status || r.status === 'missing') && !excludeTypes.has(r.type))
+    .sort((a, b) => (rank.get(a.type) ?? 999) - (rank.get(b.type) ?? 999))
+    .slice(0, limit)
+    .map(labelOf);
+}
+
+function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady }) {
+  const providersById = new Map((providers ?? []).map((p) => [p.id, p]));
+  const orderedReady = [...ready.filter(nativeReady), ...ready.filter((r) => !nativeReady(r))];
+  const readyTargets = orderedReady.map((r) => ({
+    type: r.type,
+    label: r.label || r.type,
+    display: displayTargetName(r, { nativeReady, providersById }),
+    via: nativeReady(r) ? 'native' : (r.channels?.[0] ?? 'channel'),
+    ...(nativeReady(r) ? {} : providersById.get(r.channels?.[0])?.models?.[0] ? { model: providersById.get(r.channels[0]).models[0] } : {}),
+  }));
+
+  if (readyTargets.length >= 2) {
+    const [first, second] = readyTargets;
+    const prompts = [
+      `让 ${first.display} 和 ${second.display} 一起审查一下当前项目，只提关键问题、不改代码`,
+      `让 ${first.display} 快速梳理一下当前项目的结构，先别改代码`,
+    ];
+    return {
+      mode: 'multi',
+      icebreaker: prompts[0],
+      prompts,
+      readyTargets,
+      textLines: [
+        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径）：',
+        `  - 试试直接对我说：“${prompts[0]}”`,
+        `  - 或者说：“${prompts[1]}”`,
+      ],
+    };
+  }
+
+  if (readyTargets.length === 1) {
+    const [first] = readyTargets;
+    const suggest = orderedMissingLabels(rows, new Set(adapterRows.map((r) => r.type)), 3);
+    const prompts = [
+      `让 ${first.display} 快速梳理一下当前项目的结构，先别改代码`,
+      ...(suggest.length ? [`帮我再装一个 ${suggest[0]}，以后一起配合干活`] : []),
+    ];
+    const askExpand = suggest.length
+      ? `目前只就绪了 ${first.display}；想体验多工具配合时，先询问用户是否要加装 ${suggest.join('、')} 等，征得同意后再由你代装。`
+      : null;
+    return {
+      mode: 'single',
+      icebreaker: prompts[0],
+      prompts,
+      readyTargets,
+      ...(askExpand ? { askExpand } : {}),
+      textLines: [
+        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径）：',
+        `  - 试试直接对我说：“${prompts[0]}”`,
+        ...(askExpand ? [`  - 扩展提示：${askExpand}`] : []),
+      ],
+    };
+  }
+
+  const readySet = new Set(ready.map((r) => r.type));
+  const needsAdapter = adapterRows
+    .filter((r) => {
+      const pkg = (r.packages ?? []).find((p) => p.name === r.adapter);
+      return Boolean(r.native?.installed && pkg && (pkg.status === 'missing' || pkg.status === 'broken'));
+    })
+    .map(labelOf);
+  const installedUnready = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type)).map(labelOf);
+  const brokenOther = (rows ?? [])
+    .filter((r) => r.status === 'broken' && !adapterRows.some((a) => a.type === r.type))
+    .map(labelOf);
+
+  if (needsAdapter.length || installedUnready.length || brokenOther.length) {
+    const askConfigure = needsAdapter.length
+      ? `检测到本机已装 ${needsAdapter.join('、')}，还差轻量连接组件；先用大白话询问用户是否同意由你直接补装接入。`
+      : installedUnready.length
+        ? `检测到本机已装 ${installedUnready.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
+        : `检测到 ${brokenOther.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`;
+    return {
+      mode: 'configure',
+      icebreaker: null,
+      prompts: [],
+      readyTargets: [],
+      askConfigure,
+      textLines: [
+        '下一步（先用大白话询问用户，征得同意后再操作，不要把命令行甩给用户）：',
+        `  - ${askConfigure}`,
+      ],
+    };
+  }
+
+  const suggest = orderedMissingLabels(rows, new Set(), 4);
+  const sampleText = suggest.length ? `（例如 ${suggest.join('、')} 等）` : '';
+  const askInstall = `本机目前还没有安装可用的原生编程工具，先用大白话询问用户想先接入哪一款${sampleText}；征得用户同意后再由你参考 "hbus doctor" 的已验证版本代为安装并验通。`;
+  return {
+    mode: 'install',
+    icebreaker: null,
+    prompts: [],
+    readyTargets: [],
+    suggestedTools: suggest,
+    askInstall,
+    textLines: [
+      '下一步（先用大白话询问用户，征得同意后再由你代装，不要让用户自己敲安装命令）：',
+      `  - ${askInstall}`,
+    ],
+  };
 }
 
 export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrentVersion }) {
@@ -106,9 +213,18 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       onlyTargets,
     });
     let hello = null;
+    let providers = [];
     let daemonError = null;
     try {
-      hello = await withDaemon((c) => c.call('hello', {}));
+      const daemonInfo = await withDaemon(async (c) => {
+        const [h, pv] = await Promise.all([
+          c.call('hello', {}),
+          c.call('provider.list', {}).catch(() => ({ providers: [] })),
+        ]);
+        return { hello: h, providers: pv?.providers ?? [] };
+      });
+      hello = daemonInfo.hello;
+      providers = daemonInfo.providers;
     } catch (e) {
       daemonError = e.message;
     }
@@ -122,9 +238,10 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const brokenRows = rows.filter((r) => r.status === 'broken');
     const brokenClis = brokenRows.map((r) => r.type);
     const missingClis = rows.filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
-    const sample = ready.find(nativeReady);
-    const route = sample ? `--cli ${sample.type} --native` : ready.length ? `--cli ${ready[0].type} --provider ${ready[0].channels[0]}` : null;
-    const icebreaker = route ? `请用 hbus run ${route} "快速介绍当前项目结构，不修改文件"` : null;
+    const adapterRows = rows.filter((r) => r.adapter && (r.native.installed || r.packages.some((p) => p.status !== 'missing')));
+    const absent = missingClis.filter((type) => !adapterRows.some((r) => r.type === type));
+    const onboarding = buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady });
+    const icebreaker = onboarding.icebreaker;
 
     const payload = {
       ok: !daemonError && !preflightError,
@@ -137,13 +254,18 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       skills: skillRows,
       daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
       icebreaker,
+      onboarding: {
+        mode: onboarding.mode,
+        prompts: onboarding.prompts,
+        readyTargets: onboarding.readyTargets,
+        ...(onboarding.suggestedTools ? { suggestedTools: onboarding.suggestedTools } : {}),
+        ...(onboarding.askExpand ? { askExpand: onboarding.askExpand } : {}),
+        ...(onboarding.askConfigure ? { askConfigure: onboarding.askConfigure } : {}),
+        ...(onboarding.askInstall ? { askInstall: onboarding.askInstall } : {}),
+      },
     };
 
-    const adapterRows = rows.filter((r) => r.adapter && (r.native.installed || r.packages.some((p) => p.status !== 'missing')));
-    const absent = missingClis.filter((type) => !adapterRows.some((r) => r.type === type));
-    const nextStepLines = icebreaker
-      ? [`回到你常用的客户端，直接对它说：\n  “${icebreaker}”`]
-      : !preflightError && absent.length === rows.length ? initInstallGuideLines(rows) : [];
+    const nextStepLines = !preflightError ? onboarding.textLines : [];
 
     const lines = [
       '=== Harness Bus 初始化完成 ===',
@@ -160,16 +282,13 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
             ]),
           ]
         : []),
-      ...(absent.length ? [`未安装工具: ${absent.join(', ')}（运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
+      ...(absent.length ? [`未安装工具: ${absent.join(', ')}（代理如需帮用户补装，运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
       '',
       '技能分发结果:',
       ...formatSkillInstallLines(skillRows),
       '',
-      '模型与选型提示: 运行 "hbus models <cli>" 查看实际可用模型；官方选型表随升级自动刷新，个人偏好与覆盖请写在技能目录的 references/custom.md（最高优先级，升级不覆盖）。',
-      '',
       daemonError ? `✗ 守护进程自检失败: ${daemonError}` : `✓ 守护进程就绪 (pid ${hello.pid})`,
       '',
-      '如需配置第三方中转渠道，随时运行 "hbus ui" 在浏览器安全录入（也支持 "hbus provider add"）。',
       ...nextStepLines,
     ];
     print(payload, lines.join('\n'));

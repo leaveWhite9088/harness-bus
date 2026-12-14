@@ -1,6 +1,7 @@
 import '../lib/isolate.mjs';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -10,7 +11,7 @@ process.env.AGENTD_DATA_DIR = dir;
 
 const { check } = await import('../lib/scheduler.mjs');
 const { throwsMatch } = await import('../lib/helpers.mjs');
-const { cleanInstanceProvider, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
+const { cleanInstanceProvider, cleanupTempDir, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
 const { buildInstance, contextOf } = await import('../../core/pool/index.mjs');
 const { checkEndpoint, discoverModels, getDriver } = await import('@harness-bus/drivers');
 
@@ -181,6 +182,29 @@ try {
   writeFileSync(process.env.AGENTD_PROVIDERS_FILE, '{corrupt-json', 'utf8');
   check('corrupt providers.json refuses saveProvider instead of silently wiping existing providers', throwsMatch(() => saveProvider({ ...spec, id: 'safe-new' }), /unreadable|refusing to overwrite/));
   writeFileSync(process.env.AGENTD_PROVIDERS_FILE, '{"schema":1,"providers":{}}\n', 'utf8');
+
+  {
+    const lockedRoot = mkdtempSync(join(tmpdir(), 'provider-test-ebusy-'));
+    const lockedWork = join(lockedRoot, 'work');
+    mkdirSync(lockedWork, { recursive: true });
+    // Simulate a lingering child/AV handle on Windows holding provider-test-*/work briefly after probe exit.
+    const holder = spawn(process.execPath, ['-e', 'setTimeout(() => process.exit(0), 220)'], { cwd: lockedWork, stdio: 'ignore' });
+    await new Promise((r) => setTimeout(r, 40));
+    const cleaned = await cleanupTempDir(lockedRoot);
+    await new Promise((r) => (holder.exitCode !== null ? r() : holder.once('exit', r)));
+    const persistent = await cleanupTempDir(join(dir, 'never-freed'), {
+      rmImpl: async () => {
+        const err = new Error('EBUSY: resource busy or locked');
+        err.code = 'EBUSY';
+        throw err;
+      },
+    });
+    check(
+      'cleanupTempDir retries transient Windows EBUSY/EPERM handle locks and swallows persistent cleanup errors without failing provider test',
+      cleaned === true && !existsSync(lockedRoot) && persistent === false,
+      JSON.stringify({ cleaned, exists: existsSync(lockedRoot), persistent }),
+    );
+  }
 } finally {
   try { rmSync(dir, { recursive: true, force: true }); } catch {}
 }

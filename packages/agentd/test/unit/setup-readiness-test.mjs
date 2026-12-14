@@ -48,8 +48,10 @@ else process.exit(1);`);
     }
     env.TEST_CODEX_STATUS = 'Not logged in';
     const loggedOut = init();
-    check('installed adapters with explicit logout never suggest a first task',
+    check('installed adapters with explicit logout never suggest a first task and guide agent to ask user',
       !loggedOut.readyClis.length && loggedOut.icebreaker === null &&
+      loggedOut.onboarding?.mode === 'configure' &&
+      Boolean(loggedOut.onboarding?.askConfigure?.includes('Codex')) &&
       ['codex', 'claude'].every((type) => loggedOut.auth.results.find((r) => r.type === type)?.readiness === 'unconfigured'));
     env.TEST_CODEX_STATUS = 'unrecognized';
     writeFileSync(join(env.CODEX_HOME, 'auth.json'), JSON.stringify({ accessToken: 'sk-test-file-only' }));
@@ -61,12 +63,24 @@ else process.exit(1);`);
       relay: { id: 'relay', types: ['codex'], models: ['test'], endpoints: { openai: 'https://relay.example.test/v1' }, apiKey: 'sk-test-setup-provider' },
     } }));
     const channel = init();
-    check('the first task names the enabled provider when native login is unknown',
-      channel.readyClis.join() === 'codex' && channel.icebreaker.includes('--cli codex --provider relay') && !JSON.stringify(channel).includes('sk-test-'));
+    check('single channel-ready tool produces natural-language icebreaker naming tool and model without CLI flags',
+      channel.readyClis.join() === 'codex' &&
+      channel.onboarding?.mode === 'single' &&
+      channel.icebreaker.includes('Codex（test）') &&
+      !/hbus\s+run|--cli|--provider/.test(channel.icebreaker) &&
+      Boolean(channel.onboarding?.askExpand) &&
+      !JSON.stringify(channel).includes('sk-test-'),
+      JSON.stringify({ icebreaker: channel.icebreaker, onboarding: channel.onboarding }));
     env.TEST_CLAUDE_LOGIN = 'yes';
     const both = init();
-    check('a native CLI on PATH plus its adapter can run without a second npm CLI install and is preferred to a channel',
-      both.readyClis.includes('claude') && both.icebreaker.includes('--cli claude --native'));
+    check('two ready tools produce multi-tool natural-language icebreaker putting native CLI first without CLI flags',
+      both.readyClis.includes('claude') &&
+      both.onboarding?.mode === 'multi' &&
+      both.icebreaker.includes('Claude Code') &&
+      both.icebreaker.includes('Codex（test）') &&
+      both.icebreaker.indexOf('Claude Code') < both.icebreaker.indexOf('Codex（test）') &&
+      !/hbus\s+run|--cli|--native|--provider/.test(both.icebreaker),
+      JSON.stringify({ icebreaker: both.icebreaker, onboarding: both.onboarding }));
   } finally {
     hbus('stop');
   }

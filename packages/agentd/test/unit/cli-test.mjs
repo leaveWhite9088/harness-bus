@@ -650,9 +650,19 @@ try {
   const initZeroRes = runHbus(['init', '--json'], { AGENTD_NODE_MODULES: join(process.env.AGENTD_DATA_DIR, 'empty-nm'), AGENTD_BIN_PATH: '', AGY_BIN: '', GROK_BIN: '', QODERCLI_BIN: '', HOME: emptyHome, USERPROFILE: emptyHome, APPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-appdata'), LOCALAPPDATA: join(process.env.AGENTD_DATA_DIR, 'empty-localappdata') });
   const initZeroJson = parseJson(initZeroRes.stdout);
   check(
-    'hbus init emits icebreaker=null instead of fake codex prompt when zero CLIs are ready',
-    Boolean(initZeroRes.status === 0 && initZeroJson && Array.isArray(initZeroJson.readyClis) && initZeroJson.readyClis.length === 0 && initZeroJson.icebreaker === null),
-    `${initZeroRes.status}: ${initZeroRes.stderr || initZeroRes.stdout.slice(0, 240)}`,
+    'hbus init emits icebreaker=null and install-consent onboarding when zero CLIs are installed',
+    Boolean(
+      initZeroRes.status === 0 &&
+      initZeroJson &&
+      Array.isArray(initZeroJson.readyClis) &&
+      initZeroJson.readyClis.length === 0 &&
+      initZeroJson.icebreaker === null &&
+      initZeroJson.onboarding?.mode === 'install' &&
+      Array.isArray(initZeroJson.onboarding?.suggestedTools) &&
+      initZeroJson.onboarding.suggestedTools.length >= 3 &&
+      /征得.*同意/.test(initZeroJson.onboarding?.askInstall ?? ''),
+    ),
+    `${initZeroRes.status}: ${initZeroRes.stderr || initZeroRes.stdout.slice(0, 360)}`,
   );
 
   await withTmp('hbus-cwd-', async (subDir) => {
