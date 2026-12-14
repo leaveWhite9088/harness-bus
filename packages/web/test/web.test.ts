@@ -31,6 +31,55 @@ test('worktree comparison only offers other live rooms from the same project and
   assert.equal(sameRoom(other, undefined), false);
 });
 
+test('comparisonPeers prioritizes same-race peers by overlapping files, shared parent dirs, and session dir', () => {
+  const diff = (files: Array<string | { path: string; oldPath?: string }>) => ({
+    hasChanges: files.length > 0,
+    changedFiles: files.length,
+    addedLines: files.length,
+    deletedLines: 0,
+    hasUntracked: false,
+    dependencyManifests: [],
+    files: files.map((f) => (typeof f === 'string' ? { status: 'M', path: f } : { status: 'R', ...f })),
+  });
+  const room = (key: string, dir: string, files: Array<string | { path: string; oldPath?: string }> = []) => ({
+    key,
+    workspaceId: 'project',
+    dir,
+    isolation: {
+      mode: 'worktree',
+      state: 'pending_review',
+      repoRoot: '/repo',
+      baseCommit: key,
+      createdAt: 'first',
+      lastDiff: files.length ? diff(files) : null,
+    },
+  } as ThreadItem);
+
+  const authA = room('auth-a', '.', ['src/auth/session.js', 'src/auth/token.js', 'package.json']);
+  const authB = room('auth-b', '.', ['src\\auth\\session.js', 'src/auth/token.js']);
+  const authSingle = room('auth-single', '.', [{ oldPath: 'src/auth/session.js', path: 'src/auth/jwt.js' }]);
+  const authSibling = room('auth-sibling', '.', ['src/auth/guard.js']);
+  const payA = room('pay-a', '.', ['src/billing/invoice.js']);
+  const payB = room('pay-b', '.', ['src/billing/invoice.js', 'README.md']);
+
+  assert.deepEqual(
+    comparisonPeers(authA, [payB, payA, authSibling, authSingle, authB, authA]).map((t) => t.key),
+    ['auth-b', 'auth-single', 'auth-sibling', 'pay-b', 'pay-a'],
+  );
+
+  const payPeers = comparisonPeers(payA, [payB, payA, authB, authA]).map((t) => t.key);
+  assert.deepEqual(payPeers, ['pay-b', 'auth-b', 'auth-a']);
+
+  const scopedCurrent = room('scoped-auth-1', 'packages/auth');
+  const scopedPay = room('scoped-pay-1', 'packages/billing');
+  const scopedAuthPeer = room('scoped-auth-2', './packages/auth/');
+  const rootUnrelated = room('root-other', '.');
+  assert.deepEqual(
+    comparisonPeers(scopedCurrent, [scopedPay, rootUnrelated, scopedAuthPeer, scopedCurrent]).map((t) => t.key),
+    ['scoped-auth-2', 'scoped-pay-1', 'root-other'],
+  );
+});
+
 test('storage helpers safely read, write, remove, and survive throwing storage backends', () => {
   const backing = new Map<string, string>();
   const mock: StorageLike = {

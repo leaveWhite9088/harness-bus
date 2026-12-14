@@ -118,10 +118,70 @@ function activeRoom(iso: ThreadIsolation | null | undefined) {
   return Boolean(iso?.mode === 'worktree' && iso.baseCommit && iso.state !== 'removed');
 }
 
+function normalizeRelPath(raw: string | null | undefined): string {
+  return String(raw ?? '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
+}
+
+function normalizeDir(raw: string | null | undefined): string | null {
+  if (raw == null) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const clean = normalizeRelPath(trimmed);
+  return clean || '.';
+}
+
+function diffFilePaths(thread: ThreadItem): Set<string> {
+  const out = new Set<string>();
+  for (const file of thread.isolation?.lastDiff?.files ?? []) {
+    const p = normalizeRelPath(file.path);
+    if (p) out.add(p);
+    const old = normalizeRelPath(file.oldPath);
+    if (old) out.add(old);
+  }
+  return out;
+}
+
+function parentDirsOf(paths: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const p of paths) {
+    const slash = p.lastIndexOf('/');
+    if (slash > 0) out.add(p.slice(0, slash));
+  }
+  return out;
+}
+
+function overlapCount(a: Set<string>, b: Set<string>): number {
+  let count = 0;
+  for (const item of a) {
+    if (b.has(item)) count += 1;
+  }
+  return count;
+}
+
 export function comparisonPeers(current: ThreadItem, threads: ThreadItem[]) {
   if (!activeRoom(current.isolation)) return [];
-  return threads.filter((t) => t.key !== current.key && t.workspaceId === current.workspaceId &&
+  const candidates = threads.filter((t) => t.key !== current.key && t.workspaceId === current.workspaceId &&
     t.isolation?.repoRoot === current.isolation?.repoRoot && activeRoom(t.isolation));
+  if (candidates.length <= 1) return candidates;
+  const currentFiles = diffFilePaths(current);
+  const currentParents = parentDirsOf(currentFiles);
+  const currentDir = normalizeDir(current.dir);
+  return candidates
+    .map((thread, index) => {
+      const files = diffFilePaths(thread);
+      const fileOverlap = overlapCount(currentFiles, files);
+      const dirOverlap = overlapCount(currentParents, parentDirsOf(files));
+      const peerDir = normalizeDir(thread.dir);
+      const sameDir = currentDir !== null && peerDir !== null && currentDir === peerDir ? 1 : 0;
+      return { thread, index, fileOverlap, dirOverlap, sameDir };
+    })
+    .sort((a, b) =>
+      b.fileOverlap - a.fileOverlap ||
+      b.dirOverlap - a.dirOverlap ||
+      b.sameDir - a.sameDir ||
+      a.index - b.index,
+    )
+    .map((entry) => entry.thread);
 }
 
 export function sameRoom(a: ThreadItem, b: ThreadItem | undefined) {
