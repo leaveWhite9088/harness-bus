@@ -3,7 +3,7 @@ import { GitBranch, SlidersHorizontal } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useConfirm } from '@/components/ui/confirm';
 import { ContextRing } from '@/components/ui/context-ring';
-import { Button, IconButton, Spinner, Tag } from '@/components/ui/primitives';
+import { Button, IconButton, MiddleTruncate, Spinner, Tag } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
@@ -215,20 +215,29 @@ export function ChatHeader() {
     }
   };
 
+  const threadLabel = thread.topic || thread.id;
   return (
     <header className="border-b border-line bg-bg/92 backdrop-blur-[2px]">
       <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-6 py-2.5 max-[620px]:px-3.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h1 className="m-0 truncate text-[15px] font-semibold">{thread.topic || thread.id}</h1>
-          <Tag type={thread.type} llm={llm.text} faint={llm.faint} />
+        <div className="flex min-w-[min(240px,100%)] flex-1 items-center gap-2.5 overflow-hidden">
+          <h1 className="m-0 flex min-w-0 max-w-[min(320px,52%)] shrink items-center text-[15px] font-semibold">
+            <MiddleTruncate text={threadLabel} title={threadLabel} />
+          </h1>
+          <Tag type={thread.type} llm={llm.text} faint={llm.faint} className="max-w-[min(260px,45%)] shrink-0" />
           {thread.role ? (
             <span className="shrink-0 rounded-md border border-line-2/80 bg-raised px-2 py-0.5 text-[12px] text-ink-2">{thread.role}</span>
           ) : null}
-          <span className="min-w-0 truncate text-[12px] text-muted" title={thread.cwd}>
-            {thread.workspaceLabel}
+          <span
+            className={cn(
+              'min-w-0 max-w-[160px] shrink-[2] text-[12px] text-muted',
+              drawer ? 'hidden min-[1360px]:block' : 'hidden min-[900px]:block',
+            )}
+            title={thread.cwd}
+          >
+            <MiddleTruncate text={thread.workspaceLabel} title={thread.cwd} />
           </span>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <ContextRing c={thread.context} />
           <span
             className={`inline-flex max-w-[340px] min-w-0 items-center gap-1.5 text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-warn' : 'text-muted'}`}

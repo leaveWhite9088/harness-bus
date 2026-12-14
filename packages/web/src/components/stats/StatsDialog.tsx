@@ -1,7 +1,7 @@
 import * as RD from '@radix-ui/react-dialog';
 import { BarChart3, Clock, Layers, RefreshCw, Wrench, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Button, Empty, IconButton, RetryNotice, Spinner } from '@/components/ui/primitives';
+import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
 import { useStats, useThreadsQuery } from '@/hooks/queries';
 import { clock, compactNumber, formatPercent, oneLine, took } from '@/lib/format';
@@ -297,8 +297,9 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                                 <span className="cli-chip rounded px-1.5 py-0.5 text-[10.5px] font-medium" data-cli={item.cli}>
                                   {item.cli}
                                 </span>
-                                <span className="font-medium text-ink">
-                                  {item.workspaceLabel} / {item.topic}
+                                <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-medium text-ink">
+                                  <span className="shrink-0">{item.workspaceLabel} /</span>
+                                  <MiddleTruncate text={item.topic} className="max-w-[240px]" />
                                 </span>
                                 {item.model ? <span className="font-mono text-[11px] text-muted">{item.model}</span> : null}
                               </div>

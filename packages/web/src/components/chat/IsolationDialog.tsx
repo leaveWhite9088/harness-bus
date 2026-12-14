@@ -1,11 +1,11 @@
 import * as RD from '@radix-ui/react-dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, GitBranch, RefreshCw, X } from 'lucide-react';
-import { Button, Empty, IconButton, RetryNotice, Spinner } from '@/components/ui/primitives';
+import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
 import { useUi } from '@/store';
 import { useThreadDiff } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, formatIsolationBadge } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatIsolationBadge, middleEllipsis } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -71,7 +71,7 @@ export function IsolationDialog({
                   onChange={(key) => onCompare(peers.find((t) => t.key === key))}
                   options={[
                     { value: '', label: '只看当前会话' },
-                    ...peers.map((t) => ({ value: t.key, label: `${t.topic || t.id} · ${t.type}` })),
+                    ...peers.map((t) => ({ value: t.key, label: `${middleEllipsis(t.topic || t.id, 24)} · ${t.type}` })),
                   ]}
                 />
               </div>
@@ -137,7 +137,9 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
       <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="m-0 truncate text-sm font-semibold text-ink" title={label}>{label}</h3>
+            <h3 className="m-0 flex min-w-0 max-w-full items-center text-sm font-semibold text-ink" title={label}>
+              <MiddleTruncate text={label} title={label} />
+            </h3>
             <span className="truncate text-xs text-muted">{thread.type}{thread.model ? ` · ${thread.model}` : ''}</span>
             {badge ? (
               <span className={cn('rounded border px-1.5 py-0.5 text-[11px] font-medium', ISOLATION_TONE_CLASSES[badge.tone])}>
@@ -252,12 +254,14 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 shrink-0 border-t border-line bg-bg/80 px-4 py-3">
-        <span className="min-w-0 truncate text-[12px] text-muted" title={label}>
-          {busyOrQueued
-            ? '会话正在运行、排队或重置中，结束后方可收编或放弃'
-            : isConflicted
-              ? '冲突现场已交回主目录，解决并验证后请点击「放弃并拆房」清理该房间'
-              : label}
+        <span className="min-w-0 flex-1 text-[12px] text-muted" title={label}>
+          {busyOrQueued ? (
+            <span className="block truncate">会话正在运行、排队或重置中，结束后方可收编或放弃</span>
+          ) : isConflicted ? (
+            <span className="block truncate">冲突现场已交回主目录，解决并验证后请点击「放弃并拆房」清理该房间</span>
+          ) : (
+            <MiddleTruncate text={label} title={label} />
+          )}
         </span>
         <div className="flex items-center gap-2">
           {roomActive && data?.baseCommit === thread.isolation?.baseCommit ? (

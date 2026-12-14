@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, formatIsolationBadge, formatPercent, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -350,4 +350,38 @@ test('formatIsolationBadge formats all worktree isolation states, ports, and dif
   assert.equal(removed?.tone, 'muted');
   assert.equal(removed?.label, '隔离 · 已拆待重铺');
   assert.equal(removed?.hasActiveRoom, false);
+});
+
+test('splitMiddleText and middleEllipsis preserve both ends of long ASCII, CJK, and emoji labels', () => {
+  assert.equal(splitMiddleText('short'), null);
+  assert.equal(splitMiddleText('backend-export'), null);
+  assert.equal(splitMiddleText('deepseek-flash'), null);
+
+  const bench = 'bench-silicon-rider-ds-v41f-1214-max-1214-1945';
+  const split = splitMiddleText(bench);
+  assert.deepEqual(split, ['bench-silicon-rider-ds-v41f-1214-max-', '1214-1945']);
+  assert.equal(split![0] + split![1], bench);
+
+  const cjk = '核心支付结算链路重构验证会话记录';
+  const cjkSplit = splitMiddleText(cjk);
+  assert.ok(cjkSplit);
+  assert.equal(cjkSplit[0] + cjkSplit[1], cjk);
+  assert.equal(cjkSplit[1], '会话记录');
+
+  const emoji = 'release-candidate-🚀🔥🎯-2026-1214';
+  const emojiSplit = splitMiddleText(emoji);
+  assert.ok(emojiSplit);
+  assert.equal(emojiSplit[0] + emojiSplit[1], emoji);
+
+  assert.equal(middleEllipsis('backend-export', 30), 'backend-export');
+  const ellipsized = middleEllipsis(bench, 26);
+  assert.equal(ellipsized.startsWith('bench-silicon'), true);
+  assert.equal(ellipsized.endsWith('1214-1945'), true);
+  assert.equal(ellipsized.includes('…'), true);
+  assert.equal(ellipsized.length <= 26, true);
+
+  const cjkEllipsized = middleEllipsis(cjk, 24);
+  assert.equal(cjkEllipsized.startsWith('核心支付'), true);
+  assert.equal(cjkEllipsized.endsWith('会话记录'), true);
+  assert.equal(cjkEllipsized.includes('…'), true);
 });

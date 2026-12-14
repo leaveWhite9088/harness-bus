@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Button, Dot, Empty, type DotState } from '@/components/ui/primitives';
+import { Button, Dot, Empty, MiddleTruncate, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
 import { ISOLATION_TONE_CLASSES, formatIsolationBadge, shortAgo } from '@/lib/format';
@@ -56,7 +56,7 @@ export function WorkspaceTree() {
     });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="border-b border-line px-3 pt-3 pb-2.5">
         <div className="mb-2.5 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -82,7 +82,7 @@ export function WorkspaceTree() {
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-2 py-2">
         {isPending ? (
           <Empty>连接中…</Empty>
         ) : isError && !data ? (
@@ -109,17 +109,17 @@ export function WorkspaceTree() {
             )}
           </div>
         ) : (
-          <div className="grid gap-3">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
             {filtered.map((ws) => {
               const isCollapsed = !query.trim() && collapsed.has(ws.id);
               const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
-                <section key={ws.id} className="grid gap-0.5">
+                <section key={ws.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
                   <button
                     type="button"
                     onClick={() => toggleWs(ws.id)}
                     title={ws.root}
-                    className="group flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink"
+                    className="group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink"
                   >
                     {isCollapsed ? (
                       <ChevronRight className="size-3.5 shrink-0 text-muted" />
@@ -127,7 +127,7 @@ export function WorkspaceTree() {
                       <ChevronDown className="size-3.5 shrink-0 text-muted" />
                     )}
                     <Folder className="size-3.5 shrink-0 text-muted" />
-                    <span className="min-w-0 flex-1 truncate">{ws.label}</span>
+                    <MiddleTruncate text={ws.label} title={ws.root} className="flex-1" />
                     {wsActive > 0 ? (
                       <span
                         className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent tabular-nums"
@@ -143,31 +143,30 @@ export function WorkspaceTree() {
                   </button>
 
                   {!isCollapsed ? (
-                    <ul className="m-0 grid list-none gap-0.5 pl-3">
+                    <ul className="m-0 grid min-w-0 grid-cols-[minmax(0,1fr)] list-none gap-0.5 pl-3">
                       {ws.threads.map((t) => {
                         const selected = t.key === sel;
                         const label = t.topic || t.id;
                         const modelShort = t.provider?.model || t.model || t.preferModel || '';
                         const isoBadge = formatIsolationBadge(t.isolation);
                         return (
-                          <li key={t.key}>
+                          <li key={t.key} className="min-w-0">
                             <button
                               type="button"
                               onClick={() => select(t.key)}
                               title={modelShort ? `${label} (${t.type} · ${modelShort})` : `${label} (${t.type})`}
                               className={cn(
-                                'group flex w-full flex-col gap-0.5 px-2 py-1.5 text-left',
+                                'group flex w-full min-w-0 flex-col gap-0.5 overflow-hidden px-2 py-1.5 text-left',
                                 selected ? 'nav-active' : 'nav-item',
                               )}
                             >
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex w-full min-w-0 items-center gap-1.5">
                                 <Dot state={dotStateOf(t)} />
-                                <span
+                                <MiddleTruncate
+                                  text={label}
                                   title={label}
-                                  className={cn('min-w-0 flex-1 truncate text-[12.5px]', selected && 'font-medium text-ink')}
-                                >
-                                  {label}
-                                </span>
+                                  className={cn('flex-1 text-[12.5px]', selected && 'font-medium text-ink')}
+                                />
                                 {isoBadge ? (
                                   <span
                                     title={isoBadge.title}
@@ -189,13 +188,11 @@ export function WorkspaceTree() {
                                 ) : null}
                                 <span className="shrink-0 text-[10.5px] text-muted">{shortAgo(t.lastActiveAt, t.busy)}</span>
                               </div>
-                              <div className="flex items-center gap-1.5 pl-3.5 text-[11px] text-muted">
-                                <span className="font-mono text-ink-2">{t.type}</span>
-                                {t.role ? <span className="truncate">· {t.role}</span> : null}
+                              <div className="flex w-full min-w-0 items-center gap-1.5 pl-3.5 text-[11px] text-muted">
+                                <span className="shrink-0 font-mono text-ink-2">{t.type}</span>
+                                {t.role ? <span className="max-w-[72px] shrink-0 truncate">· {t.role}</span> : null}
                                 {modelShort ? (
-                                  <span title={modelShort} className="ml-auto max-w-[110px] truncate opacity-80">
-                                    {modelShort}
-                                  </span>
+                                  <MiddleTruncate text={modelShort} title={modelShort} className="ml-auto opacity-85" />
                                 ) : null}
                                 {t.waiting > 0 ? <span className="shrink-0 text-accent">+{t.waiting}排队</span> : null}
                               </div>

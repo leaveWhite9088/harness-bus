@@ -56,6 +56,69 @@ export const oneLine = (t: string, n: number) => {
   return x.length > n ? `${x.slice(0, n)}…` : x;
 };
 
+function charDisplayUnits(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0;
+  return code > 0x2e7f ? 2 : 1;
+}
+
+/**
+ * Splits a long identifier into [head, tail] for responsive CSS middle-ellipsis:
+ * head truncates with `…` while tail stays pinned on the right so both ends remain readable.
+ * Returns null for short labels that do not benefit from splitting.
+ */
+export function splitMiddleText(text: string, minUnits = 14, maxTailUnits = 9): [string, string] | null {
+  const chars = Array.from(String(text ?? ''));
+  if (chars.length <= 6) return null;
+  let totalUnits = 0;
+  for (const ch of chars) totalUnits += charDisplayUnits(ch);
+  if (totalUnits <= minUnits) return null;
+
+  const tailBudget = Math.min(maxTailUnits, Math.floor(totalUnits * 0.38));
+  if (tailBudget < 3) return null;
+
+  let tailUnits = 0;
+  let splitIdx = chars.length;
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const u = charDisplayUnits(chars[i]);
+    if (tailUnits + u > tailBudget) break;
+    tailUnits += u;
+    splitIdx = i;
+  }
+  if (splitIdx <= 1 || splitIdx >= chars.length) return null;
+  return [chars.slice(0, splitIdx).join(''), chars.slice(splitIdx).join('')];
+}
+
+/** Plain-string middle truncation for non-DOM contexts such as input placeholders. */
+export function middleEllipsis(text: string, maxUnits = 30, maxTailUnits = 9): string {
+  const raw = String(text ?? '');
+  const chars = Array.from(raw);
+  let totalUnits = 0;
+  for (const ch of chars) totalUnits += charDisplayUnits(ch);
+  if (totalUnits <= maxUnits) return raw;
+
+  const tailBudget = Math.min(maxTailUnits, Math.max(3, Math.floor((maxUnits - 1) * 0.38)));
+  let tailUnits = 0;
+  let tailStart = chars.length;
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const u = charDisplayUnits(chars[i]);
+    if (tailUnits + u > tailBudget) break;
+    tailUnits += u;
+    tailStart = i;
+  }
+
+  const headBudget = Math.max(2, maxUnits - 1 - tailUnits);
+  let headUnits = 0;
+  let headEnd = 0;
+  for (let i = 0; i < tailStart; i += 1) {
+    const u = charDisplayUnits(chars[i]);
+    if (headUnits + u > headBudget) break;
+    headUnits += u;
+    headEnd = i + 1;
+  }
+  if (headEnd <= 0 || tailStart >= chars.length || headEnd >= tailStart) return raw;
+  return `${chars.slice(0, headEnd).join('')}…${chars.slice(tailStart).join('')}`;
+}
+
 export function modelLabel(value: string, name?: string | null): string {
   const label = name || value;
   const slash = value.indexOf('/');

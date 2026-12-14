@@ -1,6 +1,7 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Loader2 } from 'lucide-react';
 import type { ButtonHTMLAttributes, ComponentProps, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
+import { splitMiddleText } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva('ctl text-[13.5px]', {
@@ -119,11 +120,30 @@ export function Dot({ state = 'idle', className }: { state?: DotState; className
   );
 }
 
-export function Tag({ type, llm, faint, className }: { type: string; llm?: string | null; faint?: boolean; className?: string }) {
+export function MiddleTruncate({ text, title, className }: { text: string; title?: string; className?: string }) {
+  const parts = splitMiddleText(text);
+  if (!parts) {
+    return (
+      <span title={title ?? text} className={cn('inline-block min-w-0 max-w-full truncate align-bottom', className)}>
+        {text}
+      </span>
+    );
+  }
+  const [head, tail] = parts;
   return (
-    <span title={`${type} · ${llm || '默认模型'}`} className={cn('inline-flex min-w-0 max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 text-[11.5px] leading-none', className)}>
+    <span title={title ?? text} className={cn('inline-flex min-w-0 max-w-full items-center overflow-hidden align-bottom', className)}>
+      <span className="min-w-0 shrink overflow-hidden text-ellipsis whitespace-pre">{head}</span>
+      <span className="shrink-0 whitespace-pre">{tail}</span>
+    </span>
+  );
+}
+
+export function Tag({ type, llm, faint, className }: { type: string; llm?: string | null; faint?: boolean; className?: string }) {
+  const llmText = llm || '默认模型';
+  return (
+    <span title={`${type} · ${llmText}`} className={cn('inline-flex min-w-0 max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 text-[11.5px] leading-none', className)}>
       <span data-cli={type} className="cli-chip shrink-0 px-1.5 py-1 font-mono font-semibold">{type}</span>
-      <span className={cn('min-w-0 truncate bg-raised px-[7px] py-1', faint ? 'text-muted' : 'text-ink-2')}>{llm || '默认模型'}</span>
+      <MiddleTruncate text={llmText} title={`${type} · ${llmText}`} className={cn('bg-raised px-[7px] py-1', faint ? 'text-muted' : 'text-ink-2')} />
     </span>
   );
 }
