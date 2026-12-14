@@ -38,7 +38,7 @@ for (const doc of ['SETUP_FOR_AI.md', 'LICENSE']) {
 }
 
 // Rewrite relative asset images & repo doc links in published markdown docs so npmjs.com renders images and links cleanly.
-for (const doc of ['README.md', 'ARCHITECTURE.md']) {
+for (const doc of ['README.md']) {
   const docSrc = join(ROOT, doc);
   if (!existsSync(docSrc)) continue;
   const rewritten = readFileSync(docSrc, 'utf8')
@@ -46,8 +46,8 @@ for (const doc of ['README.md', 'ARCHITECTURE.md']) {
     .replace(/href="(assets\/[^"]+)"/g, `href="${BLOB_BASE}/$1"`)
     .replace(/!\[([^\]]*)\]\((assets\/[^)]+)\)/g, `![$1](${RAW_BASE}/$2)`)
     .replace(/(?<!!)\[([^\]]+)\]\((assets\/[^)]+)\)/g, `[$1](${BLOB_BASE}/$2)`)
-    .replace(/\]\(((?:README(?:\.en)?|SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`)
-    .replace(/href="((?:README(?:\.en)?|SETUP_FOR_AI|ARCHITECTURE|AGENTS)\.md|reports\/report\.md)"/g, `href="${BLOB_BASE}/$1"`);
+    .replace(/\]\(((?:README(?:\.en)?|SETUP_FOR_AI|AGENTS)\.md|\.github\/(?:CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md|reports\/report\.md)\)/g, `](${BLOB_BASE}/$1)`)
+    .replace(/href="((?:README(?:\.en)?|SETUP_FOR_AI|AGENTS)\.md|\.github\/(?:CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md|reports\/report\.md)"/g, `href="${BLOB_BASE}/$1"`);
   writeFileSync(join(OUT, doc), rewritten, 'utf8');
 }
 
@@ -144,7 +144,7 @@ const releasePkg = {
     'cli',
     'acp',
   ],
-  files: ['bin', 'packages', 'README.md', 'SETUP_FOR_AI.md', 'ARCHITECTURE.md', 'LICENSE'],
+  files: ['bin', 'packages', 'README.md', 'SETUP_FOR_AI.md', 'LICENSE'],
 };
 
 writeFileSync(join(OUT, 'package.json'), `${JSON.stringify(releasePkg, null, 2)}\n`, 'utf8');

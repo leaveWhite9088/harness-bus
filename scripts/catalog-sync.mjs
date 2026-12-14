@@ -559,33 +559,6 @@ function planCatalogDerived(root, raw) {
     filePlans.push({ rel, abs: themePath, prev, next: content });
   }
 
-  // 6. ARCHITECTURE.md (consistency audit, never auto-rewritten)
-  const archPath = join(root, 'ARCHITECTURE.md');
-  if (existsSync(archPath)) {
-    checkedTargets += 1;
-    const archText = readFileSync(archPath, 'utf8');
-    if (!archText.includes(`**${groups.total} 款**原生`) && !archText.includes(`${groups.total} 款原生`)) {
-      mismatches.push({ location: 'ARCHITECTURE.md (CLI count)', expected: `${groups.total} 款原生`, actual: 'out of date' });
-    }
-    if (!archText.includes(`${groups.npmTypes.length} 款 npm 分发`) || !archText.includes(`${groups.binaryTypes.length} 款独立二进制`)) {
-      mismatches.push({
-        location: 'ARCHITECTURE.md (npm/binary split)',
-        expected: `${groups.npmTypes.length} 款 npm 分发 + ${groups.binaryTypes.length} 款独立二进制`,
-        actual: 'out of date',
-      });
-    }
-    if (!archText.includes(`${groups.skillTargetTotal} 类`)) {
-      mismatches.push({ location: 'ARCHITECTURE.md (skill target count)', expected: `${groups.skillTargetTotal} 类`, actual: 'out of date' });
-    }
-    if (!archText.includes(`**${groups.providerCount} 款 CLI**`)) {
-      mismatches.push({ location: 'ARCHITECTURE.md (provider CLI count)', expected: `**${groups.providerCount} 款 CLI**`, actual: 'out of date' });
-    }
-    const missingTypes = (raw.clis ?? []).map((c) => c.type).filter((t) => !new RegExp(`\\b${t}\\b`).test(archText));
-    if (missingTypes.length) {
-      mismatches.push({ location: 'ARCHITECTURE.md (CLI list)', expected: `lists all CLIs (${missingTypes.join(', ')})`, actual: 'missing CLI type(s)' });
-    }
-  }
-
   for (const plan of filePlans) {
     if (normEol(plan.prev) !== normEol(plan.next)) {
       mismatches.push({

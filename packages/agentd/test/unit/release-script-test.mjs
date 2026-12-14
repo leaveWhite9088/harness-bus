@@ -199,7 +199,7 @@ try {
 
   // Catalog-derived full artifact sync & drift gate (READMEs, badges, skill manuals, theme.css, companions, staleness)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 22 badges, skill manuals, theme.css, ARCHITECTURE) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 9, JSON.stringify(liveDocs.mismatches));
+  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 22 badges, skill manuals, theme.css) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 8, JSON.stringify(liveDocs.mismatches));
 
   const liveCompanions = collectCompanionPackages(REPO_ROOT);
   check('collectCompanionPackages surfaces codex companion @openai/codex', liveCompanions.some((c) => c.driver === 'codex' && c.name === '@openai/codex'), JSON.stringify(liveCompanions));
@@ -325,11 +325,6 @@ try {
       '@layer components {\n  /* BEGIN:CLI_CHIP_THEMES */\n  stale\n  /* END:CLI_CHIP_THEMES */\n  /* BEGIN:CLI_CHIP_THEMES_DARK */\n  stale\n  /* END:CLI_CHIP_THEMES_DARK */\n}\n',
       'utf8',
     );
-    writeFileSync(
-      join(docTmp, 'ARCHITECTURE.md'),
-      '直连 **2 款**原生（1 款 npm 分发 + 1 款独立二进制 `binx`，`demo`），分发至 3 类目录；当前 **1 款 CLI** 支持渠道。\n',
-      'utf8',
-    );
 
     const drifted = checkVersions(docTmp);
     const dryDoc = syncCatalogDerived(docTmp, { dryRun: true });
@@ -387,11 +382,7 @@ try {
       JSON.stringify({ companions: compReport.companions, dryDerivedPreview }),
     );
 
-    // Failure modes: /compact line check, ARCHITECTURE drift (read-only), missing badge, missing marker throw
-    writeFileSync(join(docTmp, 'ARCHITECTURE.md'), '# stale arch doc\n', 'utf8');
-    const archDrift = checkCatalogDerived(docTmp);
-    syncCatalogDerived(docTmp); // must NOT rewrite ARCHITECTURE.md
-    const archStillRaw = readFileSync(join(docTmp, 'ARCHITECTURE.md'), 'utf8') === '# stale arch doc\n';
+    // Failure modes: /compact line check, missing badge, missing marker throw
     writeFileSync(join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'), updatedSkill.replace('BinX 自动压缩，不发 `/compact`', '全部发送 `/compact`') + '\n<!-- BEGIN:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- END:PLAYBOOKS_PROVIDER_PROTOCOLS -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_SUPPORTED -->\n<!-- BEGIN:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n<!-- END:PLAYBOOKS_DEVICE_LOGIN_UNSUPPORTED -->\n全部 2 款工具', 'utf8');
     const compactMiss = checkCatalogDerived(docTmp);
     rmSync(join(docTmp, 'assets', 'badges', 'demo-dark.svg'));
@@ -404,14 +395,11 @@ try {
       syncThrew = true;
     }
     check(
-      'drift gates catch ARCHITECTURE drift (without rewriting), /compact omission, missing badge SVG, and throw on missing markers',
-      !archDrift.ok &&
-        archDrift.mismatches.some((m) => m.location.startsWith('ARCHITECTURE.md')) &&
-        archStillRaw &&
-        compactMiss.mismatches.some((m) => m.location.includes('/compact exception')) &&
+      'drift gates catch /compact omission, missing badge SVG, and throw on missing markers',
+      compactMiss.mismatches.some((m) => m.location.includes('/compact exception')) &&
         missingBadgeRes.mismatches.some((m) => m.location === 'assets/badges/demo-dark.svg' && m.actual === 'missing file') &&
         syncThrew,
-      JSON.stringify({ archDrift: archDrift.mismatches.length, compact: compactMiss.mismatches.map((m) => m.location), missingBadge: missingBadgeRes.mismatches.map((m) => m.location), syncThrew }),
+      JSON.stringify({ compact: compactMiss.mismatches.map((m) => m.location), missingBadge: missingBadgeRes.mismatches.map((m) => m.location), syncThrew }),
     );
   } finally {
     rmSync(docTmp, { recursive: true, force: true });

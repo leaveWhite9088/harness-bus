@@ -441,13 +441,13 @@ for (const [label, files, aliasRoot] of [
 }
 
 // ============================================================================
-// 8. Catalog-derived docs, badges, skill manuals, theme.css & ARCHITECTURE.md stay in sync
+// 8. Catalog-derived docs, badges, skill manuals & theme.css stay in sync
 // ============================================================================
 {
   const derived = checkCatalogDerived(MONO_ROOT);
   check(
-    'all 9 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 22 badge SVGs, skill manuals, theme.css, ARCHITECTURE.md) stay in sync with packages/catalog/clis.json',
-    derived.ok && derived.checkedTargets === 9,
+    'all 8 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 22 badge SVGs, skill manuals, theme.css) stay in sync with packages/catalog/clis.json',
+    derived.ok && derived.checkedTargets === 8,
     derived.mismatches.length ? derived.mismatches.map((m) => `${m.location}: ${m.actual}`).join('; ') : `checkedTargets=${derived.checkedTargets}`,
   );
 }

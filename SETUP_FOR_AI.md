@@ -2,7 +2,7 @@
 
 > **适用对象**：受用户委托、负责在本机安装、初始化并验证 Harness Bus（`hbus`）的编码代理。  
 > **设计原则（Agent-First）**：全流程非阻塞、幂等，尽可能由你替用户一次性办妥，无需让用户手动敲命令。  
-> **如果你要修改本仓库源码**，请改为阅读 [AGENTS.md](AGENTS.md) 与 [ARCHITECTURE.md](ARCHITECTURE.md)。
+> **如果你要修改本仓库源码**，请改为阅读 [AGENTS.md](AGENTS.md)。
 
 ---
 

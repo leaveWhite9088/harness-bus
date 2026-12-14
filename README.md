@@ -187,8 +187,6 @@ hbus uninstall                                                    # 无痕卸载
 
 ## 架构一览
 
-![Harness Bus 架构一览](assets/architecture.png)
-
 - **协作入口（零侵入）**：留在任意原生客户端里直接对话，一主三辅分层技能自动覆盖各原生客户端与共享技能目录（`SKILL.md` + `routing.md` + `playbooks.md` + 永不覆盖的个人 `custom.md`）。
 - **本地总线（常驻守护进程）**：单例 `agentd` 按需后台自启，统一托管命名会话、常驻协议进程池、内置角色、进程级渠道注入、权限防套娃门禁、上游重连透视与预写日志账本。
 - **原生驱动层（可插拔）**：零内部依赖、按厂商独立子目录演进，以原生 ACP / RPC 协议直连多款主流工具，自动对齐无头权限与思考格式，持续扩展中。
@@ -229,8 +227,7 @@ hbus uninstall                                                    # 无痕卸载
 
 <p align="center">
   <a href="SETUP_FOR_AI.md">AI 自动安装指南</a> ·
-  <a href="ARCHITECTURE.md">架构手册</a> ·
-  <a href="AGENTS.md">工程红线</a> ·
+  <a href="AGENTS.md">架构与工程红线</a> ·
   <a href=".github/CONTRIBUTING.md">贡献指南</a> ·
   <a href=".github/SECURITY.md">安全政策</a> ·
   <a href=".github/CODE_OF_CONDUCT.md">行为准则</a> ·

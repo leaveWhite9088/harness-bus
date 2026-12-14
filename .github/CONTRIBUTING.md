@@ -10,7 +10,7 @@
 
 感谢你关注并愿意参与 **Harness Bus** 的共建！无论是一条清晰的问题反馈、一处文档纠错、一款新原生 CLI 的驱动适配，还是底层稳定性修复，我们都非常欢迎。
 
-这份指南面向人类贡献者，核心目的只有一个：**帮你用最少的时间对齐方向，避免投入大量精力却因为超出产品边界而返工**。涉及具体源码分层与编码红线时，请同步阅读 [AGENTS.md](../AGENTS.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md)。
+这份指南面向人类贡献者，核心目的只有一个：**帮你用最少的时间对齐方向，避免投入大量精力却因为超出产品边界而返工**。涉及具体源码架构与编码红线时，请同步阅读 [AGENTS.md](../AGENTS.md)。
 
 ## 一、动笔前先对齐方向（避免白费力气）
 
@@ -121,7 +121,7 @@ Harness Bus 本身服务于多 AI 编程代理协作，我们**非常欢迎**使
 
 Thank you for your interest in contributing to **Harness Bus**! Bug reports, documentation fixes, new native CLI drivers, cross-platform fixes, and reliability improvements are all warmly welcomed.
 
-This guide is written for human contributors so you can align quickly and **avoid spending hours on changes that fall outside the project's scope**. For architecture boundaries and engineering guardrails, please also read [AGENTS.md](../AGENTS.md) and [ARCHITECTURE.md](../ARCHITECTURE.md).
+This guide is written for human contributors so you can align quickly and **avoid spending hours on changes that fall outside the project's scope**. For architecture overview and engineering guardrails, please also read [AGENTS.md](../AGENTS.md).
 
 ### 1. Align Before Coding
 

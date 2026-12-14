@@ -187,8 +187,6 @@ hbus uninstall                                                      # Cleanly re
 
 ## Architecture
 
-![Harness Bus Architecture](assets/architecture.png)
-
 - **Zero-Intrusion Entry**: Stay in any native coding client. Layered progressive skills (`SKILL.md`, `routing.md`, `playbooks.md`, plus your never-overwritten `custom.md`) are automatically synced to client and shared skill directories with zero idle context overhead.
 - **Local Singleton Bus (`agentd`)**: Auto-starts on demand to manage named topic threads, persistent protocol worker pools, specialist roles, process-level provider injection, fail-closed security guards, reconnect telemetry, and WAL recovery.
 - **Pluggable Native Drivers**: Zero-internal-dependency per-vendor drivers speaking native ACP / RPC protocols with unified headless permissions and thinking-format preservation.
@@ -229,8 +227,7 @@ Thanks to everyone who contributed code, issues, and feedback:
 
 <p align="center">
   <a href="SETUP_FOR_AI.md">AI Setup Guide</a> ·
-  <a href="ARCHITECTURE.md">Architecture</a> ·
-  <a href="AGENTS.md">Engineering Rules</a> ·
+  <a href="AGENTS.md">Architecture &amp; Rules</a> ·
   <a href=".github/CONTRIBUTING.md">Contributing</a> ·
   <a href=".github/SECURITY.md">Security</a> ·
   <a href=".github/CODE_OF_CONDUCT.md">Code of Conduct</a> ·
