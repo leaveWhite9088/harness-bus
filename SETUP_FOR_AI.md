@@ -102,14 +102,14 @@ hbus init --json
 | CLI | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
 | --- | --- | --- | --- | --- |
 | `mcode` | MiniMax Code | `0.8.8` | `npm install -g @minimax-ai/code@0.8.8` | `mcode login` |
-| `dsh` | DeepSeek Harness | `0.3.0-rc.1` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.1` | `dsh` |
+| `dsh` | DeepSeek Harness | `0.3.0-rc.2` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.2` | `dsh` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
-| `claude` | Claude Code | `@agentclientprotocol/claude-agent-acp@0.117.1` + `@anthropic-ai/claude-code@2.1.346` | `npm install -g @agentclientprotocol/claude-agent-acp@0.117.1 @anthropic-ai/claude-code@2.1.346` | `claude auth login` |
-| `codex` | Codex | `2.14.1` | `npm install -g @agentclientprotocol/codex-acp@2.14.1`（官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp） | `codex login` |
+| `claude` | Claude Code | `@agentclientprotocol/claude-agent-acp@0.117.1` + `@anthropic-ai/claude-code@2.1.347` | `npm install -g @agentclientprotocol/claude-agent-acp@0.117.1 @anthropic-ai/claude-code@2.1.347` | `claude auth login` |
+| `codex` | Codex | `2.15.0` | `npm install -g @agentclientprotocol/codex-acp@2.15.0`（官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp） | `codex login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
-| `kimi` | Kimi Code | `2.10.0` | `npm install -g @moonshot-ai/kimi-code@2.10.0` | `kimi login` |
+| `kimi` | Kimi Code | `2.10.1` | `npm install -g @moonshot-ai/kimi-code@2.10.1` | `kimi login` |
 | `agy` | Antigravity | `agy 1.5.9` | 通过 Google Antigravity 官方客户端/安装包安装（可用 AGY_BIN 指定路径） | `agy` |
-| `qoder` | Qoder | `1.1.112` | `npm install -g @qoder-ai/qodercli@1.1.112` | `qodercli login` |
+| `qoder` | Qoder | `1.1.113` | `npm install -g @qoder-ai/qodercli@1.1.113` | `qodercli login` |
 | `grok` | Grok Build | `grok 1.0.50` | 按 xAI Grok Build 官方安装指引获取独立二进制（可用 GROK_BIN 指定路径） | `grok login` |
 | `stepcode` | Step Code | `step 0.1.9` | 按阶跃星辰 Step Code 官方安装指引获取独立二进制 step（可用 STEP_BIN 指定路径，注意避开同名 smallstep） | `step login` |
 | `doubao` | Doubao CLI | `2.40.2` | `npm install -g @bytedance/doubao-cli@2.40.2`（安装时需允许 npm postinstall 脚本下载原生运行时（首次安装或有旧实例运行时可加 --foreground-scripts）） | `doubao login` |

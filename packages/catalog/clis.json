@@ -208,7 +208,7 @@
       "packages": [
         {
           "name": "@deepseek-ai/dsh",
-          "version": "0.3.0-rc.1"
+          "version": "0.3.0-rc.2"
         }
       ],
       "verified": {
@@ -385,7 +385,7 @@
         },
         {
           "name": "@anthropic-ai/claude-code",
-          "version": "2.1.346"
+          "version": "2.1.347"
         }
       ],
       "verified": {
@@ -475,7 +475,7 @@
       "packages": [
         {
           "name": "@agentclientprotocol/codex-acp",
-          "version": "2.14.1",
+          "version": "2.15.0",
           "role": "adapter"
         }
       ],
@@ -670,7 +670,7 @@
       "packages": [
         {
           "name": "@moonshot-ai/kimi-code",
-          "version": "2.10.0"
+          "version": "2.10.1"
         }
       ],
       "verified": {
@@ -863,7 +863,7 @@
       "packages": [
         {
           "name": "@qoder-ai/qodercli",
-          "version": "1.1.112"
+          "version": "1.1.113"
         }
       ],
       "verified": {
