@@ -21,6 +21,7 @@ const {
   resetThreadContext,
   resetThreadsForTest,
   resolveThread,
+  sweepIdle,
 } = await import('../../core/threads/index.mjs');
 const { getAgent } = await import('../../core/pool/index.mjs');
 const { formatIsoTurnLine, formatThreadAbsorb, formatThreadDiff } = await import('../../cli/format.mjs');
@@ -523,6 +524,18 @@ await withTmp('wt-large-files-', async (tmp) => {
       absorbHybridText.includes('artifacts/weights.bin') &&
       absorbHybridText.includes('hbus thread discard large-only'),
     JSON.stringify({ absorbHybrid, absorbHybridText }),
+  );
+
+  // Conflicted drift + >5 MiB untracked file past cooldown: sweepIdle MUST preserve room to avoid deleting the large file
+  writeFileSync(join(repo, 'README.md'), 'main-conflicting-edit\n', 'utf8');
+  execFileSync('git', ['add', 'README.md'], { cwd: repo, env: GIT_ENV, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-m', 'main conflict'], { cwd: repo, env: GIT_ENV, stdio: 'pipe' });
+  writeFileSync(join(prepLarge.cwd, 'README.md'), 'room-conflicting-edit\n', 'utf8');
+  await sweepIdle(60_000, { now: Date.now() + 3 * 3600 * 1000 });
+  check(
+    'sweepIdle preserves conflicted room after cooldown when >5 MiB untracked files are present',
+    existsSync(largePath) && existsSync(prepLarge.cwd),
+    `largeExists=${existsSync(largePath)}`,
   );
 
   await discardThreadWorktree(rLarge.key);

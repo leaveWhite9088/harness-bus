@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, formatFileBytes, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -350,6 +350,56 @@ test('formatIsolationBadge formats all worktree isolation states, ports, and dif
   assert.equal(removed?.tone, 'muted');
   assert.equal(removed?.label, '隔离 · 已拆待重铺');
   assert.equal(removed?.hasActiveRoom, false);
+
+  assert.equal(formatFileBytes(512), '512 B');
+  assert.equal(formatFileBytes(2048), '2 KiB');
+  assert.equal(formatFileBytes(5 * 1024 * 1024 + 512 * 1024), '5.5 MiB');
+
+  const pendingLargeOnly = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'pending_review',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    lastDiff: {
+      hasChanges: false,
+      changedFiles: 0,
+      addedLines: 0,
+      deletedLines: 0,
+      hasUntracked: false,
+      dependencyManifests: [],
+      files: [],
+      skippedLargeFiles: [{ path: 'artifacts/weights.bin', bytes: 6 * 1024 * 1024 }],
+    },
+  });
+  assert.equal(pendingLargeOnly?.tone, 'warn');
+  assert.equal(pendingLargeOnly?.shortLabel, '大文件');
+  assert.equal(pendingLargeOnly?.label, '隔离 · 含大文件 (1)');
+  assert.equal(pendingLargeOnly?.diffText, '1 个大文件未入快照');
+
+  const pendingHybrid = formatIsolationBadge({
+    mode: 'worktree',
+    state: 'pending_review',
+    repoRoot: '/repo',
+    slotPath: '/data/worktrees/t1',
+    baseCommit: 'abc123',
+    baseRef: null,
+    lastDiff: {
+      hasChanges: true,
+      changedFiles: 2,
+      addedLines: 10,
+      deletedLines: 3,
+      hasUntracked: false,
+      dependencyManifests: [],
+      files: [],
+      skippedLargeFiles: [{ path: 'artifacts/weights.bin', bytes: 6 * 1024 * 1024 }],
+    },
+  });
+  assert.equal(pendingHybrid?.tone, 'warn');
+  assert.equal(pendingHybrid?.shortLabel, '待收编');
+  assert.equal(pendingHybrid?.label, '隔离 · 待收编 (2 文件 + 1 大文件)');
+  assert.equal(pendingHybrid?.diffText, '2 文件 (+10/-3) · 含 1 大文件');
 });
 
 test('splitMiddleText and middleEllipsis preserve both ends of long ASCII, CJK, and emoji labels', () => {

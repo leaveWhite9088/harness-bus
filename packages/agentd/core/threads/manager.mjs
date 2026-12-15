@@ -1187,7 +1187,7 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
         return;
       }
       const hasSkippedLargeFiles = (probe.skippedLargeFiles?.length ?? 0) > 0;
-      if (probe.active && ((!probe.hasChanges && !hasSkippedLargeFiles) || probe.conflicted)) {
+      if (probe.active && !hasSkippedLargeFiles && (!probe.hasChanges || probe.conflicted)) {
         const detail = probe.conflicted
           ? `超过冷却期且与主目录产生冲突 (${probe.conflicts.slice(0, 5).join(', ')})，自动清理过期隔离房间`
           : '超过冷却期且净改动为空，自动清理空置隔离房间';

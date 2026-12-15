@@ -89,6 +89,7 @@ export function ChatHeader() {
   const isoBadge = formatIsolationBadge(thread.isolation);
   const isoActing = isoActs[thread.key] ?? null;
   const isConflicted = thread.isolation?.state === 'conflicted';
+  const skippedLargeCount = thread.isolation?.lastDiff?.skippedLargeFiles?.length ?? 0;
   const isKnownClean = Boolean(thread.isolation?.lastDiff && !thread.isolation.lastDiff.hasChanges);
   const busyOrLocked = Boolean(thread.busy || waitingCount > 0 || creating || isoActing !== null);
   const absorbDisabled = busyOrLocked || isConflicted || isKnownClean;
@@ -100,8 +101,12 @@ export function ChatHeader() {
     : isConflicted
       ? '冲突已交回主目录，请在主目录解决并验证后点击「放弃」清理房间'
       : isKnownClean
-        ? '当前无净改动，可直接点击「放弃」拆房'
-        : '将隔离房间净改动无痕收编回主目录并自动拆房';
+        ? skippedLargeCount > 0
+          ? '仅有超过 5 MiB 未纳入快照的大文件，请先从工作树目录手动取出后再点击「放弃」拆房'
+          : '当前无净改动，可直接点击「放弃」拆房'
+        : skippedLargeCount > 0
+          ? '收编快照内净改动回主目录，并保留隔离房间以便手动取出大文件'
+          : '将隔离房间净改动无痕收编回主目录并自动拆房';
   const discardHint = busyOrLocked
     ? '会话正在运行、排队或处理中，结束后方可操作'
     : '放弃隔离房间改动并拆除房间（主目录零污染）';
@@ -150,11 +155,21 @@ export function ChatHeader() {
     try {
       const res = await api<ThreadAbsorbResponse>('POST', `/api/threads/${enc(key)}/absorb`);
       if (res.absorbed) {
-        tornDown = true;
-        setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
-        const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
-        if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
-        else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
+        tornDown = Boolean(res.tornDown);
+        if (tornDown) {
+          setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
+          const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
+          if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
+          else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
+        } else {
+          const skipped = res.skippedLargeFiles?.length ?? res.diff?.skippedLargeFiles?.length ?? 0;
+          const fallback = skipped > 0
+            ? res.changed
+              ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录，因含 ${skipped} 个超过 5 MiB 的未追踪大文件已保留隔离房间，请手动取出后再放弃清理`
+              : `隔离房间含 ${skipped} 个超过 5 MiB 的未追踪大文件，已保留房间目录，请手动取出后再放弃清理`
+            : '已收编改动，但隔离房间尚未拆除，请查看详情';
+          toast(res.hint || fallback);
+        }
         return true;
       }
       toast(`收编遇到冲突（${res.conflicts.length} 个文件已交回主目录），请在主目录解决后再放弃清理房间`);
