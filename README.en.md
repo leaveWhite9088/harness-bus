@@ -28,7 +28,7 @@
 
 https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 
-<p align="center"><sub>▲ 27s Live Walkthrough · Parallel review in plain language · Lightweight dashboard &amp; live takeover</sub></p>
+<p align="center"><sub>▲ 27s Live Walkthrough · Dispatch any harness &amp; model in plain language · Lightweight dashboard &amp; live takeover</sub></p>
 
 ---
 
@@ -38,9 +38,9 @@ https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 <tr>
 <td width="46%" valign="middle">
 
-### Parallel Review in Plain Language
+### Dispatch Any Harness &amp; Model in Plain Language
 
-No flags or scripts to memorize. Stay in your favorite AI coding client, ask in plain language, and fan out tasks across multiple local native CLIs simultaneously.
+No flags or scripts to memorize. Stay in your favorite AI coding client, ask in plain language, and send work to any local native harness and model — whether **chained in relay** (design → build → verify) or **run in parallel** across multiple tools.
 
 Harness Bus strips verbose reasoning and terminal noise, returning **distilled summaries under 3,000 characters** to your main thread while archiving full transcripts locally in `~/.harness-bus`.
 
@@ -50,7 +50,7 @@ Harness Bus strips verbose reasoning and terminal noise, returning **distilled s
 <td width="54%">
   <picture>
     <source srcset="assets/features/fanout.webp" type="image/webp" />
-    <img src="assets/features/fanout.jpg" alt="Delegating a parallel code review across multiple native CLIs in plain language" width="100%" />
+    <img src="assets/features/fanout.jpg" alt="Dispatching work to different local native harnesses and models in plain language with distilled summaries" width="100%" />
   </picture>
 </td>
 </tr>

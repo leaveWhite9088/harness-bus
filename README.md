@@ -28,7 +28,7 @@
 
 https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
-<p align="center"><sub>▲ 27 秒实机演示 · 一句话并行会审 · 轻量仪表盘随时接管</sub></p>
+<p align="center"><sub>▲ 27 秒实机演示 · 一句话自由派活 · 轻量仪表盘随时接管</sub></p>
 
 ---
 
@@ -38,9 +38,9 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 <tr>
 <td width="46%" valign="middle">
 
-### 一句话并行会审，只回精炼结论
+### 一句话自由派活，只回精炼结论
 
-不用记复杂参数，留在你最顺手的原生客户端里直接说人话，自动并发派活给多家工具交叉评审。
+不用记复杂参数，留在你最顺手的原生客户端里直接说人话，按需指定任意原生 Harness 与模型干活——既能**串行接力**顺接推进（如设计 → 实现 → 验收），也能**多路并发**一起干活或交叉评审。
 
 后台精准剥离冗长思考与终端噪声，将 **3000 字内清晰结论** 汇回主对话，完整轨迹独立落盘于 `~/.harness-bus` 随时复盘。
 
@@ -50,7 +50,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 <td width="54%">
   <picture>
     <source srcset="assets/features/fanout.webp" type="image/webp" />
-    <img src="assets/features/fanout.jpg" alt="在原生客户端里一句话调度多款工具并行会审并回传精炼汇总" width="100%" />
+    <img src="assets/features/fanout.jpg" alt="在原生客户端里一句话自由调度不同原生 Harness 与模型干活并回传精炼结论" width="100%" />
   </picture>
 </td>
 </tr>
