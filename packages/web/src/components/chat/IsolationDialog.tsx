@@ -5,7 +5,7 @@ import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from 
 import { Select } from '@/components/ui/select';
 import { useUi } from '@/store';
 import { useThreadDiff } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, formatIsolationBadge, middleEllipsis } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatFileBytes, formatIsolationBadge, middleEllipsis } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -107,6 +107,7 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
   const isConflicted = thread.isolation?.state === 'conflicted' || data?.state === 'conflicted';
   const conflicts = thread.isolation?.conflicts ?? [];
   const warnings = thread.isolation?.warnings ?? [];
+  const skippedLargeFiles = data?.skippedLargeFiles ?? thread.isolation?.lastDiff?.skippedLargeFiles ?? [];
   const roomActive = Boolean(badge?.hasActiveRoom && data?.active && !isError);
   const actionsLocked = busyOrQueued || pending || isFetching;
   const absorbDisabled = actionsLocked || isConflicted || !data?.hasChanges;
@@ -117,8 +118,12 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
       : isFetching
         ? '正在刷新净改动…'
         : !data?.hasChanges
-          ? '当前无净改动，可直接点击「放弃并拆房」清理房间'
-          : '三方融合净改动回主目录并自动拆房';
+          ? skippedLargeFiles.length > 0
+            ? '仅有超过 5 MiB 未纳入快照的大文件，请先从工作树目录手动取出后再点击「放弃并拆房」清理房间'
+            : '当前无净改动，可直接点击「放弃并拆房」清理房间'
+          : skippedLargeFiles.length > 0
+            ? '三方融合快照内净改动回主目录，并保留隔离房间以便手动取出大文件'
+            : '三方融合净改动回主目录并自动拆房';
   const discardTitle = busyOrQueued
     ? '会话正在运行、排队或重置中，结束后方可操作'
     : isFetching
@@ -198,8 +203,31 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
               </div>
             ) : null}
 
+            {skippedLargeFiles.length > 0 ? (
+              <div className="notice-warn grid gap-1.5 px-3.5 py-2.5 text-[12px] leading-relaxed">
+                <div className="font-medium">
+                  已跳过 {skippedLargeFiles.length} 个超过 5 MiB 未纳入 Git 快照的新文件（收编后将保留房间不自动拆除）
+                </div>
+                <ul className="m-0 list-none space-y-0.5 p-0 font-mono text-[11.5px]">
+                  {skippedLargeFiles.map((f) => (
+                    <li key={f.path} className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate" title={f.path}>{f.path}</span>
+                      <span className="shrink-0 tabular-nums">{formatFileBytes(f.bytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="text-[11.5px]">
+                  请先从隔离房间目录（<span className="font-mono break-all">{data?.slotPath || thread.isolation?.slotPath}</span>）手动取出所需文件，再点击「放弃并拆房」清理房间。
+                </div>
+              </div>
+            ) : null}
+
             {!data?.hasChanges ? (
-              <Empty>当前隔离房间相对起点快照无净改动。</Empty>
+              <Empty>
+                {skippedLargeFiles.length > 0
+                  ? '当前隔离房间相对起点快照无代码净改动；请按上方提示手动取出超过 5 MiB 的大文件后再清理房间。'
+                  : '当前隔离房间相对起点快照无净改动。'}
+              </Empty>
             ) : (
               <>
                 <div className="card overflow-hidden">

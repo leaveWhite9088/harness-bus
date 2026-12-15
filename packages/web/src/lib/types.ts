@@ -93,6 +93,11 @@ export interface ThreadIsolationDiffFile {
   binary?: boolean;
 }
 
+export interface ThreadSkippedLargeFile {
+  path: string;
+  bytes: number;
+}
+
 export interface ThreadIsolationDiffSummary {
   hasChanges: boolean;
   changedFiles: number;
@@ -101,6 +106,7 @@ export interface ThreadIsolationDiffSummary {
   hasUntracked: boolean;
   dependencyManifests: string[];
   files: ThreadIsolationDiffFile[];
+  skippedLargeFiles?: ThreadSkippedLargeFile[];
 }
 
 export interface ThreadIsolation {
@@ -145,6 +151,8 @@ export interface ThreadAbsorbResponse {
   conflicts: string[];
   conflictMessages?: string[];
   tornDown: boolean;
+  slotPath?: string;
+  skippedLargeFiles?: ThreadSkippedLargeFile[];
   warnings?: string[];
   diff?: ThreadIsolationDiffSummary | null;
   dependencySyncRequired?: boolean;
@@ -159,6 +167,8 @@ export interface ThreadDiscardResponse {
   topic: string | null;
   discarded: boolean;
   tornDown: boolean;
+  slotPath?: string;
+  skippedLargeFiles?: ThreadSkippedLargeFile[];
   warnings?: string[];
 }
 

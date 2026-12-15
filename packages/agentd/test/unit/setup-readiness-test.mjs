@@ -33,8 +33,10 @@ await withTmp('hbus-setup-', (home) => {
   const script = join(home, 'status.mjs');
   writeFileSync(script, `const cmd = process.argv.slice(2).join(' ');
 if (cmd === 'login status') console.log(process.env.TEST_CODEX_STATUS);
-else if (cmd === 'auth status') console.log(JSON.stringify({ loggedIn: process.env.TEST_CLAUDE_LOGIN === 'yes' }));
-else process.exit(1);`);
+else if (cmd === 'auth status') {
+  if (process.env.TEST_CLAUDE_LOGIN === 'unknown') console.log('unrecognized');
+  else console.log(JSON.stringify({ loggedIn: process.env.TEST_CLAUDE_LOGIN === 'yes' }));
+} else process.exit(1);`);
   for (const name of ['codex', 'claude']) writeBinWrapper(bin, name, script);
   try {
     const doctor = hbus('doctor');
@@ -52,13 +54,31 @@ else process.exit(1);`);
       !loggedOut.readyClis.length && loggedOut.icebreaker === null &&
       loggedOut.onboarding?.mode === 'configure' &&
       Boolean(loggedOut.onboarding?.askConfigure?.includes('Codex')) &&
+      Boolean(loggedOut.onboarding?.askConfigure?.includes('尚未登录')) &&
       ['codex', 'claude'].every((type) => loggedOut.auth.results.find((r) => r.type === type)?.readiness === 'unconfigured'));
     env.TEST_CODEX_STATUS = 'unrecognized';
     writeFileSync(join(env.CODEX_HOME, 'auth.json'), JSON.stringify({ accessToken: 'sk-test-file-only' }));
-    for (const result of [init(), parseJson(hbus('doctor', '--json'))]) {
+    const mixedInit = init();
+    const docAfterUnknown = parseJson(hbus('doctor', '--json'));
+    for (const result of [mixedInit, docAfterUnknown]) {
       const row = result.auth.results.find((r) => r.type === 'codex');
       check('init and doctor leave file-only credentials unverified', row.readiness === 'unknown' && !row.checks.some((c) => c.id === 'file'));
     }
+    check('mixed unconfigured + unknown onboarding separates unknown tools from explicit logout',
+      mixedInit.onboarding?.mode === 'configure' &&
+      Boolean(mixedInit.onboarding?.askConfigure?.includes('Claude Code')) &&
+      Boolean(mixedInit.onboarding?.askConfigure?.includes('Codex')) &&
+      Boolean(mixedInit.onboarding?.askConfigure?.includes('无法从本地线索确认登录状态')),
+      JSON.stringify(mixedInit.onboarding));
+    env.TEST_CLAUDE_LOGIN = 'unknown';
+    const unknownOnly = init();
+    check('unknown-only onboarding never claims tools are logged out and suggests trial run',
+      unknownOnly.onboarding?.mode === 'configure' &&
+      Boolean(unknownOnly.onboarding?.askConfigure?.includes('无法从本地线索确认登录状态')) &&
+      Boolean(unknownOnly.onboarding?.askConfigure?.includes('直接试跑验证')) &&
+      !unknownOnly.onboarding?.askConfigure?.includes('尚未登录'),
+      JSON.stringify(unknownOnly.onboarding));
+    env.TEST_CLAUDE_LOGIN = '';
     writeFileSync(env.AGENTD_PROVIDERS_FILE, JSON.stringify({ schema: 1, providers: {
       relay: { id: 'relay', types: ['codex'], models: ['test'], endpoints: { openai: 'https://relay.example.test/v1' }, apiKey: 'sk-test-setup-provider' },
     } }));

@@ -146,17 +146,34 @@ function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, native
       return Boolean(r.native?.installed && pkg && (pkg.status === 'missing' || pkg.status === 'broken'));
     })
     .map(labelOf);
-  const installedUnready = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type)).map(labelOf);
+  const installedUnreadyRows = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type));
+  const installedUnconfigured = installedUnreadyRows.filter((r) => r.readiness === 'unconfigured').map(labelOf);
+  const installedUnknown = installedUnreadyRows.filter((r) => r.readiness === 'unknown').map(labelOf);
+  const installedEnvGap = installedUnreadyRows
+    .filter((r) => r.readiness === 'authenticated' && (r.daemonEnvGap || r.daemonDirEnvGap))
+    .map(labelOf);
   const brokenOther = (rows ?? [])
     .filter((r) => r.status === 'broken' && !adapterRows.some((a) => a.type === r.type))
     .map(labelOf);
 
-  if (needsAdapter.length || installedUnready.length || brokenOther.length) {
+  if (
+    needsAdapter.length ||
+    installedEnvGap.length ||
+    installedUnconfigured.length ||
+    installedUnknown.length ||
+    brokenOther.length
+  ) {
     const askConfigure = needsAdapter.length
       ? `检测到本机已装 ${needsAdapter.join('、')}，还差轻量连接组件；先用大白话询问用户是否同意由你直接补装接入。`
-      : installedUnready.length
-        ? `检测到本机已装 ${installedUnready.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
-        : `检测到 ${brokenOther.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`;
+      : installedEnvGap.length
+        ? `检测到本机已装 ${installedEnvGap.join('、')} 且当前终端已有凭证环境变量，但运行中的守护进程尚未继承；先重启守护进程后即可使用。`
+        : installedUnconfigured.length && installedUnknown.length
+          ? `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录或未配第三方接口，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号、直接试跑确认，还是把第三方接口地址和密钥发给你代配。`
+          : installedUnconfigured.length
+            ? `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
+            : installedUnknown.length
+              ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
+              : `检测到 ${brokenOther.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`;
     return {
       mode: 'configure',
       icebreaker: null,

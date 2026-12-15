@@ -10,7 +10,7 @@ export function helpText() {
     'hbus (Harness Bus) — 本地原生 Harness 协作总线',
     '',
     '高频协作:',
-    '  hbus list [-C|--cwd <dir>] [--json]             查看已就绪/未安装原生工具、推荐角色与当前目录会话',
+    '  hbus list [-C|--cwd <dir>] [--json]             查看已安装/未安装原生工具、推荐角色与当前目录会话',
     '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
     '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --worktree|--no-worktree --base <ref> --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
     '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
@@ -121,7 +121,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus list [-C|--cwd <dir>] [--json]
 
 说明:
-  列出已就绪/未安装的原生工具、推荐角色、当前目录会话与已配置渠道。
+  列出已安装/未安装的原生工具、推荐角色、当前目录会话与已配置渠道（登录与渠道可用性请以 hbus auth 为准）。
   不接受位置参数；-C 指定工作目录（也可用环境变量 HBUS_CWD）。`,
 
   models: `hbus models — 查看原生工具支持的模型

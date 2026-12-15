@@ -199,7 +199,11 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
   const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
   const broken = cliStatus.filter((c) => !c.installed && c.broken);
   const missing = cliStatus.filter((c) => !c.installed && !c.broken).map((c) => c.type);
-  const lines = [`已就绪工具 (${installed.length}): ${installed.length ? installed.join(', ') : emptyReady}`];
+  const lines = [
+    installed.length
+      ? `已安装工具 (${installed.length}): ${installed.join(', ')}（登录与渠道可用性请以 "hbus auth" 或已配置渠道为准）`
+      : `已安装工具 (0): ${emptyReady}`,
+  ];
   if (broken.length) {
     lines.push(`安装不完整工具 (${broken.length}): ${broken.map((c) => c.type).join(', ')}`);
     if (withBrokenHints) {
@@ -210,13 +214,41 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
   return lines;
 }
 
+function formatFileBytes(bytes) {
+  const n = Number(bytes ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KiB`;
+  return `${Math.round(n)} B`;
+}
+
+function formatSkippedLargeFileLines(skippedLargeFiles, slotPath = null, ref = '') {
+  const skipped = Array.isArray(skippedLargeFiles) ? skippedLargeFiles : [];
+  if (!skipped.length) return [];
+  const lines = [
+    `已跳过未纳入快照的大文件 (超过 5 MiB，共 ${skipped.length} 个):`,
+    ...skipped.map((f) => `  ! ${f.path}  (${formatFileBytes(f.bytes)})`),
+  ];
+  const where = slotPath ? `隔离房间目录（${slotPath}）` : '隔离房间目录';
+  const discardCmd = ref ? `hbus thread discard ${ref}` : 'hbus thread discard <topic|key>';
+  lines.push(`提示: 以上新文件未纳入 Git 快照，保留在${where}中；如需保留请先手动取出，再执行 "${discardCmd}" 清理房间。`);
+  return lines;
+}
+
 function formatIsoStateLabel(iso) {
   if (!iso || iso.mode !== 'worktree') return '';
   const portTag = iso.ports ? ` :${iso.ports.start}-${iso.ports.end}` : '';
   if (iso.state === 'conflicted') return `隔离·冲突(${iso.conflicts?.length ?? 0})${portTag}`;
   if (iso.state === 'pending_review') {
     const n = iso.lastDiff?.changedFiles ?? 0;
-    return `${n > 0 ? `隔离·待验收(${n}文件)` : '隔离·待验收(无改动)'}${portTag}`;
+    const skippedCount = iso.lastDiff?.skippedLargeFiles?.length ?? 0;
+    const detail =
+      n > 0
+        ? `${n}文件${skippedCount > 0 ? `+${skippedCount}大文件` : ''}`
+        : skippedCount > 0
+          ? `${skippedCount}大文件未入快照`
+          : '无改动';
+    return `隔离·待验收(${detail})${portTag}`;
   }
   if (iso.state === 'active') return `隔离·施工中${portTag}`;
   return '隔离·待重铺';
@@ -231,10 +263,15 @@ export function formatIsoTurnLine(iso, target = null) {
   if (!d) return `隔离房间: ${formatIsoStateLabel(iso)}`;
   const ref = target ? ` ${target}` : '';
   const dep = iso.dependencyNotice ? ` | ${iso.dependencyNotice}` : '';
+  const skippedCount = d.skippedLargeFiles?.length ?? 0;
   if (!d.hasChanges) {
+    if (skippedCount > 0) {
+      return `隔离房间: 净改动为空，但有 ${skippedCount} 个超过 5 MiB 的新文件未纳入快照（查看: hbus thread diff${ref} / 放弃: hbus thread discard${ref}）${dep}`;
+    }
     return `隔离房间: 净改动为空（未改动文件）（拆除空闲房间: hbus thread discard${ref}）${dep}`;
   }
-  const summary = `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})`;
+  const skippedPart = skippedCount > 0 ? `，另有 ${skippedCount} 个大文件未纳入快照` : '';
+  const summary = `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})${skippedPart}`;
   return `隔离房间: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}`;
 }
 
@@ -717,7 +754,9 @@ export function formatThreadDetail(t) {
       lines.push(`共享依赖快捷链接: ${iso.linkedDirs.join(', ')} (只读约定)`);
     }
     if (iso.lastDiff) {
-      lines.push(`最近净改动: ${iso.lastDiff.changedFiles} 个文件 (+${iso.lastDiff.addedLines}/-${iso.lastDiff.deletedLines})`);
+      const skippedCount = iso.lastDiff.skippedLargeFiles?.length ?? 0;
+      const skippedTag = skippedCount > 0 ? `，另有 ${skippedCount} 个大文件未纳入快照` : '';
+      lines.push(`最近净改动: ${iso.lastDiff.changedFiles} 个文件 (+${iso.lastDiff.addedLines}/-${iso.lastDiff.deletedLines})${skippedTag}`);
     }
     if (iso.conflicts?.length) {
       lines.push(`待解冲突: ${iso.conflicts.join(', ')}`);
@@ -743,8 +782,11 @@ export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd(
     `净改动: ${res.changedFiles} 个文件 (+${res.addedLines}/-${res.deletedLines})`,
   ];
   if (res.dependencyNotice) lines.push(`依赖提醒: ${res.dependencyNotice}`);
+  const ref = threadCommandRef(res, invokeCwd);
+  const skippedLines = formatSkippedLargeFileLines(res.skippedLargeFiles, res.slotPath, ref);
   if (!res.hasChanges) {
     lines.push('(相对起点快照无净改动)');
+    if (skippedLines.length) lines.push('', ...skippedLines);
     return lines.join('\n');
   }
   lines.push('', '改动文件:');
@@ -753,11 +795,13 @@ export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd(
     const statStr = f.binary ? '(binary)' : `+${f.added}/-${f.deleted}`;
     lines.push(`  ${f.status}  ${renameStr}  ${statStr}`);
   }
+  if (skippedLines.length) {
+    lines.push('', ...skippedLines);
+  }
   if (res.patch) {
     lines.push('', '差异内容:', res.patch);
   }
   if (res.patchTruncated) {
-    const ref = threadCommandRef(res, invokeCwd);
     const baseRef = res.baseCommit ? ` ${res.baseCommit}` : '';
     lines.push(
       isFull
@@ -771,6 +815,9 @@ export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd(
 export function formatThreadAbsorb(res, { invokeCwd = process.cwd() } = {}) {
   if (!res) return '收编未返回结果。';
   const label = res.topic || res.thread;
+  const ref = threadCommandRef(res, invokeCwd);
+  const skipped = res.skippedLargeFiles ?? res.diff?.skippedLargeFiles ?? [];
+  const skippedLines = formatSkippedLargeFileLines(skipped, res.slotPath, ref);
   if (res.conflicted) {
     const lines = [
       `=== 隔离收编发现冲突（流派 A：已交回主目录就地解决）: ${label} ===`,
@@ -779,16 +826,36 @@ export function formatThreadAbsorb(res, { invokeCwd = process.cwd() } = {}) {
     if (res.conflictMessages?.length) {
       lines.push('', '冲突详情:', ...res.conflictMessages.map((m) => `  - ${m}`));
     }
+    if (skippedLines.length) lines.push('', ...skippedLines);
     if (res.dependencyNotice) lines.push('', `依赖提醒: ${res.dependencyNotice}`);
     if (res.hint) lines.push('', res.hint);
-    const ref = threadCommandRef(res, invokeCwd);
     if (ref) lines.push(`清理命令: hbus thread discard ${ref}`);
     return lines.join('\n');
   }
   if (!res.changed) {
+    if (skippedLines.length && res.tornDown === false) {
+      const lines = [
+        `隔离房间无快照内净改动，但检测到 ${skipped.length} 个超过 5 MiB 的新文件未纳入快照，已保留隔离房间未拆除: ${label}`,
+        ...(res.slotPath ? [`房间目录: ${res.slotPath}`] : []),
+        '',
+        ...skippedLines,
+      ];
+      return lines.join('\n');
+    }
     return `隔离房间无净改动，已自动拆除房间: ${label}（主目录未变动）。`;
   }
   const d = res.diff;
+  if (skippedLines.length && res.tornDown === false) {
+    const lines = [
+      `已将快照内净改动收编至主目录当前分支工作区，但隔离房间仍有 ${skipped.length} 个超过 5 MiB 的新文件未纳入快照，已保留隔离房间未拆除: ${label}`,
+      `合入净改动: ${d?.changedFiles ?? 0} 个文件 (+${d?.addedLines ?? 0}/-${d?.deletedLines ?? 0})`,
+      ...(res.slotPath ? [`房间目录: ${res.slotPath}`] : []),
+      ...(res.dependencyNotice ? [`依赖提醒: ${res.dependencyNotice}`] : []),
+      '',
+      ...skippedLines,
+    ];
+    return lines.join('\n');
+  }
   const lines = [
     `已无痕收编至主目录当前分支工作区，并拆除隔离房间: ${label}`,
     `合入净改动: ${d?.changedFiles ?? 0} 个文件 (+${d?.addedLines ?? 0}/-${d?.deletedLines ?? 0})`,

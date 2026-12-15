@@ -252,15 +252,26 @@ export function sameRoom(a: ThreadItem, b: ThreadItem | undefined) {
     a.isolation?.createdAt === b.isolation?.createdAt;
 }
 
+export function formatFileBytes(bytes: number | null | undefined): string {
+  const n = Number(bytes ?? 0);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MiB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KiB`;
+  return `${Math.round(n)} B`;
+}
+
 export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): IsolationBadgeInfo | null {
   if (!iso || iso.mode !== 'worktree') return null;
   const hasActiveRoom = activeRoom(iso);
   const portText = iso.ports ? `:${iso.ports.start}-${iso.ports.end}` : null;
   const lastDiff = iso.lastDiff ?? null;
+  const skippedCount = lastDiff?.skippedLargeFiles?.length ?? 0;
   const diffText = lastDiff
     ? lastDiff.hasChanges
-      ? `${lastDiff.changedFiles} 文件 (+${lastDiff.addedLines}/-${lastDiff.deletedLines})`
-      : '无净改动'
+      ? `${lastDiff.changedFiles} 文件 (+${lastDiff.addedLines}/-${lastDiff.deletedLines})${skippedCount > 0 ? ` · 含 ${skippedCount} 大文件` : ''}`
+      : skippedCount > 0
+        ? `${skippedCount} 个大文件未入快照`
+        : '无净改动'
     : null;
 
   let tone: IsolationTone = 'muted';
@@ -274,7 +285,13 @@ export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): I
     if (lastDiff?.hasChanges) {
       tone = 'warn';
       shortLabel = '待收编';
-      label = `隔离 · 待收编 (${lastDiff.changedFiles} 文件)`;
+      label = skippedCount > 0
+        ? `隔离 · 待收编 (${lastDiff.changedFiles} 文件 + ${skippedCount} 大文件)`
+        : `隔离 · 待收编 (${lastDiff.changedFiles} 文件)`;
+    } else if (skippedCount > 0) {
+      tone = 'warn';
+      shortLabel = '大文件';
+      label = `隔离 · 含大文件 (${skippedCount})`;
     } else {
       tone = 'muted';
       shortLabel = '隔离';

@@ -71,6 +71,9 @@ export function viewIsolation(isolation) {
 
 export function compactDiffSummary(diff) {
   if (!diff) return null;
+  const skippedLargeFiles = Array.isArray(diff.skippedLargeFiles)
+    ? diff.skippedLargeFiles.slice(0, 30).map((f) => ({ path: f.path, bytes: Number(f.bytes ?? 0) }))
+    : [];
   return {
     hasChanges: Boolean(diff.hasChanges),
     changedFiles: Number(diff.changedFiles ?? 0),
@@ -79,6 +82,7 @@ export function compactDiffSummary(diff) {
     hasUntracked: Boolean(diff.hasUntracked),
     dependencyManifests: Array.isArray(diff.dependencyManifests) ? [...diff.dependencyManifests] : [],
     files: Array.isArray(diff.files) ? diff.files.slice(0, 30) : [],
+    ...(skippedLargeFiles.length ? { skippedLargeFiles } : {}),
   };
 }
 
@@ -402,9 +406,12 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
         includePatch: false,
         excludePaths: iso.linkedDirs ?? [],
       });
-      if (diff.hasChanges) {
+      if (diff.hasChanges || (diff.skippedLargeFiles?.length ?? 0) > 0) {
+        const detail = diff.hasChanges
+          ? `未收编的净改动（${diff.changedFiles} 个文件）`
+          : `未纳入快照的大文件（${diff.skippedLargeFiles.length} 个）`;
         throw new Error(
-          `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（absorb）或放弃（discard）后再开启新基线`,
+          `当前隔离房间仍有${detail}，请先处理（absorb / 取出大文件）或放弃（discard）后再开启新基线`,
         );
       }
       await stopAgent();
@@ -572,6 +579,7 @@ export async function diffRoom(ws, th, { maxDiffChars = 8_000, includePatch = tr
       patch: '',
       patchTruncated: false,
       patchOmittedChars: 0,
+      skippedLargeFiles: [],
     };
   }
   const snapBase = iso.baseCommit;
@@ -663,6 +671,9 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       beforeWriteHook,
     });
     const summary = compactDiffSummary(res.diff);
+    const skippedLargeFiles = Array.isArray(res.diff?.skippedLargeFiles)
+      ? res.diff.skippedLargeFiles.map((f) => ({ path: f.path, bytes: Number(f.bytes ?? 0) }))
+      : [];
     const depManifests = summary.dependencyManifests;
     const depNotice =
       depManifests.length > 0
@@ -679,14 +690,42 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
         absorbed: false,
         res,
         summary,
+        skippedLargeFiles,
         depManifests,
         depNotice,
       };
     }
-    return { absorbed: true, res, summary, depManifests, depNotice };
+    if (skippedLargeFiles.length > 0) {
+      iso.state = 'pending_review';
+      iso.lastDiff = summary;
+      iso.conflicts = [];
+      onTouch?.();
+      persist();
+    }
+    return { absorbed: true, res, summary, skippedLargeFiles, depManifests, depNotice };
   });
 
   if (merged.absorbed) {
+    if (merged.skippedLargeFiles.length > 0) {
+      const hint = `隔离房间中存在 ${merged.skippedLargeFiles.length} 个超过 5 MiB 未纳入 Git 快照的新文件，已保留隔离房间目录（${iso.slotPath}）未拆除，请先从该目录手动取出所需文件后再运行 hbus thread discard 清理房间。`;
+      return {
+        ok: true,
+        absorbed: true,
+        changed: merged.res.changed,
+        conflicted: false,
+        conflicts: [],
+        conflictMessages: [],
+        tornDown: false,
+        slotPath: iso.slotPath,
+        skippedLargeFiles: merged.skippedLargeFiles,
+        warnings: [],
+        diff: merged.summary,
+        dependencySyncRequired: merged.depManifests.length > 0,
+        dependencyManifests: merged.depManifests,
+        ...(merged.depNotice ? { dependencyNotice: merged.depNotice } : {}),
+        hint,
+      };
+    }
     await stopAgent();
     const cleanupWarnings = await runCleanupHookIfConfigured(ws, iso, {
       hookEnv,
@@ -737,6 +776,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
     conflicts: merged.res.conflicts,
     conflictMessages: merged.res.conflictMessages,
     tornDown: false,
+    ...(merged.skippedLargeFiles.length ? { slotPath: iso.slotPath, skippedLargeFiles: merged.skippedLargeFiles } : {}),
     diff: merged.summary,
     dependencySyncRequired: merged.depManifests.length > 0,
     dependencyManifests: merged.depManifests,

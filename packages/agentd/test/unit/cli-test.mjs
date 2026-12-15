@@ -550,8 +550,9 @@ await withTmp('hbus-drift-', async (driftHome) => {
     providers: [],
   });
   check(
-    'formatList clearly separates installed/missing CLIs, surfaces thread context percentage, and links routing guide',
-    listFormatted.includes('已就绪工具 (2): claude, qoder') &&
+    'formatList clearly separates installed/missing CLIs, reminds auth/channel readiness, surfaces thread context percentage, and links routing guide',
+    listFormatted.includes('已安装工具 (2): claude, qoder') &&
+      listFormatted.includes('hbus auth') &&
       listFormatted.includes('未安装工具 (1): codex') &&
       listFormatted.includes('ctx=76%') &&
       listFormatted.includes('references/routing.md 第三、四节'),
