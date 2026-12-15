@@ -5,13 +5,101 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_macos:
+        description: 'Include macOS cross-platform gate'
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+      site: ${{ steps.detect.outputs.site }}
+      cross_os: ${{ steps.detect.outputs.cross_os }}
+    steps:
+      - name: Checkout repository for change detection
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: Classify changed paths and target OS matrix
+        id: detect
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RUN_MACOS: ${{ inputs.run_macos }}
+          PR_HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos') }}
+        run: |
+          code="true"
+          site="true"
+          if [ "$EVENT_NAME" = "pull_request" ] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            mapfile -t files < <(git diff --name-only HEAD^1 HEAD)
+            if [ "${#files[@]}" -gt 0 ]; then
+              code="false"
+              site="false"
+              for f in "${files[@]}"; do
+                if [[ "$f" =~ ^(site/|assets/|scripts/build-site\.mjs$|packages/catalog/) ]]; then
+                  site="true"
+                fi
+                if [[ ! "$f" =~ ^(README(\.en)?\.md|SETUP_FOR_AI\.md|AGENTS\.md|LICENSE|report\.md|reports/.*|site/.*|assets/.*|\.github/.*\.md)$ ]]; then
+                  code="true"
+                fi
+              done
+            fi
+          fi
+
+          if [ "$EVENT_NAME" = "push" ] || [ "$PR_HAS_MACOS_LABEL" = "true" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_RUN_MACOS" != "false" ]; }; then
+            cross_os='["windows-latest","macos-latest"]'
+          else
+            cross_os='["windows-latest"]'
+          fi
+
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          echo "cross_os=$cross_os" >> "$GITHUB_OUTPUT"
+          echo "Detected: event=$EVENT_NAME code=$code site=$site cross_os=$cross_os"
+
+  docs-site-gate:
+    name: Docs & Landing Site Gate
+    needs: changes
+    if: needs.changes.outputs.code != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Lint repository
+        run: npm run lint
+
+      - name: Verify workspace version & catalog-derived docs consistency
+        run: npm run release:check
+
+      - name: Build static landing site
+        if: needs.changes.outputs.site == 'true'
+        run: npm run site:build
+
   gate-and-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -41,6 +129,10 @@ jobs:
           npm test -w @harness-bus/web
           npm test -w @harness-bus/backend
 
+      - name: Build static landing site
+        if: needs.changes.outputs.site == 'true'
+        run: npm run site:build
+
       - name: Build and verify standalone release package
         run: |
           npm run release:build
@@ -67,12 +159,14 @@ jobs:
 
   cross-platform-gate:
     name: Cross-Platform Gate (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJson(needs.changes.outputs.cross_os) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
