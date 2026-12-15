@@ -23,6 +23,7 @@ const {
   resolveThread,
 } = await import('../../core/threads/index.mjs');
 const { getAgent } = await import('../../core/pool/index.mjs');
+const { formatIsoTurnLine, formatThreadAbsorb, formatThreadDiff } = await import('../../cli/format.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
 const { threadOps } = await import('../../daemon/ops/threads.mjs');
 const { check } = await import('../lib/scheduler.mjs');
@@ -449,6 +450,84 @@ await withTmp('wt-lifecycle-', async (tmp) => {
 
   await discardThreadWorktree(rDirtyFail.key);
   for (const k of [r.key, rEmpty.key, rDirtyFail.key]) await removeThread(k);
+});
+
+// 3b. Skipped >5 MiB untracked files: visible in diff/turn summary and protected from silent absorb/failure teardown
+await withTmp('wt-large-files-', async (tmp) => {
+  const repo = join(tmp, 'repo');
+  initRepo(repo, { 'README.md': 'base\n' });
+
+  const rLarge = await resolveThread({ cwd: repo, topic: 'large-only', role: 'coder' });
+  const prepLarge = await prepareThreadExecution(rLarge.key);
+  const largePath = join(prepLarge.cwd, 'artifacts', 'weights.bin');
+  mkdirSync(join(prepLarge.cwd, 'artifacts'), { recursive: true });
+  writeFileSync(largePath, Buffer.alloc(5 * 1024 * 1024 + 256, 66));
+
+  const largeDiff = await diffThreadWorktree(rLarge.key);
+  const largeDiffText = formatThreadDiff(largeDiff, { invokeCwd: repo });
+  const largeResetBlocked = await rejectsMatch(() => resetThreadContext(rLarge.key), /未纳入快照的大文件/);
+  check(
+    'Large-file diff surfaces >5 MiB untracked files even when hasChanges=false and blocks silent reset',
+    largeDiff.hasChanges === false &&
+      largeDiff.skippedLargeFiles.length === 1 &&
+      largeDiff.skippedLargeFiles[0].path === 'artifacts/weights.bin' &&
+      largeDiffText.includes('artifacts/weights.bin') &&
+      largeDiffText.includes('5.0 MiB') &&
+      largeDiffText.includes(prepLarge.cwd) &&
+      largeDiffText.includes('hbus thread discard large-only') &&
+      largeResetBlocked,
+    JSON.stringify({ skipped: largeDiff.skippedLargeFiles, text: largeDiffText }),
+  );
+
+  // Failure path must NOT auto-clean a room containing skipped large files
+  const failedTurnIso = await finishThreadIsolationTurn(rLarge.key, { ok: false, error: new Error('turn failed after generating asset') });
+  const failedTurnLine = formatIsoTurnLine(failedTurnIso, 'large-only');
+  check(
+    'Failure turn with only >5 MiB untracked file preserves room (autoCleaned=false) and warns in turn summary',
+    failedTurnIso?.autoCleaned === false &&
+      failedTurnIso?.state === 'pending_review' &&
+      failedTurnIso?.diff?.skippedLargeFiles?.length === 1 &&
+      existsSync(largePath) &&
+      failedTurnLine.includes('超过 5 MiB') &&
+      failedTurnLine.includes('hbus thread diff large-only'),
+    JSON.stringify({ failedTurnIso, failedTurnLine }),
+  );
+
+  // Absorb with ONLY >5 MiB untracked file must NOT silently tear down the room
+  const absorbLargeOnly = await absorbThreadWorktree(rLarge.key);
+  const absorbLargeOnlyText = formatThreadAbsorb(absorbLargeOnly, { invokeCwd: repo });
+  check(
+    'Absorb with only >5 MiB untracked file preserves worktree and guides manual extraction before discard',
+    absorbLargeOnly.absorbed === true &&
+      absorbLargeOnly.changed === false &&
+      absorbLargeOnly.tornDown === false &&
+      absorbLargeOnly.skippedLargeFiles?.length === 1 &&
+      existsSync(largePath) &&
+      absorbLargeOnlyText.includes('artifacts/weights.bin') &&
+      absorbLargeOnlyText.includes(prepLarge.cwd) &&
+      absorbLargeOnlyText.includes('hbus thread discard large-only'),
+    JSON.stringify({ absorbLargeOnly, absorbLargeOnlyText }),
+  );
+
+  // Hybrid: small tracked edit + >5 MiB untracked file -> merges small edit to main AND preserves room for large file
+  writeFileSync(join(prepLarge.cwd, 'README.md'), 'updated-with-asset\n', 'utf8');
+  const absorbHybrid = await absorbThreadWorktree(rLarge.key);
+  const absorbHybridText = formatThreadAbsorb(absorbHybrid, { invokeCwd: repo });
+  check(
+    'Absorb with tracked edit plus >5 MiB untracked file merges edit to main while keeping worktree intact for large file',
+    absorbHybrid.absorbed === true &&
+      absorbHybrid.changed === true &&
+      absorbHybrid.tornDown === false &&
+      readNorm(join(repo, 'README.md')) === 'updated-with-asset\n' &&
+      existsSync(largePath) &&
+      absorbHybridText.includes('artifacts/weights.bin') &&
+      absorbHybridText.includes('hbus thread discard large-only'),
+    JSON.stringify({ absorbHybrid, absorbHybridText }),
+  );
+
+  await discardThreadWorktree(rLarge.key);
+  check('Manual discard cleans preserved large-file worktree cleanly', !existsSync(prepLarge.cwd));
+  await removeThread(rLarge.key);
 });
 
 // 4. Mode non-hot-switch guard, non-Git strict rejection, monorepo subdir anchoring, special chars & concurrency

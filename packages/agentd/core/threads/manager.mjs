@@ -782,9 +782,12 @@ async function teardownWorktreeForReset(ws, th, agent) {
   if (!hasMetadata) return false;
   if (hasActiveWorktree(th)) {
     const diff = await diffRoom(ws, th, { includePatch: false });
-    if (diff.hasChanges) {
+    if (diff.hasChanges || (diff.skippedLargeFiles?.length ?? 0) > 0) {
+      const detail = diff.hasChanges
+        ? `未收编的净改动（${diff.changedFiles} 个文件）`
+        : `未纳入快照的大文件（${diff.skippedLargeFiles.length} 个）`;
       throw new Error(
-        `当前隔离房间仍有未收编的净改动（${diff.changedFiles} 个文件），请先收编（hbus thread absorb）或放弃（hbus thread discard）后再重置会话`,
+        `当前隔离房间仍有${detail}，请先处理（hbus thread absorb / 取出大文件）或放弃（hbus thread discard）后再重置会话`,
       );
     }
   }
@@ -845,7 +848,8 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
     }
     const diff = await diffRoom(ws, th, { includePatch: false, persist: () => persistWorkspace(ws) });
     const summary = compactDiffSummary(diff);
-    if ((!ok || cancelled || Boolean(error)) && !diff.hasChanges) {
+    const hasSkippedLargeFiles = (diff.skippedLargeFiles?.length ?? 0) > 0;
+    if ((!ok || cancelled || Boolean(error)) && !diff.hasChanges && !hasSkippedLargeFiles) {
       await teardownRoom(ws, th, {
         stopAgent: () => (agent ? agent.shutdown({ clearQueue: false }).catch(() => {}) : Promise.resolve()),
         persist: () => persistWorkspace(ws),
@@ -1182,7 +1186,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       } catch {
         return;
       }
-      if (probe.active && (!probe.hasChanges || probe.conflicted)) {
+      const hasSkippedLargeFiles = (probe.skippedLargeFiles?.length ?? 0) > 0;
+      if (probe.active && ((!probe.hasChanges && !hasSkippedLargeFiles) || probe.conflicted)) {
         const detail = probe.conflicted
           ? `超过冷却期且与主目录产生冲突 (${probe.conflicts.slice(0, 5).join(', ')})，自动清理过期隔离房间`
           : '超过冷却期且净改动为空，自动清理空置隔离房间';

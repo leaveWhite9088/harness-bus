@@ -17,12 +17,12 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 二、高频协作命令
 
-1. **查看已就绪工具、模型与会话**
+1. **查看已安装工具、模型与会话**
    ```bash
-   hbus list [-C <目录>]                          # 已就绪/未安装 CLI、角色与该目录会话
+   hbus list [-C <目录>]                          # 已安装/未安装 CLI、角色与该目录会话
    hbus models <cli> [--refresh] [--model <id>]   # 探测某工具实际可用模型（含 [默认] 标记）、推理强度与适配渠道
    ```
-   - 派活前先核对 `hbus list` 中的**已就绪工具**，不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
+   - 派活前先核对 `hbus list` 中的**已安装工具**（登录与渠道可用性以 `hbus auth` 或已配置渠道为准），不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
 2. **单路派活（支持命名会话续聊）**
    ```bash
    hbus run [-C <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--provider <id>|--native] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"

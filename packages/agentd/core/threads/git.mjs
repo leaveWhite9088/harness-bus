@@ -749,7 +749,13 @@ export async function probeReadOnlyMergeConflict({
       extraEnv: roEnv,
     });
     if (!diff.hasChanges) {
-      return { hasChanges: false, conflicted: false, conflicts: [], changedFiles: 0 };
+      return {
+        hasChanges: false,
+        conflicted: false,
+        conflicts: [],
+        changedFiles: 0,
+        skippedLargeFiles: diff.skippedLargeFiles ?? [],
+      };
     }
     const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot, env: roEnv });
     const headCommit = headRes.stdout.trim();
@@ -771,6 +777,7 @@ export async function probeReadOnlyMergeConflict({
       conflicted: mergeRes.code === 1,
       conflicts: parsed.conflicts,
       changedFiles: diff.changedFiles,
+      skippedLargeFiles: diff.skippedLargeFiles ?? [],
     };
   } finally {
     safeRmDir(tmpObjDir);
