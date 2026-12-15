@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
   <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?style=flat&amp;color=2c5896&amp;label=npm" alt="npm version" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53?style=flat" alt="Node.js 22+" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22.12-2d7a53?style=flat" alt="Node.js 22.12+" /></a>
   <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2c5896?style=flat" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="macOS, Windows, and Linux" />
 </p>
@@ -79,10 +79,11 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 - **按需命名会话，同主题不失忆**：同一主题跨轮无缝续聊并稳稳命中上游提示词缓存；临时任务自动开干净临时会话并发，互不串扰。
 - **中转渠道一次配置，跨多端无痕注入**：进程级环境变量与隔离目录注入，**绝不改写你的宿主全局配置**，API Key 私有权限落盘且接口绝不回显明文。
-- **内置专业角色按需加载**：审查、排障、架构、写码等 6 套内置角色由后台直接喂给执行者，不占总控上下文；也支持用个人 Markdown 文件一键导入自定义角色。
+- **内置专业角色按需加载**：独立论证、审查、排障、架构、写码、验收与调研共 7 套内置角色由后台直接提供给执行者，不占总控上下文；也支持用个人 Markdown 文件一键导入自定义角色。
 - **原生协议直连与异常自愈**：ACP / RPC 直连并自动对齐无头权限与思考格式，内置上游重连透视、有界熔断自愈与子进程整树回收，告别卡死与孤儿进程。
 - **权限门禁与防套娃熔断**：受管子代理自带一次性令牌、工作区符号链接边界锁与递归环路检测；守护进程崩溃重启后只记中断回执，**绝不静默重跑改乱代码**。
 - **个人偏好永不覆盖，随时一秒无痕卸载**：在技能目录 `references/custom.md` 写下个人派活偏好，升级永远保留；不想用了执行 `hbus uninstall` 即可无痕退出。
+- **兼顾代码协作与科研核查**：除了协作写代码和并行审查，Harness Bus 同样适合科研论证核查、实验方案复核、跨视角调研以及配合各工具自带的多模态能力，并内置了常见模型的协作特点、按工具定制的主控自检提醒与评测防改纪律。它定位为轻量通用的多模型协作总线，不是一键写论文的自动化科研框架。
 
 ---
 
@@ -90,7 +91,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 <a id="supported-clis"></a>
 
-通过零内部依赖的可插拔驱动层原生直连，按厂商独立演进、持续接入新工具——以下均已实测验证：
+通过零内部依赖的可插拔驱动层原生直连，按厂商独立演进并持续接入新工具，下面列出当前支持的原生 CLI（徽章显示推荐版本，各工具最近一次真机验证记录见 `packages/catalog/clis.json` 的 `verified` 字段）：
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
@@ -115,14 +116,14 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 <a id="cli-matrix"></a>
 
 <details>
-<summary><strong>展开已验证原生 CLI 版本、安装与登录命令速查</strong></summary>
+<summary><strong>展开原生 CLI 推荐版本、安装与登录命令速查</strong></summary>
 
 <br />
 
-> 安装 `hbus` 后亦可随时运行 `hbus doctor` 实时对比本机版本与官方已验证基线。
+> 安装 `hbus` 后可随时运行 `hbus doctor` 对比本机版本与官方推荐版本；各工具最近一次真机实测记录保存在 `packages/catalog/clis.json` 的 `verified` 字段。
 
 <!-- BEGIN:CLI_MATRIX -->
-| 命令 | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |
+| 命令 | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
 | --- | --- | --- | --- | --- |
 | `claude` | Claude Code | `2.1.346`（适配器 `0.117.1`） | `npm install -g @agentclientprotocol/claude-agent-acp@0.117.1 @anthropic-ai/claude-code@2.1.346` | `claude auth login` |
 | `codex` | Codex | `2.14.1` | `npm install -g @agentclientprotocol/codex-acp@2.14.1`（官方登录建议同装 `@openai/codex`） | `codex login` |
@@ -150,7 +151,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 请帮我全局安装 npm 包 "@leavewhite9088/harness-bus"，并按包内 SETUP_FOR_AI.md 完成初始化。
 ```
 
-手动安装也只需两行命令（前置条件：[Node.js 22+](https://nodejs.org) 及本机已登录的任意一款或多款原生 CLI）：
+手动安装也只需两行命令（前置条件：[Node.js 22.12+](https://nodejs.org) 及本机已登录的任意一款或多款原生 CLI）：
 
 ```bash
 npm install -g @leavewhite9088/harness-bus   # 1. 全局安装公开单包（命令简写为 hbus）
@@ -161,6 +162,7 @@ hbus init                                    # 2. 体检本机 CLI、分发渐�
 
 - *“先让 Claude Code 用 Opus 5.5 写架构和模块设计，再交给 Codex 用 ChatGPT Sol 6.2（High 思考）去实现，接着让 DeepSeek 用 DeepSeek 4.1 Flash 审查一遍；有需要改的地方就按审查意见接着迭代，全部搞定后再把实现和审核结果汇总汇报给我。”*
 - *“接着之前聊的那个防竞态工作继续，让 Codex（ChatGPT Sol 6.2 High）把并发边界单测补齐，再叫 Claude Code（Opus 5.5）复核一遍。”*
+- *“我手头有一个实验结论，在同一测试集上反复调参 20 次后准确率比基线高了 3 个百分点，因此认为新方法泛化更好。请开两个干净的新会话，让两款不同模型各自独立核查，不要透露我的判断也不要互传意见，其中一位专门查前提和评测口径漏洞，另一位专门找替代解释并给出低成本补充实验，最后把双方结论对照汇总给我。”*
 
 <details>
 <summary><strong>展开常用终端命令速查</strong>（日常可由 AI 代劳，也支持手动调度与运维）</summary>

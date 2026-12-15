@@ -147,7 +147,7 @@ function deriveGroups(raw) {
 
 export function renderCliMatrixMarkdown(catalog = []) {
   const header = [
-    '| CLI | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |',
+    '| CLI | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |',
     '| --- | --- | --- | --- | --- |',
   ];
   const rows = catalog.map((entry) => {
@@ -222,8 +222,8 @@ function renderReadmeMatrix(raw, lang = 'zh') {
   const clis = orderedClis(raw, 'showcaseOrder');
   const header =
     lang === 'en'
-      ? ['| CLI | Tool | Verified Version | Recommended Install | Login |', '| --- | --- | --- | --- | --- |']
-      : ['| 命令 | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |', '| --- | --- | --- | --- | --- |'];
+      ? ['| CLI | Tool | Recommended Version | Recommended Install | Login |', '| --- | --- | --- | --- | --- |']
+      : ['| 命令 | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |', '| --- | --- | --- | --- | --- |'];
   const rows = clis.map((c) => {
     const info = describeCliInstall(c);
     const { version, adapterVersion } = cliHeadlineVersion(c);
@@ -325,7 +325,7 @@ function renderSkillOriginRule(raw, g) {
 
 function renderSkillOpsSummary(g) {
   const devList = g.deviceSupported.map((t) => `\`${t}\``).join('/');
-  return `- \`hbus init\`（自动体检 ${g.total} 款原生 CLI 并向本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**分发技能）/ \`hbus thread recover <topic|key>\` / \`hbus doctor [--probe [cli]] [--json]\`（查看 ${g.total} 款工具本机版本、官方已验证版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ \`hbus auth [cli...]\`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 \`hbus auth login|status|wait|cancel <cli>\`（仅在用户明确要求时，对 ${devList} 发起设备码交接并两步收口，详见 \`references/playbooks.md\`）/ \`hbus logs [-n <N>]\`（守护进程未启动时也可离线直读本地 \`agentd.log\` 末尾而不拉起进程）/ \`hbus restart\` / \`hbus stop\` / \`hbus uninstall [--force]\`（默认保留已修改的 \`custom.md\`）；`;
+  return `- \`hbus init\`（自动体检 ${g.total} 款原生 CLI 并向本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**分发技能）/ \`hbus thread recover <topic|key>\` / \`hbus doctor [--probe [cli]] [--json]\`（查看 ${g.total} 款工具本机版本、推荐版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ \`hbus auth [cli...]\`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 \`hbus auth login|status|wait|cancel <cli>\`（仅在用户明确要求时，对 ${devList} 发起设备码交接并两步收口，详见 \`references/playbooks.md\`）/ \`hbus logs [-n <N>]\`（守护进程未启动时也可离线直读本地 \`agentd.log\` 末尾而不拉起进程）/ \`hbus restart\` / \`hbus stop\` / \`hbus uninstall [--force]\`（默认保留已修改的 \`custom.md\`）；`;
 }
 
 function updateSkillFrontmatter(text, raw) {

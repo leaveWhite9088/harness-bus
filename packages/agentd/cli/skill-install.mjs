@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSkillTargetSpecs } from '@harness-bus/catalog';
 import { atomicWriteText } from './common.mjs';
@@ -11,6 +11,46 @@ export const ROUTING_SOURCE = join(HERE, 'skill', 'references', 'routing.md');
 export const PLAYBOOKS_SOURCE = join(HERE, 'skill', 'references', 'playbooks.md');
 export const CUSTOM_SOURCE = join(HERE, 'skill', 'references', 'custom.md');
 const SKILL_NAME = 'harness-bus';
+const HOST_SELF_CHECK_MARKER = '<!-- HOST_SELF_CHECK -->';
+const MODEL_OVERRIDE_NOTE = '如果当前通过第三方渠道切换了其他模型，以实际运行的模型为准，关键任务前对照 `references/routing.md` 第三、四节校准判断。';
+const NEUTRAL_SELF_CHECK =
+  '> **主控自检提醒** 开展关键论证、方案拍板或异构复核前，请按当前实际运行的模型查阅 `references/routing.md` 第三、四节校准判断，把已经核实的事实和尚未验证的推断分开说明。';
+const HOST_SELF_CHECKS = Object.freeze({
+  agy: `> **主控自检提醒（Antigravity / Gemini 常见主力）** 局部跑通或推进顺畅时先别急着下结论，动笔前亲自核对原始日志、失败条件和反例，重要结论另开干净会话复核。\n> ${MODEL_OVERRIDE_NOTE}`,
+  codex: `> **主控自检提醒（Codex / GPT 常见主力）** 复核与拍板时把有实据且直接影响结果的问题，和低概率边界风险分开看，别忽略时间、算力成本和已经确定的取舍。\n> ${MODEL_OVERRIDE_NOTE}`,
+  claude: `> **主控自检提醒（Claude Code / Claude 常见主力）** 把文字写得顺畅和事实本身是否正确分开看，改码严格守住允许的文件范围，用户提出的修正和反面证据先核实再收口。\n> ${MODEL_OVERRIDE_NOTE}`,
+  dsh: `> **主控自检提醒（DeepSeek Harness / DeepSeek 常见主力）** 给出结论前把推理依据、前置条件和上下游调用链影响补全，避免回答过短漏掉周边约束。\n> ${MODEL_OVERRIDE_NOTE}`,
+  kimi: `> **主控自检提醒（Kimi Code / Kimi 常见主力）** 读完长材料后先把核心结论、原始路径和核对依据收束清楚，避免展开过多细节盖住关键判断。\n> ${MODEL_OVERRIDE_NOTE}`,
+  mcode: `> **主控自检提醒（MiniMax Code / MiniMax 常见主力）** 动手前先锁定方案边界和验收命令，遇到尚未拍板的取舍先回主线确认，交付后核对 \`hbus thread diff\` 和实跑测试。\n> ${MODEL_OVERRIDE_NOTE}`,
+});
+
+function renderSkillForTarget(template, targetId, { neutral = false } = {}) {
+  const raw = String(template ?? '');
+  if (!raw.includes(HOST_SELF_CHECK_MARKER)) return raw;
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const note = !neutral && Object.hasOwn(HOST_SELF_CHECKS, targetId) ? HOST_SELF_CHECKS[targetId] : NEUTRAL_SELF_CHECK;
+  return raw.replace(HOST_SELF_CHECK_MARKER, note.replace(/\n/g, eol));
+}
+
+function canonicalSkillPath(filePath) {
+  let cur = resolve(String(filePath));
+  const tail = [];
+  for (;;) {
+    try {
+      const real = (realpathSync.native ?? realpathSync)(cur);
+      const full = tail.length ? join(real, ...tail.reverse()) : real;
+      return process.platform === 'win32' ? full.toLowerCase() : full;
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) {
+        const full = tail.length ? join(cur, ...tail.reverse()) : cur;
+        return process.platform === 'win32' ? full.toLowerCase() : full;
+      }
+      tail.push(basename(cur));
+      cur = parent;
+    }
+  }
+}
 
 const normalizeText = (text) => String(text ?? '').replace(/\r\n/g, '\n').trim();
 const isCustomized = (text, starterNorm) => {
@@ -118,9 +158,17 @@ export function installSkills({ homeDir = homedir(), env, onlyTargets = null, al
   const customContent = readTextSafe(CUSTOM_SOURCE);
   const starterNorm = customContent === null ? '' : normalizeText(customContent);
   const shouldResetCustom = Boolean(resetCustom || resetRouting);
+  const allTargets = skillTargets(homeDir, resolveEnvForHome(homeDir, env));
+  const pathCounts = new Map();
+  const targetCanonPaths = new Map();
+  for (const t of allTargets) {
+    const key = canonicalSkillPath(t.skillFile);
+    targetCanonPaths.set(t.id, key);
+    pathCounts.set(key, (pathCounts.get(key) ?? 0) + 1);
+  }
   const rows = [];
 
-  for (const t of skillTargets(homeDir, resolveEnvForHome(homeDir, env))) {
+  for (const t of allTargets) {
     if (allow && !allow.has(t.id)) continue;
     const present = isDetected(t);
     if (!present && !all && !allow?.has(t.id)) {
@@ -128,7 +176,9 @@ export function installSkills({ homeDir = homedir(), env, onlyTargets = null, al
       continue;
     }
     const legacyAction = t.legacy ? migrateLegacySkill(t, starterNorm, { migrateCustom: !shouldResetCustom }) : null;
-    const action = writeManagedFile(t.skillFile, content);
+    const collides = (pathCounts.get(targetCanonPaths.get(t.id)) ?? 0) > 1;
+    const renderedSkill = renderSkillForTarget(content, t.id, { neutral: collides });
+    const action = writeManagedFile(t.skillFile, renderedSkill);
     const playbooksAction = writeManagedFile(t.playbooksFile, playbooksContent);
     const routingAction = writeManagedFile(t.routingFile, routingContent);
     let customAction = 'none';

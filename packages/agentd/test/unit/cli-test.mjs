@@ -1,7 +1,7 @@
 import '../lib/isolate.mjs';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -240,20 +240,36 @@ await withTmp('hbus-home-', async (fakeHome) => {
   check('installSkills installs shared (.agents) plus detected clients only', installedIds === 'claude,codex,shared', installedIds);
 
   const claudeDir = join(fakeHome, '.claude', 'skills', 'harness-bus');
+  const codexDir = join(fakeHome, '.codex', 'skills', 'harness-bus');
+  const sharedDir = join(fakeHome, '.agents', 'skills', 'harness-bus');
   const claudeRouting = join(claudeDir, 'references', 'routing.md');
   const claudePlaybooks = join(claudeDir, 'references', 'playbooks.md');
   const claudeCustom = join(claudeDir, 'references', 'custom.md');
+  const skillSrcText = readFileSync(SKILL_SOURCE, 'utf8');
+  const claudeSkillText = readFileSync(join(claudeDir, 'SKILL.md'), 'utf8');
+  const codexSkillText = readFileSync(join(codexDir, 'SKILL.md'), 'utf8');
+  const sharedSkillText = readFileSync(join(sharedDir, 'SKILL.md'), 'utf8');
   check(
-    'installed SKILL.md and references match official sources',
-    [
-      [join(claudeDir, 'SKILL.md'), SKILL_SOURCE],
-      [claudeRouting, ROUTING_SOURCE],
-      [claudePlaybooks, PLAYBOOKS_SOURCE],
-      [claudeCustom, CUSTOM_SOURCE],
-    ].every(([dst, src]) => existsSync(dst) && readFileSync(dst, 'utf8') === readFileSync(src, 'utf8')),
+    'installed SKILL.md renders per-target self-check reminders and references match official sources',
+    skillSrcText.includes('<!-- HOST_SELF_CHECK -->') &&
+      !claudeSkillText.includes('<!-- HOST_SELF_CHECK -->') &&
+      claudeSkillText.includes('Claude Code / Claude 常见主力') &&
+      claudeSkillText.includes('以实际运行的模型为准') &&
+      !codexSkillText.includes('<!-- HOST_SELF_CHECK -->') &&
+      codexSkillText.includes('Codex / GPT 常见主力') &&
+      codexSkillText.includes('以实际运行的模型为准') &&
+      !sharedSkillText.includes('<!-- HOST_SELF_CHECK -->') &&
+      sharedSkillText.includes('> **主控自检提醒** 开展关键论证') &&
+      !sharedSkillText.includes('常见主力') &&
+      [
+        [claudeRouting, ROUTING_SOURCE],
+        [claudePlaybooks, PLAYBOOKS_SOURCE],
+        [claudeCustom, CUSTOM_SOURCE],
+      ].every(([dst, src]) => existsSync(dst) && readFileSync(dst, 'utf8') === readFileSync(src, 'utf8')),
     claudeDir,
   );
 
+  writeFileSync(join(claudeDir, 'SKILL.md'), '# Stale Skill\n', 'utf8');
   writeFileSync(claudeRouting, '# Stale Routing\n', 'utf8');
   writeFileSync(claudePlaybooks, '# Stale Playbooks\n', 'utf8');
   writeFileSync(claudeCustom, '# My Personal Overrides\n', 'utf8');
@@ -264,6 +280,7 @@ await withTmp('hbus-home-', async (fakeHome) => {
       second.filter((r) => r.playbooksAction === 'updated').length === 3 &&
       second.filter((r) => r.routingAction === 'updated').length === 3 &&
       second.filter((r) => r.customAction === 'kept').length === 3 &&
+      readFileSync(join(claudeDir, 'SKILL.md'), 'utf8') === claudeSkillText &&
       readFileSync(claudeRouting, 'utf8') === readFileSync(ROUTING_SOURCE, 'utf8') &&
       readFileSync(claudePlaybooks, 'utf8') === readFileSync(PLAYBOOKS_SOURCE, 'utf8') &&
       readFileSync(claudeCustom, 'utf8') === '# My Personal Overrides\n',
@@ -349,6 +366,60 @@ await withTmp('hbus-home-', async (fakeHome) => {
     envTargets.length === 13 && missingProvenance.length === 0,
     JSON.stringify({ count: envTargets.length, missingProvenance }),
   );
+
+  // Per-host self-check matrix + path-collision fallback to neutral reminder (env override & symlink)
+  await withTmp('hbus-selfcheck-', async (scHome) => {
+    installSkills({ homeDir: scHome, env: {}, all: true });
+    const byId = new Map(skillTargets(scHome, {}).map((t) => [t.id, readFileSync(t.skillFile, 'utf8')]));
+    const hostSpecificOk = [
+      ['agy', 'Antigravity / Gemini 常见主力'],
+      ['codex', 'Codex / GPT 常见主力'],
+      ['claude', 'Claude Code / Claude 常见主力'],
+      ['dsh', 'DeepSeek Harness / DeepSeek 常见主力'],
+      ['kimi', 'Kimi Code / Kimi 常见主力'],
+      ['mcode', 'MiniMax Code / MiniMax 常见主力'],
+    ].every(([id, marker]) => byId.get(id)?.includes(marker) && byId.get(id)?.includes('以实际运行的模型为准'));
+    const neutralTargetsOk = ['shared', 'opencode', 'pi', 'qoder', 'grok', 'stepcode', 'doubao'].every(
+      (id) => byId.get(id)?.includes('> **主控自检提醒** 开展关键论证') && !byId.get(id)?.includes('常见主力'),
+    );
+    check('installSkills renders target-specific reminders for dedicated clients and neutral reminder for shared/generic tools', hostSpecificOk && neutralTargetsOk);
+
+    await withTmp('hbus-collide-env-', (envColHome) => {
+      const sharedRoot = join(envColHome, '.agents');
+      mkdirSync(sharedRoot, { recursive: true });
+      const collideEnv = { CODEX_HOME: sharedRoot };
+      installSkills({ homeDir: envColHome, env: collideEnv });
+      const sharedAfterAll = readFileSync(join(sharedRoot, 'skills', 'harness-bus', 'SKILL.md'), 'utf8');
+      installSkills({ homeDir: envColHome, env: collideEnv, onlyTargets: ['codex'] });
+      const sharedAfterCodexOnly = readFileSync(join(sharedRoot, 'skills', 'harness-bus', 'SKILL.md'), 'utf8');
+      check(
+        'installSkills degrades colliding env targets (CODEX_HOME -> ~/.agents) to neutral reminder even when installing codex alone',
+        sharedAfterAll.includes('> **主控自检提醒** 开展关键论证') &&
+          !sharedAfterAll.includes('Codex / GPT 常见主力') &&
+          sharedAfterCodexOnly.includes('> **主控自检提醒** 开展关键论证') &&
+          !sharedAfterCodexOnly.includes('Codex / GPT 常见主力'),
+      );
+    });
+
+    await withTmp('hbus-collide-sym-', (symColHome) => {
+      const sharedRoot = join(symColHome, '.agents');
+      mkdirSync(sharedRoot, { recursive: true });
+      let linked = false;
+      try {
+        symlinkSync(sharedRoot, join(symColHome, '.claude'), process.platform === 'win32' ? 'junction' : 'dir');
+        linked = true;
+      } catch {
+      }
+      if (linked) {
+        installSkills({ homeDir: symColHome, env: {} });
+        const symText = readFileSync(join(sharedRoot, 'skills', 'harness-bus', 'SKILL.md'), 'utf8');
+        check(
+          'installSkills detects symlinked target collision and degrades to neutral reminder',
+          symText.includes('> **主控自检提醒** 开展关键论证') && !symText.includes('Claude Code / Claude 常见主力'),
+        );
+      }
+    });
+  });
 });
 
 await withTmp('hbus-drift-', async (driftHome) => {
@@ -479,8 +550,11 @@ await withTmp('hbus-drift-', async (driftHome) => {
     providers: [],
   });
   check(
-    'formatList clearly separates installed/missing CLIs and surfaces thread context percentage',
-    listFormatted.includes('已就绪工具 (2): claude, qoder') && listFormatted.includes('未安装工具 (1): codex') && listFormatted.includes('ctx=76%'),
+    'formatList clearly separates installed/missing CLIs, surfaces thread context percentage, and links routing guide',
+    listFormatted.includes('已就绪工具 (2): claude, qoder') &&
+      listFormatted.includes('未安装工具 (1): codex') &&
+      listFormatted.includes('ctx=76%') &&
+      listFormatted.includes('references/routing.md 第三、四节'),
     listFormatted,
   );
 
@@ -608,8 +682,8 @@ try {
   const listRes = runHbus(['list', '--json']);
   const listJson = listRes.status === 0 ? parseJson(listRes.stdout) : null;
   check(
-    'hbus list --json auto-starts isolated daemon and returns clis, installed/missing availability, and 6 built-in roles',
-    Boolean(listRes.status === 0 && listJson && listJson.clis?.length >= 6 && Array.isArray(listJson.installedClis) && Array.isArray(listJson.missingClis) && Array.isArray(listJson.cliStatus) && listJson.roles?.length >= 6),
+    'hbus list --json auto-starts isolated daemon and returns clis, installed/missing availability, and 7 built-in roles',
+    Boolean(listRes.status === 0 && listJson && listJson.clis?.length >= 6 && Array.isArray(listJson.installedClis) && Array.isArray(listJson.missingClis) && Array.isArray(listJson.cliStatus) && listJson.roles?.length >= 7 && listJson.roles.some((r) => r.id === 'advisor')),
     `${listRes.status}: ${listRes.stderr || listRes.stdout.slice(0, 240)}`,
   );
 

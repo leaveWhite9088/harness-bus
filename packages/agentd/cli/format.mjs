@@ -280,6 +280,7 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
       lines.push(`  - [${state}] ${label} | ${meta} | key=${t.key}`);
     }
   }
+  lines.push('', '提示: 开展关键论证、异构复核或长程任务前，请查阅技能目录中的 references/routing.md 第三、四节。');
   return lines.join('\n');
 }
 

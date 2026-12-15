@@ -22,7 +22,7 @@
 ```bash
 node -v && npm -v
 ```
-- 要求 **Node.js 22+ 且 `npm` 命令可用**。若未安装、版本过低，或本机有 `node` 但缺少 `npm`（未加入 PATH），先暂停并提醒用户修复 Node.js / npm 环境后再继续。
+- 要求 **Node.js 22.12+ 且 `npm` 命令可用**。若未安装、版本过低，或本机有 `node` 但缺少 `npm`（未加入 PATH），先暂停并提醒用户修复 Node.js / npm 环境后再继续。
 
 ### 第 2 步：安装公开 npm 包 `@leavewhite9088/harness-bus`（二选一）
 
@@ -84,7 +84,7 @@ hbus init --json
 | 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
 | 查看/修改会话配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
-| 排查本机环境、12 款 CLI 已验证版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
+| 排查本机环境、12 款 CLI 推荐版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
@@ -94,12 +94,12 @@ hbus init --json
 
 ---
 
-## 12 款原生 CLI 已验证版本与安装速查（自动同步）
+## 12 款原生 CLI 推荐版本与安装速查（自动同步）
 
-> 下表由 `packages/catalog/clis.json` 在发版与门禁阶段自动生成并校验一致性（零手工维护）。已安装 `hbus` 后亦可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本与官方已验证版本的实时对比及精确安装命令。
+> 下表由 `packages/catalog/clis.json` 在发版与门禁阶段自动生成并校验一致性（零手工维护），表中版本号为当前推荐版本，各工具最近一次真机验证记录见同文件的 `verified` 字段。已安装 `hbus` 后也可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本对比及精确安装命令。
 
 <!-- BEGIN:CLI_VERSIONS_TABLE -->
-| CLI | 工具名 | 已验证版本 | 推荐安装命令 / 获取方式 | 登录命令 |
+| CLI | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
 | --- | --- | --- | --- | --- |
 | `mcode` | MiniMax Code | `0.8.8` | `npm install -g @minimax-ai/code@0.8.8` | `mcode login` |
 | `dsh` | DeepSeek Harness | `0.3.0-rc.1` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.1` | `dsh` |

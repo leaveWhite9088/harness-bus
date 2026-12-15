@@ -17,17 +17,32 @@ check('executor base rules cover boundaries and reporting', base.includes('## �
 check('executor base rules warn against hanging dev servers', /--watch|tail -f|长驻进程/.test(base));
 
 const roles = listRoles();
-const expected = ['architect', 'coder', 'debugger', 'researcher', 'reviewer', 'tester'];
-check('six official built-in roles are available', expected.every((id) => roles.some((r) => r.id === id && r.source === 'builtin')), roles.map((r) => r.id).join(', '));
+const expected = ['advisor', 'architect', 'coder', 'debugger', 'researcher', 'reviewer', 'tester'];
+check('seven official built-in roles are available', expected.every((id) => roles.some((r) => r.id === id && r.source === 'builtin')), roles.map((r) => r.id).join(', '));
 
 const rev = getRole('reviewer');
+const adv = getRole('advisor');
+const resRole = getRole('researcher');
 check('reviewer role carries name, description, preferred CLI, cautions, and prompt', Boolean(rev?.name && rev?.role && rev?.type && rev?.cautions && rev?.prompt.length > 40));
-check('all six built-in roles carry concise dispatch cautions', expected.every((id) => Boolean(getRole(id)?.cautions?.length > 10)));
+check(
+  'advisor built-in role omits preset type/model, enforces read-only independent review, and carries dispatch cautions',
+  Boolean(adv && adv.source === 'builtin' && !adv.type && !adv.model && adv.cautions?.length > 10 && adv.prompt.includes('严格只读') && adv.prompt.includes('反例')),
+  JSON.stringify(adv),
+);
+check(
+  'researcher built-in role keeps kimi default and covers literature/experiment source verification',
+  Boolean(resRole && resRole.name === '资料与代码调研员' && resRole.type === 'kimi' && resRole.prompt.includes('实验记录')),
+  JSON.stringify(resRole),
+);
+check('all seven built-in roles carry concise dispatch cautions', expected.every((id) => Boolean(getRole(id)?.cautions?.length > 10)));
 
 const composed = executorRulesFor('reviewer');
 check('executorRulesFor merges base executor rules with role prompt', composed.includes('## 基本边界') && composed.includes(rev.prompt));
 check('executorRulesFor keeps dispatcher cautions out of executor system prompt', !composed.includes(rev.cautions));
-check('executor base rules separate verified facts from unverified claims', base.includes('尚未验证') && base.includes('硬伤'));
+check(
+  'executor base rules enforce evaluation integrity and separate verified facts from unverified claims',
+  base.includes('## 实验与评测纪律') && base.includes('不得修改评测脚本') && base.includes('失败样本') && base.includes('尚未验证') && base.includes('直接影响结果的问题'),
+);
 
 const listRendered = formatList({ clis: ['codex'], roles });
 check('formatList renders role dispatch cautions for the coordinator', listRendered.includes('派活注意:') && listRendered.includes(rev.cautions));

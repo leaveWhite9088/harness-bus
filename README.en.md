@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://github.com/leaveWhite9088/harness-bus"><img src="https://img.shields.io/github/stars/leaveWhite9088/harness-bus?style=flat&amp;label=%E2%98%85&amp;color=2c5896" alt="GitHub stars" /></a>
   <a href="https://www.npmjs.com/package/@leavewhite9088/harness-bus"><img src="https://img.shields.io/npm/v/%40leavewhite9088%2Fharness-bus?style=flat&amp;color=2c5896&amp;label=npm" alt="npm version" /></a>
-  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22-2d7a53?style=flat" alt="Node.js 22+" /></a>
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/node-%3E%3D22.12-2d7a53?style=flat" alt="Node.js 22.12+" /></a>
   <a href="https://github.com/leaveWhite9088/harness-bus/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2c5896?style=flat" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="macOS, Windows, and Linux" />
 </p>
@@ -79,10 +79,11 @@ Watch every active thread at a glance, expand full reasoning traces and tool cal
 
 - **Named Topic Threads with Prompt Caching**: Reuse a topic (`--topic`) to keep long-lived context and hit upstream prompt caches; omit it to spin up clean parallel threads without cross-talk.
 - **Process-Isolated Third-Party Providers**: Configure a custom endpoint once and inject it across supported CLIs via process-level env/dirs — **never modifies your global host configs**, and never echoes plaintext API keys.
-- **6 Built-in Specialist Roles**: Reviewer, debugger, architect, coder, and more are injected directly into worker CLIs without bloating your main chat; import custom Markdown roles with one command.
+- **7 Built-in Specialist Roles**: Advisor, reviewer, debugger, architect, coder, tester, and researcher are injected directly into worker CLIs without bloating your main chat; import custom Markdown roles with one command.
 - **Native Protocols &amp; Bounded Self-Healing**: Direct ACP / RPC connections with headless permissions and thinking-format alignment, upstream reconnect visibility, graceful async handoff, and full process-tree cleanup.
 - **Guardrails &amp; Loop Prevention**: Managed sub-agents run with one-time tokens, strict workspace symlink boundaries, and recursion-loop breakers; after a daemon crash, interrupted jobs are recorded and never silently re-run.
 - **Personal Routing &amp; Clean Uninstall**: Override default routing in `references/custom.md` (always preserved across `hbus upgrade`), or run `hbus uninstall` anytime for a spotless exit.
+- **Useful for Coding and Research Auditing Alike**: Beyond coding and parallel review, Harness Bus also fits research claim checking, experiment design review, cross-perspective investigation, and combining native multimodal tools, shipping with per-tool self-check reminders, practical model notes, and evaluation integrity rules. It stays a lightweight general-purpose coordination bus rather than an automated paper-writing framework.
 
 ---
 
@@ -90,7 +91,7 @@ Watch every active thread at a glance, expand full reasoning traces and tool cal
 
 <a id="supported-clis"></a>
 
-Connected natively via a zero-internal-dependency, pluggable driver layer — independently maintained per vendor and continuously expanding:
+Connected natively via a zero-internal-dependency, pluggable driver layer — independently maintained per vendor and continuously expanding (badges show recommended versions; the latest real-machine check for each CLI is recorded under `verified` in `packages/catalog/clis.json`):
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
@@ -115,14 +116,14 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 <a id="cli-matrix"></a>
 
 <details>
-<summary><strong>Verified CLI versions, install commands &amp; login reference</strong></summary>
+<summary><strong>Recommended CLI versions, install commands &amp; login reference</strong></summary>
 
 <br />
 
-> Once installed, run `hbus doctor` anytime to compare your local CLI versions against the verified baseline.
+> Once installed, run `hbus doctor` anytime to compare your local CLI versions against the recommended versions; the latest real-machine check for each tool is recorded under `verified` in `packages/catalog/clis.json`.
 
 <!-- BEGIN:CLI_MATRIX -->
-| CLI | Tool | Verified Version | Recommended Install | Login |
+| CLI | Tool | Recommended Version | Recommended Install | Login |
 | --- | --- | --- | --- | --- |
 | `claude` | Claude Code | `2.1.346` (adapter `0.117.1`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.117.1 @anthropic-ai/claude-code@2.1.346` | `claude auth login` |
 | `codex` | Codex | `2.14.1` | `npm install -g @agentclientprotocol/codex-acp@2.14.1` (add `@openai/codex` for official login) | `codex login` |
@@ -150,7 +151,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 Please globally install the npm package "@leavewhite9088/harness-bus" and initialize it following its SETUP_FOR_AI.md.
 ```
 
-Or run two commands yourself (requires [Node.js 22+](https://nodejs.org) and one or more logged-in local coding CLIs):
+Or run two commands yourself (requires [Node.js 22.12+](https://nodejs.org) and one or more logged-in local coding CLIs):
 
 ```bash
 npm install -g @leavewhite9088/harness-bus   # 1. Install zero-dependency package (exposes `hbus`)
@@ -161,6 +162,7 @@ Then go right back to your favorite client — no config edits, no restart neede
 
 - *"Have Claude Code (Opus 5.5) write the architecture and module design, hand it to Codex (ChatGPT Sol 6.2, high reasoning) to implement, then let DeepSeek (DeepSeek 4.1 Flash) review the diff — keep iterating on any review feedback, and once everything is solid, report the implementation and review summary back to me."*
 - *"Pick up where we left off on the race-condition work: have Codex (ChatGPT Sol 6.2, high reasoning) add concurrency edge-case tests, then ask Claude Code (Opus 5.5) to double-check."*
+- *"I have an experimental claim: after tuning hyperparameters 20 times on the same test set, accuracy is 3 percentage points above baseline, so the new method generalizes better. Open two clean sessions on two different models to review this independently without sharing my view or passing drafts between them — have one check premise and evaluation flaws, and the other look for alternative explanations and low-cost follow-up experiments, then summarize both sides for me."*
 
 <details>
 <summary><strong>CLI command reference</strong> (your AI agent handles these automatically, or run them manually anytime)</summary>
