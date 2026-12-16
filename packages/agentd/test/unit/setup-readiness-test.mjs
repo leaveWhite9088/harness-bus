@@ -1,4 +1,5 @@
 import '../lib/isolate.mjs';
+import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDriver } from '@harness-bus/drivers';
@@ -6,7 +7,7 @@ import { buildInitOnboarding } from '../../cli/lifecycle.mjs';
 import { parseJson, runHbus, withTmp, writeBinWrapper } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
 
-await withTmp('hbus-setup-', (home) => {
+await withTmp('hbus-setup-', async (home) => {
   const modules = join(home, 'node_modules');
   const bin = join(home, 'bin');
   const dataDir = join(home, 'data');
@@ -84,12 +85,13 @@ else if (cmd === 'auth status') {
       relay: { id: 'relay', types: ['codex'], models: ['test'], endpoints: { openai: 'https://relay.example.test/v1' }, apiKey: 'sk-test-setup-provider' },
     } }));
     const channel = init();
-    check('single channel-ready tool produces natural-language icebreaker naming tool and model without CLI flags',
+    check('single channel-ready tool produces natural-language icebreaker naming tool and model without CLI flags and prioritizes installed pending tools',
       channel.readyClis.join() === 'codex' &&
       channel.onboarding?.mode === 'single' &&
       channel.icebreaker.includes('Codex（test）') &&
       !/hbus\s+run|--cli|--provider/.test(channel.icebreaker) &&
-      Boolean(channel.onboarding?.askExpand) &&
+      Boolean(channel.onboarding?.askExpand?.includes('Claude Code')) &&
+      Boolean(channel.onboarding?.askExpand?.includes('优先引导激活本机已有工具')) &&
       !JSON.stringify(channel).includes('sk-test-'),
       JSON.stringify({ icebreaker: channel.icebreaker, onboarding: channel.onboarding }));
     env.TEST_CLAUDE_LOGIN = 'yes';
@@ -102,8 +104,32 @@ else if (cmd === 'auth status') {
       both.icebreaker.indexOf('Claude Code') < both.icebreaker.indexOf('Codex（test）') &&
       !/hbus\s+run|--cli|--native|--provider/.test(both.icebreaker),
       JSON.stringify({ icebreaker: both.icebreaker, onboarding: both.onboarding }));
+
+    const pidBeforeUninstall = both.daemon?.pid;
+    const uninstallRes = parseJson(hbus('uninstall', '--targets', 'shared', '--json'));
+    const afterReinit = init();
+    await new Promise((r) => setTimeout(r, 350));
+    const docAfterReinit = parseJson(hbus('doctor', '--json'));
+    check(
+      'uninstall waits for daemon exit so immediate re-init starts a fresh live daemon',
+      uninstallRes.daemonStopped === true &&
+        uninstallRes.daemonExited === true &&
+        Boolean(pidBeforeUninstall) &&
+        Boolean(afterReinit.daemon?.pid) &&
+        afterReinit.daemon.pid !== pidBeforeUninstall &&
+        Boolean(afterReinit.daemon?.version) &&
+        docAfterReinit.daemonRunning === true &&
+        !docAfterReinit.daemonStale,
+      JSON.stringify({ uninstallRes, pidBeforeUninstall, afterReinit: afterReinit.daemon, docAfterReinit: { daemonRunning: docAfterReinit.daemonRunning, daemonStale: docAfterReinit.daemonStale } }),
+    );
   } finally {
-    hbus('stop');
+    const stopRes = parseJson(hbus('stop', '--json'));
+    const offlineDoc = parseJson(hbus('doctor', '--json'));
+    check(
+      'stop waits for daemon exit and offline doctor reports boolean daemonRunning=false',
+      stopRes.exited === true && offlineDoc.daemonRunning === false,
+      JSON.stringify({ stopRes, daemonRunning: offlineDoc.daemonRunning }),
+    );
   }
 
   const daemonErrOnboarding = buildInitOnboarding({
@@ -192,4 +218,194 @@ else if (cmd === 'auth status') {
       !nativeOnlyMixed.askConfigure?.includes('第三方接口'),
     JSON.stringify({ nativeOnlyUnconfigured, nativeOnlyUnknown, nativeOnlyMixed }),
   );
+
+  const singleWithMissingAdapter = buildInitOnboarding({
+    ready: [{ type: 'codex', label: 'Codex', channels: [] }],
+    auth: {
+      results: [
+        { type: 'codex', label: 'Codex', installed: true, readiness: 'authenticated', supportsProvider: true },
+        { type: 'claude', label: 'Claude Code', installed: false, readiness: 'missing', supportsProvider: true },
+      ],
+    },
+    rows: [
+      { type: 'codex', label: 'Codex', status: 'ok', packages: [] },
+      {
+        type: 'claude',
+        label: 'Claude Code',
+        status: 'missing',
+        adapter: '@agentclientprotocol/claude-agent-acp',
+        native: { name: 'claude', installed: true, required: true },
+        packages: [{ name: '@agentclientprotocol/claude-agent-acp', status: 'missing' }],
+      },
+      { type: 'dsh', label: 'DeepSeek Harness', status: 'missing', packages: [] },
+    ],
+    adapterRows: [
+      {
+        type: 'claude',
+        label: 'Claude Code',
+        status: 'missing',
+        adapter: '@agentclientprotocol/claude-agent-acp',
+        native: { name: 'claude', installed: true, required: true },
+        packages: [{ name: '@agentclientprotocol/claude-agent-acp', status: 'missing' }],
+      },
+    ],
+    providers: [],
+    nativeReady: () => true,
+  });
+  check(
+    'single ready tool with already-installed pending adapter prioritizes activating it and warns against self-dispatch',
+    singleWithMissingAdapter.mode === 'single' &&
+      Boolean(singleWithMissingAdapter.askExpand?.includes('Claude Code')) &&
+      Boolean(singleWithMissingAdapter.askExpand?.includes('轻量连接组件')) &&
+      singleWithMissingAdapter.textLines.some((line) => line.includes('自己调自己')),
+    JSON.stringify(singleWithMissingAdapter),
+  );
+
+  const staleDataDir = join(home, 'stale-data');
+  mkdirSync(staleDataDir, { recursive: true });
+  const currentVersion = parseJson(hbus('init', '--targets', 'shared', '--json')).daemon?.version;
+  hbus('stop');
+  const mockDaemonScript = join(home, 'mock-stale-daemon.mjs');
+  writeFileSync(
+    mockDaemonScript,
+    `import net from 'node:net';
+const cfg = JSON.parse(process.argv[2] || '{}');
+const srv = net.createServer((sock) => {
+  let buf = '';
+  sock.on('data', (chunk) => {
+    buf += chunk.toString('utf8');
+    for (;;) {
+      const idx = buf.indexOf('\\n');
+      if (idx < 0) break;
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line) continue;
+      const req = JSON.parse(line);
+      const reply = (payload) => sock.write(JSON.stringify({ id: req.id, ...payload }) + '\\n');
+      if (req.op === 'hello') {
+        const res = { protocol: 3, epoch: 'mock', pid: process.pid, startedAt: '2026-01-01T00:00:00Z', threads: [], types: cfg.types ?? [], clis: [] };
+        if (cfg.version !== undefined) res.version = cfg.version;
+        reply({ ok: true, result: res });
+      } else if (req.op === 'provider.list') {
+        reply({ ok: true, result: { providers: [] } });
+      } else if (req.op === 'auth.login.status') {
+        reply({ ok: true, result: { attempts: cfg.loginWaiting ? [{ cli: 'codex', status: 'waiting' }] : [] } });
+      } else if (req.op === 'thread.orphans') {
+        if (cfg.failOrphans) reply({ ok: false, error: 'unknown op: thread.orphans' });
+        else reply({ ok: true, result: { orphans: [], pruned: [], errors: [] } });
+      } else if (req.op === 'cli.auth') {
+        reply({ ok: true, result: { pid: process.pid, startedAt: '2026-01-01T00:00:00Z', clis: [] } });
+      } else if (req.op === 'daemon.shutdown') {
+        if (cfg.busy) {
+          reply({ ok: false, error: 'not stopping: still working on ws~busy' });
+        } else {
+          reply({ ok: true, result: { stopping: true, pid: process.pid } });
+          setTimeout(() => { srv.close(() => process.exit(0)); }, 100);
+        }
+      } else {
+        reply({ ok: false, error: 'unsupported ' + req.op });
+      }
+    }
+  });
+});
+srv.listen(0, '127.0.0.1', () => {
+  process.stdout.write(JSON.stringify({ port: srv.address().port, pid: process.pid }) + '\\n');
+});
+`,
+  );
+
+  const spawnStaleMock = (cfg = {}) =>
+    new Promise((resolveMock, rejectMock) => {
+      const child = spawn(process.execPath, [mockDaemonScript, JSON.stringify(cfg)], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (chunk) => {
+        out += chunk.toString('utf8');
+        const idx = out.indexOf('\n');
+        if (idx >= 0) {
+          const info = JSON.parse(out.slice(0, idx));
+          resolveMock({ child, ...info });
+        }
+      });
+      child.once('error', rejectMock);
+      child.once('exit', (code) => {
+        if (!out.includes('\n')) rejectMock(new Error(`mock daemon exited early: ${code}`));
+      });
+    });
+
+  const allTypes = ['mcode', 'dsh', 'opencode', 'claude', 'codex', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode', 'doubao'];
+
+  const busyMock = await spawnStaleMock({ version: '0.1.0', types: allTypes, busy: true, failOrphans: true });
+  try {
+    const busyEnv = { ...env, AGENTD_PORT: String(busyMock.port), AGENTD_PIPE: '' };
+    const staleDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: staleDataDir, env: busyEnv }).stdout);
+    const busyInitRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: busyEnv });
+    const busyInit = parseJson(busyInitRes.stdout);
+    check(
+      'doctor preserves stale version diagnosis even when thread.orphans fails and init preserves busy old daemon',
+      busyInitRes.status === 0 &&
+        staleDoc.daemonRunning === true &&
+        staleDoc.daemonStale === true &&
+        staleDoc.daemonVersion === '0.1.0' &&
+        busyInit.daemon?.stale === true &&
+        !busyInit.daemon?.refreshed,
+      JSON.stringify({ staleDoc: { daemonRunning: staleDoc.daemonRunning, daemonStale: staleDoc.daemonStale, daemonVersion: staleDoc.daemonVersion }, daemon: busyInit.daemon }),
+    );
+  } finally {
+    busyMock.child.kill();
+    await new Promise((r) => busyMock.child.once('exit', r));
+  }
+
+  const loginMock = await spawnStaleMock({ types: allTypes, loginWaiting: true });
+  try {
+    const loginEnv = { ...env, AGENTD_PORT: String(loginMock.port), AGENTD_PIPE: '' };
+    const loginInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: loginEnv }).stdout);
+    check(
+      'init never interrupts an active device login on a legacy daemon lacking hello.version',
+      loginInit.daemon?.stale === true && !loginInit.daemon?.refreshed && loginMock.child.exitCode === null,
+      JSON.stringify({ daemon: loginInit.daemon, exitCode: loginMock.child.exitCode }),
+    );
+  } finally {
+    loginMock.child.kill();
+    await new Promise((r) => loginMock.child.once('exit', r));
+  }
+
+  const newerMock = await spawnStaleMock({ version: '9.9.9', types: allTypes });
+  try {
+    const newerEnv = { ...env, AGENTD_PORT: String(newerMock.port), AGENTD_PIPE: '' };
+    const newerDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: staleDataDir, env: newerEnv }).stdout);
+    const newerInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: newerEnv }).stdout);
+    check(
+      'doctor and init never downgrade a newer running daemon',
+      !newerDoc.daemonStale &&
+        !newerInit.daemon?.stale &&
+        !newerInit.daemon?.refreshed &&
+        newerInit.daemon?.pid === newerMock.pid &&
+        newerMock.child.exitCode === null,
+      JSON.stringify({ newerDoc: { daemonStale: newerDoc.daemonStale, daemonVersion: newerDoc.daemonVersion }, daemon: newerInit.daemon }),
+    );
+  } finally {
+    newerMock.child.kill();
+    await new Promise((r) => newerMock.child.once('exit', r));
+  }
+
+  const missingDriverMock = await spawnStaleMock({ version: currentVersion, types: allTypes.filter((t) => t !== 'doubao') });
+  const refreshEnv = { ...env, AGENTD_PORT: String(missingDriverMock.port), AGENTD_PIPE: '' };
+  try {
+    const refreshRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: refreshEnv });
+    const refreshed = parseJson(refreshRes.stdout);
+    check(
+      'init refreshes idle same-version daemon missing a catalog driver and boots fresh current daemon',
+      refreshRes.status === 0 &&
+        refreshed.daemon?.refreshed === true &&
+        !refreshed.daemon?.stale &&
+        refreshed.daemon?.version === currentVersion &&
+        refreshed.daemon.pid !== missingDriverMock.pid,
+      JSON.stringify({ status: refreshRes.status, stderr: refreshRes.stderr, daemon: refreshed.daemon }),
+    );
+  } finally {
+    if (missingDriverMock.child.exitCode === null) missingDriverMock.child.kill();
+    runHbus(['stop'], { dataDir: staleDataDir, env: refreshEnv });
+  }
 });

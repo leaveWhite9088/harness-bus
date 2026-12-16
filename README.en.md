@@ -158,7 +158,13 @@ npm install -g @leavewhite9088/harness-bus   # 1. Install zero-dependency packag
 hbus init                                    # 2. Detect local CLIs, install progressive skills & check daemon
 ```
 
-Then go right back to your favorite client — no config edits, no restart needed. For example, speaking directly to Gemini 4 Neon as your coordinator in Antigravity:
+Then go right back to your favorite client with no config edits (some clients require starting a fresh chat once to pick up a newly installed skill). Three everyday prompts are enough to get started; mentioning "with Harness Bus" in a new chat helps the skill trigger reliably:
+
+- *When a bug stays stuck*: *"Use Harness Bus to have another model debug the root cause independently without sharing our earlier guesses."*
+- *When your AI claims it is done*: *"Use Harness Bus to have another model independently verify this change against the original requirements without editing code."*
+- *When two options look close*: *"Use Harness Bus to have two models argue the trade-offs and look for counterexamples independently, then summarize the disagreements and how to test them."*
+
+Once you find a pairing you like, just ask your main agent to save your default tools and review habits into `references/custom.md` (preserved across upgrades). You can also direct specific models for multi-step relays or research audits anytime:
 
 - *"Have Claude Code (Opus 5.5) write the architecture and module design, hand it to Codex (ChatGPT Sol 6.2, high reasoning) to implement, then let DeepSeek (DeepSeek 4.1 Flash) review the diff — keep iterating on any review feedback, and once everything is solid, report the implementation and review summary back to me."*
 - *"Pick up where we left off on the race-condition work: have Codex (ChatGPT Sol 6.2, high reasoning) add concurrency edge-case tests, then ask Claude Code (Opus 5.5) to double-check."*

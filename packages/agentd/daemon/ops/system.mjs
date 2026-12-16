@@ -1,5 +1,7 @@
 import { AGENTS, cliAvailability, enrichAuthError } from '../../core/env/index.mjs';
 import {
+  activeDeviceLoginCount,
+  activeProbeCount,
   cancelDeviceLogin,
   getAgent,
   getDeviceLoginStatus,
@@ -21,6 +23,7 @@ export function systemOps(ctx) {
   return {
     hello: ({ _scopedWorkspaceId, _scopedThreadKey = null } = {}) => ({
       protocol: ctx.protocol,
+      version: ctx.version ?? null,
       epoch: EPOCH,
       pid: process.pid,
       startedAt: ctx.startedAt,
@@ -131,6 +134,8 @@ export function systemOps(ctx) {
     'daemon.shutdown': () => {
       const busy = [...pool.values()].filter((a) => a.inUse || a.inflight > 0).map((a) => a.name);
       if (busy.length) throw new Error(`not stopping: still working on ${busy.join(', ')}`);
+      if (activeDeviceLoginCount() > 0) throw new Error('not stopping: device login in progress');
+      if (activeProbeCount() > 0) throw new Error('not stopping: probe in progress');
       ctx.setDraining?.(true);
       setTimeout(() => void ctx.shutdown(0), 200);
       return { stopping: true, pid: process.pid };

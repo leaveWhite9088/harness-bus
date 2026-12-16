@@ -1,4 +1,4 @@
-import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir } from '../core/base/index.mjs';
+import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir, readAgentdVersion } from '../core/base/index.mjs';
 import { activeDeviceLoginCount, activeProbeCount, pool, seedContexts, shutdownDeviceLogins, shutdownProbes } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
@@ -15,6 +15,7 @@ export function boot() {
   const idleMs = Number(process.env.AGENTD_IDLE_MIN || 30) * 60_000;
   const idleInstanceMs = Number(process.env.AGENTD_INSTANCE_IDLE_MIN || cfg?.limits?.idleMinutes || CONFIG?.limits?.idleMinutes || 15) * 60_000;
   const startedAt = new Date().toISOString();
+  const version = readAgentdVersion();
   const isTcp = typeof PORT === 'number' && Number.isFinite(PORT) && PORT >= 0;
 
   let ownsEndpoint = false;
@@ -22,6 +23,7 @@ export function boot() {
   let setDrainingRef = null;
   const ops = buildOps({
     protocol: PROTOCOL,
+    version,
     startedAt,
     idleInstanceMs,
     shutdown: (code) => lifecycle.shutdown(code),
@@ -34,7 +36,7 @@ export function boot() {
     pipe: PIPE_NAME,
     port: PORT,
     endpointFile: ENDPOINT_FILE,
-    info: { protocol: PROTOCOL, startedAt },
+    info: { protocol: PROTOCOL, version, startedAt },
     onListening: (endpoint) => {
       ownsEndpoint = true;
       const mig = migrateLegacyProjectsDir();

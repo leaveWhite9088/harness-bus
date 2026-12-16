@@ -3,12 +3,12 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CLI_SPECS, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
-import { isRunning, readOfflineDaemonLog, terminateChild } from '../client/index.mjs';
+import { isRunning, readOfflineDaemonLog, terminateChild, waitForProcessExit } from '../client/index.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { AGENTD_ROOT, MONO_ROOT, callerMeta, locateScript, openBrowser, parseJsonOr, resolveCwd, runPreflightAsync, splitListArg, strVal, winCmdSpec, withDaemon } from './common.mjs';
 import { formatStats } from './format.mjs';
 import { formatSkillInstallLines, formatSkillStatusLines, installSkills, skillTargets, statusSkills, uninstallSkills } from './skill-install.mjs';
-import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
+import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, compareSemver, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
 async function isHarnessBusDashboardListening(port) {
   try {
@@ -85,6 +85,86 @@ function orderedMissingLabels(rows, excludeTypes = new Set(), limit = 4) {
     .map(labelOf);
 }
 
+function isDaemonStale(hello, currentVersion) {
+  if (!hello) return false;
+  if (currentVersion) {
+    if (!hello.version) return true;
+    const cmp = compareSemver(hello.version, currentVersion);
+    if (cmp < 0) return true;
+    if (cmp > 0) return false;
+  }
+  if (Array.isArray(hello.types) && CLI_SPECS.some((c) => !hello.types.includes(c.type))) return true;
+  return false;
+}
+
+async function stopRunningDaemon() {
+  const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), {
+    start: false,
+    allowProtocolMismatch: true,
+  });
+  const exited = res?.pid ? await waitForProcessExit(res.pid, 15_000, 100) : !(await isRunning());
+  return { ...res, exited };
+}
+
+function hasActiveDeviceLogin(loginStatus) {
+  const list = Array.isArray(loginStatus?.attempts) ? loginStatus.attempts : loginStatus?.attempt ? [loginStatus.attempt] : [];
+  return list.some((a) => a && (a.status === 'starting' || a.status === 'waiting'));
+}
+
+function summarizePendingTools({ ready, auth, rows, adapterRows }) {
+  const readySet = new Set((ready ?? []).map((r) => r.type));
+  const needsAdapter = (adapterRows ?? [])
+    .filter((r) => {
+      const pkg = (r.packages ?? []).find((p) => p.name === r.adapter);
+      return Boolean(r.native?.installed && pkg && pkg.status === 'missing' && !readySet.has(r.type));
+    })
+    .map(labelOf);
+  const brokenTools = (rows ?? [])
+    .filter((r) => !readySet.has(r.type) && (r.status === 'broken' || (r.packages ?? []).some((p) => !p.providedBy && p.status === 'broken')))
+    .map(labelOf);
+  const installedUnreadyRows = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type));
+  const installedUnconfiguredRows = installedUnreadyRows.filter((r) => r.readiness === 'unconfigured');
+  const installedUnknownRows = installedUnreadyRows.filter((r) => r.readiness === 'unknown');
+  const installedUnconfigured = installedUnconfiguredRows.map(labelOf);
+  const installedUnknown = installedUnknownRows.map(labelOf);
+  const unconfiguredSupportsProvider = installedUnconfiguredRows.some((r) => r.supportsProvider !== false);
+  const unknownSupportsProvider = installedUnknownRows.some((r) => r.supportsProvider !== false);
+  const anySupportsProvider = unconfiguredSupportsProvider || unknownSupportsProvider;
+  const installedEnvGap = installedUnreadyRows
+    .filter((r) => r.readiness === 'authenticated' && (r.daemonEnvGap || r.daemonDirEnvGap))
+    .map(labelOf);
+
+  if (
+    !needsAdapter.length &&
+    !brokenTools.length &&
+    !installedEnvGap.length &&
+    !installedUnconfigured.length &&
+    !installedUnknown.length
+  ) {
+    return null;
+  }
+
+  const askConfigure = needsAdapter.length
+    ? `检测到本机已装 ${needsAdapter.join('、')}，还差轻量连接组件；先用大白话询问用户是否同意由你直接补装接入。`
+    : brokenTools.length
+      ? `检测到 ${brokenTools.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`
+      : installedEnvGap.length
+        ? `检测到本机已装 ${installedEnvGap.join('、')} 且当前终端已有凭证环境变量，但运行中的守护进程尚未继承；先重启守护进程后即可使用。`
+        : installedUnconfigured.length && installedUnknown.length
+          ? anySupportsProvider
+            ? `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录${unconfiguredSupportsProvider ? '或未配第三方接口' : ''}，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号、直接试跑确认，还是把第三方接口地址和密钥发给你代配。`
+            : `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号，还是直接试跑确认。`
+          : installedUnconfigured.length
+            ? unconfiguredSupportsProvider
+              ? `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
+              : `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录（仅支持自带官方登录）；先用大白话告知用户，询问是否要按指引完成官方登录。`
+            : unknownSupportsProvider
+              ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
+              : `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态（仅支持自带官方登录），可直接试跑验证或在需要时再登录。`;
+
+  return { askConfigure };
+}
+
 export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady, preflightError = null, daemonError = null }) {
   if (preflightError || daemonError) {
     const askConfigure = preflightError
@@ -112,8 +192,8 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
   if (readyTargets.length >= 2) {
     const [first, second] = readyTargets;
     const prompts = [
-      `让 ${first.display} 和 ${second.display} 一起审查一下当前项目，只提关键问题、不改代码`,
-      `让 ${first.display} 快速梳理一下当前项目的结构，先别改代码`,
+      `用 Harness Bus 让 ${first.display} 和 ${second.display} 一起独立审查当前改动或方案，只提关键问题、不改代码`,
+      `用 Harness Bus 让 ${first.display} 独立排查当前问题的根因，先别告诉它前面的猜测`,
     ];
     return {
       mode: 'multi',
@@ -121,23 +201,28 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
       prompts,
       readyTargets,
       textLines: [
-        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径）：',
+        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径；结合用户当前目录和手头任务调整示例，避免让当前客户端“自己调自己”，也不要在空目录让用户审查项目）：',
         `  - 试试直接对我说：“${prompts[0]}”`,
         `  - 或者说：“${prompts[1]}”`,
+        '  - 复用提示：提醒用户换新对话时带一句“用 Harness Bus”更容易触发，第一次跑通真实任务后可顺口询问是否把默认搭档记进个人偏好。',
       ],
     };
   }
+
+  const pending = summarizePendingTools({ ready, auth, rows, adapterRows });
 
   if (readyTargets.length === 1) {
     const [first] = readyTargets;
     const suggest = orderedMissingLabels(rows, new Set(adapterRows.map((r) => r.type)), 3);
     const prompts = [
-      `让 ${first.display} 快速梳理一下当前项目的结构，先别改代码`,
-      ...(suggest.length ? [`帮我再装一个 ${suggest[0]}，以后一起配合干活`] : []),
+      `用 Harness Bus 让 ${first.display} 独立复核一下当前问题或代码，先别改代码`,
+      ...(pending ? [] : suggest.length ? [`帮我再装一个 ${suggest[0]}，以后一起配合干活`] : []),
     ];
-    const askExpand = suggest.length
-      ? `目前只就绪了 ${first.display}；想体验多工具配合时，先询问用户是否要加装 ${suggest.join('、')} 等，征得同意后再由你代装。`
-      : null;
+    const askExpand = pending
+      ? `目前只就绪了 ${first.display}；请优先引导激活本机已有工具：${pending.askConfigure}${suggest.length ? ` 如果用户还想另装其他工具，可再询问 ${suggest.join('、')} 等。` : ''}`
+      : suggest.length
+        ? `目前只就绪了 ${first.display}；想体验多工具配合时，先询问用户是否要加装 ${suggest.join('、')} 等，征得同意后再由你代装。`
+        : null;
     return {
       mode: 'single',
       icebreaker: prompts[0],
@@ -145,68 +230,24 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
       readyTargets,
       ...(askExpand ? { askExpand } : {}),
       textLines: [
-        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径）：',
-        `  - 试试直接对我说：“${prompts[0]}”`,
+        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径；若当前客户端本身就是已就绪工具，不要让用户“自己调自己”，也不要在空目录让用户审查项目）：',
+        `  - 若当前客户端不是 ${first.display}，可邀请用户先试跑一次：“${prompts[0]}”`,
         ...(askExpand ? [`  - 扩展提示：${askExpand}`] : []),
+        '  - 复用提示：提醒用户换新对话时带一句“用 Harness Bus”更容易触发，跑通首次真实任务后可顺口询问是否把默认搭档记进个人偏好。',
       ],
     };
   }
 
-  const readySet = new Set(ready.map((r) => r.type));
-  const needsAdapter = adapterRows
-    .filter((r) => {
-      const pkg = (r.packages ?? []).find((p) => p.name === r.adapter);
-      return Boolean(r.native?.installed && pkg && pkg.status === 'missing');
-    })
-    .map(labelOf);
-  const brokenTools = (rows ?? [])
-    .filter((r) => r.status === 'broken' || (r.packages ?? []).some((p) => !p.providedBy && p.status === 'broken'))
-    .map(labelOf);
-  const installedUnreadyRows = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type));
-  const installedUnconfiguredRows = installedUnreadyRows.filter((r) => r.readiness === 'unconfigured');
-  const installedUnknownRows = installedUnreadyRows.filter((r) => r.readiness === 'unknown');
-  const installedUnconfigured = installedUnconfiguredRows.map(labelOf);
-  const installedUnknown = installedUnknownRows.map(labelOf);
-  const unconfiguredSupportsProvider = installedUnconfiguredRows.some((r) => r.supportsProvider !== false);
-  const unknownSupportsProvider = installedUnknownRows.some((r) => r.supportsProvider !== false);
-  const anySupportsProvider = unconfiguredSupportsProvider || unknownSupportsProvider;
-  const installedEnvGap = installedUnreadyRows
-    .filter((r) => r.readiness === 'authenticated' && (r.daemonEnvGap || r.daemonDirEnvGap))
-    .map(labelOf);
-
-  if (
-    needsAdapter.length ||
-    brokenTools.length ||
-    installedEnvGap.length ||
-    installedUnconfigured.length ||
-    installedUnknown.length
-  ) {
-    const askConfigure = needsAdapter.length
-      ? `检测到本机已装 ${needsAdapter.join('、')}，还差轻量连接组件；先用大白话询问用户是否同意由你直接补装接入。`
-      : brokenTools.length
-        ? `检测到 ${brokenTools.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`
-        : installedEnvGap.length
-          ? `检测到本机已装 ${installedEnvGap.join('、')} 且当前终端已有凭证环境变量，但运行中的守护进程尚未继承；先重启守护进程后即可使用。`
-          : installedUnconfigured.length && installedUnknown.length
-            ? anySupportsProvider
-              ? `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录${unconfiguredSupportsProvider ? '或未配第三方接口' : ''}，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号、直接试跑确认，还是把第三方接口地址和密钥发给你代配。`
-              : `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号，还是直接试跑确认。`
-            : installedUnconfigured.length
-              ? unconfiguredSupportsProvider
-                ? `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
-                : `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录（仅支持自带官方登录）；先用大白话告知用户，询问是否要按指引完成官方登录。`
-              : unknownSupportsProvider
-                ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
-                : `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态（仅支持自带官方登录），可直接试跑验证或在需要时再登录。`;
+  if (pending) {
     return {
       mode: 'configure',
       icebreaker: null,
       prompts: [],
       readyTargets: [],
-      askConfigure,
+      askConfigure: pending.askConfigure,
       textLines: [
         '下一步（先用大白话询问用户，征得同意后再操作，不要把命令行甩给用户）：',
-        `  - ${askConfigure}`,
+        `  - ${pending.askConfigure}`,
       ],
     };
   }
@@ -253,19 +294,53 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       resetCustom: Boolean(flags['reset-custom'] || flags['reset-routing']),
       onlyTargets,
     });
+    const currentVersion = readCurrentVersion();
     let hello = null;
     let providers = [];
     let daemonError = null;
-    try {
-      const daemonInfo = await withDaemon(async (c) => {
-        const [h, pv] = await Promise.all([
+    let daemonRefreshed = false;
+    let daemonStale = false;
+    let daemonPreviousVersion = null;
+    const queryDaemon = () =>
+      withDaemon(async (c) => {
+        const [h, pv, loginStatus] = await Promise.all([
           c.call('hello', {}),
           c.call('provider.list', {}).catch(() => ({ providers: [] })),
+          c.call('auth.login.status', {}).catch(() => null),
         ]);
-        return { hello: h, providers: pv?.providers ?? [] };
+        return { hello: h, providers: pv?.providers ?? [], loginStatus };
       });
+    try {
+      const daemonInfo = await queryDaemon();
       hello = daemonInfo.hello;
       providers = daemonInfo.providers;
+      if (isDaemonStale(hello, currentVersion)) {
+        daemonPreviousVersion = hello.version ?? null;
+        if (hasActiveDeviceLogin(daemonInfo.loginStatus)) {
+          daemonStale = true;
+        } else {
+          let stopRes = null;
+          try {
+            stopRes = await stopRunningDaemon();
+          } catch {
+            daemonStale = true;
+          }
+          if (stopRes?.exited) {
+            hello = null;
+            providers = [];
+            const freshInfo = await queryDaemon();
+            hello = freshInfo.hello;
+            providers = freshInfo.providers;
+            if (isDaemonStale(hello, currentVersion)) {
+              daemonStale = true;
+            } else {
+              daemonRefreshed = true;
+            }
+          } else if (stopRes) {
+            daemonStale = true;
+          }
+        }
+      }
     } catch (e) {
       daemonError = e.message;
     }
@@ -293,7 +368,15 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       auth,
       ...(preflightError ? { preflightError } : {}),
       skills: skillRows,
-      daemon: hello ? { pid: hello.pid, protocol: hello.protocol } : { error: daemonError },
+      daemon: hello
+        ? {
+            pid: hello.pid,
+            protocol: hello.protocol,
+            ...(hello.version ? { version: hello.version } : {}),
+            ...(daemonRefreshed ? { refreshed: true } : {}),
+            ...(daemonStale ? { stale: true } : {}),
+          }
+        : { error: daemonError },
       icebreaker,
       onboarding: {
         mode: onboarding.mode,
@@ -328,7 +411,13 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       '技能分发结果:',
       ...formatSkillInstallLines(skillRows),
       '',
-      daemonError ? `✗ 守护进程自检失败: ${daemonError}` : `✓ 守护进程就绪 (pid ${hello.pid})`,
+      daemonError
+        ? `✗ 守护进程自检失败: ${daemonError}`
+        : daemonStale
+          ? `⚠ 守护进程运行中但版本落后 (pid ${hello.pid}，运行中 ${daemonPreviousVersion || '旧版'}，当前 CLI ${currentVersion}；有活跃任务未中断，空闲后运行 "hbus restart" 刷新)`
+          : daemonRefreshed
+            ? `✓ 守护进程已刷新至 ${hello.version || currentVersion} (pid ${hello.pid})`
+            : `✓ 守护进程就绪 (pid ${hello.pid})`,
       '',
       ...nextStepLines,
     ];
@@ -344,17 +433,31 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       flags.probe ? runPreflightAsync(['health', '--json', ...(targetCli ? ['--type', targetCli] : [])]) : Promise.resolve(null),
       isRunning(),
     ]);
+    const currentVersion = readCurrentVersion();
     let orphanReport = null;
     let offlineWorktreeDirs = 0;
-    let daemonRunning = running;
+    let daemonRunning = Boolean(running);
+    let daemonInfo = null;
     if (wantPruneWorktrees || running) {
       try {
-        orphanReport = await withDaemon(
-          (c) => c.call('thread.orphans', { prune: wantPruneWorktrees, ...callerMeta() }),
+        const res = await withDaemon(
+          async (c) => {
+            const [h, orphans] = await Promise.all([
+              c.call('hello', {}).catch(() => null),
+              c.call('thread.orphans', { prune: wantPruneWorktrees, ...callerMeta() }).catch((err) => ({
+                orphans: [],
+                pruned: [],
+                errors: [{ slotPath: '', error: err?.message ?? String(err) }],
+              })),
+            ]);
+            return { hello: h, orphans };
+          },
           { start: wantPruneWorktrees },
         );
+        daemonInfo = res.hello;
+        orphanReport = res.orphans;
         if (wantPruneWorktrees && !daemonRunning) {
-          daemonRunning = await isRunning();
+          daemonRunning = Boolean(await isRunning());
         }
       } catch (err) {
         orphanReport = { orphans: [], pruned: [], errors: [{ slotPath: '', error: err?.message ?? String(err) }] };
@@ -380,8 +483,11 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
     const authReport = auth ? (await collectAuthReport({ preflight: auth })).report : null;
     const skills = statusSkills();
+    const daemonStale = Boolean(daemonRunning && daemonInfo && isDaemonStale(daemonInfo, currentVersion));
     const payload = {
       daemonRunning,
+      ...(daemonInfo?.version ? { daemonVersion: daemonInfo.version } : {}),
+      ...(daemonStale ? { daemonStale: true } : {}),
       preflight: preData,
       ...(healthData ? { health: healthData } : {}),
       ...(authReport ? { auth: authReport } : {}),
@@ -435,7 +541,13 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
     const lines = [
       '=== Harness Bus Doctor ===',
-      `守护进程: ${daemonRunning ? '运行中' : '未启动（按需自动拉起）'}`,
+      `守护进程: ${
+        !daemonRunning
+          ? '未启动（按需自动拉起）'
+          : daemonStale
+            ? `运行中（版本落后：运行中 ${daemonInfo?.version || '旧版'}，当前 CLI ${currentVersion}，空闲后运行 "hbus restart" 刷新）`
+            : '运行中'
+      }`,
       '原生 CLI 探测:',
       ...cliLines,
       ...healthLines,
@@ -575,12 +687,12 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
   if (cmd === 'stop') {
     const running = await isRunning();
     if (!running) {
-      print({ running: false, stopping: false }, '守护进程当前未运行。');
+      print({ running: false, stopping: false, exited: true }, '守护进程当前未运行。');
       return 0;
     }
-    const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false, allowProtocolMismatch: true });
-    print(res, `守护进程正在停止 (pid ${res.pid})。`);
-    return 0;
+    const res = await stopRunningDaemon();
+    print(res, res.exited ? `守护进程已停止 (pid ${res.pid})。` : `守护进程正在停止，等待退出超时 (pid ${res.pid})。`);
+    return res.exited ? 0 : 1;
   }
 
   if (cmd === 'upgrade' || cmd === 'update') {
@@ -711,14 +823,16 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       purgeCustom: Boolean(flags.force),
     });
     let stopped = false;
+    let exited = false;
     if (await isRunning()) {
       try {
-        await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), { start: false, allowProtocolMismatch: true });
+        const res = await stopRunningDaemon();
         stopped = true;
+        exited = Boolean(res.exited);
       } catch {
       }
     }
-    const payload = { skills: removed, daemonStopped: stopped };
+    const payload = { skills: removed, daemonStopped: stopped, daemonExited: exited };
     const lines = [
       '=== Harness Bus 无痕清理完成 ===',
       ...removed
@@ -729,10 +843,14 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
             : `  ✓ 已移除技能: ${r.label} -> ${r.skillFile}`,
         ),
       ...(removed.every((r) => !r.removed) ? ['  · 未发现已分发的技能文件'] : []),
-      stopped ? '  ✓ 已停止后台守护进程' : '  · 后台守护进程未运行或存在忙碌任务',
+      stopped
+        ? exited
+          ? '  ✓ 已停止后台守护进程'
+          : '  ✓ 已请求停止后台守护进程（仍在收尾退出）'
+        : '  · 后台守护进程未运行或存在忙碌任务',
     ];
     print(payload, lines.join('\n'));
-    return 0;
+    return stopped && !exited ? 1 : 0;
   }
 
   return null;

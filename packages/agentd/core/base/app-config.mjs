@@ -4,8 +4,18 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CONFIG_FILE = process.env.AGENTD_CONFIG || join(ROOT, 'agentd.config.json');
+const PKG_FILE = join(ROOT, 'package.json');
 
 let cachedConfig = null;
+
+export function readAgentdVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(PKG_FILE, 'utf8'));
+    return typeof pkg?.version === 'string' && pkg.version ? pkg.version : null;
+  } catch {
+    return null;
+  }
+}
 
 export function isConfigLoaded() {
   return cachedConfig !== null;
