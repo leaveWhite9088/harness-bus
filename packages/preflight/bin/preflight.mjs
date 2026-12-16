@@ -101,7 +101,7 @@ let { roots, detected, binaries } = look();
 const infoOut = flag('json') ? (...m) => console.error(...m) : (...m) => console.log(...m);
 
 if (command === 'install') {
-  const plan = installPlan({ detected, prefix: ownPrefix(), types, pin: flag('pin') });
+  const plan = installPlan({ detected, binaries, drivers, prefix: ownPrefix(), types, pin: flag('pin') });
   const missingBins = Object.values(binaries).filter((b) => b.status === 'missing' && (!types || b.types.some((t) => types.includes(t))));
   if (missingBins.length) {
     infoOut(`note: ${missingBins.map((b) => b.name).join(', ')} is a standalone binary (not an npm package): install it with its own installer.`);

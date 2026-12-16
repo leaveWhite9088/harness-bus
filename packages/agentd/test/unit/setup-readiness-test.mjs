@@ -2,6 +2,7 @@ import '../lib/isolate.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDriver } from '@harness-bus/drivers';
+import { buildInitOnboarding } from '../../cli/lifecycle.mjs';
 import { parseJson, runHbus, withTmp, writeBinWrapper } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
 
@@ -104,4 +105,91 @@ else if (cmd === 'auth status') {
   } finally {
     hbus('stop');
   }
+
+  const daemonErrOnboarding = buildInitOnboarding({
+    ready: [],
+    auth: { results: [{ type: 'codex', label: 'Codex', installed: true, readiness: 'authenticated', supportsProvider: true }] },
+    rows: [{ type: 'codex', label: 'Codex', status: 'ok', packages: [] }],
+    adapterRows: [],
+    providers: [],
+    nativeReady: () => true,
+    daemonError: 'connect ECONNREFUSED',
+  });
+  check(
+    'buildInitOnboarding never falls back to install mode when daemon handshake failed',
+    daemonErrOnboarding.mode === 'error' &&
+      !daemonErrOnboarding.askInstall &&
+      daemonErrOnboarding.textLines.length === 0,
+    JSON.stringify(daemonErrOnboarding),
+  );
+
+  const brokenAdapterRow = {
+    type: 'claude',
+    label: 'Claude Code',
+    status: 'missing',
+    adapter: '@agentclientprotocol/claude-agent-acp',
+    native: { name: 'claude', installed: false, required: true },
+    packages: [
+      { name: '@agentclientprotocol/claude-agent-acp', status: 'broken' },
+      { name: '@anthropic-ai/claude-code', status: 'missing' },
+    ],
+  };
+  const brokenAdapterOnboarding = buildInitOnboarding({
+    ready: [],
+    auth: { results: [{ type: 'claude', label: 'Claude Code', installed: false, readiness: 'missing', supportsProvider: true }] },
+    rows: [brokenAdapterRow],
+    adapterRows: [brokenAdapterRow],
+    providers: [],
+    nativeReady: () => false,
+  });
+  check(
+    'buildInitOnboarding catches broken adapter package even when native CLI is absent and overall row status is missing',
+    brokenAdapterOnboarding.mode === 'configure' &&
+      Boolean(brokenAdapterOnboarding.askConfigure?.includes('Claude Code')) &&
+      Boolean(brokenAdapterOnboarding.askConfigure?.includes('安装不完整')),
+    JSON.stringify(brokenAdapterOnboarding),
+  );
+
+  const nativeOnlyUnconfigured = buildInitOnboarding({
+    ready: [],
+    auth: { results: [{ type: 'doubao', label: 'Doubao CLI', installed: true, readiness: 'unconfigured', supportsProvider: false }] },
+    rows: [{ type: 'doubao', label: 'Doubao CLI', status: 'ok', packages: [] }],
+    adapterRows: [],
+    providers: [],
+    nativeReady: () => false,
+  });
+  const nativeOnlyUnknown = buildInitOnboarding({
+    ready: [],
+    auth: { results: [{ type: 'agy', label: 'Antigravity', installed: true, readiness: 'unknown', supportsProvider: false }] },
+    rows: [{ type: 'agy', label: 'Antigravity', status: 'ok', packages: [] }],
+    adapterRows: [],
+    providers: [],
+    nativeReady: () => false,
+  });
+  const nativeOnlyMixed = buildInitOnboarding({
+    ready: [],
+    auth: {
+      results: [
+        { type: 'doubao', label: 'Doubao CLI', installed: true, readiness: 'unconfigured', supportsProvider: false },
+        { type: 'agy', label: 'Antigravity', installed: true, readiness: 'unknown', supportsProvider: false },
+      ],
+    },
+    rows: [
+      { type: 'doubao', label: 'Doubao CLI', status: 'ok', packages: [] },
+      { type: 'agy', label: 'Antigravity', status: 'ok', packages: [] },
+    ],
+    adapterRows: [],
+    providers: [],
+    nativeReady: () => false,
+  });
+  check(
+    'buildInitOnboarding does not ask for third-party API keys when only native-login CLIs need auth',
+    nativeOnlyUnconfigured.mode === 'configure' &&
+      !nativeOnlyUnconfigured.askConfigure?.includes('第三方接口') &&
+      nativeOnlyUnknown.mode === 'configure' &&
+      !nativeOnlyUnknown.askConfigure?.includes('第三方接口') &&
+      nativeOnlyMixed.mode === 'configure' &&
+      !nativeOnlyMixed.askConfigure?.includes('第三方接口'),
+    JSON.stringify({ nativeOnlyUnconfigured, nativeOnlyUnknown, nativeOnlyMixed }),
+  );
 });

@@ -94,7 +94,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --hook-timeout <秒>                          钩子超时（5-600，默认 120）
       --cooldown-hours <小时>                      无人认领漂移冲突清理冷却期（默认 24）
       --ttl-days <天>                              保底超期清盘天数（默认 7）
-  hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  原地探活并刷新模型列表
+  hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  在隔离临时实例上探活端到端连通性
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
   hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
                                                           查看会话持久化完整历史对话

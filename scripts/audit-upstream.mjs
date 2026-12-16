@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { platformDepsBypassEnvFor } from '../packages/catalog/index.mjs';
+import { getCliSpec, platformDepsBypassEnvFor } from '../packages/catalog/index.mjs';
 import {
   applyProvider,
   drivers as allDrivers,
@@ -153,7 +153,9 @@ function resolveFlagTarget(driver, install, targetKind) {
   if (targetKind === 'optionalBin') {
     const name = driver.auth?.status?.optionalBin;
     if (!name) return null;
-    for (const key of platformDepsBypassEnvFor(driver.type)) {
+    const spec = getCliSpec(driver.type);
+    const bypassKeys = [...new Set((spec?.platformDepsBypass ?? []).flatMap((b) => platformDepsBypassEnvFor(b.pkg)))];
+    for (const key of bypassKeys) {
       const override = process.env[key];
       if (override && isFileSafe(override)) return { cmd: override, prefixArgs: [] };
     }
@@ -313,7 +315,15 @@ export async function auditUpstream({
   const chosen = Object.values(allDrivers).filter((d) => !types?.length || types.includes(d.type));
   const roots = defaultRoots(node);
   const detected = detectPackages(wantedPackages(), roots);
-  const binaries = detectBinaries(wantedBinaries(), defaultBinDirs());
+  const dirs = defaultBinDirs();
+  const binaries = detectBinaries(wantedBinaries(), dirs);
+  const optionalBins = Object.values(allDrivers).flatMap((d) => {
+    const name = d.auth?.status?.optionalBin;
+    return name ? [{ name, types: [d.type] }] : [];
+  });
+  for (const b of Object.values(detectBinaries(optionalBins, dirs, { readVersion: () => null }))) {
+    if (b.dir) binaries[b.name] = b;
+  }
   const install = installFrom(detected, node, binaries);
   const versionReport = online
     ? await checkDriverVersions(root, { ...(fetchLatest ? { fetchLatest } : {}), inspectLocalBinaries: false })
@@ -327,19 +337,24 @@ export async function auditUpstream({
   try {
     const results = await Promise.all(
       chosen.map(async (driver) => {
+        const nativeName = driver.auth?.status?.optionalBin;
+        const nativePkg = driver.auth?.status?.pkg;
+        const nativeBin = nativeName ? binaries[nativeName]?.dir ?? null : null;
         const pkgRows = driver.packages.map((p) => {
           const det = detected[p.name] ?? { status: 'missing', version: null };
+          const providedBy = nativeBin && p.name === nativePkg && (det.status === 'missing' || det.status === 'broken') ? nativeBin : null;
           const reg = npmLatestByName.get(p.name) ?? null;
           return {
             name: p.name,
             pinned: p.version,
             local: det.version ?? null,
-            localStatus: det.status,
-            localDrift: det.status === 'newer' || det.status === 'older',
+            localStatus: providedBy ? 'unknown' : det.status,
+            ...(providedBy ? { providedBy } : {}),
+            localDrift: !providedBy && (det.status === 'newer' || det.status === 'older'),
             latest: reg?.latest ?? null,
             outdated: Boolean(reg?.outdated),
             lookupError: reg?.error ?? null,
-            missingPlatformDeps: det.missingPlatformDeps ?? [],
+            missingPlatformDeps: providedBy ? [] : (det.missingPlatformDeps ?? []),
           };
         });
         const binRows = (driver.binaries ?? []).map((b) => {

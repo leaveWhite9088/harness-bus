@@ -133,6 +133,16 @@ check('everything missing: all ten packages, pinned', all.packages.length === 10
 check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
 const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
 check('--type narrows it to the packages that CLI needs', onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent');
+const nativeClaudeBin = { claude: { dir: join(base, 'bins', 'claude') } };
+const claudeWithNative = installPlan({ detected: empty, binaries: nativeClaudeBin, drivers, prefix: 'X', types: ['claude'] });
+const claudePinned = installPlan({ detected: empty, binaries: nativeClaudeBin, drivers, prefix: 'X', types: ['claude'], pin: true });
+check(
+  'installPlan skips npm CLI package already satisfied by native binary unless --pin is passed',
+  claudeWithNative.packages.length === 1 &&
+    claudeWithNative.packages[0].name === '@agentclientprotocol/claude-agent-acp' &&
+    claudePinned.packages.length === 2,
+  JSON.stringify({ claudeWithNative, claudePinned }),
+);
 const mixed = installPlan({ detected: d, prefix: 'X' });
 check('what is installed at another version is left alone by default', mixed.packages.length === 0 && mixed.command === null);
 const pinned = installPlan({ detected: d, prefix: 'X', pin: true });
@@ -760,10 +770,12 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   // Install metadata surfaced from drivers into summarize() and formatReport()
   const emptyRows = summarize(drivers, {}, {}, null, {});
   const claudeMissing = emptyRows.find((r) => r.type === 'claude');
+  const codexMissing = emptyRows.find((r) => r.type === 'codex');
+  const doubaoMissing = emptyRows.find((r) => r.type === 'doubao');
   const grokMissing = emptyRows.find((r) => r.type === 'grok');
-  const reportText = formatReport({ node: process.execPath, roots: [], rows: [claudeMissing, grokMissing] });
+  const reportText = formatReport({ node: process.execPath, roots: [], rows: [claudeMissing, codexMissing, doubaoMissing, grokMissing] });
   check(
-    'summarize and formatReport surface driver-derived installCommand and installHint for missing CLIs',
+    'summarize and formatReport surface driver-derived installCommand, installNote, and installHint for missing CLIs',
     claudeMissing.kind === 'npm' &&
       claudeMissing.installCommand.includes('@agentclientprotocol/claude-agent-acp@') &&
       claudeMissing.installCommand.includes('@anthropic-ai/claude-code@') &&
@@ -771,8 +783,10 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       grokMissing.installCommand === null &&
       /GROK_BIN/.test(grokMissing.installHint) &&
       reportText.includes(`install: ${claudeMissing.installHint}`) &&
+      reportText.includes(`install: ${codexMissing.repairCommand}（${codexMissing.installNote}）`) &&
+      reportText.includes(`install: ${doubaoMissing.repairCommand}（${doubaoMissing.installNote}）`) &&
       reportText.includes(`install: ${grokMissing.installHint}`),
-    JSON.stringify({ claudeMissing, grokMissing }),
+    JSON.stringify({ claudeMissing, codexMissing, doubaoMissing, grokMissing, reportText }),
   );
   // preflight install without --yes stays strictly read-only even when plan.packages is empty (e.g. binary-only CLI)
   {

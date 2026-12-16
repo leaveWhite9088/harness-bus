@@ -113,6 +113,82 @@ try {
     JSON.stringify({ flagsOk, flagsWarn, flagsExitErr }),
   );
 
+  // 3b. auditCliFlags honors CODEX_PATH bypass env var for codex optionalBin
+  const fakeCodexBin = join(tmp, 'custom-codex-bin');
+  writeFileSync(fakeCodexBin, '#!/bin/sh\n', 'utf8');
+  const prevCodexPath = process.env.CODEX_PATH;
+  const prevCodexBinPath = process.env.CODEX_BINARY_PATH;
+  process.env.CODEX_PATH = fakeCodexBin;
+  delete process.env.CODEX_BINARY_PATH;
+  let codexBypassCmd = null;
+  let codexBypassRes = null;
+  try {
+    codexBypassRes = auditCliFlags(
+      drivers.codex,
+      { node: process.execPath, dir: () => null, bin: () => null },
+      {
+        run: (cmd) => {
+          codexBypassCmd = cmd;
+          return { status: 0, stdout: 'Usage: codex login status --device-auth', stderr: '' };
+        },
+      },
+    );
+  } finally {
+    if (prevCodexPath === undefined) delete process.env.CODEX_PATH;
+    else process.env.CODEX_PATH = prevCodexPath;
+    if (prevCodexBinPath === undefined) delete process.env.CODEX_BINARY_PATH;
+    else process.env.CODEX_BINARY_PATH = prevCodexBinPath;
+  }
+  check(
+    'auditCliFlags resolves CODEX_PATH bypass env var via package-scoped catalog lookup',
+    codexBypassRes?.status === 'ok' && codexBypassCmd === fakeCodexBin,
+    JSON.stringify({ codexBypassRes, codexBypassCmd }),
+  );
+
+  // 3c. auditUpstream recognizes native claude binary + ACP adapter without npm @anthropic-ai/claude-code
+  const claudeModDir = join(tmp, 'claude-native-mods');
+  const claudeBinDir = join(tmp, 'claude-native-bins');
+  const acpDir = join(claudeModDir, '@agentclientprotocol', 'claude-agent-acp', 'dist');
+  mkdirSync(acpDir, { recursive: true });
+  mkdirSync(claudeBinDir, { recursive: true });
+  const acpPkg = drivers.claude.packages.find((p) => p.role === 'adapter');
+  writeFileSync(
+    join(claudeModDir, '@agentclientprotocol', 'claude-agent-acp', 'package.json'),
+    JSON.stringify({ name: acpPkg.name, version: acpPkg.version }),
+    'utf8',
+  );
+  writeFileSync(join(acpDir, 'index.js'), '// acp\n', 'utf8');
+  const fakeClaudeBin = join(claudeBinDir, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+  writeFileSync(fakeClaudeBin, process.platform === 'win32' ? '@echo off\r\necho --output-format\r\n' : '#!/bin/sh\necho --output-format\n', {
+    encoding: 'utf8',
+    mode: 0o755,
+  });
+  const prevNodeMods = process.env.AGENTD_NODE_MODULES;
+  const prevBinPath = process.env.AGENTD_BIN_PATH;
+  const prevDataDir = process.env.AGENTD_DATA_DIR;
+  process.env.AGENTD_NODE_MODULES = claudeModDir;
+  process.env.AGENTD_BIN_PATH = claudeBinDir;
+  process.env.AGENTD_DATA_DIR = join(tmp, 'claude-native-data');
+  let claudeNativeAudit = null;
+  try {
+    claudeNativeAudit = await auditUpstream({ types: ['claude'], online: false, runHandshake: false });
+  } finally {
+    if (prevNodeMods === undefined) delete process.env.AGENTD_NODE_MODULES;
+    else process.env.AGENTD_NODE_MODULES = prevNodeMods;
+    if (prevBinPath === undefined) delete process.env.AGENTD_BIN_PATH;
+    else process.env.AGENTD_BIN_PATH = prevBinPath;
+    if (prevDataDir === undefined) delete process.env.AGENTD_DATA_DIR;
+    else process.env.AGENTD_DATA_DIR = prevDataDir;
+  }
+  const claudeRow = claudeNativeAudit?.results?.[0];
+  check(
+    'auditUpstream treats native claude binary + adapter as installed and passes entry path audit',
+    claudeRow?.installed === true &&
+      claudeRow?.checks?.entries?.status === 'ok' &&
+      Boolean(claudeRow?.items?.find((i) => i.name === '@anthropic-ai/claude-code')?.providedBy),
+    JSON.stringify(claudeRow),
+  );
+
   // 4. auditUpstream offline smoke test + unknown CLI rejection
   const miniAudit = await auditUpstream({ types: ['agy'], online: false, runHandshake: false });
   let unknownRejected = false;

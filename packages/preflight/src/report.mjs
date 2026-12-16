@@ -106,7 +106,12 @@ export function formatReport({ node, roots, rows }) {
     }
     if (row.status !== 'ok') lines.push(`    verified on ${row.verified.on}: ${row.verified.note}`);
     if ((row.status === 'missing' || row.status === 'broken') && row.installHint) {
-      lines.push(`    install: ${row.repairCommand || row.installHint}`);
+      const installText = row.repairCommand
+        ? row.installNote
+          ? `${row.repairCommand}（${row.installNote}）`
+          : row.repairCommand
+        : row.installHint;
+      lines.push(`    install: ${installText}`);
     }
     lines.push(`    behaviour: ${describeBehaviour(row.behaviour)}`);
     for (const h of row.hints) lines.push(`    hint: ${h}`);

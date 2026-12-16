@@ -85,7 +85,20 @@ function orderedMissingLabels(rows, excludeTypes = new Set(), limit = 4) {
     .map(labelOf);
 }
 
-function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady }) {
+export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady, preflightError = null, daemonError = null }) {
+  if (preflightError || daemonError) {
+    const askConfigure = preflightError
+      ? '环境预检未能完成，先排查上方预检报错后再继续初始化。'
+      : '守护进程自检失败，先按上方错误排查（或检查当前客户端沙盒是否会回收后台进程），排除后再试跑。';
+    return {
+      mode: 'error',
+      icebreaker: null,
+      prompts: [],
+      readyTargets: [],
+      askConfigure,
+      textLines: [],
+    };
+  }
   const providersById = new Map((providers ?? []).map((p) => [p.id, p]));
   const orderedReady = [...ready.filter(nativeReady), ...ready.filter((r) => !nativeReady(r))];
   const readyTargets = orderedReady.map((r) => ({
@@ -143,37 +156,48 @@ function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, native
   const needsAdapter = adapterRows
     .filter((r) => {
       const pkg = (r.packages ?? []).find((p) => p.name === r.adapter);
-      return Boolean(r.native?.installed && pkg && (pkg.status === 'missing' || pkg.status === 'broken'));
+      return Boolean(r.native?.installed && pkg && pkg.status === 'missing');
     })
     .map(labelOf);
+  const brokenTools = (rows ?? [])
+    .filter((r) => r.status === 'broken' || (r.packages ?? []).some((p) => !p.providedBy && p.status === 'broken'))
+    .map(labelOf);
   const installedUnreadyRows = (auth?.results ?? []).filter((r) => r.installed && !readySet.has(r.type));
-  const installedUnconfigured = installedUnreadyRows.filter((r) => r.readiness === 'unconfigured').map(labelOf);
-  const installedUnknown = installedUnreadyRows.filter((r) => r.readiness === 'unknown').map(labelOf);
+  const installedUnconfiguredRows = installedUnreadyRows.filter((r) => r.readiness === 'unconfigured');
+  const installedUnknownRows = installedUnreadyRows.filter((r) => r.readiness === 'unknown');
+  const installedUnconfigured = installedUnconfiguredRows.map(labelOf);
+  const installedUnknown = installedUnknownRows.map(labelOf);
+  const unconfiguredSupportsProvider = installedUnconfiguredRows.some((r) => r.supportsProvider !== false);
+  const unknownSupportsProvider = installedUnknownRows.some((r) => r.supportsProvider !== false);
+  const anySupportsProvider = unconfiguredSupportsProvider || unknownSupportsProvider;
   const installedEnvGap = installedUnreadyRows
     .filter((r) => r.readiness === 'authenticated' && (r.daemonEnvGap || r.daemonDirEnvGap))
-    .map(labelOf);
-  const brokenOther = (rows ?? [])
-    .filter((r) => r.status === 'broken' && !adapterRows.some((a) => a.type === r.type))
     .map(labelOf);
 
   if (
     needsAdapter.length ||
+    brokenTools.length ||
     installedEnvGap.length ||
     installedUnconfigured.length ||
-    installedUnknown.length ||
-    brokenOther.length
+    installedUnknown.length
   ) {
     const askConfigure = needsAdapter.length
       ? `检测到本机已装 ${needsAdapter.join('、')}，还差轻量连接组件；先用大白话询问用户是否同意由你直接补装接入。`
-      : installedEnvGap.length
-        ? `检测到本机已装 ${installedEnvGap.join('、')} 且当前终端已有凭证环境变量，但运行中的守护进程尚未继承；先重启守护进程后即可使用。`
-        : installedUnconfigured.length && installedUnknown.length
-          ? `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录或未配第三方接口，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号、直接试跑确认，还是把第三方接口地址和密钥发给你代配。`
-          : installedUnconfigured.length
-            ? `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
-            : installedUnknown.length
-              ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
-              : `检测到 ${brokenOther.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`;
+      : brokenTools.length
+        ? `检测到 ${brokenTools.join('、')} 安装不完整；先询问用户是否同意由你直接修复安装。`
+        : installedEnvGap.length
+          ? `检测到本机已装 ${installedEnvGap.join('、')} 且当前终端已有凭证环境变量，但运行中的守护进程尚未继承；先重启守护进程后即可使用。`
+          : installedUnconfigured.length && installedUnknown.length
+            ? anySupportsProvider
+              ? `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录${unconfiguredSupportsProvider ? '或未配第三方接口' : ''}，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号、直接试跑确认，还是把第三方接口地址和密钥发给你代配。`
+              : `检测到本机已装 ${installedUnconfigured.join('、')} 目前尚未登录，另检测到 ${installedUnknown.join('、')} 目前无法从本地线索确认登录状态（可直接试跑验证或在需要时再登录）；先用大白话告知用户，询问是要登录官方账号，还是直接试跑确认。`
+            : installedUnconfigured.length
+              ? unconfiguredSupportsProvider
+                ? `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录或未配第三方接口；先用大白话告知用户，询问是要登录官方账号，还是直接把第三方接口地址和密钥发给你代配。`
+                : `检测到本机已装 ${installedUnconfigured.join('、')}，目前尚未登录（仅支持自带官方登录）；先用大白话告知用户，询问是否要按指引完成官方登录。`
+              : unknownSupportsProvider
+                ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
+                : `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态（仅支持自带官方登录），可直接试跑验证或在需要时再登录。`;
     return {
       mode: 'configure',
       icebreaker: null,
@@ -257,7 +281,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     const missingClis = rows.filter((r) => !r.status || r.status === 'missing').map((r) => r.type);
     const adapterRows = rows.filter((r) => r.adapter && (r.native.installed || r.packages.some((p) => p.status !== 'missing')));
     const absent = missingClis.filter((type) => !adapterRows.some((r) => r.type === type));
-    const onboarding = buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady });
+    const onboarding = buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady, preflightError, daemonError });
     const icebreaker = onboarding.icebreaker;
 
     const payload = {
@@ -282,7 +306,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       },
     };
 
-    const nextStepLines = !preflightError ? onboarding.textLines : [];
+    const nextStepLines = !preflightError && !daemonError ? onboarding.textLines : [];
 
     const lines = [
       '=== Harness Bus 初始化完成 ===',
