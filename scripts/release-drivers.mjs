@@ -101,11 +101,12 @@ export async function fetchNpmLatestVersion(pkgName, { fetchImpl = fetch, timeou
   return String(data.version).trim();
 }
 
-async function detectLocalBinaryVersions(root = DEFAULT_ROOT) {
+async function detectLocalBinaryVersions(root = DEFAULT_ROOT, allowTypes = null) {
   try {
     const raw = readRawCatalog(root);
     const wantedBins = [];
     for (const cli of raw?.clis ?? []) {
+      if (allowTypes && !allowTypes.has(cli.type)) continue;
       const match = cli.binaryMatch
         ? {
             preferDirs: [...(cli.binaryMatch.preferDirs ?? [])],
@@ -118,6 +119,7 @@ async function detectLocalBinaryVersions(root = DEFAULT_ROOT) {
         wantedBins.push({ name: b.name, version: b.version, types: [cli.type], ...(match ? { match } : {}) });
       }
     }
+    if (!wantedBins.length) return {};
     const [{ defaultBinDirs }, { detectBinaries }] = await Promise.all([
       import('../packages/drivers/index.mjs'),
       import('../packages/preflight/src/index.mjs'),
@@ -131,10 +133,17 @@ async function detectLocalBinaryVersions(root = DEFAULT_ROOT) {
 
 export async function checkDriverVersions(
   root = DEFAULT_ROOT,
-  { fetchLatest = fetchNpmLatestVersion, inspectLocalBinaries = false, now = new Date(), maxAgeDays = 30 } = {},
+  { fetchLatest = fetchNpmLatestVersion, inspectLocalBinaries = false, now = new Date(), maxAgeDays = 30, types = null } = {},
 ) {
-  const all = collectDriverPackages(root);
-  const localBins = inspectLocalBinaries ? await detectLocalBinaryVersions(root) : {};
+  const allow = types?.length ? new Set(types) : null;
+  if (allow) {
+    const raw = readRawCatalog(root);
+    const knownTypes = new Set((raw?.clis ?? []).map((c) => c.type));
+    const unknown = [...allow].filter((t) => !knownTypes.has(t));
+    if (unknown.length) throw new Error(`unknown CLI type(s): ${unknown.join(', ')}`);
+  }
+  const all = collectDriverPackages(root).filter((item) => !allow || allow.has(item.driver));
+  const localBins = inspectLocalBinaries ? await detectLocalBinaryVersions(root, allow) : {};
   const entries = await Promise.all(
     all.map(async (item) => {
       if (item.kind !== 'npm') {
@@ -151,16 +160,18 @@ export async function checkDriverVersions(
     }),
   );
   const companions = await Promise.all(
-    collectCompanionPackages(root).map(async (item) => {
-      try {
-        const latest = await fetchLatest(item.name);
-        return { ...item, latest, error: null };
-      } catch (err) {
-        return { ...item, latest: null, error: err?.message ?? String(err) };
-      }
-    }),
+    collectCompanionPackages(root)
+      .filter((item) => !allow || allow.has(item.driver))
+      .map(async (item) => {
+        try {
+          const latest = await fetchLatest(item.name);
+          return { ...item, latest, error: null };
+        } catch (err) {
+          return { ...item, latest: null, error: err?.message ?? String(err) };
+        }
+      }),
   );
-  const staleVerified = findStaleVerifications(root, { now, maxAgeDays });
+  const staleVerified = findStaleVerifications(root, { now, maxAgeDays }).filter((item) => !allow || allow.has(item.driver));
   return {
     entries,
     companions,
@@ -357,7 +368,7 @@ function parseCliArgs(argv) {
   let asJson = false;
   let allowDowngrade = false;
   let fromProbesFile = null;
-  let typeArg = null;
+  const typeArgs = [];
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === '-h' || tok === '--help') {
@@ -379,7 +390,7 @@ function parseCliArgs(argv) {
     } else if (tok === '--type' || tok.startsWith('--type=')) {
       const val = tok.includes('=') ? tok.slice('--type='.length) : argv[++i];
       if (!val || val.startsWith('--')) throw new Error('--type requires a comma-separated list of CLI types');
-      typeArg = val;
+      typeArgs.push(val);
     } else {
       throw new Error(`unknown option: ${tok}`);
     }
@@ -387,9 +398,14 @@ function parseCliArgs(argv) {
   if (fromProbesFile && (wantUpdate || wantSyncDocs)) {
     throw new Error('--from-probes cannot be combined with --update or --sync-docs');
   }
-  const onlyTypes = typeArg ? typeArg.split(',').map((s) => s.trim()).filter(Boolean) : null;
-  if (typeArg && (!onlyTypes || onlyTypes.length === 0)) {
+  const onlyTypes = typeArgs.length
+    ? [...new Set(typeArgs.flatMap((raw) => raw.split(',').map((s) => s.trim()).filter(Boolean)))]
+    : null;
+  if (typeArgs.length && (!onlyTypes || onlyTypes.length === 0)) {
     throw new Error('--type requires at least one CLI type');
+  }
+  if (wantSyncDocs && !wantUpdate && onlyTypes) {
+    throw new Error('--type cannot be combined with --sync-docs');
   }
   return { help, wantUpdate, wantSyncDocs, dryRun, asJson, allowDowngrade, fromProbesFile, onlyTypes };
 }
@@ -440,7 +456,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     return;
   }
 
-  const report = await checkDriverVersions(root, { inspectLocalBinaries: true });
+  const report = await checkDriverVersions(root, { inspectLocalBinaries: true, types: onlyTypes });
   const syncRes = wantUpdate && report.outdated.length > 0 ? syncDriverVersions(root, report.outdated, { dryRun }) : null;
   const docRes = wantUpdate ? syncDriverDocs(root, { dryRun, rawCatalog: syncRes?.nextCatalog ?? null }) : null;
 

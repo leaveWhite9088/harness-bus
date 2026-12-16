@@ -34,6 +34,7 @@ const BUNDLE_REQUIRED_FILES = [
   'packages/agentd/cli/skill/references/custom.md',
   'packages/web/dist/index.html',
   'README.md',
+  'SETUP_FOR_AI.md',
   'LICENSE',
 ];
 

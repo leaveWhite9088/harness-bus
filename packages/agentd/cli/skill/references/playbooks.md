@@ -97,7 +97,7 @@ hbus fanout --spec-file tasks.json
 | `hbus ps` / `tail` 显示 `reconnecting`（上游重连中） | 观察重连次数与原因提示（来自 ACP `session_info_update`） | 守护进程在连续重连达到阈值（`AGENTD_MAX_UPSTREAM_RETRIES`，默认 `3` 次）且无进展时会自动熔断取消并重启重挂会话自愈；若自愈后仍失败，检查网络/中转站状态或改用替代渠道与其他已就绪工具 |
 | 会话提示 `reconfig` / 原绑定渠道已移除或不再支持 | 运行 `hbus thread show <topic\|key>` 查看解绑原因（`providerDetached`） | 删改渠道会自动解绑空闲会话并禁止沿用失效配置启动；运行 `hbus thread update <topic\|key> --provider <新渠道> --model <模型>` 重绑，或加 `--native` 切回原生自带登录即可恢复 |
 | 报错未登录 / Authentication required / 401 | 核对命令行返回的「渠道鉴权提示」或「登录提示」与 `hbus provider list` | 走第三方渠道报错只排查渠道密钥/端点（`hbus provider test <id>`），不催登官方；走原生登录报错时，**直接把登录指引转告用户**或改用已配渠道（用户明确要求官方登录且工具支持设备码时，按下方「六、设备码官方登录两步交接」执行）；**不要擅自自动发起登录或反复重试** |
-| 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 12 款工具的本机版本、官方已验证版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
+| 工具看似已安装但派活或查模型报错 / 用户想补装其他原生工具 | 运行 `hbus doctor [--probe <cli>]` 或离线查看 `hbus logs [-n 80]` | `hbus doctor` 会列出全部 12 款工具的本机版本、推荐版本与精确安装命令（含 Claude/Codex 所需适配器与独立二进制获取提示），同时排查当前平台缺失的可选依赖包（Codex 亦支持 `CODEX_PATH` 覆盖）与适配器握手异常；`hbus logs` 在守护进程未启动时也可离线直读本地日志末尾而不拉起后台进程 |
 | 子项目目录没独立成组 / 找不到刚建的会话 | 检查是否在父目录执行且忘了传 `-C <子目录>` 或设置 `HBUS_CWD` | 当用户口头指定某个子目录为工作根时，统一传 `-C <该子目录>` 或设置环境变量 `HBUS_CWD`；仅传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录 |
 | Windows 短命令退出后守护进程反复冷重启 | 宿主代理命令沙盒在短命令结束时回收了子进程树 | 建议用户在独立常驻终端运行 `hbus ui` 保持守护进程长驻，短命令直接连入复用 |
 | 长期会话上下文占用偏高（如 >75%） | 查看 `hbus list` 或任务完成回执中的 `ctx` 比例 | 在阶段验收收口时向原会话直接发送 `/compact` 穿透触发原生压缩（`dsh` 依赖自身自动压缩）；若上下文已跑偏待空闲后加 `--reset` |

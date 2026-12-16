@@ -48,8 +48,8 @@ const COPY = {
     qsSub: '仅需 Node.js 22.12+ 与本机任意一款已登录的原生 CLI。装完直接回原客户端对话，不用改私有配置，也不用重启。',
     qsTabAi: '发给正在用的 AI 自动装（推荐）',
     qsTabCli: '手动终端两行安装',
-    aiPromptPlain: '请帮我安装并按 SETUP_FOR_AI.md 初始化 npm 包 @leavewhite9088/harness-bus。',
-    aiPromptRich: '请帮我安装并按 `SETUP_FOR_AI.md` 初始化 npm 包 `@leavewhite9088/harness-bus`。',
+    aiPromptPlain: '请帮我全局安装 npm 包 "@leavewhite9088/harness-bus"，并按包内 SETUP_FOR_AI.md 完成初始化。',
+    aiPromptRich: '请帮我全局安装 npm 包 `"@leavewhite9088/harness-bus"`，并按包内 `SETUP_FOR_AI.md` 完成初始化。',
     cliCommands: 'npm install -g @leavewhite9088/harness-bus\nhbus init',
     qsHintAi: '把这句话发给 Claude Code、Codex、Antigravity 等任意代理，它会自动装包、体检本机工具并带你跑通第一条调度。',
     qsHintCli: '公开零依赖单包，命令简写为 hbus；执行完初始化后直接回到原客户端对话即可。',
@@ -121,8 +121,8 @@ const COPY = {
     qsSub: 'All you need is Node.js 22.12+ and at least one logged-in local coding CLI. No config edits, no client restarts.',
     qsTabAi: 'Let your AI install it (Recommended)',
     qsTabCli: 'Two-line terminal install',
-    aiPromptPlain: 'Please install @leavewhite9088/harness-bus and initialize it following SETUP_FOR_AI.md.',
-    aiPromptRich: 'Please install `@leavewhite9088/harness-bus` and initialize it following `SETUP_FOR_AI.md`.',
+    aiPromptPlain: 'Please globally install the npm package "@leavewhite9088/harness-bus" and initialize it following its SETUP_FOR_AI.md.',
+    aiPromptRich: 'Please globally install the npm package `"@leavewhite9088/harness-bus"` and initialize it following its `SETUP_FOR_AI.md`.',
     cliCommands: 'npm install -g @leavewhite9088/harness-bus\nhbus init',
     qsHintAi: 'Paste this into Claude Code, Codex, Antigravity, or whichever agent you already use — it installs, checks local CLIs, and walks you through a first run.',
     qsHintCli: 'Zero-dependency package exposing the short hbus CLI. Once initialized, jump right back into your favorite client.',
@@ -161,7 +161,7 @@ const COMPARE_DATA = {
         '强绑单一客户端及特定版本，原客户端升级易断',
         '只打通固定双排，换主控或换工具就不适用',
         '多工具可呼出，但偏单次问答式调用',
-        '任意客户端平等当主控，自由点将 12 款原装工具，不改包',
+        (n) => `任意客户端平等当主控，自由点将 ${n} 款原装工具，不改包`,
       ],
       [
         '原装实力保留',
@@ -201,7 +201,7 @@ const COMPARE_DATA = {
         'Locked to one desktop app & specific versions',
         'Hardwired to a single pair; cannot swap hosts or roster',
         'Can call multiple CLIs, but mainly one-shot Q&A',
-        'Any client can lead; summon 12 local native CLIs freely with zero client patching',
+        (n) => `Any client can lead; summon ${n} local native CLIs freely with zero client patching`,
       ],
       [
         'Native Fidelity',
@@ -981,6 +981,7 @@ function renderHeroClientShowcase() {
 function renderComparisonTable() {
   const table = document.getElementById('compare-table');
   const data = COMPARE_DATA[state.lang];
+  const totalClis = state.catalog?.stats?.total ?? 12;
   const lastCol = data.headers.length - 1;
 
   const thead = el(
@@ -1007,12 +1008,13 @@ function renderComparisonTable() {
             const colIdx = offset + 1;
             const isOurs = colIdx === lastCol;
             const label = data.headers[colIdx] || '';
-            if (!isOurs) return el('td', { 'data-label': label, text: cell });
+            const text = typeof cell === 'function' ? cell(totalClis) : cell;
+            if (!isOurs) return el('td', { 'data-label': label, text });
             return el(
               'td',
               { className: 'col-ours', 'data-label': label },
               el('span', { className: 'compare-check', text: '✓', 'aria-hidden': 'true' }),
-              cell,
+              text,
             );
           }),
       ),

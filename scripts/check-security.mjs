@@ -17,7 +17,7 @@ const SECRET_RULES = [
   { name: 'PEM private key', re: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
 ];
 
-function walkFiles(dir) {
+function walkFiles(dir, { skipDirs = null } = {}) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const name of readdirSync(dir)) {
@@ -29,8 +29,10 @@ function walkFiles(dir) {
       continue;
     }
     if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) out.push(...walkFiles(p));
-    else if (st.isFile() && st.size <= 5 * 1024 * 1024 && !/\.(png|jpg|jpeg|gif|ico|woff2?|zip|pdf)$/i.test(name)) out.push(p);
+    if (st.isDirectory()) {
+      if (skipDirs?.has(name)) continue;
+      out.push(...walkFiles(p, { skipDirs }));
+    } else if (st.isFile() && st.size <= 5 * 1024 * 1024 && !/\.(png|jpg|jpeg|gif|ico|woff2?|zip|pdf)$/i.test(name)) out.push(p);
   }
   return out;
 }
@@ -73,8 +75,8 @@ reportScan('扫描工作区与前端产物', scanFiles([...new Set([...tracked, 
 function collectRuntimeArtifactFiles(baseDir) {
   if (!existsSync(baseDir)) return [];
   return [
-    ...walkFiles(join(baseDir, 'global')).filter((f) => f.endsWith('.log') || /[\\/]audit\.jsonl$/i.test(f)),
-    ...walkFiles(join(baseDir, 'workspaces')).filter((f) => /\.(?:log|jsonl|md)$/i.test(f)),
+    ...walkFiles(join(baseDir, 'global'), { skipDirs: new Set(['tools']) }).filter((f) => f.endsWith('.log') || /[\\/]audit\.jsonl$/i.test(f)),
+    ...walkFiles(join(baseDir, 'workspaces'), { skipDirs: new Set(['worktrees']) }).filter((f) => /\.(?:log|jsonl|md)$/i.test(f)),
   ];
 }
 

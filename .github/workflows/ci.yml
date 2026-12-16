@@ -47,7 +47,7 @@ jobs:
               code="false"
               site="false"
               for f in "${files[@]}"; do
-                if [[ "$f" =~ ^(site/|assets/|scripts/build-site\.mjs$|packages/catalog/) ]]; then
+                if [[ "$f" =~ ^(site/|assets/|scripts/build-site\.mjs$|packages/catalog/|package\.json$) ]]; then
                   site="true"
                 fi
                 if [[ ! "$f" =~ ^(README(\.en)?\.md|SETUP_FOR_AI\.md|AGENTS\.md|LICENSE|report\.md|reports/.*|site/.*|assets/.*|\.github/.*\.md)$ ]]; then

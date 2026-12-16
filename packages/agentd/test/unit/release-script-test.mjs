@@ -112,11 +112,14 @@ try {
 
   const missingPlaybooksBundle = verifyReleaseBundle(tmp, '0.2.2');
   check(
-    'verifyReleaseBundle fails when skill references/playbooks.md is missing',
-    !missingPlaybooksBundle.ok && missingPlaybooksBundle.errors.some((e) => e.includes('playbooks.md')),
+    'verifyReleaseBundle fails when skill references/playbooks.md or SETUP_FOR_AI.md is missing',
+    !missingPlaybooksBundle.ok &&
+      missingPlaybooksBundle.errors.some((e) => e.includes('playbooks.md')) &&
+      missingPlaybooksBundle.errors.some((e) => e.includes('SETUP_FOR_AI.md')),
     JSON.stringify(missingPlaybooksBundle.errors),
   );
   writeFileSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'), '# playbooks\n', 'utf8');
+  writeFileSync(join(tmp, 'dist-pkg', 'SETUP_FOR_AI.md'), '# Setup for AI\n', 'utf8');
 
   const okBundle = verifyReleaseBundle(tmp, '0.2.2');
   const wrongVerBundle = verifyReleaseBundle(tmp, '0.2.3');
@@ -159,6 +162,29 @@ try {
         2,
       ) + '\n',
       'utf8',
+    );
+    const fetchedScoped = [];
+    const scopedCheck = await checkDriverVersions(catTmp, {
+      types: ['demo'],
+      fetchLatest: async (name) => {
+        fetchedScoped.push(name);
+        return { '@demo/cli': '1.3.0', '@demo/adapter': '0.2.3', '@demo/other': '2.2.0' }[name];
+      },
+    });
+    let unknownTypeErr = false;
+    try {
+      await checkDriverVersions(catTmp, { types: ['nonexistent'] });
+    } catch (err) {
+      unknownTypeErr = /unknown CLI type/.test(err.message);
+    }
+    check(
+      'checkDriverVersions scopes registry lookups and outdated entries to --type and rejects unknown types',
+      fetchedScoped.join() === '@demo/cli' &&
+        scopedCheck.entries.length === 1 &&
+        scopedCheck.entries[0].driver === 'demo' &&
+        scopedCheck.outdated.length === 1 &&
+        unknownTypeErr,
+      JSON.stringify({ fetchedScoped, scopedCheck, unknownTypeErr }),
     );
     const catCheck = await checkDriverVersions(catTmp, {
       fetchLatest: async (name) => ({ '@demo/cli': '1.3.0', '@demo/adapter': '0.2.3', '@demo/other': '2.2.0' }[name]),

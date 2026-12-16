@@ -56,7 +56,7 @@
 
 ### 环境准备
 
-- 需要 **Node.js 22+** 与 `npm`。
+- 需要 **Node.js 22.12+** 与 `npm`。
 - 始终从最新 `main` 切出短生命周期分支开发（例如 `fix/cli-doctor-hint`、`feat/driver-xxx`、`docs/...`），不要在 `main` 上直接堆改动。
 
 ```bash
@@ -152,7 +152,7 @@ This guide is written for human contributors so you can align quickly and **avoi
 
 ### 3. Local Setup & Pre-PR Verification
 
-Requires **Node.js 22+**. Always branch from the latest `main`:
+Requires **Node.js 22.12+**. Always branch from the latest `main`:
 
 ```bash
 git checkout -b fix/your-topic main

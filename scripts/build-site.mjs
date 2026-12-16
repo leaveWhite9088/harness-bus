@@ -83,10 +83,19 @@ function buildSite() {
   rmSync(SITE_DIST, { recursive: true, force: true });
   mkdirSync(SITE_DIST, { recursive: true });
 
+  const catalog = buildCatalogPayload();
   for (const file of ['index.html', 'styles.css', 'app.mjs']) {
     const src = join(SITE_SRC, file);
     if (!existsSync(src)) throw new Error(`Missing site source file: site/${file}`);
-    cpSync(src, join(SITE_DIST, file));
+    if (file === 'index.html') {
+      const html = readFileSync(src, 'utf8').replace(
+        /(<span class="brand-version" id="nav-version">)[^<]*(<\/span>)/,
+        `$1v${catalog.version}$2`,
+      );
+      writeFileSync(join(SITE_DIST, file), html, 'utf8');
+    } else {
+      cpSync(src, join(SITE_DIST, file));
+    }
   }
 
   cpSync(ASSETS_SRC, join(SITE_DIST, 'assets'), { recursive: true });
@@ -95,7 +104,6 @@ function buildSite() {
     cpSync(mediaSrc, join(SITE_DIST, 'media'), { recursive: true });
   }
 
-  const catalog = buildCatalogPayload();
   extractBadgeIcons(catalog.clis);
   writeFileSync(join(SITE_DIST, 'catalog.json'), `${JSON.stringify(catalog, null, 2)}\n`, 'utf8');
   writeFileSync(join(SITE_DIST, '.nojekyll'), '', 'utf8');
