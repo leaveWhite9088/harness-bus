@@ -261,8 +261,6 @@ else if (cmd === 'auth status') {
     JSON.stringify(singleWithMissingAdapter),
   );
 
-  const staleDataDir = join(home, 'stale-data');
-  mkdirSync(staleDataDir, { recursive: true });
   const currentVersion = parseJson(hbus('init', '--targets', 'shared', '--json')).daemon?.version;
   hbus('stop');
   const mockDaemonScript = join(home, 'mock-stale-daemon.mjs');
@@ -271,6 +269,7 @@ else if (cmd === 'auth status') {
     `import net from 'node:net';
 const cfg = JSON.parse(process.argv[2] || '{}');
 const srv = net.createServer((sock) => {
+  sock.on('error', () => {});
   let buf = '';
   sock.on('data', (chunk) => {
     buf += chunk.toString('utf8');
@@ -281,7 +280,9 @@ const srv = net.createServer((sock) => {
       buf = buf.slice(idx + 1);
       if (!line) continue;
       const req = JSON.parse(line);
-      const reply = (payload) => sock.write(JSON.stringify({ id: req.id, ...payload }) + '\\n');
+      const reply = (payload) => {
+        if (!sock.destroyed && sock.writable) sock.write(JSON.stringify({ id: req.id, ...payload }) + '\\n');
+      };
       if (req.op === 'hello') {
         const res = { protocol: 3, epoch: 'mock', pid: process.pid, startedAt: '2026-01-01T00:00:00Z', threads: [], types: cfg.types ?? [], clis: [] };
         if (cfg.version !== undefined) res.version = cfg.version;
@@ -300,7 +301,10 @@ const srv = net.createServer((sock) => {
           reply({ ok: false, error: 'not stopping: still working on ws~busy' });
         } else {
           reply({ ok: true, result: { stopping: true, pid: process.pid } });
-          setTimeout(() => { srv.close(() => process.exit(0)); }, 100);
+          setTimeout(() => {
+            try { srv.close(); } catch {}
+            process.exit(0);
+          }, 100);
         }
       } else {
         reply({ ok: false, error: 'unsupported ' + req.op });
@@ -335,12 +339,18 @@ srv.listen(0, '127.0.0.1', () => {
     });
 
   const allTypes = ['mcode', 'dsh', 'opencode', 'claude', 'codex', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode', 'doubao'];
+  const mkStaleDir = (name) => {
+    const dir = join(home, `stale-${name}`);
+    mkdirSync(dir, { recursive: true });
+    return dir;
+  };
 
+  const busyDataDir = mkStaleDir('busy');
   const busyMock = await spawnStaleMock({ version: '0.1.0', types: allTypes, busy: true, failOrphans: true });
   try {
     const busyEnv = { ...env, AGENTD_PORT: String(busyMock.port), AGENTD_PIPE: '' };
-    const staleDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: staleDataDir, env: busyEnv }).stdout);
-    const busyInitRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: busyEnv });
+    const staleDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: busyDataDir, env: busyEnv }).stdout);
+    const busyInitRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: busyDataDir, env: busyEnv });
     const busyInit = parseJson(busyInitRes.stdout);
     check(
       'doctor preserves stale version diagnosis even when thread.orphans fails and init preserves busy old daemon',
@@ -357,10 +367,11 @@ srv.listen(0, '127.0.0.1', () => {
     await new Promise((r) => busyMock.child.once('exit', r));
   }
 
+  const loginDataDir = mkStaleDir('login');
   const loginMock = await spawnStaleMock({ types: allTypes, loginWaiting: true });
   try {
     const loginEnv = { ...env, AGENTD_PORT: String(loginMock.port), AGENTD_PIPE: '' };
-    const loginInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: loginEnv }).stdout);
+    const loginInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: loginDataDir, env: loginEnv }).stdout);
     check(
       'init never interrupts an active device login on a legacy daemon lacking hello.version',
       loginInit.daemon?.stale === true && !loginInit.daemon?.refreshed && loginMock.child.exitCode === null,
@@ -371,11 +382,12 @@ srv.listen(0, '127.0.0.1', () => {
     await new Promise((r) => loginMock.child.once('exit', r));
   }
 
+  const newerDataDir = mkStaleDir('newer');
   const newerMock = await spawnStaleMock({ version: '9.9.9', types: allTypes });
   try {
     const newerEnv = { ...env, AGENTD_PORT: String(newerMock.port), AGENTD_PIPE: '' };
-    const newerDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: staleDataDir, env: newerEnv }).stdout);
-    const newerInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: newerEnv }).stdout);
+    const newerDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: newerDataDir, env: newerEnv }).stdout);
+    const newerInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: newerDataDir, env: newerEnv }).stdout);
     check(
       'doctor and init never downgrade a newer running daemon',
       !newerDoc.daemonStale &&
@@ -390,10 +402,11 @@ srv.listen(0, '127.0.0.1', () => {
     await new Promise((r) => newerMock.child.once('exit', r));
   }
 
+  const refreshDataDir = mkStaleDir('refresh');
   const missingDriverMock = await spawnStaleMock({ version: currentVersion, types: allTypes.filter((t) => t !== 'doubao') });
   const refreshEnv = { ...env, AGENTD_PORT: String(missingDriverMock.port), AGENTD_PIPE: '' };
   try {
-    const refreshRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: staleDataDir, env: refreshEnv });
+    const refreshRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: refreshDataDir, env: refreshEnv });
     const refreshed = parseJson(refreshRes.stdout);
     check(
       'init refreshes idle same-version daemon missing a catalog driver and boots fresh current daemon',
@@ -406,6 +419,6 @@ srv.listen(0, '127.0.0.1', () => {
     );
   } finally {
     if (missingDriverMock.child.exitCode === null) missingDriverMock.child.kill();
-    runHbus(['stop'], { dataDir: staleDataDir, env: refreshEnv });
+    runHbus(['stop'], { dataDir: refreshDataDir, env: refreshEnv });
   }
 });
