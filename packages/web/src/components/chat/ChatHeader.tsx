@@ -145,7 +145,7 @@ export function ChatHeader() {
     if (isoInFlight.current.has(key) || target.isolation?.state === 'conflicted') return false;
     const ok = await confirm({
       title: `收编隔离改动「${label}」？`,
-      description: `${target.type} · ${target.workspaceRoot}\n只将「${label}」的改动合入当前分支。成功后拆除该工作树，冲突需在主目录解决。`,
+      description: `${target.type} · ${target.workspaceRoot}\n只将「${label}」的改动合入当前分支；通常在收编成功后拆除工作树，未纳入快照的大文件会保留，冲突需在主目录解决。`,
       confirmText: '确认收编',
     });
     if (!ok || !(await canApply(target, true))) return false;
@@ -156,19 +156,22 @@ export function ChatHeader() {
       const res = await api<ThreadAbsorbResponse>('POST', `/api/threads/${enc(key)}/absorb`);
       if (res.absorbed) {
         tornDown = Boolean(res.tornDown);
+        const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
         if (tornDown) {
           setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
-          const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
           if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
           else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
         } else {
           const skipped = res.skippedLargeFiles?.length ?? res.diff?.skippedLargeFiles?.length ?? 0;
-          const fallback = skipped > 0
-            ? res.changed
+          if (skipped > 0) {
+            const base = res.changed
               ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录，因含 ${skipped} 个超过 5 MiB 的未追踪大文件已保留隔离房间，请手动取出后再放弃清理`
-              : `隔离房间含 ${skipped} 个超过 5 MiB 的未追踪大文件，已保留房间目录，请手动取出后再放弃清理`
-            : '已收编改动，但隔离房间尚未拆除，请查看详情';
-          toast(res.hint || fallback);
+              : `隔离房间含 ${skipped} 个超过 5 MiB 的未追踪大文件，已保留房间目录，请手动取出后再放弃清理`;
+            toast(suffix ? `${base}（${suffix}）` : base);
+          } else {
+            const base = res.changed ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录，但拆房未彻底完成` : '隔离房间无净改动，但拆房未彻底完成';
+            toast(suffix ? `${base}（${suffix}）` : res.hint || base);
+          }
         }
         return true;
       }

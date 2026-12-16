@@ -23,7 +23,7 @@ const {
   resolveThread,
   sweepIdle,
 } = await import('../../core/threads/index.mjs');
-const { getAgent } = await import('../../core/pool/index.mjs');
+const { getAgent, injectionFor } = await import('../../core/pool/index.mjs');
 const { formatIsoTurnLine, formatThreadAbsorb, formatThreadDiff } = await import('../../cli/format.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
 const { threadOps } = await import('../../daemon/ops/threads.mjs');
@@ -526,6 +526,66 @@ await withTmp('wt-large-files-', async (tmp) => {
     JSON.stringify({ absorbHybrid, absorbHybridText }),
   );
 
+  const postHybridView = getThreadView(rLarge.key);
+  const postHybridDiff = await diffThreadWorktree(rLarge.key);
+  writeFileSync(join(repo, 'README.md'), 'updated-in-main-after-hybrid-absorb\n', 'utf8');
+  const reabsorbNoop = await absorbThreadWorktree(rLarge.key);
+  writeFileSync(join(prepLarge.cwd, 'notes.txt'), 'follow-up-after-hybrid\n', 'utf8');
+  const absorbFollowUp = await absorbThreadWorktree(rLarge.key);
+  check(
+    'Hybrid absorb advances baseCommit and clears persisted net diff so post-absorb main edits never trigger false conflicts and follow-up edits absorb cleanly',
+    postHybridView.isolation?.lastDiff?.hasChanges === false &&
+      postHybridView.isolation?.lastDiff?.skippedLargeFiles?.length === 1 &&
+      postHybridDiff.hasChanges === false &&
+      postHybridDiff.skippedLargeFiles.length === 1 &&
+      reabsorbNoop.absorbed === true &&
+      reabsorbNoop.changed === false &&
+      reabsorbNoop.tornDown === false &&
+      absorbFollowUp.absorbed === true &&
+      absorbFollowUp.changed === true &&
+      absorbFollowUp.tornDown === false &&
+      readNorm(join(repo, 'notes.txt')) === 'follow-up-after-hybrid\n' &&
+      existsSync(largePath),
+    JSON.stringify({ postHybridView: postHybridView.isolation?.lastDiff, postHybridDiff, reabsorbNoop, absorbFollowUp }),
+  );
+
+  const tornFailChanged = formatThreadAbsorb({
+    topic: 'warn-case',
+    absorbed: true,
+    changed: true,
+    tornDown: false,
+    diff: { changedFiles: 1, addedLines: 2, deletedLines: 1 },
+    warnings: ['收编已写入主目录，但拆房未彻底完成: EBUSY'],
+  });
+  const tornFailEmpty = formatThreadAbsorb({
+    topic: 'warn-empty',
+    absorbed: true,
+    changed: false,
+    tornDown: false,
+    warnings: ['清理钩子退出码 1'],
+  });
+  const tornOkWarn = formatThreadAbsorb({
+    topic: 'warn-ok',
+    absorbed: true,
+    changed: true,
+    tornDown: true,
+    diff: { changedFiles: 1, addedLines: 1, deletedLines: 0 },
+    warnings: ['目录被占用，稍后清理'],
+  });
+  check(
+    'formatThreadAbsorb surfaces teardown warnings and never claims room removal when tornDown=false',
+    !tornFailChanged.includes('并拆除隔离房间') &&
+      tornFailChanged.includes('拆房未彻底完成') &&
+      tornFailChanged.includes('EBUSY') &&
+      !tornFailEmpty.includes('已自动拆除房间') &&
+      tornFailEmpty.includes('拆房未彻底完成') &&
+      tornFailEmpty.includes('清理钩子退出码 1') &&
+      tornOkWarn.includes('目录被占用，稍后清理'),
+    JSON.stringify({ tornFailChanged, tornFailEmpty, tornOkWarn }),
+  );
+
+  writeFileSync(join(repo, 'README.md'), 'updated-with-asset\n', 'utf8');
+
   // Conflicted drift + >5 MiB untracked file past cooldown: sweepIdle MUST preserve room to avoid deleting the large file
   writeFileSync(join(repo, 'README.md'), 'main-conflicting-edit\n', 'utf8');
   execFileSync('git', ['add', 'README.md'], { cwd: repo, env: GIT_ENV, stdio: 'pipe' });
@@ -653,6 +713,34 @@ await withTmp('wt-edges-', async (tmp) => {
     JSON.stringify({ missSubErr, iso: missView.isolation, missRefs }),
   );
   await removeThread(rMissSub.key);
+
+  const rLock = await resolveThread({ cwd: mono, topic: 'lock-order-race', role: 'coder' });
+  await prepareThreadExecution(rLock.key);
+  const injected = injectionFor('codex', 'temp rules content for cleanup test', rLock.key);
+  const rulesExistedBefore = Boolean(injected.file && existsSync(injected.file));
+  const otherDir = join(tmp, 'unrelated-ws');
+  mkdirSync(otherDir, { recursive: true });
+  const raceResult = await Promise.race([
+    (async () => {
+      const [rmRes, rstRes, otherRes] = await Promise.allSettled([
+        removeThread(rLock.key),
+        resetThreadContext(rLock.key),
+        resolveThread({ cwd: otherDir, topic: 'unblocked-ws', role: 'reviewer' }),
+      ]);
+      if (otherRes.status === 'fulfilled') await removeThread(otherRes.value.key);
+      return { rmRes, rstRes, otherOk: otherRes.status === 'fulfilled' };
+    })(),
+    new Promise((resolve) => setTimeout(() => resolve({ timedOut: true }), 8000)),
+  ]);
+  check(
+    'Concurrent removeThread + resetThreadContext avoids AB-BA deadlock and cleans up thread rules file',
+    !raceResult.timedOut &&
+      raceResult.rmRes?.status === 'fulfilled' &&
+      raceResult.otherOk === true &&
+      rulesExistedBefore &&
+      Boolean(injected.file && !existsSync(injected.file)),
+    JSON.stringify({ raceResult, rulesExistedBefore, rulesExistsAfter: Boolean(injected.file && existsSync(injected.file)) }),
+  );
 
   await removeThread(directTh.key);
   await removeThread(isoSub.key);

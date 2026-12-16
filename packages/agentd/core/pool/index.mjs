@@ -32,4 +32,4 @@ export {
   untrackInflightJob,
   withStartLock,
 } from './registry.mjs';
-export { canCompact, cleanEffortLabel, contextOf, effectiveEffortOf, effectiveModelOf, forgetProject, injectionFor, isCompactCommand, issueManagedToken, resolveManagedToken, revokeManagedTokens, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';
+export { canCompact, cleanEffortLabel, cleanupRulesFile, contextOf, effectiveEffortOf, effectiveModelOf, forgetProject, injectionFor, isCompactCommand, issueManagedToken, resolveManagedToken, revokeManagedTokens, saved, seedContexts, unmarkEphemeral } from './support/index.mjs';

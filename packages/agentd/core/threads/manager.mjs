@@ -7,6 +7,7 @@ import { AGENTS, cliAvailability, defaultModelFor } from '../env/index.mjs';
 import {
   buildInstance,
   cleanEffortLabel,
+  cleanupRulesFile,
   effectiveEffortOf,
   effectiveModelOf,
   forgetJobsForWorkspace,
@@ -91,6 +92,7 @@ function cleanupThreadState(key, type) {
   unmarkEphemeral(key);
   forgetTranscriptsForInstance(key);
   cleanupInstanceProvider(key);
+  cleanupRulesFile(key);
   if (type) {
     try { rmSync(workspacePath(key, `${type}-sessions`, instanceIdOf(key)), { recursive: true, force: true }); } catch {}
   }
@@ -885,36 +887,44 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
 }
 
 export function resetThreadContext(key) {
-  return withResolveLock(() =>
-    withThreadIsoLock(key, async () => {
+  return withThreadIsoLock(key, async () => {
+    const initial = await withResolveLock(() => {
       const found = findThreadByKey(key);
       if (!found) throw new Error(`unknown thread "${key}"`);
-      const { ws, th, agent } = found;
-      if (isAgentInUse(agent)) {
+      if (isAgentInUse(found.agent)) {
         throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
       }
-      const toreDown = await teardownWorktreeForReset(ws, th, agent);
-      if (!toreDown && agent?.child) {
-        await agent.shutdown({ clearQueue: false }).catch(() => {});
+      return found;
+    });
+    const { ws, th, agent } = initial;
+    const toreDown = await teardownWorktreeForReset(ws, th, agent);
+    if (!toreDown && agent?.child) {
+      await agent.shutdown({ clearQueue: false }).catch(() => {});
+    }
+    return withResolveLock(() => {
+      const latest = findThreadByKey(key);
+      if (!latest) throw new Error(`unknown thread "${key}"`);
+      if (isAgentInUse(latest.agent)) {
+        throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
       }
-      th.sessionId = null;
-      const threadCwd = resolve(ws.root, th.dir || '.');
-      if (agent) {
-        agent.sessionId = null;
-        agent.preferSession = null;
-        agent.cwd = activeCwdOf(ws, th);
-        if (agent.tracker) agent.tracker.lastUsage = null;
+      latest.th.sessionId = null;
+      const threadCwd = resolve(latest.ws.root, latest.th.dir || '.');
+      if (latest.agent) {
+        latest.agent.sessionId = null;
+        latest.agent.preferSession = null;
+        latest.agent.cwd = activeCwdOf(latest.ws, latest.th);
+        if (latest.agent.tracker) latest.agent.tracker.lastUsage = null;
       }
-      touchThread(ws, th);
-      persistWorkspace(ws);
+      touchThread(latest.ws, latest.th);
+      persistWorkspace(latest.ws);
       return {
         thread: key,
-        workspaceId: ws.id,
+        workspaceId: latest.ws.id,
         sessionId: null,
         cwd: threadCwd,
       };
-    }),
-  );
+    });
+  });
 }
 
 export function diffThreadWorktree(key, { maxDiffChars = 8_000, includePatch = true } = {}) {

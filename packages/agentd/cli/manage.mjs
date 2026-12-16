@@ -153,7 +153,12 @@ async function runThreadCli({ rest, flags, io, print }) {
     const res = await withDaemon((c) =>
       c.call('thread.discard', { ...targetSpecOf(target, flags), ...(flags.force ? { force: true } : {}), ...callerMeta() }),
     );
-    print(res, `已放弃并拆除隔离房间: ${res.topic || res.thread}（主目录未受影响；下次唤醒同会话将按最新主目录代码自动原地重建）`);
+    const warnings = (res.warnings ?? []).filter(Boolean);
+    const head =
+      res.tornDown === false
+        ? `已放弃隔离房间，但拆房未彻底完成: ${res.topic || res.thread}（主目录未受影响）`
+        : `已放弃并拆除隔离房间: ${res.topic || res.thread}（主目录未受影响；下次唤醒同会话将按最新主目录代码自动原地重建）`;
+    print(res, [head, ...warnings.map((w) => `警告: ${w}`)].join('\n'));
     return 0;
   }
   if (sub === 'isolation') {

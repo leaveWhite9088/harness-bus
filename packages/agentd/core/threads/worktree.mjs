@@ -695,14 +695,28 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
         depNotice,
       };
     }
+    const baseWarnings = [];
     if (skippedLargeFiles.length > 0) {
+      let baseAdvanced = false;
+      if (res.changed && res.diff?.roomCommit) {
+        const refName = iso.baseRefName || `refs/harness-bus/base/${sanitizeRefSegment(`${ws.id}-${th.id}`)}`;
+        try {
+          await pinInternalRef(iso.repoRoot, refName, res.diff.roomCommit);
+          iso.baseCommit = res.diff.roomCommit;
+          iso.baseRefName = refName;
+          baseAdvanced = true;
+        } catch (err) {
+          baseWarnings.push(`收编已写入主目录，但刷新隔离基线失败: ${err?.message ?? String(err)}`);
+        }
+      }
       iso.state = 'pending_review';
-      iso.lastDiff = summary;
+      iso.lastDiff = baseAdvanced ? compactDiffSummary({ skippedLargeFiles }) : summary;
       iso.conflicts = [];
+      iso.warnings = baseWarnings;
       onTouch?.();
       persist();
     }
-    return { absorbed: true, res, summary, skippedLargeFiles, depManifests, depNotice };
+    return { absorbed: true, res, summary, skippedLargeFiles, depManifests, depNotice, baseWarnings };
   });
 
   if (merged.absorbed) {
@@ -718,7 +732,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
         tornDown: false,
         slotPath: iso.slotPath,
         skippedLargeFiles: merged.skippedLargeFiles,
-        warnings: [],
+        warnings: merged.baseWarnings,
         diff: merged.summary,
         dependencySyncRequired: merged.depManifests.length > 0,
         dependencyManifests: merged.depManifests,
