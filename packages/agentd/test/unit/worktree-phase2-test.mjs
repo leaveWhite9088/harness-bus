@@ -464,6 +464,17 @@ await withTmp('wt2-sweep-', async (repo) => {
     JSON.stringify({ noConflictAlive: existsSync(pNoConflict.cwd), ttlPreserved, ttlWarn }),
   );
 
+  const ttlNotices = () => (getThreadView(thNoConflict.key)?.isolation?.warnings ?? []).filter((w) => w.includes('超过保底期限'));
+  await sweepIdle(60_000, { now: Date.now() + 2 * 24 * 3600 * 1000 });
+  const noticesAfterDays = ttlNotices().length;
+  const ttlAudits = readAudits(100).filter((a) => a.op === 'worktree.expire' && a.target === thNoConflict.key).length;
+  await prepareThreadExecution(thNoConflict.key);
+  check(
+    'Phase2-5d: repeated sweeps keep a single idle notice and audit per room, and waking the room clears the notice',
+    noticesAfterDays === 1 && ttlAudits === 1 && ttlNotices().length === 0,
+    JSON.stringify({ noticesAfterDays, ttlAudits, afterWake: ttlNotices() }),
+  );
+
   for (const k of [thYoung.key, thNoConflict.key, thConflict.key, thEmpty.key]) {
     await removeThread(k);
   }

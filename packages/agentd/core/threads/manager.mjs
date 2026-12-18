@@ -1266,14 +1266,15 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
         return;
       }
       const warnMsg = expiredByTtl
-        ? `隔离房间已闲置超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 但仍含未收编成果，已保留现场未自动删除，请查看 diff 后收编或放弃`
+        ? `隔离房间已闲置超过保底期限 (${wsCfg.ttlDays} 天) 但仍含未收编成果，已保留现场未自动删除，请查看 diff 后收编或放弃`
         : probe.conflicted
           ? `主目录已有冲突改动 (${probe.conflicts.slice(0, 5).join(', ')})，已保留隔离房间未自动删除，请查看 diff 后决定收编或放弃`
           : null;
       if (warnMsg) {
         const warnings = Array.isArray(th.isolation.warnings) ? th.isolation.warnings : [];
         if (!warnings.includes(warnMsg)) {
-          th.isolation.warnings = [...warnings.slice(-4), warnMsg];
+          th.isolation.warnings = [...warnings.filter((w) => w !== th.isolation.idleNotice), warnMsg];
+          th.isolation.idleNotice = warnMsg;
           persistWorkspace(ws);
           appendAudit({
             actor: 'daemon:sweep',

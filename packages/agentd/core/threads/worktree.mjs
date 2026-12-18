@@ -474,6 +474,10 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       }
       iso.state = 'active';
       iso.conflicts = [];
+      if (iso.idleNotice) {
+        iso.warnings = (iso.warnings ?? []).filter((w) => w !== iso.idleNotice);
+        delete iso.idleNotice;
+      }
       persist();
       return { rebuilt: false, created: false, cwd, isolation: viewIsolation(iso) };
     }
