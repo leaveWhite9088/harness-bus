@@ -322,7 +322,7 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   return lines.join('\n');
 }
 
-export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all = false } = {}) {
+export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all = false, active = false } = {}) {
   if (daemonRunning === false) {
     return 'Harness Bus 状态: 守护进程当前未运行（已保存会话将在下次派活或运行 "hbus list" 时按需拉起；常驻看板请运行 "hbus ui"）';
   }
@@ -339,7 +339,7 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
     Boolean(t.busy || t.waiting > 0 || hasUnclosedWorktree(t) || t.unstable || t.providerDetached || t.interrupted || t.lastError);
   const rankOf = (t) => (t.busy ? 0 : t.waiting > 0 ? 1 : t.alive ? 2 : 3);
   const ordered = rows
-    .filter((x) => all || !isFinishedEphemeral(x.thread))
+    .filter((x) => all || active || !isFinishedEphemeral(x.thread))
     .sort(
       (a, b) =>
         rankOf(a.thread) - rankOf(b.thread) ||
@@ -348,7 +348,7 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
   const foldedEphemeral = rows.length - ordered.length;
   let visible = ordered;
   let foldedSaved = 0;
-  if (!all && ordered.length > 25) {
+  if (!all && !active && ordered.length > 25) {
     const priority = ordered.filter((x) => isPriorityRow(x.thread));
     const regular = ordered.filter((x) => !isPriorityRow(x.thread));
     const keepRegular = Math.max(0, 20);
@@ -363,13 +363,17 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
     foldedSaved > 0 ? `已折叠 ${foldedSaved} 个较早历史会话` : '',
   ].filter(Boolean);
   lines.push(
-    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 个会话${foldParts.length ? `（${foldParts.join('，')}）` : ''}`,
+    active
+      ? `Harness Bus 活跃任务: ${running.length} 个运行/排队中`
+      : `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 个会话${foldParts.length ? `（${foldParts.join('，')}）` : ''}`,
   );
   if (!visible.length) {
     lines.push(
-      foldedEphemeral > 0
-        ? `  (当前无运行中任务或命名会话；已折叠 ${foldedEphemeral} 个已结束的一次性临时会话，加 --all 查看全部)`
-        : '  (当前无活跃或已登记会话)',
+      active
+        ? '  (当前无运行或排队中的任务)'
+        : foldedEphemeral > 0
+          ? `  (当前无运行中任务或命名会话；已折叠 ${foldedEphemeral} 个已结束的一次性临时会话，加 --all 查看全部)`
+          : '  (当前无活跃或已登记会话)',
     );
     return lines.join('\n');
   }
@@ -523,7 +527,8 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   const tagParts = [snap.cli, mWithProv, snap.topic].filter(Boolean);
   const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
-  lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
+  const charsPart = snap.running && (snap.chars ?? 0) > 0 ? ` 输出=${snap.chars}字` : '';
+  lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次${charsPart}`);
   if (snap.running && snap.upstreamRetry) {
     lines.push(`上游重连中 (第 ${snap.upstreamRetry.count} 次): ${oneLineClip(snap.upstreamRetry.message, 120)}`);
   }

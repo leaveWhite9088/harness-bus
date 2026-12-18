@@ -25,7 +25,7 @@ export function helpText() {
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
     '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
-    '  hbus ps [--all] [--watch] [-C <dir>] [--json]   查看活跃任务与命名会话（默认折叠已结束临时会话，加 --all 显示全部）',
+    '  hbus ps [--active] [--all] [--watch] [-C <dir>] [--json]  查看活跃任务与命名会话（--active 仅看运行/排队中，--all 显示全部）',
     '  hbus stats [-C <dir>] [--all] [--days <N>] [--limit <N>] [--json]  查看回执、耗时与 Token 汇总统计',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
@@ -187,14 +187,14 @@ const SUB_HELP = Object.assign(Object.create(null), {
 说明:
   位置参数整体作为任务提示词，不限个数；--targets 与 --spec-file 二选一。`,
 
-  tail: `hbus tail — 查看运行进度与工具轨迹
+  tail: `hbus tail — 查看运行进度、回复预览与工具轨迹
 
 用法:
   hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full] [--json]
 
 说明:
   最多接受 1 个位置参数；也可用 --job / --topic / --thread 指定目标。
-  --mode 默认 summary，--full 等价 --mode full。`,
+  --mode 默认 summary（运行中会预览最近 1200 字回复片段，tools 模式显示已输出字数与工具轨迹），--full 等价 --mode full。`,
 
   wait: `hbus wait — 零延迟等待任务完成或静默预警
 
@@ -217,10 +217,10 @@ const SUB_HELP = Object.assign(Object.create(null), {
   ps: `hbus ps — 查看活跃任务与命名会话
 
 用法:
-  hbus ps [--all] [--watch] [--interval <毫秒>] [-C <dir>] [--json]
+  hbus ps [--active] [--all] [--watch] [--interval <毫秒>] [-C <dir>] [--json]
 
 说明:
-  默认折叠已结束的临时会话，--all 显示全部；--watch 持续刷新（--interval 默认 1500，最小 500）。
+  默认折叠已结束的临时会话，--active 仅显示运行或排队中的会话，--all 显示全部；--watch 持续刷新（--interval 默认 1500，最小 500）。
   不接受位置参数。`,
 
   init: `hbus init — 一键体检本机工具并刷新官方技能

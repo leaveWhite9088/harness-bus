@@ -158,7 +158,7 @@ export class RunLog {
       thinkingRecent60s,
       lastThoughtMs,
       thoughtTail,
-      ...(run.endedAt ? { text: run.text, ...(run.reply ? { reply: run.reply } : {}) } : {}),
+      ...(run.endedAt ? { text: run.text, ...(run.reply ? { reply: run.reply } : {}) } : run.text ? { textTail: run.text.slice(-1200) } : {}),
       pendingText: run.text.slice(run.flushed),
       pendingThought: run.thought.slice(run.flushedThought).slice(-3000),
       sessionId: run.sessionId,

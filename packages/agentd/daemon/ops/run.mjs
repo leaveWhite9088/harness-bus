@@ -92,6 +92,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
       openToolSummary: base.openToolSummary,
       lastTool: base.lastTool,
       recentTools: base.recentTools,
+      chars: base.chars ?? 0,
       thinkingChars: base.thinkingChars ?? 0,
       thinkingRecent60s: base.thinkingRecent60s ?? 0,
       lastThoughtMs: base.lastThoughtMs ?? null,
@@ -102,7 +103,16 @@ function tailSnapshot(a, jobId, mode = 'summary') {
   }
   if (mode === 'summary') {
     const { pendingThought: _pt, text: _tx, ...rest } = base;
-    return { ...rest, preview: reply?.text ?? (typeof base.text === 'string' ? base.text.slice(-1200) : '') };
+    return {
+      ...rest,
+      preview:
+        reply?.text ??
+        (typeof base.text === 'string'
+          ? base.text.slice(-1200)
+          : typeof base.textTail === 'string'
+            ? base.textTail.slice(-1200)
+            : ''),
+    };
   }
   return base;
 }

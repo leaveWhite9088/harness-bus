@@ -107,11 +107,17 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
 
   if (cmd === 'ps') {
     const cwd = resolveCwd(flags, { fallbackNull: true });
-    const psOpts = { all: Boolean(flags.all) };
+    const psOpts = { all: Boolean(flags.all), active: Boolean(flags.active) };
     const renderOnce = async () => {
       const running = await isRunning();
       const data = running
-        ? { daemonRunning: true, ...(await withDaemon((c) => c.call('thread.list', { ...(cwd ? { cwd } : {}), ...callerMeta() }), { start: false })) }
+        ? {
+            daemonRunning: true,
+            ...(await withDaemon(
+              (c) => c.call('thread.list', { ...(cwd ? { cwd } : {}), ...(flags.active ? { onlyBusy: true } : {}), ...callerMeta() }),
+              { start: false },
+            )),
+          }
         : { daemonRunning: false, workspaces: [], threads: [], types: [] };
       return data;
     };

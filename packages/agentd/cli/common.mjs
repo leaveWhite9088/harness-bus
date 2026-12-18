@@ -9,6 +9,7 @@ export const AGENTD_ROOT = dirname(HERE);
 export const MONO_ROOT = dirname(dirname(AGENTD_ROOT));
 
 export const BOOL_FLAGS = new Set([
+  'active',
   'all',
   'api-key-stdin',
   'async',
@@ -128,7 +129,7 @@ export const COMMAND_SPECS = {
   tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (_rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
   wait: { flags: ['timeout', 'stall-warn', 'json'], positionals: Infinity },
   cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'force', 'json'], positionals: (_rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
-  ps: { flags: ['cwd', 'all', 'watch', 'interval', 'json'], positionals: 0 },
+  ps: { flags: ['cwd', 'all', 'active', 'watch', 'interval', 'json'], positionals: 0 },
   stats: { flags: ['cwd', 'all', 'days', 'limit', 'n', 'json'], positionals: 0 },
   auth: {
     flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
