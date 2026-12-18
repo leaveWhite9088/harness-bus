@@ -1,6 +1,6 @@
 import '../lib/isolate.mjs';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const {
@@ -10,12 +10,13 @@ const {
   normalizeScopeDirs,
 } = await import('../../core/threads/git.mjs');
 const { waitForProcessExit } = await import('../../core/base/index.mjs');
-const { probeRoomDrift } = await import('../../core/threads/worktree.mjs');
+const { isolationRulesFor, probeRoomDrift } = await import('../../core/threads/worktree.mjs');
 const {
   absorbThreadWorktree,
   diffThreadWorktree,
   discardThreadWorktree,
   findThreadByKey,
+  finishThreadIsolationTurn,
   getThreadView,
   prepareThreadExecution,
   removeThread,
@@ -452,6 +453,475 @@ await withTmp('wt-sparse-diag-', async (tmp) => {
   );
 
   await removeThread(thMiss.key);
+  resetThreadsForTest();
+});
+
+await withTmp('wt-sparse-rename-wip-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    'apps/t/x.txt': 'line1\norig\nline3\n',
+    'apps/b/other.txt': 'other\n',
+  });
+
+  const thRename = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'rename-wip', role: 'coder' });
+  const prepRename = await prepareThreadExecution(thRename.key);
+  const slotRename = prepRename.isolation.slotPath;
+
+  git(repo, ['mv', 'apps/t/x.txt', 'apps/b/new.txt']);
+  git(repo, ['commit', '-m', 'move to sibling']);
+  writeFileSync(join(repo, 'apps', 'b', 'new.txt'), 'line1\nMAIN_WIP\nline3\n', 'utf8');
+  writeFileSync(join(slotRename, 'apps', 't', 'x.txt'), 'line1\nAGENT_EDIT\nline3\n', 'utf8');
+
+  const foundRename = findThreadByKey(thRename.key);
+  const driftRename = await probeRoomDrift(foundRename.ws, foundRename.th);
+  const absRename = await absorbThreadWorktree(thRename.key);
+  const afterWip = readNorm(join(repo, 'apps', 'b', 'new.txt'));
+
+  check(
+    'Scenario 6a: cross-scope rename in main with uncommitted WIP is caught by drift probe and absorb conflict without silent overwrite',
+    driftRename.conflicted === true &&
+      driftRename.conflicts.includes('apps/b/new.txt') &&
+      absRename.absorbed === false &&
+      absRename.conflicted === true &&
+      absRename.conflicts.includes('apps/b/new.txt') &&
+      afterWip.includes('主目录 (current):apps/b/new.txt') &&
+      afterWip.includes('隔离房间 (rename-wip):apps/t/x.txt') &&
+      afterWip.includes('MAIN_WIP') &&
+      afterWip.includes('AGENT_EDIT'),
+    JSON.stringify({ driftRename, absRename: { absorbed: absRename.absorbed, conflicted: absRename.conflicted, conflicts: absRename.conflicts }, afterWip }),
+  );
+
+  await discardThreadWorktree(thRename.key);
+  await removeThread(thRename.key);
+
+  const repoDir = join(tmp, 'mono-dir');
+  initRepo(repoDir, {
+    'apps/t/x.txt': 'line1\norig\nline3\n',
+    'apps/b/other.txt': 'other\n',
+  });
+  const thDir = await resolveThread({ cwd: join(repoDir, 'apps', 't'), topic: 'rename-dir', role: 'coder' });
+  const prepDir = await prepareThreadExecution(thDir.key);
+  const slotDir = prepDir.isolation.slotPath;
+
+  git(repoDir, ['mv', 'apps/t/x.txt', 'apps/b/new.txt']);
+  git(repoDir, ['commit', '-m', 'move to sibling']);
+  unlinkSync(join(repoDir, 'apps', 'b', 'new.txt'));
+  mkdirSync(join(repoDir, 'apps', 'b', 'new.txt'), { recursive: true });
+  writeFileSync(join(repoDir, 'apps', 'b', 'new.txt', 'keep.txt'), 'preserve-me\n', 'utf8');
+  writeFileSync(join(slotDir, 'apps', 't', 'x.txt'), 'line1\nAGENT_EDIT\nline3\n', 'utf8');
+
+  let dirProtected = false;
+  try {
+    const absDir = await absorbThreadWorktree(thDir.key);
+    dirProtected = absDir.conflicted === true && absDir.absorbed === false;
+  } catch {
+    dirProtected = true;
+  }
+
+  check(
+    'Scenario 6b: cross-scope rename target replaced by directory with untracked file in main is never wiped on absorb',
+    dirProtected &&
+      existsSync(join(repoDir, 'apps', 'b', 'new.txt', 'keep.txt')) &&
+      readNorm(join(repoDir, 'apps', 'b', 'new.txt', 'keep.txt')) === 'preserve-me\n',
+    JSON.stringify({ dirProtected, kept: existsSync(join(repoDir, 'apps', 'b', 'new.txt', 'keep.txt')) }),
+  );
+
+  await discardThreadWorktree(thDir.key);
+  await removeThread(thDir.key);
+});
+
+await withTmp('wt-sparse-nested-ignore-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    'apps/t/x.txt': 'x\n',
+    'apps/b/.gitignore': '.env\n*.secret\nlocal-gen/\n',
+    'apps/b/y.txt': 'y\n',
+  });
+  writeFileSync(join(repo, 'apps', 'b', 'tracked.secret'), 'tracked-v1\n', 'utf8');
+  git(repo, ['add', '-f', 'apps/b/tracked.secret']);
+  git(repo, ['commit', '-m', 'force track secret']);
+  mkdirSync(join(repo, 'apps', 'b', 'local-gen'), { recursive: true });
+  writeFileSync(join(repo, 'apps', 'b', 'local-gen', 'out.js'), 'main-build\n', 'utf8');
+
+  const th = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'nested-ign', role: 'coder' });
+  const prep = await prepareThreadExecution(th.key);
+  const slot = prep.isolation.slotPath;
+
+  writeFileSync(join(slot, 'apps', 't', 'x.txt'), 'x2\n', 'utf8');
+  mkdirSync(join(slot, 'apps', 'b', 'local-gen'), { recursive: true });
+  writeFileSync(join(slot, 'apps', 'b', '.env'), 'SECRET=1\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 'b', 'new.secret'), 'untracked-secret\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 'b', 'local-gen', 'out.js'), 'room-build\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 'b', 'tracked.secret'), 'tracked-v2\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 'b', 'forced.secret'), 'force-staged\n', 'utf8');
+  git(slot, ['add', '-f', '--sparse', 'apps/b/forced.secret']);
+
+  const diff = await diffThreadWorktree(th.key, { includePatch: false });
+  const summary = diff.files.map((f) => `${f.status}:${f.path}`).sort();
+  const abs = await absorbThreadWorktree(th.key);
+
+  check(
+    'Scenario 7: nested sibling .gitignore excludes untracked ignored artifacts while preserving tracked & force-staged sibling files',
+    summary.join(',') === 'A:apps/b/forced.secret,M:apps/b/tracked.secret,M:apps/t/x.txt' &&
+      abs.absorbed === true &&
+      !existsSync(join(repo, 'apps', 'b', '.env')) &&
+      !existsSync(join(repo, 'apps', 'b', 'new.secret')) &&
+      readNorm(join(repo, 'apps', 'b', 'local-gen', 'out.js')) === 'main-build\n' &&
+      readNorm(join(repo, 'apps', 'b', 'tracked.secret')) === 'tracked-v2\n' &&
+      readNorm(join(repo, 'apps', 'b', 'forced.secret')) === 'force-staged\n',
+    JSON.stringify({ summary, abs: { absorbed: abs.absorbed, conflicted: abs.conflicted } }),
+  );
+
+  await removeThread(th.key);
+
+  const repoUncomm = join(tmp, 'mono-uncommitted-ign');
+  initRepo(repoUncomm, {
+    'apps/t/x.txt': 'x\n',
+    'apps/b/y.txt': 'y\n',
+  });
+  writeFileSync(join(repoUncomm, 'apps', 'b', '.gitignore'), '.env\n', 'utf8');
+  const thUncomm = await resolveThread({ cwd: join(repoUncomm, 'apps', 't'), topic: 'uncomm-ign', role: 'coder' });
+  const prepUncomm = await prepareThreadExecution(thUncomm.key);
+  mkdirSync(join(prepUncomm.isolation.slotPath, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(prepUncomm.isolation.slotPath, 'apps', 'b', '.env'), 'HOST_IGNORED=1\n', 'utf8');
+  const diffUncomm = await diffThreadWorktree(thUncomm.key, { includePatch: false });
+  const absUncomm = await absorbThreadWorktree(thUncomm.key);
+  check(
+    'Scenario 7b: uncommitted sibling .gitignore in host repo still filters untracked out-of-cone ignored files',
+    diffUncomm.hasChanges === false &&
+      absUncomm.absorbed === true &&
+      !existsSync(join(repoUncomm, 'apps', 'b', '.env')),
+    JSON.stringify({ diffUncomm: diffUncomm.files, absUncomm: { absorbed: absUncomm.absorbed, changed: absUncomm.changed } }),
+  );
+  await removeThread(thUncomm.key);
+});
+
+await withTmp('wt-sparse-oos-ops-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    'apps/t/x.txt': 'x\n',
+    'apps/t/keep.txt': 'keep\n',
+    'apps/b/del.txt': 'delete-me\n',
+    'apps/b/move.txt': 'move-me\n',
+  });
+  writeFileSync(join(repo, 'apps', 'b', 'huge.bin'), Buffer.alloc(6 * 1024 * 1024, 65));
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-m', 'add tracked huge file']);
+
+  const thRm = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'oos-rm', role: 'coder' });
+  const prepRm = await prepareThreadExecution(thRm.key);
+  const slotRm = prepRm.isolation.slotPath;
+
+  git(slotRm, ['rm', '--sparse', 'apps/b/del.txt']);
+  git(slotRm, ['mv', '--sparse', 'apps/b/move.txt', 'apps/t/moved.txt']);
+  let createdSymlink = false;
+  if (process.platform !== 'win32') {
+    mkdirSync(join(slotRm, 'apps', 'b'), { recursive: true });
+    symlinkSync('../t/x.txt', join(slotRm, 'apps', 'b', 'link.txt'));
+    createdSymlink = true;
+  }
+
+  const diffRm = await diffThreadWorktree(thRm.key, { includePatch: false });
+  const finFail = await finishThreadIsolationTurn(thRm.key, { ok: false, error: new Error('sim fail') });
+  const absRm = await absorbThreadWorktree(thRm.key);
+
+  const expectedParts = ['D:apps/b/del.txt', 'R:apps/b/move.txt->apps/t/moved.txt'];
+  if (createdSymlink) expectedParts.unshift('A:apps/b/link.txt');
+  const gotParts = diffRm.files.map((f) => `${f.status}:${f.oldPath ? `${f.oldPath}->` : ''}${f.path}`).sort();
+
+  check(
+    'Scenario 8a: out-of-cone git rm/mv --sparse and symlinks are detected, never auto-cleaned on failure, and absorb cleanly',
+    gotParts.join(',') === expectedParts.sort().join(',') &&
+      finFail?.autoCleaned === false &&
+      absRm.absorbed === true &&
+      !existsSync(join(repo, 'apps', 'b', 'del.txt')) &&
+      !existsSync(join(repo, 'apps', 'b', 'move.txt')) &&
+      readNorm(join(repo, 'apps', 't', 'moved.txt')) === 'move-me\n' &&
+      (!createdSymlink || lstatSync(join(repo, 'apps', 'b', 'link.txt')).isSymbolicLink()),
+    JSON.stringify({ gotParts, finFail: { autoCleaned: finFail?.autoCleaned, state: finFail?.state }, absRm: { absorbed: absRm.absorbed } }),
+  );
+  await removeThread(thRm.key);
+
+  const thDis = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'oos-disable', role: 'coder' });
+  const prepDis = await prepareThreadExecution(thDis.key);
+  const slotDis = prepDis.isolation.slotPath;
+  git(slotDis, ['sparse-checkout', 'disable']);
+  writeFileSync(join(slotDis, 'apps', 't', 'x.txt'), 'x-updated\n', 'utf8');
+  const diffDis = await diffThreadWorktree(thDis.key, { includePatch: false });
+  const absDis = await absorbThreadWorktree(thDis.key);
+
+  check(
+    'Scenario 8b: tracked >5 MiB sibling file exposed by sparse-checkout disable is not misclassified as skippedLargeFiles',
+    diffDis.skippedLargeFiles.length === 0 &&
+      absDis.absorbed === true &&
+      absDis.tornDown === true &&
+      readNorm(join(repo, 'apps', 't', 'x.txt')) === 'x-updated\n',
+    JSON.stringify({ skipped: diffDis.skippedLargeFiles, absDis: { absorbed: absDis.absorbed, tornDown: absDis.tornDown } }),
+  );
+  await removeThread(thDis.key);
+
+  const thVirt = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'oos-virtual', role: 'coder' });
+  const prepVirt = await prepareThreadExecution(thVirt.key);
+  const slotVirt = prepVirt.isolation.slotPath;
+  git(slotVirt, ['mv', '--sparse', 'apps/t/x.txt', 'apps/b/moved-out.txt']);
+  git(slotVirt, ['mv', '--sparse', 'apps/t/moved.txt', 'apps/b/moved-again.txt']);
+  const diffVirt = await diffThreadWorktree(thVirt.key, { includePatch: false });
+  const absVirt = await absorbThreadWorktree(thVirt.key);
+  git(repo, ['add', '-A']);
+  git(repo, ['commit', '-m', 'commit moved-out baseline']);
+
+  const thSibMv = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'oos-sib-mv', role: 'coder' });
+  const prepSibMv = await prepareThreadExecution(thSibMv.key);
+  git(prepSibMv.isolation.slotPath, ['mv', '--sparse', 'apps/b/moved-again.txt', 'apps/b/moved-sib.txt']);
+  const absSibMv = await absorbThreadWorktree(thSibMv.key);
+
+  const thReapply = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'oos-reapply', role: 'coder' });
+  const prepReapply = await prepareThreadExecution(thReapply.key);
+  const slotReapply = prepReapply.isolation.slotPath;
+  mkdirSync(join(slotReapply, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(slotReapply, 'apps', 'b', 'moved-out.txt'), 'edited-then-reapplied\n', 'utf8');
+  git(slotReapply, ['add', '--sparse', 'apps/b/moved-out.txt']);
+  git(slotReapply, ['commit', '-m', 'edit out-of-cone']);
+  git(slotReapply, ['sparse-checkout', 'reapply']);
+  const diffReapply = await diffThreadWorktree(thReapply.key, { includePatch: false });
+  const absReapply = await absorbThreadWorktree(thReapply.key);
+
+  const thShift = await resolveThread({ cwd: join(repo, 'apps', 'b'), topic: 'cone-shift', role: 'coder' });
+  const prepShift = await prepareThreadExecution(thShift.key);
+  git(prepShift.isolation.slotPath, ['sparse-checkout', 'set', '--cone', 'apps/t']);
+  const diffShift = await diffThreadWorktree(thShift.key, { includePatch: false });
+  const absShift = await absorbThreadWorktree(thShift.key);
+
+  check(
+    'Scenario 8c: unmaterialized sparse mv (in->out & out->out), committed+reapplied out-of-cone edits, and cone shifts preserve every file without false deletions',
+    diffVirt.files.some((f) => f.path === 'apps/b/moved-out.txt') &&
+      absVirt.absorbed === true &&
+      absSibMv.absorbed === true &&
+      !existsSync(join(repo, 'apps', 't', 'x.txt')) &&
+      !existsSync(join(repo, 'apps', 'b', 'moved-again.txt')) &&
+      readNorm(join(repo, 'apps', 'b', 'moved-sib.txt')) === 'move-me\n' &&
+      readNorm(join(repo, 'apps', 'b', 'moved-out.txt')) === 'edited-then-reapplied\n' &&
+      diffReapply.files.some((f) => f.status === 'M' && f.path === 'apps/b/moved-out.txt') &&
+      absReapply.absorbed === true &&
+      diffShift.hasChanges === false &&
+      absShift.absorbed === true &&
+      existsSync(join(repo, 'apps', 'b', 'moved-out.txt')),
+    JSON.stringify({
+      virt: diffVirt.files,
+      sibMv: absSibMv.absorbed,
+      reapply: diffReapply.files,
+      shift: diffShift.files,
+    }),
+  );
+  await removeThread(thVirt.key);
+  await removeThread(thSibMv.key);
+  await removeThread(thReapply.key);
+  await removeThread(thShift.key);
+});
+
+await withTmp('wt-sparse-hybrid-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    'apps/t/x.txt': 'x\n',
+    'apps/b/y.txt': 'y1\n',
+  });
+
+  const th = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'hybrid-oos', role: 'coder' });
+  const prep = await prepareThreadExecution(th.key);
+  const slot = prep.isolation.slotPath;
+
+  mkdirSync(join(slot, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(slot, 'apps', 'b', 'y.txt'), 'y2\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 'b', 'z.txt'), 'z1\n', 'utf8');
+  writeFileSync(join(slot, 'apps', 't', 'big.bin'), Buffer.alloc(6 * 1024 * 1024, 66));
+
+  const abs1 = await absorbThreadWorktree(th.key);
+  unlinkSync(join(slot, 'apps', 'b', 'y.txt'));
+  unlinkSync(join(slot, 'apps', 'b', 'z.txt'));
+  writeFileSync(join(slot, 'apps', 'b', 'z2.txt'), 'z1\n', 'utf8');
+  rmSync(join(slot, 'apps', 't', 'big.bin'));
+
+  const diff2 = await diffThreadWorktree(th.key, { includePatch: false });
+  const abs2 = await absorbThreadWorktree(th.key);
+
+  check(
+    'Scenario 9: hybrid absorb tracks absorbed out-of-cone paths so round-2 deletes and renames propagate to main',
+    abs1.absorbed === true &&
+      abs1.tornDown === false &&
+      diff2.hasChanges === true &&
+      abs2.absorbed === true &&
+      abs2.tornDown === true &&
+      !existsSync(join(repo, 'apps', 'b', 'y.txt')) &&
+      !existsSync(join(repo, 'apps', 'b', 'z.txt')) &&
+      readNorm(join(repo, 'apps', 'b', 'z2.txt')) === 'z1\n',
+    JSON.stringify({ abs1: { absorbed: abs1.absorbed, tornDown: abs1.tornDown }, diff2: diff2.files, abs2: { absorbed: abs2.absorbed, tornDown: abs2.tornDown } }),
+  );
+  await removeThread(th.key);
+
+  const repoRe = join(tmp, 'mono-hybrid-reapply');
+  initRepo(repoRe, {
+    'apps/t/x.txt': 'x\n',
+    'apps/b/y.txt': 'y1\n',
+  });
+  const thRe = await resolveThread({ cwd: join(repoRe, 'apps', 't'), topic: 'hybrid-reapply', role: 'coder' });
+  const prepRe = await prepareThreadExecution(thRe.key);
+  const slotRe = prepRe.isolation.slotPath;
+  mkdirSync(join(slotRe, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(slotRe, 'apps', 'b', 'z.txt'), 'z-committed\n', 'utf8');
+  writeFileSync(join(slotRe, 'apps', 't', 'big.bin'), Buffer.alloc(6 * 1024 * 1024, 67));
+  const absRe1 = await absorbThreadWorktree(thRe.key);
+  git(slotRe, ['add', '--sparse', 'apps/b/z.txt']);
+  git(slotRe, ['commit', '-m', 'commit z']);
+  git(slotRe, ['sparse-checkout', 'reapply']);
+  rmSync(join(slotRe, 'apps', 't', 'big.bin'));
+  const diffRe2 = await diffThreadWorktree(thRe.key, { includePatch: false });
+  const absRe2 = await absorbThreadWorktree(thRe.key);
+
+  check(
+    'Scenario 9b: hybrid absorb round 2 does not delete committed and re-sparsified out-of-cone files',
+    absRe1.absorbed === true &&
+      absRe1.tornDown === false &&
+      diffRe2.hasChanges === false &&
+      absRe2.absorbed === true &&
+      absRe2.tornDown === true &&
+      readNorm(join(repoRe, 'apps', 'b', 'z.txt')) === 'z-committed\n',
+    JSON.stringify({ diffRe2: diffRe2.files, absRe2: { absorbed: absRe2.absorbed, tornDown: absRe2.tornDown } }),
+  );
+  await removeThread(thRe.key);
+});
+
+await withTmp('wt-sparse-main-repo-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    'root.txt': 'r1\n',
+    'apps/t/a.js': 'a=1\n',
+    'apps/b/b.js': 'b=1\n',
+  });
+  git(repo, ['sparse-checkout', 'set', '--cone', 'apps/t']);
+
+  const th = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'sparse-main-oos', role: 'coder' });
+  const prep = await prepareThreadExecution(th.key);
+  const slot = prep.isolation.slotPath;
+
+  mkdirSync(join(slot, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(slot, 'apps', 'b', 'b.js'), 'b=2\n', 'utf8');
+
+  const abs = await absorbThreadWorktree(th.key);
+  check(
+    'Scenario 10: sparse main repo absorbs out-of-cone edits without sparse pathspec errors',
+    abs.absorbed === true &&
+      abs.tornDown === true &&
+      readNorm(join(repo, 'apps', 'b', 'b.js')) === 'b=2\n',
+    JSON.stringify({ abs: { absorbed: abs.absorbed, conflicted: abs.conflicted, tornDown: abs.tornDown } }),
+  );
+  await removeThread(th.key);
+
+  const repoDel = join(tmp, 'mono-sparse-main-del');
+  initRepo(repoDel, {
+    'apps/t/a.js': 'a=1\n',
+    'apps/b/b.js': 'b=1\n',
+  });
+  git(repoDel, ['sparse-checkout', 'set', '--cone', 'apps/t']);
+  const thDel = await resolveThread({ cwd: join(repoDel, 'apps', 't'), topic: 'sparse-main-del', role: 'coder' });
+  const prepDel = await prepareThreadExecution(thDel.key);
+  git(prepDel.isolation.slotPath, ['rm', '--sparse', 'apps/b/b.js']);
+  const delBlocked = await rejectsMatch(
+    () => absorbThreadWorktree(thDel.key),
+    /未检出到主目录磁盘/,
+  );
+  const delView = getThreadView(thDel.key);
+  check(
+    'Scenario 10b: sparse main repo refuses unmaterialized deletion instead of falsely reporting absorb success',
+    delBlocked && delView.isolation.state === 'active' && existsSync(delView.isolation.slotPath),
+    JSON.stringify({ delBlocked, state: delView.isolation.state }),
+  );
+  await discardThreadWorktree(thDel.key);
+  await removeThread(thDel.key);
+});
+
+await withTmp('wt-sparse-edge-harden-', async (tmp) => {
+  const repo = join(tmp, 'mono');
+  initRepo(repo, {
+    '!hi/a.txt': 'a=1\n',
+    'apps/t/x.txt': 'x=1\n',
+    'apps/b/other.txt': 'o=1\n',
+  });
+
+  const thBang = await resolveThread({ cwd: join(repo, '!hi'), topic: 'bang-dir', role: 'coder' });
+  const prepBang = await prepareThreadExecution(thBang.key);
+  const foundBang = findThreadByKey(thBang.key);
+  const rulesText = isolationRulesFor(foundBang.th) || '';
+  writeFileSync(join(prepBang.isolation.slotPath, '!hi', 'a.txt'), 'a=2\n', 'utf8');
+  const absBang = await absorbThreadWorktree(thBang.key);
+
+  const bufRes = await gitExec(['cat-file', '-p', 'HEAD:!hi/a.txt'], { cwd: repo, allowFail: true, maxBuffer: 1 });
+
+  const thDup = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'dedup-large', role: 'coder' });
+  const prepDup = await prepareThreadExecution(thDup.key);
+  mkdirSync(join(prepDup.isolation.slotPath, 'apps', 'b'), { recursive: true });
+  writeFileSync(join(prepDup.isolation.slotPath, 'apps', 'b', 'huge-staged.bin'), Buffer.alloc(6 * 1024 * 1024, 68));
+  git(prepDup.isolation.slotPath, ['add', '-f', '--sparse', 'apps/b/huge-staged.bin']);
+  const diffDup = await diffThreadWorktree(thDup.key, { includePatch: false });
+  const dedupLargeOk = diffDup.skippedLargeFiles.length === 1 && diffDup.skippedLargeFiles[0].path === 'apps/b/huge-staged.bin';
+  await discardThreadWorktree(thDup.key);
+  await removeThread(thDup.key);
+
+  let spaceConflictOk = true;
+  if (process.platform !== 'win32') {
+    writeFileSync(join(repo, 'apps', 'b', 'y '), 'orig\n', 'utf8');
+    git(repo, ['add', 'apps/b/y ']);
+    git(repo, ['commit', '-m', 'add trailing space file']);
+    const thSp = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'space-path', role: 'coder' });
+    const prepSp = await prepareThreadExecution(thSp.key);
+    mkdirSync(join(prepSp.isolation.slotPath, 'apps', 'b'), { recursive: true });
+    writeFileSync(join(prepSp.isolation.slotPath, 'apps', 'b', 'y '), 'room-val\n', 'utf8');
+    writeFileSync(join(repo, 'apps', 'b', 'y '), 'main-val\n', 'utf8');
+    const absSp = await absorbThreadWorktree(thSp.key);
+    spaceConflictOk = absSp.conflicted === true && absSp.absorbed === false && readNorm(join(repo, 'apps', 'b', 'y ')).includes('main-val');
+    await discardThreadWorktree(thSp.key);
+    await removeThread(thSp.key);
+  }
+
+  let permFailClosedOk = true;
+  if (process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0) {
+    const thPerm = await resolveThread({ cwd: join(repo, 'apps', 't'), topic: 'perm-dir', role: 'coder' });
+    const prepPerm = await prepareThreadExecution(thPerm.key);
+    const lockedDir = join(prepPerm.isolation.slotPath, 'apps', 'b', 'locked');
+    mkdirSync(lockedDir, { recursive: true });
+    writeFileSync(join(lockedDir, 'f.txt'), 'secret\n', 'utf8');
+    chmodSync(lockedDir, 0o000);
+    try {
+      permFailClosedOk = await rejectsMatch(() => diffThreadWorktree(thPerm.key, { includePatch: false }), /EACCES|EPERM/);
+    } finally {
+      chmodSync(lockedDir, 0o755);
+      await discardThreadWorktree(thPerm.key);
+      await removeThread(thPerm.key);
+    }
+  }
+
+  check(
+    'Scenario 11: leading-! subdir, sparse isolation rules notice, bufferExceeded flag, trailing-space paths, and EACCES fail-closed all hold',
+    prepBang.isolation.sparseDirs?.join(',') === '!hi' &&
+      rulesText.includes('稀疏检出') &&
+      rulesText.includes('!hi') &&
+      absBang.absorbed === true &&
+      readNorm(join(repo, '!hi', 'a.txt')) === 'a=2\n' &&
+      bufRes.bufferExceeded === true &&
+      dedupLargeOk &&
+      spaceConflictOk &&
+      permFailClosedOk,
+    JSON.stringify({
+      sparseDirs: prepBang.isolation.sparseDirs,
+      hasRulesNotice: rulesText.includes('稀疏检出'),
+      absBang: absBang.absorbed,
+      bufferExceeded: bufRes.bufferExceeded,
+      dedupLargeOk,
+      spaceConflictOk,
+      permFailClosedOk,
+    }),
+  );
+
+  await removeThread(thBang.key);
   resetThreadsForTest();
 });
 

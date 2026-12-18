@@ -135,7 +135,7 @@ export function gitExec(
         err.timedOut = true;
         err.durationMs = durationMs;
         if (allowFail) {
-          finish(resolvePromise, { code: 124, stdout, stderr, error: err, timedOut: true, durationMs });
+          finish(resolvePromise, { code: 124, stdout, stderr, error: err, timedOut: true, bufferExceeded: false, spawnError: false, durationMs });
           return;
         }
         finish(rejectPromise, err);
@@ -143,16 +143,17 @@ export function gitExec(
       }
       if (bufferExceeded) {
         const err = new Error(`git ${subcmd} failed: ${bufferExceeded}`);
+        err.bufferExceeded = true;
         err.durationMs = durationMs;
         if (allowFail) {
-          finish(resolvePromise, { code: 1, stdout, stderr, error: err, timedOut: false, durationMs });
+          finish(resolvePromise, { code: 1, stdout, stderr, error: err, timedOut: false, bufferExceeded: true, spawnError: false, durationMs });
           return;
         }
         finish(rejectPromise, err);
         return;
       }
       if (code === 0) {
-        finish(resolvePromise, { code: 0, stdout, stderr, timedOut: false, durationMs });
+        finish(resolvePromise, { code: 0, stdout, stderr, timedOut: false, bufferExceeded: false, spawnError: false, durationMs });
         return;
       }
       const exitCode = typeof code === 'number' ? code : 1;
@@ -161,7 +162,7 @@ export function gitExec(
       const err = new Error(`git ${subcmd} failed (${exitCode}): ${detail}`);
       err.durationMs = durationMs;
       if (allowFail) {
-        finish(resolvePromise, { code: exitCode, stdout, stderr, error: err, timedOut: false, durationMs });
+        finish(resolvePromise, { code: exitCode, stdout, stderr, error: err, timedOut: false, bufferExceeded: false, spawnError: false, durationMs });
         return;
       }
       finish(rejectPromise, err);
@@ -222,7 +223,7 @@ export function gitExec(
     child.on('error', (err) => {
       const durationMs = Date.now() - startedAt;
       if (allowFail) {
-        finish(resolvePromise, { code: 1, stdout: '', stderr: '', error: err, timedOut: false, durationMs });
+        finish(resolvePromise, { code: 1, stdout: '', stderr: '', error: err, timedOut: false, bufferExceeded: false, spawnError: true, durationMs });
         return;
       }
       finish(rejectPromise, new Error(`git ${subcmd} failed: ${err.message}`));
@@ -249,6 +250,10 @@ export function gitExec(
   });
 }
 
+function isGitTransportFailure(res) {
+  return Boolean(res?.timedOut || res?.bufferExceeded || res?.spawnError);
+}
+
 function gitDiffPreview(args, { cwd, env = null, timeoutMs = DEFAULT_GIT_TIMEOUT_MS, maxDiffChars = DEFAULT_MAX_DIFF_CHARS } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const startedAt = Date.now();
@@ -264,35 +269,22 @@ function gitDiffPreview(args, { cwd, env = null, timeoutMs = DEFAULT_GIT_TIMEOUT
     let stderr = '';
     let timedOut = false;
     let settled = false;
+    let closeGraceTimer = null;
+
+    const destroyStreams = () => {
+      try { child.stdout?.destroy(); } catch {}
+      try { child.stderr?.destroy(); } catch {}
+    };
+
     const finish = (fn, val) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (closeGraceTimer) clearTimeout(closeGraceTimer);
       fn(val);
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        killTree(child);
-      } catch {
-      }
-    }, timeoutMs);
-    timer.unref?.();
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      totalChars += chunk.length;
-      if (patch.length < maxDiffChars) {
-        patch += chunk.slice(0, maxDiffChars - patch.length);
-      }
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      stderr = (stderr + chunk).slice(-8192);
-    });
-    child.on('error', (err) => {
-      finish(rejectPromise, new Error(`git ${subcmd} failed: ${err.message}`));
-    });
-    child.on('close', (code) => {
+
+    const settle = (code) => {
       const durationMs = Date.now() - startedAt;
       if (timedOut) {
         finish(rejectPromise, new Error(`git ${subcmd} timed out after ${durationMs}ms (limit ${timeoutMs}ms)`));
@@ -309,6 +301,53 @@ function gitDiffPreview(args, { cwd, env = null, timeoutMs = DEFAULT_GIT_TIMEOUT
         patchTruncated: omitted > 0,
         patchOmittedChars: omitted,
       });
+    };
+
+    const armForcedSettle = (delayMs, code = null) => {
+      if (settled || closeGraceTimer) return;
+      closeGraceTimer = setTimeout(() => {
+        destroyStreams();
+        settle(code);
+      }, delayMs);
+      closeGraceTimer.unref?.();
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        killTree(child);
+      } catch {
+      }
+      armForcedSettle(2_000);
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      if (timedOut) return;
+      totalChars += chunk.length;
+      if (patch.length < maxDiffChars) {
+        patch += chunk.slice(0, maxDiffChars - patch.length);
+      }
+    });
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      if (timedOut) return;
+      stderr = (stderr + chunk).slice(-8192);
+    });
+    child.on('error', (err) => {
+      finish(rejectPromise, new Error(`git ${subcmd} failed: ${err.message}`));
+    });
+    child.on('exit', (code) => {
+      if (timedOut) {
+        if (closeGraceTimer) {
+          clearTimeout(closeGraceTimer);
+          closeGraceTimer = null;
+        }
+        armForcedSettle(150, code);
+      }
+    });
+    child.on('close', (code) => {
+      settle(code);
     });
   });
 }
@@ -500,24 +539,36 @@ function diskRelPath(absDir, rel) {
   }
 }
 
+function lstatStrict(p) {
+  try {
+    return lstatSync(p);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null;
+    throw err;
+  }
+}
+
 function collectExtraDirFiles(absDir, startRel, excludeSet, out) {
   const fullDir = join(absDir, startRel);
   let entries;
   try {
     entries = readdirSync(fullDir, { withFileTypes: true });
-  } catch {
-    return;
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return;
+    throw err;
   }
   for (const ent of entries) {
     if (ent.name === '.git') continue;
     const childRel = `${startRel}/${ent.name}`;
     if (isExcludedPath(childRel, excludeSet)) continue;
-    const st = lstatOrNull(join(absDir, childRel));
-    if (!st || st.isSymbolicLink()) continue;
-    if (st.isDirectory()) {
+    const st = lstatStrict(join(absDir, childRel));
+    if (!st) continue;
+    if (st.isSymbolicLink()) {
+      out.push({ path: childRel, bytes: 0, isSymlink: true });
+    } else if (st.isDirectory()) {
       collectExtraDirFiles(absDir, childRel, excludeSet, out);
     } else if (st.isFile()) {
-      out.push({ path: childRel, bytes: st.size });
+      out.push({ path: childRel, bytes: st.size, isSymlink: false });
     }
   }
 }
@@ -541,6 +592,112 @@ function collectOutOfConePaths(files, scopeDirs) {
   return out;
 }
 
+function parseLsFilesStageZ(raw, withTag = false) {
+  const entries = [];
+  for (const rec of String(raw ?? '').split('\0')) {
+    if (!rec) continue;
+    const tab = rec.indexOf('\t');
+    if (tab < 0) continue;
+    const meta = rec.slice(0, tab).split(' ');
+    const path = rec.slice(tab + 1);
+    if (!path) continue;
+    if (withTag) {
+      if (meta.length < 4) continue;
+      entries.push({ tag: meta[0], mode: meta[1], oid: meta[2], stage: meta[3], path });
+    } else {
+      if (meta.length < 3) continue;
+      entries.push({ tag: '', mode: meta[0], oid: meta[1], stage: meta[2], path });
+    }
+  }
+  return entries;
+}
+
+function hasOutOfConeLocalGitignore(absDir, relPath, cone) {
+  const parts = String(relPath ?? '').split('/');
+  for (let i = 1; i < parts.length; i += 1) {
+    const dirRel = parts.slice(0, i).join('/');
+    if (cone.ancestorKeys.has(normConeKey(dirRel))) continue;
+    if (lstatOrNull(join(absDir, dirRel, '.gitignore'))) return true;
+  }
+  return false;
+}
+
+async function resolveUpdatePathsForSparseDir(absDir, updatePaths, idxEnv, realEnv, { extraPathKeys = null, isWorktree = false } = {}) {
+  const cfgRes = await gitExec(['--no-optional-locks', 'config', '--bool', '--get', 'core.sparseCheckout'], {
+    cwd: absDir,
+    env: realEnv,
+    allowFail: true,
+  });
+  if (cfgRes.code !== 0 || cfgRes.stdout.trim() !== 'true') {
+    return updatePaths;
+  }
+  const missingSparse = [];
+  for (let i = 0; i < updatePaths.length; i += PATHSPEC_BATCH_SIZE) {
+    const batch = updatePaths.slice(i, i + PATHSPEC_BATCH_SIZE);
+    const lsRes = await gitExec(['--no-optional-locks', 'ls-files', '--stage', '-t', '-z', '--', ...batch], {
+      cwd: absDir,
+      env: realEnv,
+      timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+    });
+    for (const ent of parseLsFilesStageZ(lsRes.stdout, true)) {
+      if (ent.tag !== 'S' || ent.stage !== '0') continue;
+      if (!lstatOrNull(join(absDir, ent.path))) {
+        missingSparse.push(ent);
+      }
+    }
+  }
+  if (missingSparse.length === 0) {
+    return updatePaths;
+  }
+
+  const tempOidByKey = new Map();
+  if (isWorktree && extraPathKeys?.size > 0) {
+    const extraMissing = missingSparse.filter((e) => extraPathKeys.has(normConeKey(e.path))).map((e) => e.path);
+    for (let i = 0; i < extraMissing.length; i += PATHSPEC_BATCH_SIZE) {
+      const batch = extraMissing.slice(i, i + PATHSPEC_BATCH_SIZE);
+      const stgRes = await gitExec(['--no-optional-locks', 'ls-files', '--stage', '-z', '--', ...batch], {
+        cwd: absDir,
+        env: idxEnv,
+        timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+      });
+      for (const ent of parseLsFilesStageZ(stgRes.stdout, false)) {
+        if (ent.stage === '0') tempOidByKey.set(normConeKey(ent.path), ent.oid);
+      }
+    }
+  }
+
+  const skipWorktreeKeys = new Set();
+  for (const ent of missingSparse) {
+    const key = normConeKey(ent.path);
+    if (isWorktree && extraPathKeys?.has(key)) {
+      const tempOid = tempOidByKey.get(key);
+      if (tempOid && tempOid !== ent.oid) continue;
+    }
+    skipWorktreeKeys.add(key);
+  }
+  if (skipWorktreeKeys.size === 0) {
+    return updatePaths;
+  }
+
+  const filtered = [];
+  const seen = new Set();
+  for (let i = 0; i < updatePaths.length; i += PATHSPEC_BATCH_SIZE) {
+    const batch = updatePaths.slice(i, i + PATHSPEC_BATCH_SIZE);
+    const idxRes = await gitExec(['--no-optional-locks', 'ls-files', '-z', '--', ...batch], {
+      cwd: absDir,
+      env: idxEnv,
+      timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+    });
+    for (const p of idxRes.stdout.split('\0').filter(Boolean)) {
+      const k = normConeKey(p);
+      if (skipWorktreeKeys.has(k) || seen.has(k)) continue;
+      seen.add(k);
+      filtered.push(p);
+    }
+  }
+  return filtered;
+}
+
 export async function snapshotDirToCommit(
   dir,
   parentCommit,
@@ -552,6 +709,7 @@ export async function snapshotDirToCommit(
     scopeDirs = null,
     extraScopePaths = [],
     includeOutOfScopeFiles = false,
+    hostRepoRoot = null,
   } = {},
 ) {
   const absDir = canonicalDir(dir);
@@ -563,9 +721,9 @@ export async function snapshotDirToCommit(
   const cleanExtraPaths = [];
   const extraPathKeys = new Set();
   for (const p of extraScopePaths ?? []) {
-    const s = String(p ?? '')
-      .trim()
-      .replace(/\\/g, '/')
+    const raw = String(p ?? '');
+    const slashNorm = process.platform === 'win32' ? raw.replace(/\\/g, '/') : raw;
+    const s = slashNorm
       .replace(/\/+/g, '/')
       .replace(/^(?:\.\/)+/, '')
       .replace(/^\/+|\/+$/g, '');
@@ -578,8 +736,16 @@ export async function snapshotDirToCommit(
 
   const tmp = mkdtempSync(join(tmpdir(), 'hbus-git-idx-'));
   const tempIndex = join(tmp, 'index');
-  const idxEnv = { ...SNAPSHOT_ENV, ...(extraEnv ?? {}), GIT_INDEX_FILE: tempIndex, GIT_LITERAL_PATHSPECS: '1' };
+  const realEnv = { ...SNAPSHOT_ENV, ...(extraEnv ?? {}), GIT_LITERAL_PATHSPECS: '1' };
+  const idxEnv = { ...realEnv, GIT_INDEX_FILE: tempIndex };
   const skippedLargeFiles = [];
+  const skippedLargeKeys = new Set();
+  const recordSkippedLarge = (relPath, bytes) => {
+    const key = normConeKey(relPath);
+    if (skippedLargeKeys.has(key)) return;
+    skippedLargeKeys.add(key);
+    skippedLargeFiles.push({ path: relPath, bytes });
+  };
   try {
     await gitExec(['--no-optional-locks', 'read-tree', parentCommit], {
       cwd: absDir,
@@ -668,10 +834,26 @@ export async function snapshotDirToCommit(
       }
 
       if (updatePaths.length > 0) {
-        await gitExec(
-          ['-c', 'core.safecrlf=false', '--no-optional-locks', 'add', '-u', '--pathspec-from-file=-', '--pathspec-file-nul'],
-          { cwd: absDir, env: idxEnv, input: `${updatePaths.join('\0')}\0`, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
-        );
+        const effectiveUpdatePaths = await resolveUpdatePathsForSparseDir(absDir, updatePaths, idxEnv, realEnv, {
+          extraPathKeys,
+          isWorktree: includeOutOfScopeFiles,
+        });
+        if (effectiveUpdatePaths.length > 0) {
+          await gitExec(
+            [
+              '-c',
+              'core.safecrlf=false',
+              '-c',
+              'core.sparseCheckout=false',
+              '--no-optional-locks',
+              'add',
+              '-u',
+              '--pathspec-from-file=-',
+              '--pathspec-file-nul',
+            ],
+            { cwd: absDir, env: idxEnv, input: `${effectiveUpdatePaths.join('\0')}\0`, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
+          );
+        }
       }
 
       // 2. Scoped untracked scan: never descend into sibling directories.
@@ -726,17 +908,40 @@ export async function snapshotDirToCommit(
       }
     }
 
-    // Also capture force-staged new files in the real index (not yet in parentCommit) if still on disk.
     const stagedAdded = await gitExec(['--no-optional-locks', 'diff', '--cached', '--name-only', '--diff-filter=A', '-z'], {
       cwd: absDir,
       env: extraEnv,
       allowFail: true,
       timeoutMs: HEAVY_GIT_TIMEOUT_MS,
     });
-    if (stagedAdded.code === 0) {
+    if (stagedAdded.code === 0 && !isGitTransportFailure(stagedAdded)) {
       for (const p of stagedAdded.stdout.split('\0').filter(Boolean)) {
-        if (!cone || isPathInCone(p, cone.dirs) || extraPathKeys.has(normConeKey(p))) {
+        if (!cone || includeOutOfScopeFiles || isPathInCone(p, cone.dirs) || extraPathKeys.has(normConeKey(p))) {
           candidates.add(p);
+        }
+      }
+    }
+
+    const outOfScopeRemovals = [];
+    const virtualIndexEntries = [];
+    if (cone && includeOutOfScopeFiles) {
+      const diffIdxRes = await gitExec(['--no-optional-locks', 'diff-index', '--name-status', '-z', parentCommit], {
+        cwd: absDir,
+        env: realEnv,
+        timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+      });
+      for (const ent of parseNameStatusZ(diffIdxRes.stdout)) {
+        if (!ent.path || isExcludedPath(ent.path, excludeSet)) continue;
+        const inCone = isPathInCone(ent.path, cone.dirs);
+        const st = lstatStrict(join(absDir, ent.path));
+        if (ent.status === 'D') {
+          if (!inCone && (!st || st.isDirectory())) outOfScopeRemovals.push(ent.path);
+        } else if (ent.status === 'A' || ent.status === 'M' || ent.status === 'T') {
+          if (st && !st.isDirectory()) {
+            if (!inCone && ent.status === 'A') candidates.add(ent.path);
+          } else if (!st) {
+            virtualIndexEntries.push({ path: ent.path, status: ent.status });
+          }
         }
       }
     }
@@ -748,7 +953,7 @@ export async function snapshotDirToCommit(
       const st = lstatOrNull(join(absDir, rel));
       if (!st || st.isDirectory()) continue;
       if (st.isFile() && st.size > maxUntrackedBytes) {
-        skippedLargeFiles.push({ path: rel, bytes: st.size });
+        recordSkippedLarge(rel, st.size);
         continue;
       }
       if (st.isFile() || st.isSymbolicLink()) {
@@ -760,7 +965,74 @@ export async function snapshotDirToCommit(
       }
     }
 
-    // 3. Sparse-worktree out-of-scope physical write fallback (never enabled on main repo snapshots).
+    const virtualIndexUpdates = [];
+    if (virtualIndexEntries.length > 0) {
+      const statusByKey = new Map();
+      const virtualPaths = [];
+      for (const item of virtualIndexEntries) {
+        const key = normConeKey(item.path);
+        if (statusByKey.has(key)) continue;
+        statusByKey.set(key, item.status);
+        virtualPaths.push(item.path);
+      }
+      const stagedByKey = new Map();
+      for (let i = 0; i < virtualPaths.length; i += PATHSPEC_BATCH_SIZE) {
+        const batch = virtualPaths.slice(i, i + PATHSPEC_BATCH_SIZE);
+        const stgRes = await gitExec(['--no-optional-locks', 'ls-files', '--stage', '-t', '-z', '--', ...batch], {
+          cwd: absDir,
+          env: realEnv,
+          timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+        });
+        for (const ent of parseLsFilesStageZ(stgRes.stdout, true)) {
+          if (ent.stage === '0') stagedByKey.set(normConeKey(ent.path), ent);
+        }
+      }
+      const headBeforeParent =
+        extraPathKeys.size > 0
+          ? (
+              await gitExec(['--no-optional-locks', 'merge-base', '--is-ancestor', 'HEAD', parentCommit], {
+                cwd: absDir,
+                env: realEnv,
+                allowFail: true,
+              })
+            ).code === 0
+          : false;
+      const headChangedKeys = new Set();
+      if (headBeforeParent) {
+        const stagedVsHead = await gitExec(['--no-optional-locks', 'diff-index', '--cached', '--name-only', '-z', 'HEAD'], {
+          cwd: absDir,
+          env: realEnv,
+          timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+        });
+        for (const p of stagedVsHead.stdout.split('\0').filter(Boolean)) {
+          headChangedKeys.add(normConeKey(p));
+        }
+      }
+      for (const p of virtualPaths) {
+        const key = normConeKey(p);
+        if (headBeforeParent && extraPathKeys.has(key) && !headChangedKeys.has(key)) {
+          continue;
+        }
+        const ent = stagedByKey.get(key);
+        if (!ent || ent.tag !== 'S') {
+          throw new Error(`无法读取未物化稀疏索引条目 "${p}"，已中止快照以防丢失改动`);
+        }
+        if (statusByKey.get(key) === 'A' && ent.mode !== '120000') {
+          const szRes = await gitExec(['--no-optional-locks', 'cat-file', '-s', ent.oid], {
+            cwd: absDir,
+            env: realEnv,
+            timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+          });
+          const bytes = Number(szRes.stdout.trim());
+          if (Number.isFinite(bytes) && bytes > maxUntrackedBytes) {
+            recordSkippedLarge(ent.path, bytes);
+            continue;
+          }
+        }
+        virtualIndexUpdates.push(`${ent.mode} ${ent.oid}\t${ent.path}`);
+      }
+    }
+
     if (cone && includeOutOfScopeFiles) {
       const outOfScopeRaw = [];
       const scopeAndAncKeys = new Set([...cone.dirKeys, ...cone.ancestorKeys]);
@@ -771,15 +1043,16 @@ export async function snapshotDirToCommit(
         let entries;
         try {
           entries = readdirSync(ancAbs, { withFileTypes: true });
-        } catch {
-          continue;
+        } catch (err) {
+          if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') continue;
+          throw err;
         }
         for (const ent of entries) {
           if (ent.name === '.git') continue;
           const childRel = exactAnc ? `${exactAnc}/${ent.name}` : ent.name;
           if (isExcludedPath(childRel, excludeSet)) continue;
           if (scopeAndAncKeys.has(normConeKey(childRel))) continue;
-          const st = lstatOrNull(join(absDir, childRel));
+          const st = lstatStrict(join(absDir, childRel));
           if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
           collectExtraDirFiles(absDir, childRel, excludeSet, outOfScopeRaw);
         }
@@ -787,7 +1060,7 @@ export async function snapshotDirToCommit(
 
       if (outOfScopeRaw.length > 0) {
         const ignoredOutKeys = new Set();
-        const checkIgnoreEnv = { ...idxEnv, GIT_LITERAL_PATHSPECS: '0' };
+        const checkIgnoreEnv = { ...SNAPSHOT_ENV, ...(extraEnv ?? {}), GIT_LITERAL_PATHSPECS: '0' };
         for (let i = 0; i < outOfScopeRaw.length; i += PATHSPEC_BATCH_SIZE) {
           const batchPaths = outOfScopeRaw.slice(i, i + PATHSPEC_BATCH_SIZE).map((f) => f.path);
           const ignRes = await gitExec(['--no-optional-locks', 'check-ignore', '--stdin', '-z'], {
@@ -797,7 +1070,7 @@ export async function snapshotDirToCommit(
             allowFail: true,
             timeoutMs: HEAVY_GIT_TIMEOUT_MS,
           });
-          if (ignRes.code !== 0 && ignRes.code !== 1) {
+          if (isGitTransportFailure(ignRes) || (ignRes.code !== 0 && ignRes.code !== 1)) {
             throw ignRes.error ?? new Error(`git check-ignore failed (${ignRes.code})`);
           }
           if (ignRes.code === 0) {
@@ -806,11 +1079,60 @@ export async function snapshotDirToCommit(
             }
           }
         }
+
+        const remainingOutPaths = outOfScopeRaw
+          .filter((item) => !ignoredOutKeys.has(normConeKey(item.path)))
+          .map((item) => item.path);
+        const trackedOutKeys = new Set();
+        for (let i = 0; i < remainingOutPaths.length; i += PATHSPEC_BATCH_SIZE) {
+          const batch = remainingOutPaths.slice(i, i + PATHSPEC_BATCH_SIZE);
+          const lsRes = await gitExec(['--no-optional-locks', 'ls-files', '-z', '--', ...batch], {
+            cwd: absDir,
+            env: idxEnv,
+            timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+          });
+          for (const p of lsRes.stdout.split('\0').filter(Boolean)) {
+            trackedOutKeys.add(normConeKey(p));
+          }
+        }
+
+        if (hostRepoRoot) {
+          const hostCheckPaths = outOfScopeRaw
+            .filter((item) => {
+              const key = normConeKey(item.path);
+              return (
+                !ignoredOutKeys.has(key) &&
+                !trackedOutKeys.has(key) &&
+                !toAddKeys.has(key) &&
+                !hasOutOfConeLocalGitignore(absDir, item.path, cone)
+              );
+            })
+            .map((item) => item.path);
+          for (let i = 0; i < hostCheckPaths.length; i += PATHSPEC_BATCH_SIZE) {
+            const batch = hostCheckPaths.slice(i, i + PATHSPEC_BATCH_SIZE);
+            const hostIgnRes = await gitExec(['--no-optional-locks', 'check-ignore', '--stdin', '-z'], {
+              cwd: hostRepoRoot,
+              env: checkIgnoreEnv,
+              input: `${batch.join('\0')}\0`,
+              allowFail: true,
+              timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+            });
+            if (isGitTransportFailure(hostIgnRes) || (hostIgnRes.code !== 0 && hostIgnRes.code !== 1)) {
+              throw hostIgnRes.error ?? new Error(`git check-ignore failed (${hostIgnRes.code})`);
+            }
+            if (hostIgnRes.code === 0) {
+              for (const p of hostIgnRes.stdout.split('\0').filter(Boolean)) {
+                ignoredOutKeys.add(normConeKey(p));
+              }
+            }
+          }
+        }
+
         for (const item of outOfScopeRaw) {
           const key = normConeKey(item.path);
           if (ignoredOutKeys.has(key)) continue;
-          if (item.bytes > maxUntrackedBytes) {
-            skippedLargeFiles.push({ path: item.path, bytes: item.bytes });
+          if (!item.isSymlink && item.bytes > maxUntrackedBytes && !trackedOutKeys.has(key)) {
+            recordSkippedLarge(item.path, item.bytes);
             continue;
           }
           if (!toAddKeys.has(key)) {
@@ -819,6 +1141,24 @@ export async function snapshotDirToCommit(
           }
         }
       }
+    }
+
+    if (outOfScopeRemovals.length > 0) {
+      await gitExec(['--no-optional-locks', 'update-index', '--force-remove', '-z', '--stdin'], {
+        cwd: absDir,
+        env: idxEnv,
+        input: `${outOfScopeRemovals.join('\0')}\0`,
+        timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+      });
+    }
+
+    if (virtualIndexUpdates.length > 0) {
+      await gitExec(['--no-optional-locks', 'update-index', '-z', '--index-info'], {
+        cwd: absDir,
+        env: idxEnv,
+        input: `${virtualIndexUpdates.join('\0')}\0`,
+        timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+      });
     }
 
     if (toAdd.length > 0) {
@@ -918,7 +1258,15 @@ function parseNumstatZ(raw) {
 export async function computeNetDiff(
   worktreeRoot,
   baseCommit,
-  { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true, excludePaths = [], extraEnv = null, scopeDirs = null } = {},
+  {
+    maxDiffChars = DEFAULT_MAX_DIFF_CHARS,
+    includePatch = true,
+    excludePaths = [],
+    extraEnv = null,
+    scopeDirs = null,
+    extraScopePaths = [],
+    hostRepoRoot = null,
+  } = {},
 ) {
   const cleanScope = normalizeScopeDirs(scopeDirs);
   const snap = await snapshotDirToCommit(worktreeRoot, baseCommit, {
@@ -926,7 +1274,9 @@ export async function computeNetDiff(
     excludePaths,
     extraEnv,
     scopeDirs: cleanScope.length > 0 ? cleanScope : null,
+    extraScopePaths: cleanScope.length > 0 ? extraScopePaths : [],
     includeOutOfScopeFiles: cleanScope.length > 0,
+    hostRepoRoot: cleanScope.length > 0 ? hostRepoRoot : null,
   });
   const baseTreeRes = await gitExec(['--no-optional-locks', 'rev-parse', `${baseCommit}^{tree}`], { cwd: worktreeRoot, env: extraEnv });
   const baseTree = baseTreeRes.stdout.trim();
@@ -1098,11 +1448,18 @@ async function checkoutPathsFromTree(repoRoot, treeOid, relPaths) {
   }
 }
 
-async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = null } = {}) {
-  const deltaRes = await gitExec(['--no-optional-locks', 'diff-tree', '-r', '--name-status', '-z', fromCommit, toTree], {
-    cwd: repoRoot,
-  });
-  const changes = parseNameStatusZ(deltaRes.stdout);
+async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = null, changes: precomputedChanges = null } = {}) {
+  const changes =
+    Array.isArray(precomputedChanges)
+      ? precomputedChanges
+      : parseNameStatusZ(
+          (
+            await gitExec(['--no-optional-locks', 'diff-tree', '-r', '--name-status', '-z', fromCommit, toTree], {
+              cwd: repoRoot,
+              timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+            })
+          ).stdout,
+        );
   if (!changes.length) return [];
 
   const toDelete = [];
@@ -1129,6 +1486,12 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
       toCheckout.push(ch.path);
       createdByAbsorb.push(ch.path);
     } else {
+      const existing = lstatOrNull(leaf);
+      if (existing && existing.isDirectory()) {
+        throw new Error(
+          `收编中止：主目录中的 "${ch.path}" 已变为目录，为避免覆盖目录内容已取消收编`,
+        );
+      }
       toCheckout.push(ch.path);
       rollbackCheckout.push(ch.path);
     }
@@ -1147,6 +1510,33 @@ async function applyTreeDelta(repoRoot, fromCommit, toTree, { beforeWriteHook = 
         throw new Error(
           `收编中止：主目录中已存在未被起点快照追踪的本地文件或目录 "${ancRel}"，为避免静默覆盖已取消收编`,
         );
+      }
+    }
+  }
+
+  if (toDelete.length > 0) {
+    const sparseCfg = await gitExec(['--no-optional-locks', 'config', '--bool', '--get', 'core.sparseCheckout'], {
+      cwd: repoRoot,
+      allowFail: true,
+    });
+    if (sparseCfg.code === 0 && sparseCfg.stdout.trim() === 'true') {
+      const litEnv = { ...SNAPSHOT_ENV, GIT_LITERAL_PATHSPECS: '1' };
+      for (let i = 0; i < toDelete.length; i += PATHSPEC_BATCH_SIZE) {
+        const batch = toDelete.slice(i, i + PATHSPEC_BATCH_SIZE);
+        const lsRes = await gitExec(['--no-optional-locks', 'ls-files', '-t', '-z', '--', ...batch], {
+          cwd: repoRoot,
+          env: litEnv,
+          timeoutMs: HEAVY_GIT_TIMEOUT_MS,
+        });
+        for (const rec of lsRes.stdout.split('\0')) {
+          if (!rec || rec.length < 3 || rec[0] !== 'S' || rec[1] !== ' ') continue;
+          const rel = rec.slice(2);
+          if (!lstatOrNull(resolveLeafNoFollow(repoRoot, rel))) {
+            throw new Error(
+              `收编中止：主目录开启了稀疏检出且删除目标 "${rel}" 未检出到主目录磁盘，无法在不改动主仓暂存区的前提下落地删除；请先在主目录检出对应路径后再收编`,
+            );
+          }
+        }
       }
     }
   }
@@ -1194,9 +1584,9 @@ function labelConflictMarkers(repoRoot, conflictPaths, { mainCommit, baseCommit,
   if (!HEX_OID_RE.test(String(mainCommit ?? '')) || !HEX_OID_RE.test(String(roomCommit ?? ''))) return;
   const hasBaseOid = HEX_OID_RE.test(String(baseCommit ?? ''));
   const cleanLabel = String(roomLabel || 'worktree').replace(/[\r\n]+/g, ' ').trim() || 'worktree';
-  const oursRe = new RegExp(`^(<{7,}) ${mainCommit}(?=\\r?$)`, 'gm');
-  const baseRe = hasBaseOid ? new RegExp(`^(\\|{7,}) ${baseCommit}(?=\\r?$)`, 'gm') : null;
-  const theirsRe = new RegExp(`^(>{7,}) ${roomCommit}(?=\\r?$)`, 'gm');
+  const oursRe = new RegExp(`^(<{7,}) ${mainCommit}(?::([^\\r\\n]+))?(?=\\r?$)`, 'gm');
+  const baseRe = hasBaseOid ? new RegExp(`^(\\|{7,}) ${baseCommit}(?::([^\\r\\n]+))?(?=\\r?$)`, 'gm') : null;
+  const theirsRe = new RegExp(`^(>{7,}) ${roomCommit}(?::([^\\r\\n]+))?(?=\\r?$)`, 'gm');
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   for (const rel of conflictPaths ?? []) {
     let leaf;
@@ -1219,12 +1609,112 @@ function labelConflictMarkers(repoRoot, conflictPaths, { mainCommit, baseCommit,
       }
       if (!text.includes(mainCommit) && !text.includes(roomCommit) && (!hasBaseOid || !text.includes(baseCommit))) continue;
       let updated = text
-        .replace(oursRe, (_, m) => `${m} 主目录 (current)`)
-        .replace(theirsRe, (_, m) => `${m} 隔离房间 (${cleanLabel})`);
-      if (baseRe) updated = updated.replace(baseRe, (_, m) => `${m} 起点快照 (base)`);
+        .replace(oursRe, (_, m, p) => `${m} 主目录 (current)${p ? `:${p}` : ''}`)
+        .replace(theirsRe, (_, m, p) => `${m} 隔离房间 (${cleanLabel})${p ? `:${p}` : ''}`);
+      if (baseRe) updated = updated.replace(baseRe, (_, m, p) => `${m} 起点快照 (base)${p ? `:${p}` : ''}`);
       if (updated !== text) writeFileSync(leaf, updated, 'utf8');
     } catch {
     }
+  }
+}
+
+async function collectCrossScopeRenameTargets(repoRoot, baseCommit, headCommit, effectiveScope, seedExtraPaths, extraEnv) {
+  if (!effectiveScope || !baseCommit || !headCommit || baseCommit === headCommit) return [];
+  const res = await gitExec(
+    ['--no-optional-locks', 'diff-tree', '-r', '--name-status', '--find-renames', '--diff-filter=RC', '-z', baseCommit, headCommit],
+    { cwd: repoRoot, env: extraEnv, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
+  );
+  const seedKeys = new Set(seedExtraPaths.map((p) => normConeKey(p)));
+  const related = (p) => Boolean(p && (isPathInCone(p, effectiveScope) || seedKeys.has(normConeKey(p))));
+  const extra = [];
+  for (const ent of parseNameStatusZ(res.stdout)) {
+    if (!related(ent.oldPath) && !related(ent.path)) continue;
+    if (ent.oldPath && !isPathInCone(ent.oldPath, effectiveScope)) extra.push(ent.oldPath);
+    if (ent.path && !isPathInCone(ent.path, effectiveScope)) extra.push(ent.path);
+  }
+  return extra;
+}
+
+async function computeScopedMainMerge({
+  repoRoot,
+  baseCommit,
+  headCommit,
+  roomCommit,
+  diffFiles,
+  excludePaths,
+  effectiveScope,
+  extraEnv = null,
+  label,
+  errorPrefix,
+}) {
+  const extraScopePaths = [];
+  const extraKeySet = new Set();
+  const addExtra = (p) => {
+    if (!p || !effectiveScope || isPathInCone(p, effectiveScope)) return;
+    const key = normConeKey(p);
+    if (extraKeySet.has(key)) return;
+    extraKeySet.add(key);
+    extraScopePaths.push(p);
+  };
+
+  if (effectiveScope) {
+    for (const p of collectOutOfConePaths(diffFiles, effectiveScope)) addExtra(p);
+    const renamed = await collectCrossScopeRenameTargets(repoRoot, baseCommit, headCommit, effectiveScope, extraScopePaths, extraEnv);
+    for (const p of renamed) addExtra(p);
+  }
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, {
+      label,
+      excludePaths,
+      extraEnv,
+      scopeDirs: effectiveScope,
+      extraScopePaths,
+      includeOutOfScopeFiles: false,
+    });
+    const mergeRes = await gitExec(
+      ['--no-optional-locks', 'merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, roomCommit],
+      { cwd: repoRoot, env: extraEnv, allowFail: true, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
+    );
+    if (isGitTransportFailure(mergeRes) || (mergeRes.code !== 0 && mergeRes.code !== 1)) {
+      throw new Error(
+        `${errorPrefix} (${mergeRes.code}): ${summarizeGitError(mergeRes.stderr, mergeRes.stdout, mergeRes.error?.message)}`,
+      );
+    }
+    const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
+    if (!parsed.treeHash) {
+      throw new Error(`${errorPrefix}: no merged tree returned (${summarizeGitError(mergeRes.stderr, mergeRes.stdout)})`);
+    }
+    const deltaRes = await gitExec(
+      ['--no-optional-locks', 'diff-tree', '-r', '--name-status', '-z', mainSnap.commitHash, parsed.treeHash],
+      { cwd: repoRoot, env: extraEnv, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
+    );
+    const delta = parseNameStatusZ(deltaRes.stdout);
+
+    if (effectiveScope) {
+      const uncovered = [];
+      for (const ch of delta) {
+        if (ch.path && !isPathInCone(ch.path, effectiveScope) && !extraKeySet.has(normConeKey(ch.path))) {
+          uncovered.push(ch.path);
+        }
+      }
+      for (const cp of parsed.conflicts) {
+        if (cp && !isPathInCone(cp, effectiveScope) && !extraKeySet.has(normConeKey(cp))) {
+          uncovered.push(cp);
+        }
+      }
+      if (uncovered.length > 0) {
+        if (attempt === 0) {
+          for (const p of uncovered) addExtra(p);
+          continue;
+        }
+        throw new Error(
+          `收编中止：合并结果涉及未被主仓快照覆盖的范围外路径 (${[...new Set(uncovered)].slice(0, 5).join(', ')})，为避免覆盖主目录本地改动已取消`,
+        );
+      }
+    }
+
+    return { mainSnap, mergeRes, parsed, delta };
   }
 }
 
@@ -1236,6 +1726,7 @@ export async function absorbWorktreeToMain({
   roomLabel = null,
   excludePaths = [],
   scopeDirs = null,
+  extraScopePaths = [],
   beforeWriteHook = null,
 }) {
   const cleanScope = normalizeScopeDirs(scopeDirs);
@@ -1244,6 +1735,8 @@ export async function absorbWorktreeToMain({
     includePatch: false,
     excludePaths,
     scopeDirs: effectiveScope,
+    extraScopePaths,
+    hostRepoRoot: repoRoot,
   });
   if (!diff.hasChanges) {
     return {
@@ -1258,30 +1751,22 @@ export async function absorbWorktreeToMain({
 
   const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot });
   const headCommit = headRes.stdout.trim();
-  const extraScopePaths = collectOutOfConePaths(diff.files, effectiveScope);
-  const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, {
-    label: 'harness-bus absorb-rollback',
+  const { mainSnap, mergeRes, parsed, delta } = await computeScopedMainMerge({
+    repoRoot,
+    baseCommit,
+    headCommit,
+    roomCommit: diff.roomCommit,
+    diffFiles: diff.files,
     excludePaths,
-    scopeDirs: effectiveScope,
-    extraScopePaths,
-    includeOutOfScopeFiles: false,
+    effectiveScope,
+    label: 'harness-bus absorb-rollback',
+    errorPrefix: 'git merge-tree failed',
   });
+
   const rollbackRef = `refs/harness-bus/rollback/${sanitizeRefSegment(roomId)}`;
   await pinInternalRef(repoRoot, rollbackRef, mainSnap.commitHash);
   try {
-    const mergeRes = await gitExec(
-      ['merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
-      { cwd: repoRoot, allowFail: true, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
-    );
-    if (mergeRes.code !== 0 && mergeRes.code !== 1) {
-      throw new Error(`git merge-tree failed (${mergeRes.code}): ${summarizeGitError(mergeRes.stderr, mergeRes.stdout, mergeRes.error?.message)}`);
-    }
-    const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
-    if (!parsed.treeHash) {
-      throw new Error(`git merge-tree returned no merged tree: ${summarizeGitError(mergeRes.stderr, mergeRes.stdout)}`);
-    }
-
-    await applyTreeDelta(repoRoot, mainSnap.commitHash, parsed.treeHash, { beforeWriteHook });
+    await applyTreeDelta(repoRoot, mainSnap.commitHash, parsed.treeHash, { beforeWriteHook, changes: delta });
     if (mergeRes.code === 1 && parsed.conflicts.length > 0) {
       labelConflictMarkers(repoRoot, parsed.conflicts, {
         mainCommit: mainSnap.commitHash,
@@ -1311,6 +1796,7 @@ export async function probeReadOnlyMergeConflict({
   baseCommit,
   excludePaths = [],
   scopeDirs = null,
+  extraScopePaths = [],
 }) {
   const cleanScope = normalizeScopeDirs(scopeDirs);
   const effectiveScope = cleanScope.length > 0 ? cleanScope : null;
@@ -1326,6 +1812,8 @@ export async function probeReadOnlyMergeConflict({
       excludePaths,
       extraEnv: roEnv,
       scopeDirs: effectiveScope,
+      extraScopePaths,
+      hostRepoRoot: repoRoot,
     });
     if (!diff.hasChanges) {
       return {
@@ -1338,23 +1826,18 @@ export async function probeReadOnlyMergeConflict({
     }
     const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: repoRoot, env: roEnv });
     const headCommit = headRes.stdout.trim();
-    const extraScopePaths = collectOutOfConePaths(diff.files, effectiveScope);
-    const mainSnap = await snapshotDirToCommit(repoRoot, headCommit, {
-      label: 'harness-bus drift-probe',
+    const { mergeRes, parsed } = await computeScopedMainMerge({
+      repoRoot,
+      baseCommit,
+      headCommit,
+      roomCommit: diff.roomCommit,
+      diffFiles: diff.files,
       excludePaths,
+      effectiveScope,
       extraEnv: roEnv,
-      scopeDirs: effectiveScope,
-      extraScopePaths,
-      includeOutOfScopeFiles: false,
+      label: 'harness-bus drift-probe',
+      errorPrefix: 'git merge-tree probe failed',
     });
-    const mergeRes = await gitExec(
-      ['--no-optional-locks', 'merge-tree', '--write-tree', '--name-only', '-z', `--merge-base=${baseCommit}`, mainSnap.commitHash, diff.roomCommit],
-      { cwd: repoRoot, env: roEnv, allowFail: true, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
-    );
-    if (mergeRes.code !== 0 && mergeRes.code !== 1) {
-      throw new Error(`git merge-tree probe failed (${mergeRes.code}): ${summarizeGitError(mergeRes.stderr, mergeRes.stdout, mergeRes.error?.message)}`);
-    }
-    const parsed = parseMergeTreeOutput(mergeRes.stdout, mergeRes.code);
     return {
       hasChanges: true,
       conflicted: mergeRes.code === 1,

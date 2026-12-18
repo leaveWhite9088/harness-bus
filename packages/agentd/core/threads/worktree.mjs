@@ -10,6 +10,7 @@ import {
   deleteInternalRef,
   detectGitRepo,
   gitExec,
+  isPathInCone,
   normalizeScopeDirs,
   pinInternalRef,
   probeReadOnlyMergeConflict,
@@ -108,6 +109,12 @@ export function isolationRulesFor(th) {
       `- 共享依赖目录（${linked.join(', ')}）通过快捷链接挂载自宿主主目录，为严格只读：严禁在房间内直接安装、升级或删除包覆盖共享目录；如需新增或调整依赖，仅修改依赖清单文件，由主代理收编回主目录后统一安装。`,
     );
   }
+  const sparse = th.isolation?.sparseDirs;
+  if (Array.isArray(sparse) && sparse.length > 0) {
+    lines.push(
+      `- 当前隔离房间已启用稀疏检出，仅检出目标子目录（${sparse.join(', ')}）及根目录共享文件，其他兄弟目录未检出属正常现象；请勿将其误判为文件丢失，也不要随意执行 \`git sparse-checkout disable\`。`,
+    );
+  }
   return lines.join('\n');
 }
 
@@ -194,6 +201,7 @@ export function createInitialIsolation({ wsId, wsRoot, threadId, repo, baseRef =
     ports: null,
     linkedDirs: [],
     sparseDirs: null,
+    trackedExtraPaths: [],
     lastDiff: null,
     conflicts: [],
     warnings: [],
@@ -409,6 +417,7 @@ async function teardownUnlocked(iso, { roomKey = null, removeMetadata = false, e
     iso.ports = null;
     iso.linkedDirs = [];
     iso.sparseDirs = null;
+    iso.trackedExtraPaths = [];
     iso.lastDiff = null;
     iso.conflicts = [];
     iso.warnings = warnings;
@@ -433,6 +442,8 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
         includePatch: false,
         excludePaths: iso.linkedDirs ?? [],
         scopeDirs: iso.sparseDirs ?? null,
+        extraScopePaths: iso.trackedExtraPaths ?? [],
+        hostRepoRoot: iso.repoRoot,
       });
       if (diff.hasChanges || (diff.skippedLargeFiles?.length ?? 0) > 0) {
         const detail = diff.hasChanges
@@ -511,7 +522,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
         timeoutMs: HEAVY_GIT_TIMEOUT_MS,
       });
       if (sparseDirs?.length > 0) {
-        const needsSkipChecks = sparseDirs.some((d) => /[*?[\]\\]/.test(d));
+        const needsSkipChecks = sparseDirs.some((d) => /^!|[*?[\]\\]/.test(d));
         const sparseArgs = [
           'sparse-checkout',
           'set',
@@ -529,6 +540,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
         { roomKey, removeMetadata: true },
       ).catch(() => {});
       iso.sparseDirs = null;
+      iso.trackedExtraPaths = [];
       throw err;
     }
   });
@@ -599,6 +611,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       ),
     ).catch(() => {});
     iso.sparseDirs = null;
+    iso.trackedExtraPaths = [];
     throw err;
   }
 
@@ -610,6 +623,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
   iso.ports = built.ports;
   iso.linkedDirs = linkedDirs;
   iso.sparseDirs = sparseDirs;
+  iso.trackedExtraPaths = [];
   iso.lastDiff = null;
   iso.conflicts = [];
   iso.warnings = warnings;
@@ -658,6 +672,8 @@ export async function diffRoom(ws, th, { maxDiffChars = 8_000, includePatch = tr
     includePatch,
     excludePaths: iso.linkedDirs ?? [],
     scopeDirs: iso.sparseDirs ?? null,
+    extraScopePaths: iso.trackedExtraPaths ?? [],
+    hostRepoRoot: iso.repoRoot,
   });
   if (iso.baseCommit === snapBase && iso.state !== 'removed') {
     iso.lastDiff = compactDiffSummary(diff);
@@ -690,6 +706,7 @@ export async function probeRoomDrift(ws, th) {
       baseCommit: iso.baseCommit,
       excludePaths: iso.linkedDirs ?? [],
       scopeDirs: iso.sparseDirs ?? null,
+      extraScopePaths: iso.trackedExtraPaths ?? [],
     });
     return { active: true, ...res };
   });
@@ -741,6 +758,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       roomLabel: th.topic || th.id,
       excludePaths: iso.linkedDirs ?? [],
       scopeDirs: iso.sparseDirs ?? null,
+      extraScopePaths: iso.trackedExtraPaths ?? [],
       beforeWriteHook,
     });
     const summary = compactDiffSummary(res.diff);
@@ -777,6 +795,22 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
           await pinInternalRef(iso.repoRoot, refName, res.diff.roomCommit);
           iso.baseCommit = res.diff.roomCommit;
           iso.baseRefName = refName;
+          if (Array.isArray(iso.sparseDirs) && iso.sparseDirs.length > 0) {
+            const normKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+            const tracked = new Map();
+            for (const p of iso.trackedExtraPaths ?? []) {
+              if (p && !isPathInCone(p, iso.sparseDirs)) tracked.set(normKey(p), p);
+            }
+            for (const f of res.diff.files ?? []) {
+              if (f.oldPath) tracked.delete(normKey(f.oldPath));
+              if (f.status === 'D') {
+                if (f.path) tracked.delete(normKey(f.path));
+              } else if (f.path && !isPathInCone(f.path, iso.sparseDirs)) {
+                tracked.set(normKey(f.path), f.path);
+              }
+            }
+            iso.trackedExtraPaths = [...tracked.values()];
+          }
           baseAdvanced = true;
         } catch (err) {
           baseWarnings.push(`收编已写入主目录，但刷新隔离基线失败: ${err?.message ?? String(err)}`);
@@ -835,6 +869,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       iso.ports = null;
       iso.linkedDirs = [];
       iso.sparseDirs = null;
+      iso.trackedExtraPaths = [];
       iso.lastDiff = null;
       iso.conflicts = [];
       iso.warnings = teardownWarnings;

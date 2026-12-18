@@ -133,7 +133,15 @@ export function loadWorkspacesFromDisk() {
             const copy = { ...t, ephemeral: Boolean(t.ephemeral) };
             if (copy.isolation?.mode === 'worktree') {
               const aliveOnDisk = Boolean(copy.isolation.baseCommit && existsSync(copy.isolation.slotPath));
-              if (!aliveOnDisk && (copy.isolation.state !== 'removed' || copy.isolation.baseCommit || copy.isolation.ports || copy.isolation.baseRefName)) {
+              if (
+                !aliveOnDisk &&
+                (copy.isolation.state !== 'removed' ||
+                  copy.isolation.baseCommit ||
+                  copy.isolation.ports ||
+                  copy.isolation.baseRefName ||
+                  copy.isolation.sparseDirs ||
+                  copy.isolation.trackedExtraPaths?.length)
+              ) {
                 cleanedStaleIso = true;
                 copy.isolation = {
                   ...copy.isolation,
@@ -143,6 +151,8 @@ export function loadWorkspacesFromDisk() {
                   baseRefName: null,
                   ports: null,
                   linkedDirs: [],
+                  sparseDirs: null,
+                  trackedExtraPaths: [],
                   lastDiff: null,
                   conflicts: [],
                 };
