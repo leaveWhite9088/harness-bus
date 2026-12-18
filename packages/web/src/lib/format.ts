@@ -1,4 +1,4 @@
-import type { ModelCatalog, ThreadIsolation, ThreadItem, WorkspaceGroup } from './types';
+import type { DailyStatsRow, ModelCatalog, ThreadIsolation, ThreadItem, WorkspaceGroup } from './types';
 
 export function shortAgo(iso?: string | null, busy = false): string {
   if (busy) return 'now';
@@ -203,6 +203,105 @@ export function formatPercent(rate: number | null | undefined): string {
   const v = Number(rate);
   if (!Number.isFinite(v)) return '0.0%';
   return `${(Math.max(0, Math.min(1, v)) * 100).toFixed(1)}%`;
+}
+
+export interface ChartScale {
+  max: number;
+  step: number;
+  ticks: number[];
+}
+
+export interface DailyTrendBar {
+  date: string;
+  shortDate: string;
+  total: number;
+  done: number;
+  failed: number;
+  other: number;
+  durationMs: number;
+  durationText: string;
+  heightPct: number;
+  donePct: number;
+  failedPct: number;
+  otherPct: number;
+  tooltip: string;
+}
+
+export interface DailyTrendChart {
+  scale: ChartScale;
+  bars: DailyTrendBar[];
+  hasOther: boolean;
+}
+
+const NICE_STEP_BASES = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+/** Computes a clean integer Y-axis scale (top-to-zero ticks) for discrete count bar charts. */
+export function niceChartScale(maxValue: number, intervals = 2): ChartScale {
+  const safeIntervals = Math.max(1, Math.floor(Number.isFinite(intervals) ? intervals : 2));
+  const peak = Number.isFinite(maxValue) && maxValue > 0 ? Math.ceil(maxValue) : 0;
+  if (peak === 0) {
+    const step = 1;
+    const ticks = Array.from({ length: safeIntervals + 1 }, (_, i) => (safeIntervals - i) * step);
+    return { max: safeIntervals * step, step, ticks };
+  }
+  const rawStep = Math.max(1, peak / safeIntervals);
+  const mag = 10 ** Math.floor(Math.log10(rawStep));
+  let step = 10 * mag;
+  for (const base of NICE_STEP_BASES) {
+    const candidate = base * mag;
+    if (!Number.isInteger(candidate)) continue;
+    if (candidate >= rawStep - 1e-9) {
+      step = candidate;
+      break;
+    }
+  }
+  const max = step * safeIntervals;
+  const ticks = Array.from({ length: safeIntervals + 1 }, (_, i) => (safeIntervals - i) * step);
+  return { max, step, ticks };
+}
+
+/** Normalizes daily stats into engineering bar-chart geometry, stacked segments, and hover breakdown copy. */
+export function buildDailyTrendChart(daily: readonly DailyStatsRow[], intervals = 2): DailyTrendChart {
+  const peak = daily.reduce((m, d) => {
+    const n = Number(d.total);
+    return Number.isFinite(n) && n > m ? n : m;
+  }, 0);
+  const scale = niceChartScale(peak, intervals);
+  const bars: DailyTrendBar[] = daily.map((d) => {
+    const rawTotal = Number(d.total);
+    const total = Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : 0;
+    const rawDone = Number(d.done);
+    const done = Number.isFinite(rawDone) && rawDone > 0 ? Math.min(total, Math.round(rawDone)) : 0;
+    const rawFailed = Number(d.failed);
+    const failed = Number.isFinite(rawFailed) && rawFailed > 0 ? Math.min(total - done, Math.round(rawFailed)) : 0;
+    const other = Math.max(0, total - done - failed);
+    const rawDuration = Number(d.durationMs);
+    const durationMs = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.round(rawDuration) : 0;
+    const durationText = durationMs > 0 ? took(durationMs) : '—';
+    const heightPct = total > 0 ? +Math.min(100, (total / scale.max) * 100).toFixed(2) : 0;
+    const donePct = total > 0 ? +((done / total) * 100).toFixed(2) : 0;
+    const failedPct = total > 0 ? +((failed / total) * 100).toFixed(2) : 0;
+    const otherPct = total > 0 ? +((other / total) * 100).toFixed(2) : 0;
+    const shortDate = /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date.slice(5) : d.date;
+    const breakdown = other > 0 ? `成功 ${done} · 失败/超时 ${failed} · 取消/中断 ${other}` : `成功 ${done} · 失败/超时 ${failed}`;
+    const tooltip = `${d.date}：共 ${total} 次（${breakdown}）· 当日总耗时 ${durationText}`;
+    return {
+      date: d.date,
+      shortDate,
+      total,
+      done,
+      failed,
+      other,
+      durationMs,
+      durationText,
+      heightPct,
+      donePct,
+      failedPct,
+      otherPct,
+      tooltip,
+    };
+  });
+  return { scale, bars, hasOther: bars.some((b) => b.other > 0) };
 }
 
 export type IsolationTone = 'accent' | 'warn' | 'danger' | 'muted';

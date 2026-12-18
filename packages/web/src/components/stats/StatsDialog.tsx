@@ -1,11 +1,12 @@
 import * as RD from '@radix-ui/react-dialog';
-import { BarChart3, Clock, Layers, RefreshCw, Wrench, X } from 'lucide-react';
+import * as RT from '@radix-ui/react-tooltip';
+import { BarChart3, CheckCircle2, Clock, Layers, RefreshCw, Wrench, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
 import { useStats, useThreadsQuery } from '@/hooks/queries';
-import { clock, compactNumber, formatPercent, oneLine, took } from '@/lib/format';
-import type { ReceiptStatsItem } from '@/lib/types';
+import { buildDailyTrendChart, clock, compactNumber, formatPercent, oneLine, took } from '@/lib/format';
+import type { ReceiptStatsItem, StatsBucket } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
 
@@ -17,6 +18,18 @@ const DAY_OPTIONS: { label: string; value: number | null }[] = [
 ];
 
 type TabId = 'overview' | 'receipts';
+
+function formatTaskBreakdown(summary: StatsBucket): string {
+  const parts = [`成功 ${summary.done}`, `失败/超时 ${summary.failed + summary.timeout}`];
+  if (summary.cancelled > 0) parts.push(`取消 ${summary.cancelled}`);
+  if (summary.interrupted > 0) parts.push(`中断 ${summary.interrupted}`);
+  return parts.join(' · ');
+}
+
+function formatSuccessRateSub(summary: StatsBucket): string {
+  const completed = summary.done + summary.failed + summary.timeout;
+  return completed > 0 ? `成功 ${summary.done} / 完成 ${completed}` : `成功 ${summary.done} / 总计 ${summary.total}`;
+}
 
 function KpiCard({
   label,
@@ -36,7 +49,9 @@ function KpiCard({
         <span className="text-muted/80">{icon}</span>
       </div>
       <div className="text-[18px] font-semibold tracking-tight text-ink tabular-nums">{value}</div>
-      <div className="truncate text-[11.5px] text-muted tabular-nums">{sub}</div>
+      <div className="truncate text-[11.5px] text-muted tabular-nums" title={sub}>
+        {sub}
+      </div>
     </div>
   );
 }
@@ -88,7 +103,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
   const summary = data?.summary;
   const maxCliTotal = Math.max(1, ...(data?.byCli ?? []).map((r) => r.total));
-  const maxDayTotal = Math.max(1, ...(data?.daily ?? []).map((d) => d.total));
+  const dailyTrend = data?.daily.length ? buildDailyTrendChart(data.daily) : null;
 
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
@@ -127,7 +142,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
               </RD.Close>
             </div>
           </header>
-          <RD.Description className="sr-only">按工作区和时间范围汇总任务回执、耗时与 Token 消耗</RD.Description>
+          <RD.Description className="sr-only">按工作区和时间范围汇总任务回执、成功率、工具调用与耗时统计</RD.Description>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             {isPending ? (
@@ -145,29 +160,25 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                   <KpiCard
                     label="任务总数"
                     value={String(summary.total)}
-                    sub={`成功 ${summary.done} · 失败 ${summary.failed + summary.timeout} · 成功率 ${formatPercent(summary.successRate)}`}
+                    sub={formatTaskBreakdown(summary)}
                     icon={<Layers className="size-3.5" />}
                   />
                   <KpiCard
-                    label="累计 Token"
-                    value={summary.tokens.measuredRuns ? compactNumber(summary.tokens.total) : '—'}
-                    sub={
-                      summary.tokens.measuredRuns
-                        ? `输入 ${compactNumber(summary.tokens.input)} · 输出 ${compactNumber(summary.tokens.output)}${summary.tokens.cached ? ` · 缓存 ${compactNumber(summary.tokens.cached)}` : ''}`
-                        : '上游暂未上报 Token'
-                    }
-                    icon={<BarChart3 className="size-3.5" />}
+                    label="任务成功率"
+                    value={formatPercent(summary.successRate)}
+                    sub={formatSuccessRateSub(summary)}
+                    icon={<CheckCircle2 className="size-3.5" />}
                   />
                   <KpiCard
-                    label="平均 / P95 耗时"
+                    label="单次平均耗时"
                     value={summary.avgDurationMs ? took(summary.avgDurationMs) : '—'}
                     sub={`P50 ${summary.p50DurationMs ? took(summary.p50DurationMs) : '—'} · P95 ${summary.p95DurationMs ? took(summary.p95DurationMs) : '—'}`}
                     icon={<Clock className="size-3.5" />}
                   />
                   <KpiCard
-                    label="工具调用与计费覆盖"
+                    label="工具调用与累计耗时"
                     value={compactNumber(summary.toolCalls)}
-                    sub={`累计耗时 ${summary.totalDurationMs ? took(summary.totalDurationMs) : '—'} · Token 上报 ${summary.tokens.measuredRuns ?? 0}/${summary.total}`}
+                    sub={`累计耗时 ${summary.totalDurationMs ? took(summary.totalDurationMs) : '—'}`}
                     icon={<Wrench className="size-3.5" />}
                   />
                 </div>
@@ -198,57 +209,250 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
                 {tab === 'overview' ? (
                   <div className="grid gap-4">
-                    {data.daily.length > 1 ? (
-                      <section className="card px-3.5 py-3">
-                        <div className="mb-2 flex items-center justify-between text-[12px] font-medium text-ink">
-                          <span>按日趋势（近 {data.daily.length} 个活跃日）</span>
-                          <span className="text-[11px] font-normal text-muted">柱高代表当日任务数</span>
+                    {dailyTrend ? (
+                      <section className="card overflow-hidden">
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line bg-side px-3.5 py-2">
+                          <div className="flex items-center gap-2 text-[12.5px] font-medium text-ink">
+                            <span>按日趋势</span>
+                            <span className="text-[11px] font-normal text-muted tabular-nums">
+                              近 {dailyTrend.bars.length} 个活跃日
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="size-2.5 rounded-[1px] border border-accent bg-accent/85" aria-hidden="true" />
+                              <span>成功</span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="size-2.5 rounded-[1px] border border-danger bg-danger" aria-hidden="true" />
+                              <span>失败/超时</span>
+                            </span>
+                            {dailyTrend.hasOther ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="size-2.5 rounded-[1px] border border-warn-line bg-warn/75" aria-hidden="true" />
+                                <span>取消/中断</span>
+                              </span>
+                            ) : null}
+                            <span className="text-line-2" aria-hidden="true">
+                              |
+                            </span>
+                            <span>柱高代表当日任务数</span>
+                          </div>
                         </div>
-                        <div className="grid h-24 items-end gap-1.5" style={{ gridTemplateColumns: `repeat(${data.daily.length}, minmax(0, 1fr))` }}>
-                          {data.daily.map((d) => {
-                            const h = Math.max(8, Math.round((d.total / maxDayTotal) * 100));
-                            const failRatio = d.total > 0 ? Math.round((d.failed / d.total) * 100) : 0;
-                            return (
-                              <div
-                                key={d.date}
-                                className="flex h-full flex-col items-center justify-end gap-1"
-                                title={`${d.date}: ${d.total} 次（成功 ${d.done} / 失败 ${d.failed}），Token ${compactNumber(d.tokens)}`}
-                              >
-                                <span className="text-[10px] text-muted tabular-nums">{d.total}</span>
-                                <div className="flex min-h-0 w-full flex-1 items-end justify-center">
-                                  <div className="flex w-full max-w-7 flex-col justify-end overflow-hidden rounded-sm bg-accent/80" style={{ height: `${h}%` }}>
-                                    {failRatio > 0 ? <div className="w-full bg-danger" style={{ height: `${failRatio}%` }} /> : null}
+
+                        <div className="p-3">
+                          <div className="rounded-md border border-line-2/80 bg-graph-paper px-3 py-2.5">
+                            <div className="flex items-start">
+                              <div className="shrink-0 pt-5 select-none" aria-hidden="true">
+                                <div className="relative h-36 w-10">
+                                  {dailyTrend.scale.ticks.map((tick, idx) => {
+                                    const pct =
+                                      dailyTrend.scale.ticks.length > 1
+                                        ? (idx / (dailyTrend.scale.ticks.length - 1)) * 100
+                                        : 0;
+                                    const isBase = idx === dailyTrend.scale.ticks.length - 1;
+                                    return (
+                                      <div
+                                        key={`${tick}-${idx}`}
+                                        className="absolute inset-x-0"
+                                        style={isBase ? { bottom: 0 } : { top: `${pct}%` }}
+                                      >
+                                        <span className="absolute top-0 right-2.5 -translate-y-1/2 font-mono text-[10px] leading-none text-muted tabular-nums">
+                                          {compactNumber(tick)}
+                                        </span>
+                                        <span
+                                          className={cn(
+                                            'absolute right-0 block w-1.5 border-line-2',
+                                            isBase ? 'bottom-0 border-b' : 'top-0 border-t',
+                                          )}
+                                        />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden pt-5">
+                                <div style={{ minWidth: `${dailyTrend.bars.length * 42}px` }}>
+                                  <div className="relative h-36 border-b border-l border-line-2">
+                                    <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                                      {dailyTrend.scale.ticks.slice(0, -1).map((tick, idx) => {
+                                        const pct =
+                                          dailyTrend.scale.ticks.length > 1
+                                            ? (idx / (dailyTrend.scale.ticks.length - 1)) * 100
+                                            : 0;
+                                        return (
+                                          <div
+                                            key={`${tick}-${idx}`}
+                                            className="absolute inset-x-0 border-t border-dashed border-line-2/65"
+                                            style={{ top: `${pct}%` }}
+                                          />
+                                        );
+                                      })}
+                                    </div>
+
+                                    <RT.Provider delayDuration={100} skipDelayDuration={200}>
+                                      <div
+                                        className="relative z-10 grid h-full items-end gap-1.5 px-2"
+                                        style={{
+                                          gridTemplateColumns: `repeat(${dailyTrend.bars.length}, minmax(2.25rem, 1fr))`,
+                                        }}
+                                      >
+                                        {dailyTrend.bars.map((bar) => (
+                                          <RT.Root key={bar.date}>
+                                            <RT.Trigger
+                                              type="button"
+                                              aria-label={bar.tooltip}
+                                              className="group relative flex h-full w-full cursor-default flex-col items-center justify-end rounded-t-[2px] border-0 bg-transparent p-0 transition-colors hover:bg-accent-soft/35 focus-visible:bg-accent-soft/45 focus-visible:outline-none"
+                                            >
+                                              <span
+                                                className="relative flex w-full max-w-7 flex-col justify-end overflow-visible"
+                                                style={{
+                                                  height: `${bar.heightPct}%`,
+                                                  minHeight: bar.total > 0 ? '3px' : undefined,
+                                                }}
+                                              >
+                                                <span className="pointer-events-none absolute bottom-full left-1/2 mb-1 -translate-x-1/2 font-mono text-[10.5px] leading-none font-medium whitespace-nowrap text-ink-2 tabular-nums transition-colors group-hover:text-ink">
+                                                  {bar.total}
+                                                </span>
+                                                {bar.total > 0 ? (
+                                                  <span className="flex h-full w-full flex-col overflow-hidden rounded-t-[1px]">
+                                                    {bar.done > 0 ? (
+                                                      <span
+                                                        className="block w-full basis-0 border-x border-t border-accent bg-accent/85 transition-colors group-hover:bg-accent"
+                                                        style={{ flexGrow: bar.done }}
+                                                      />
+                                                    ) : null}
+                                                    {bar.other > 0 ? (
+                                                      <span
+                                                        className={cn(
+                                                          'block w-full basis-0 border-x border-warn-line bg-warn/75 transition-colors group-hover:bg-warn/90',
+                                                          bar.done === 0 && 'border-t',
+                                                        )}
+                                                        style={{ flexGrow: bar.other }}
+                                                      />
+                                                    ) : null}
+                                                    {bar.failed > 0 ? (
+                                                      <span
+                                                        className={cn(
+                                                          'block w-full min-h-[2px] basis-0 border-x border-danger bg-danger transition-colors group-hover:bg-danger/90',
+                                                          bar.done === 0 && bar.other === 0 && 'border-t',
+                                                        )}
+                                                        style={{ flexGrow: bar.failed }}
+                                                      />
+                                                    ) : null}
+                                                  </span>
+                                                ) : null}
+                                              </span>
+                                            </RT.Trigger>
+                                            <RT.Portal>
+                                              <RT.Content
+                                                side="top"
+                                                sideOffset={6}
+                                                collisionPadding={10}
+                                                className="surface z-[70] min-w-44 px-3 py-2 text-[11.5px] text-ink"
+                                              >
+                                                <div className="mb-1.5 flex items-center justify-between gap-3 border-b border-line pb-1">
+                                                  <span className="font-mono font-medium text-ink">{bar.date}</span>
+                                                  <span className="font-medium text-ink tabular-nums">共 {bar.total} 次</span>
+                                                </div>
+                                                <div className="grid gap-1 tabular-nums">
+                                                  <div className="flex items-center justify-between gap-4">
+                                                    <span className="inline-flex items-center gap-1.5 text-muted">
+                                                      <span className="size-2 rounded-[1px] bg-accent" aria-hidden="true" />
+                                                      成功
+                                                    </span>
+                                                    <span className="font-medium text-ink">{bar.done} 次</span>
+                                                  </div>
+                                                  <div className="flex items-center justify-between gap-4">
+                                                    <span className="inline-flex items-center gap-1.5 text-muted">
+                                                      <span className="size-2 rounded-[1px] bg-danger" aria-hidden="true" />
+                                                      失败/超时
+                                                    </span>
+                                                    <span className={cn('font-medium', bar.failed > 0 ? 'text-danger' : 'text-ink-2')}>
+                                                      {bar.failed} 次
+                                                    </span>
+                                                  </div>
+                                                  {bar.other > 0 ? (
+                                                    <div className="flex items-center justify-between gap-4">
+                                                      <span className="inline-flex items-center gap-1.5 text-muted">
+                                                        <span className="size-2 rounded-[1px] bg-warn/80" aria-hidden="true" />
+                                                        取消/中断
+                                                      </span>
+                                                      <span className="font-medium text-warn">{bar.other} 次</span>
+                                                    </div>
+                                                  ) : null}
+                                                  <div className="mt-0.5 flex items-center justify-between gap-4 border-t border-line pt-1">
+                                                    <span className="text-muted">当日总耗时</span>
+                                                    <span className="font-medium text-ink">{bar.durationText}</span>
+                                                  </div>
+                                                </div>
+                                              </RT.Content>
+                                            </RT.Portal>
+                                          </RT.Root>
+                                        ))}
+                                      </div>
+                                    </RT.Provider>
+                                  </div>
+
+                                  <div
+                                    className="grid gap-1.5 px-2"
+                                    style={{
+                                      gridTemplateColumns: `repeat(${dailyTrend.bars.length}, minmax(2.25rem, 1fr))`,
+                                    }}
+                                  >
+                                    {dailyTrend.bars.map((bar) => (
+                                      <div key={bar.date} className="flex flex-col items-center">
+                                        <span className="mb-1 block h-1 w-px bg-line-2" aria-hidden="true" />
+                                        <span className="font-mono text-[10px] leading-none whitespace-nowrap text-muted tabular-nums">
+                                          {bar.shortDate}
+                                        </span>
+                                      </div>
+                                    ))}
                                   </div>
                                 </div>
-                                <span className="text-[10px] text-muted tabular-nums">{d.date.slice(5)}</span>
                               </div>
-                            );
-                          })}
+                            </div>
+                          </div>
                         </div>
                       </section>
                     ) : null}
 
-                    <div className="grid grid-cols-2 gap-3 max-[760px]:grid-cols-1">
+                    <div className="grid grid-cols-2 items-start gap-3 max-[760px]:grid-cols-1">
                       <section className="card overflow-hidden">
-                        <div className="border-b border-line bg-side px-3.5 py-2 text-[12.5px] font-medium text-ink">按 CLI 分布</div>
+                        <div className="flex items-center justify-between gap-2 border-b border-line bg-side px-3.5 py-2">
+                          <span className="text-[12.5px] font-medium text-ink">按 CLI 分布</span>
+                          <span className="text-[11px] text-muted tabular-nums">共 {data.byCli.length} 款</span>
+                        </div>
+                        <div className="grid grid-cols-[minmax(0,1fr)_3.5rem_3.75rem_5.25rem] items-center gap-x-1.5 border-b border-line bg-bg/65 px-3.5 py-1.5 text-[11px] font-medium text-muted">
+                          <span>工具</span>
+                          <span className="text-right">次数</span>
+                          <span className="text-right">成功率</span>
+                          <span className="text-right">单次均耗</span>
+                        </div>
                         <div className="divide-y divide-line">
                           {data.byCli.map((row) => {
                             const pct = Math.max(4, Math.round((row.total / maxCliTotal) * 100));
                             return (
                               <div key={row.cli} className="grid gap-1.5 px-3.5 py-2.5 text-[12px]">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="cli-chip rounded px-1.5 py-0.5 text-[11px] font-medium" data-cli={row.cli}>
-                                    {row.cli}
-                                  </span>
-                                  <div className="flex items-center gap-3 text-ink-2 tabular-nums">
-                                    <span>{row.total} 次</span>
-                                    <span>{formatPercent(row.successRate)}</span>
-                                    <span>{row.avgDurationMs ? took(row.avgDurationMs) : '—'}</span>
-                                    <span className="text-muted">{row.tokens.total ? `${compactNumber(row.tokens.total)} tok` : '—'}</span>
+                                <div className="grid grid-cols-[minmax(0,1fr)_3.5rem_3.75rem_5.25rem] items-center gap-x-1.5">
+                                  <div className="min-w-0">
+                                    <span className="cli-chip inline-block rounded px-1.5 py-0.5 text-[11px] font-medium" data-cli={row.cli}>
+                                      {row.cli}
+                                    </span>
                                   </div>
+                                  <span className="whitespace-nowrap text-right font-medium text-ink tabular-nums">
+                                    {row.total} 次
+                                  </span>
+                                  <span className="whitespace-nowrap text-right text-ink-2 tabular-nums">
+                                    {formatPercent(row.successRate)}
+                                  </span>
+                                  <span className="whitespace-nowrap text-right text-ink-2 tabular-nums">
+                                    {row.avgDurationMs ? took(row.avgDurationMs) : '—'}
+                                  </span>
                                 </div>
-                                <div className="h-1.5 overflow-hidden rounded-full bg-code">
-                                  <div className="h-full rounded-full bg-accent/75" style={{ width: `${pct}%` }} />
+                                <div className="h-1.5 overflow-hidden rounded-[1px] bg-code">
+                                  <div className="h-full bg-accent/80" style={{ width: `${pct}%` }} />
                                 </div>
                               </div>
                             );
@@ -257,25 +461,34 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                       </section>
 
                       <section className="card overflow-hidden">
-                        <div className="border-b border-line bg-side px-3.5 py-2 text-[12.5px] font-medium text-ink">按模型分布</div>
-                        <div className="max-h-72 divide-y divide-line overflow-y-auto">
+                        <div className="flex items-center justify-between gap-2 border-b border-line bg-side px-3.5 py-2">
+                          <span className="text-[12.5px] font-medium text-ink">按模型分布</span>
+                          <span className="text-[11px] text-muted tabular-nums">共 {data.byModel.length} 项</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 border-b border-line bg-bg/65 px-3.5 py-1.5 text-[11px] font-medium text-muted">
+                          <span>模型 / CLI · 成功率</span>
+                          <span>次数 · 单次均耗</span>
+                        </div>
+                        <div className="divide-y divide-line">
                           {data.byModel.map((row) => (
-                            <div key={`${row.model}:${row.cli}`} className="flex items-center justify-between gap-2 px-3.5 py-2 text-[12px]">
-                              <div className="min-w-0">
-                                <div className="truncate font-mono text-[12px] text-ink" title={row.model}>
+                            <div key={`${row.model}:${row.cli}`} className="flex items-center justify-between gap-3 px-3.5 py-2 text-[12px]">
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-mono text-[12px] font-medium text-ink" title={row.model}>
                                   {row.model}
                                 </div>
-                                <div className="text-[11px] text-muted">
-                                  {row.cli} · 成功率 {formatPercent(row.successRate)}
+                                <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted tabular-nums">
+                                  <span className="cli-chip rounded px-1 py-px text-[10px] leading-tight font-medium" data-cli={row.cli}>
+                                    {row.cli}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>成功率 {formatPercent(row.successRate)}</span>
                                 </div>
                               </div>
-                              <div className="shrink-0 text-right tabular-nums">
-                                <div className="text-ink-2">
-                                  {row.total} 次 · {row.avgDurationMs ? took(row.avgDurationMs) : '—'}
-                                </div>
-                                <div className="text-[11px] text-muted">
-                                  {row.tokens.total ? `${compactNumber(row.tokens.total)} tok` : '无 Token 上报'}
-                                </div>
+                              <div className="shrink-0 whitespace-nowrap text-right text-[12px] tabular-nums">
+                                <span className="font-medium text-ink">{row.total} 次</span>
+                                <span className="mx-1 text-muted">·</span>
+                                <span className="text-muted">均耗 </span>
+                                <span className="text-ink-2">{row.avgDurationMs ? took(row.avgDurationMs) : '—'}</span>
                               </div>
                             </div>
                           ))}
@@ -310,7 +523,6 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                             <div className="shrink-0 text-right text-[11.5px] text-muted tabular-nums">
                               <div className="text-ink-2">
                                 {item.durationMs != null ? took(item.durationMs) : '—'}
-                                {item.tokens?.total ? ` · ${compactNumber(item.tokens.total)} tok` : ''}
                               </div>
                               <div>
                                 {tsText}

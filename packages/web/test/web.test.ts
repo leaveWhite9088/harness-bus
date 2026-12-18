@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
+import { buildDailyTrendChart, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { WS_EXPANDED_KEY, readStorage, readWorkspaceExpanded, removeStorage, writeStorage, writeWorkspaceExpanded, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -832,4 +832,101 @@ test('resolveWorkspaceExpandedMap applies explicit overrides, smart defaults, fi
     resolveWorkspaceExpandedMap([...workspaces, wsQueued], { saved: reloaded, selectedKey: '', forceExpandAll: false }),
     { 'ws-a': false, 'ws-busy': false, 'ws-b': true, 'ws-queue': true },
   );
+});
+
+test('niceChartScale produces clean integer ceilings and evenly spaced ticks across magnitudes', () => {
+  for (const invalid of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.deepEqual(niceChartScale(invalid), { max: 2, step: 1, ticks: [2, 1, 0] });
+  }
+
+  const cases: Array<[number, number[]]> = [
+    [1, [2, 1, 0]],
+    [2, [2, 1, 0]],
+    [3, [4, 2, 0]],
+    [4, [4, 2, 0]],
+    [5, [6, 3, 0]],
+    [7, [8, 4, 0]],
+    [9, [10, 5, 0]],
+    [11, [12, 6, 0]],
+    [13, [16, 8, 0]],
+    [17, [20, 10, 0]],
+    [23, [30, 15, 0]],
+    [35, [40, 20, 0]],
+    [43, [50, 25, 0]],
+    [99, [100, 50, 0]],
+    [245, [300, 150, 0]],
+    [1200, [1200, 600, 0]],
+  ];
+  for (const [peak, ticks] of cases) {
+    const scale = niceChartScale(peak);
+    assert.deepEqual(scale.ticks, ticks);
+    assert.equal(scale.max, ticks[0]);
+    assert.equal(scale.step, ticks[0] - ticks[1]);
+  }
+
+  assert.deepEqual(niceChartScale(10, 4), { max: 12, step: 3, ticks: [12, 9, 6, 3, 0] });
+  assert.deepEqual(niceChartScale(7, 1), { max: 8, step: 8, ticks: [8, 0] });
+
+  for (let n = 0; n <= 500; n += 1) {
+    const s = niceChartScale(n);
+    assert.equal(s.max >= n, true);
+    assert.equal(s.ticks[0], s.max);
+    assert.equal(s.ticks[s.ticks.length - 1], 0);
+    assert.equal(s.ticks.every((t) => Number.isInteger(t) && t >= 0), true);
+    for (let i = 1; i < s.ticks.length; i += 1) {
+      assert.equal(s.ticks[i - 1] - s.ticks[i], s.step);
+    }
+  }
+});
+
+test('buildDailyTrendChart handles single-day and multi-day data, stacked ratios, and token-free hover copy', () => {
+  const empty = buildDailyTrendChart([]);
+  assert.deepEqual(empty.bars, []);
+  assert.equal(empty.hasOther, false);
+  assert.deepEqual(empty.scale, { max: 2, step: 1, ticks: [2, 1, 0] });
+
+  const single = buildDailyTrendChart([
+    { date: '2026-12-18', total: 3, done: 2, failed: 1, durationMs: 95_000, tokens: 98_765 },
+  ]);
+  assert.deepEqual(single.scale, { max: 4, step: 2, ticks: [4, 2, 0] });
+  assert.equal(single.hasOther, false);
+  assert.equal(single.bars.length, 1);
+  assert.equal(single.bars[0].shortDate, '12-18');
+  assert.equal(single.bars[0].heightPct, 75);
+  assert.equal(single.bars[0].donePct, 66.67);
+  assert.equal(single.bars[0].failedPct, 33.33);
+  assert.equal(single.bars[0].other, 0);
+  assert.equal(single.bars[0].durationText, '1 分 35 秒');
+  assert.equal(single.bars[0].tooltip, '2026-12-18：共 3 次（成功 2 · 失败/超时 1）· 当日总耗时 1 分 35 秒');
+  assert.equal(/token|\btok\b/i.test(single.bars[0].tooltip), false);
+
+  const multi = buildDailyTrendChart([
+    { date: '2026-12-16', total: 10, done: 6, failed: 2, durationMs: 0, tokens: 12_000 },
+    { date: '2026-12-17', total: 4, done: 9, failed: 5, durationMs: 12_000, tokens: 0 },
+    { date: '2026-12-18', total: 0, done: 0, failed: 0, durationMs: -1, tokens: 0 },
+  ]);
+  assert.deepEqual(multi.scale, { max: 10, step: 5, ticks: [10, 5, 0] });
+  assert.equal(multi.hasOther, true);
+
+  assert.equal(multi.bars[0].heightPct, 100);
+  assert.equal(multi.bars[0].done, 6);
+  assert.equal(multi.bars[0].failed, 2);
+  assert.equal(multi.bars[0].other, 2);
+  assert.equal(multi.bars[0].otherPct, 20);
+  assert.equal(multi.bars[0].durationText, '—');
+  assert.equal(multi.bars[0].tooltip, '2026-12-16：共 10 次（成功 6 · 失败/超时 2 · 取消/中断 2）· 当日总耗时 —');
+  assert.equal(/token|\btok\b/i.test(multi.bars[0].tooltip), false);
+
+  // Dirty overflow counts clamp cleanly to total
+  assert.equal(multi.bars[1].heightPct, 40);
+  assert.equal(multi.bars[1].done, 4);
+  assert.equal(multi.bars[1].failed, 0);
+  assert.equal(multi.bars[1].other, 0);
+  assert.equal(multi.bars[1].durationText, '12 秒');
+
+  // Zero-total day stays safe at 0% height
+  assert.equal(multi.bars[2].heightPct, 0);
+  assert.equal(multi.bars[2].donePct, 0);
+  assert.equal(multi.bars[2].failedPct, 0);
+  assert.equal(multi.bars[2].durationText, '—');
 });
