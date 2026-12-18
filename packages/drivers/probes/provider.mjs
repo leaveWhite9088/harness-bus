@@ -81,9 +81,30 @@ const contextOf = (m) => {
   return null;
 };
 
+const maxOutputOf = (m) => {
+  const candidates = [
+    m?.max_output_tokens,
+    m?.max_completion_tokens,
+    m?.maxOutputTokens,
+    m?.maxTokens,
+    m?.output_token_limit,
+    m?.max_tokens,
+    m?.top_provider?.max_completion_tokens,
+    m?.limit?.output,
+    m?.limits?.output,
+  ];
+  for (const raw of candidates) {
+    if (raw == null || raw === '') continue;
+    const v = Number(raw);
+    if (Number.isFinite(v) && v >= 256 && v <= 1e7) return Math.round(v);
+  }
+  return null;
+};
+
 export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fetchImpl = fetch }) {
   const found = new Set();
   const contexts = {};
+  const maxOutputs = {};
   const errors = {};
   await Promise.all(
     Object.entries(endpoints ?? {})
@@ -113,15 +134,17 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
           for (const m of rows) {
             const id = typeof m === 'string' ? m : (m?.id ?? m?.name);
             if (id) found.add(String(id));
-            const ctx = typeof m === 'object' ? contextOf(m) : null;
+            const ctx = typeof m === 'object' && m ? contextOf(m) : null;
             if (id && ctx) contexts[String(id)] = Math.max(contexts[String(id)] ?? 0, ctx);
+            const maxOut = typeof m === 'object' && m ? maxOutputOf(m) : null;
+            if (id && maxOut) maxOutputs[String(id)] = Math.max(maxOutputs[String(id)] ?? 0, maxOut);
           }
         } catch (e) {
           errors[protocol] = scrub(e.name === 'TimeoutError' ? `no answer within ${Math.round(timeoutMs / 1000)}s` : e.message, [apiKey]);
         }
       }),
   );
-  return { models: [...found].sort((a, b) => a.localeCompare(b)), contexts, errors };
+  return { models: [...found].sort((a, b) => a.localeCompare(b)), contexts, maxOutputs, errors };
 }
 
 export function providerProtocolOf(driver, endpoints = {}) {
@@ -152,6 +175,10 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
   return { ok: true, env: applied.env ?? {}, args: applied.args ?? [], model: applied.model ?? null, applied };
 }
 
+const MAX_TOKENS_PARAM_RE = /\b(?:max_tokens|max_completion_tokens|max_output_tokens)\b/i;
+const MAX_TOKENS_EXCEED_RE =
+  /exceed|must be|at most|less than|greater than|<=|too (?:large|big|high)|maximum|valid range|\brange\b|out of range|\blimit\b|upper bound|between \d|\[1\s*,|invalid(?:\s+value)?\s+(?:for\s+)?['"`]?(?:max_tokens|max_completion_tokens|max_output_tokens)|(?:max_tokens|max_completion_tokens|max_output_tokens)[^.\n]{0,40}invalid|上限|超出|超过|范围|过大/i;
+
 export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
   const type = driver.type;
   const t0 = Date.now();
@@ -160,6 +187,16 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     if (!ok && !extra.skipped && driver.provider?.wireApi === 'responses' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
       const alts = cliCapabilityGroups().openaiChatTypes.join('/');
       text = `${text}（提示：${driver.label || type} 仅支持 OpenAI Responses API /responses；若该中转站仅兼容 /chat/completions，请改用 ${alts}）`;
+    }
+    if (
+      !ok &&
+      !extra.skipped &&
+      MAX_TOKENS_PARAM_RE.test(text) &&
+      MAX_TOKENS_EXCEED_RE.test(text) &&
+      !/use\s+['"]?max_completion_tokens['"]?\s+instead/i.test(text)
+    ) {
+      const targetModel = model || provider.models?.[0] || '<model>';
+      text = `${text}（提示：该接口拒绝了当前输出词元上限，可运行 "hbus provider update ${provider.id} --max-outputs ${targetModel}=<上限>" 调小该模型的单次输出上限，例如 16K 或 32K）`;
     }
     return { type, ok, detail: text, ms: Date.now() - t0, ...extra };
   };

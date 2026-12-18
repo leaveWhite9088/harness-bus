@@ -1,4 +1,4 @@
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, maxOutputTokensOf, openCodeHeaders, packageDir, providerModels } from '../shared/index.mjs';
 import { findPiAiCatalogDir, modelProfileFor } from './catalog.mjs';
 
 const PKG = '@earendil-works/pi-coding-agent';
@@ -71,17 +71,12 @@ export default defineDriver('pi', {
         const profile = modelProfileFor(id, env.PI_CLI, provider.id);
         const contextWindow = contextWindowOf(provider, id, profile.contextWindow ?? null);
         const effectiveCtx = contextWindow ?? 128000;
-        const maxTokens =
-          profile.maxTokens != null
-            ? profile.maxTokens > effectiveCtx
-              ? Math.max(1000, Math.floor(effectiveCtx / 2))
-              : profile.maxTokens
-            : undefined;
+        const maxTokens = maxOutputTokensOf(provider, id, { contextWindow: effectiveCtx, catalogMaxTokens: profile.maxTokens ?? null });
         return {
           id,
           ...profile,
           ...(contextWindow ? { contextWindow } : {}),
-          ...(maxTokens !== undefined ? { maxTokens } : {}),
+          maxTokens,
         };
       });
       const extraHeaders = openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`);

@@ -638,9 +638,13 @@ export function formatEndpointSummary(endpoints = {}, empty = '(未配置端点)
   return parts.length ? parts.join(' | ') : empty;
 }
 
-export function formatModelWithCtx(model, contexts = {}) {
-  const tag = contexts?.[model] ? formatContextSize(contexts[model]) : '';
-  return tag ? `${model}(${tag})` : model;
+export function formatModelWithCtx(model, contexts = {}, maxOutputs = {}) {
+  const ctxTag = contexts?.[model] ? formatContextSize(contexts[model]) : '';
+  const outTag = maxOutputs?.[model] ? formatContextSize(maxOutputs[model]) : '';
+  if (ctxTag && outTag) return `${model}(${ctxTag}/${outTag})`;
+  if (ctxTag) return `${model}(${ctxTag})`;
+  if (outTag) return `${model}(out:${outTag})`;
+  return model;
 }
 
 export function formatProviderList({ providers = [], clis = [] } = {}) {
@@ -650,7 +654,7 @@ export function formatProviderList({ providers = [], clis = [] } = {}) {
     lines.push('  (暂未配置第三方渠道；可使用 "hbus provider discover" 探测模型，或 "hbus provider add" / "hbus ui" 添加)');
   } else {
     for (const p of providers) {
-      const models = (p.models ?? []).map((m) => formatModelWithCtx(m, p.contexts));
+      const models = (p.models ?? []).map((m) => formatModelWithCtx(m, p.contexts, p.maxOutputs));
       const modelPreview = models.length <= 6 ? models.join(', ') : `${models.slice(0, 6).join(', ')} …(共${models.length}个)`;
       const usedTag = p.usedBy?.length ? ` | 使用中: ${p.usedBy.length} 个会话` : '';
       lines.push(`  - ${p.id}${p.name && p.name !== p.id ? ` (${p.name})` : ''} | key=${p.keyHint || '(未设)'}${usedTag}`);
@@ -682,7 +686,12 @@ export function formatProviderShow(p) {
     lines.push(`模型 (${models.length}):`);
     for (const m of models) {
       const ctx = p.contexts?.[m];
-      lines.push(`  - ${m}${ctx ? `  [上下文 ${formatContextSize(ctx)}]` : ''}`);
+      const out = p.maxOutputs?.[m];
+      const parts = [
+        ...(ctx ? [`上下文 ${formatContextSize(ctx)}`] : []),
+        ...(out ? [`输出 ${formatContextSize(out)}`] : []),
+      ];
+      lines.push(`  - ${m}${parts.length ? `  [${parts.join(' · ')}]` : ''}`);
     }
   }
   if (Array.isArray(p.support) && p.support.length) {
@@ -711,6 +720,7 @@ export function formatProviderShow(p) {
 export function formatProviderDiscover(res, { id = null, endpoints = null } = {}) {
   const models = res?.models ?? [];
   const contexts = res?.contexts ?? {};
+  const maxOutputs = res?.maxOutputs ?? {};
   const errors = res?.errors ?? {};
   const lines = [];
   lines.push(`=== 远端模型探测${id ? `: ${id}` : ''} ===`);
@@ -721,7 +731,9 @@ export function formatProviderDiscover(res, { id = null, endpoints = null } = {}
     lines.push(`发现模型 (${models.length}):`);
     for (const m of models) {
       const ctx = contexts[m];
-      lines.push(`  - ${m}${ctx ? `  [${formatContextSize(ctx)}]` : ''}`);
+      const out = maxOutputs[m];
+      const tag = ctx && out ? `${formatContextSize(ctx)} / 输出 ${formatContextSize(out)}` : ctx ? formatContextSize(ctx) : out ? `输出 ${formatContextSize(out)}` : '';
+      lines.push(`  - ${m}${tag ? `  [${tag}]` : ''}`);
     }
   } else {
     lines.push('发现模型: 0 个');

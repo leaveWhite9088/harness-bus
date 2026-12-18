@@ -10,9 +10,28 @@ const QUIET_MS = 20_000;
 
 const NUDGE = {
   no_final: '【系统提示】你的上一轮停在了中途，没有给出结果。任务还没做完就继续做下去；已经做完，请直接给出报告（第一句话先说结果）。',
+  max_tokens:
+    '【系统提示】你上一轮在思考阶段撞到了单次输出上限被截断，没有产出工具调用或可见结果。请大幅压缩思考篇幅、先收敛核心结论，尽快直接发起工具调用或给出阶段结果。',
   tool_as_text:
     '【系统提示】你上一条回复把工具调用写成了普通文字（出现了 <｜DSML｜、<function=…> 或 <parameter=…> 这样的标记），这样不会真正执行。请直接发起真正的工具调用，文字保持简短，接着做刚才没做完的事。',
 };
+
+const isMaxTokensStop = (res) => res?.stopReason === 'max_tokens' || res?.stopReason === 'length';
+
+function recordMaxTokensHit(run, res) {
+  if (!isMaxTokensStop(res)) return;
+  run.maxTokensHits = (run.maxTokensHits ?? 0) + 1;
+  const meta = res?._meta;
+  const out = Number(meta?.outputTokens);
+  if (Number.isFinite(out) && out > 0) run.truncatedOutputTokens = Math.round(out);
+  const reasoning = Number(meta?.reasoningTokens);
+  if (Number.isFinite(reasoning) && reasoning > 0) run.truncatedReasoningTokens = Math.round(reasoning);
+}
+
+function classifyUnfinished(client, res) {
+  const raw = client.tracker.unfinished();
+  return raw === 'no_final' && isMaxTokensStop(res) ? 'max_tokens' : raw;
+}
 const NET_CONTINUE =
   '【系统提示】刚才流式连接发生了一次网络闪断。你之前的进度和工具修改都在，请不要重复已经完成的步骤，直接接着刚才中断的位置继续完成并给出结果。';
 
@@ -229,6 +248,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
   run.promptSent = true;
   appendUser(client, run, meta, display ?? text);
   let res = await promptWithRecovery(client, run, text, { timeoutMs, toolLimitMs, hardCapMs, meta });
+  recordMaxTokensHit(run, res);
   if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
     const cliErr = client.spec.driver.turnError({ sessionId: client.sessionId, env: client.spawnedEnv, sinceMs: run.startedAt });
@@ -242,7 +262,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
   // Skip auto-nudge for slash commands (e.g. /compact legitimately ends without text).
   const nudgeable = !isCompactCommand(client.type, text) && !String(text).trim().startsWith('/');
   for (let n = 0; n < MAX_NUDGES; n += 1) {
-    const why = nudgeable && client.child && client.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
+    const why = nudgeable && client.child && client.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? classifyUnfinished(client, res) : null;
     if (!why) break;
     const settleDeadline = Date.now() + (res?.stopReason ? 250 : Math.min(3000, Math.max(100, Math.floor(timeoutMs / 2))));
     while (client.openTools.size > 0 && client.child && client.run === run && !run.cancelRequested && Date.now() < settleDeadline) {
@@ -252,7 +272,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
     const settleMs = Number(process.env.AGENTD_NUDGE_SETTLE_MS ?? Math.min(600, Math.max(20, Math.floor(timeoutMs / 30))));
     if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
     if (!client.child || client.run !== run || run.cancelRequested) break;
-    const whyAfterSettle = client.tracker.unfinished();
+    const whyAfterSettle = classifyUnfinished(client, res);
     if (!whyAfterSettle) break;
     run.nudges = n + 1;
     log(`[${client.name}] the turn ended without a result (${whyAfterSettle}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
@@ -268,16 +288,18 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
       }
       throw err;
     }
+    recordMaxTokensHit(run, res);
     if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   }
-  run.unfinished = nudgeable && client.child && client.run === run && res?.stopReason !== 'cancelled' ? client.tracker.unfinished() : null;
+  run.unfinished = nudgeable && client.child && client.run === run && res?.stopReason !== 'cancelled' ? classifyUnfinished(client, res) : null;
   return res;
 }
 
 function completeTurn(client, run, text, res, meta) {
   client._syncDriverUsage();
   const jobId = run.jobId;
-  run.stopReason = run.cancelRequested ? 'cancelled' : (res?.stopReason ?? null);
+  const normalizedStop = res?.stopReason === 'length' ? 'max_tokens' : (res?.stopReason ?? null);
+  run.stopReason = run.cancelRequested ? 'cancelled' : normalizedStop;
   noteSession(client.name, client.sessionId, { updatedAt: new Date().toISOString() });
   const restThought = run.thought.slice(run.flushedThought).trim();
   if (restThought) {

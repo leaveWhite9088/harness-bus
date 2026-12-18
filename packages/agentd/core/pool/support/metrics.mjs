@@ -57,6 +57,7 @@ export function runMetrics(agent, run) {
 
   const outcome = outcomeOf(run);
   const toolCalls = run.tools instanceof Map ? run.tools.size + (run.anonToolCalls ?? 0) : (run.toolCalls ?? 0);
+  const normalizedStop = run.stopReason === 'length' ? 'max_tokens' : run.stopReason;
   const stopReason =
     outcome === 'cancelled'
       ? 'cancelled'
@@ -66,7 +67,7 @@ export function runMetrics(agent, run) {
           ? run.errorSource === 'cli'
             ? 'upstream_error'
             : 'error'
-          : (run.stopReason || 'end_turn');
+          : (normalizedStop || 'end_turn');
 
   const effectiveModel = effectiveModelOf(agent, { metrics: { model: run.model } });
   const effectiveEffort = effectiveEffortOf(agent, { metrics: { effort: run.effort } });
@@ -129,12 +130,35 @@ function deriveAttention(agent, run, m) {
   if (m.stopReason === 'refusal') add('refused', 'error', 'agent refused the task');
   if (m.stopReason === 'cancelled') add('cancelled', 'warn', 'run was cancelled before finishing');
 
-  if (run.unfinished) {
+  const truncTokensPart = run.truncatedOutputTokens
+    ? ` (${run.truncatedOutputTokens} output tokens${run.truncatedReasoningTokens ? `, ${run.truncatedReasoningTokens} reasoning` : ''})`
+    : '';
+  if (run.unfinished === 'max_tokens') {
+    add(
+      'max_tokens_truncated',
+      'warn',
+      `the model hit its single-turn max output token limit${truncTokensPart} and was truncated before producing a result${run.nudges ? `, even after ${run.nudges} auto-continue attempt(s)` : ''}: raise the output limit with "hbus provider update <id> --max-outputs <model>=<limit>" or lower the thinking effort`,
+    );
+  } else if (run.unfinished) {
     add('ended_without_result', 'warn', run.unfinished === 'tool_as_text'
-      ? `the agent ended on a tool call written out as text (nothing ran)${run.nudges ? `, even after being asked ${run.nudges} time(s) to make the call`: ''}: the task is probably unfinished`
+      ? `the agent ended on a tool call written out as text (nothing ran)${run.nudges ? `, even after being asked ${run.nudges} time(s) to make the call` : ''}: the task is probably unfinished`
       : `the agent stopped on a thought or a tool result without giving a result${run.nudges ? `, even after being asked ${run.nudges} time(s) to go on` : ''}: the task is probably unfinished`);
   } else if (run.nudges) {
-    add('auto_continued', 'warn', `the agent stopped halfway ${run.nudges} time(s); agentd asked it to go on and it did`);
+    add(
+      'auto_continued',
+      'warn',
+      run.maxTokensHits > 0
+        ? `the agent hit the max output token limit${truncTokensPart} (${run.maxTokensHits} time(s)) and stopped halfway ${run.nudges} time(s); agentd asked it to compress thinking and continue, and it finished`
+        : `the agent stopped halfway ${run.nudges} time(s); agentd asked it to go on and it did`,
+    );
+  }
+
+  if (!run.error && m.stopReason === 'max_tokens' && run.unfinished !== 'max_tokens') {
+    add(
+      'max_tokens_truncated',
+      'warn',
+      `the reply was truncated because the model hit its single-turn max output token limit${truncTokensPart}: raise the output limit with "hbus provider update <id> --max-outputs <model>=<limit>" or lower the thinking effort`,
+    );
   }
 
   if (!run.error && !run.stopReason) {

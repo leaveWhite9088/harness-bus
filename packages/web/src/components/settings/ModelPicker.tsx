@@ -13,11 +13,13 @@ interface Props {
   onChange: (value: string) => void;
   contexts: Record<string, string>;
   onContexts: (contexts: Record<string, string>) => void;
+  maxOutputs: Record<string, string>;
+  onMaxOutputs: (maxOutputs: Record<string, string>) => void;
 }
 
 const ids = (text: string) => [...new Set(text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
 
-export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, contexts, onContexts }: Props) {
+export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, contexts, onContexts, maxOutputs, onMaxOutputs }: Props) {
   const [found, setFound] = useState<string[] | null>(null);
   const [findingKey, setFindingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -27,13 +29,17 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   const chosen = ids(value);
   const chosenRef = useRef(chosen);
   const contextsRef = useRef(contexts);
+  const maxOutputsRef = useRef(maxOutputs);
   const onChangeRef = useRef(onChange);
   const onContextsRef = useRef(onContexts);
+  const onMaxOutputsRef = useRef(onMaxOutputs);
   useLayoutEffect(() => {
     chosenRef.current = chosen;
     contextsRef.current = contexts;
+    maxOutputsRef.current = maxOutputs;
     onChangeRef.current = onChange;
     onContextsRef.current = onContexts;
+    onMaxOutputsRef.current = onMaxOutputs;
   });
   const seq = useRef(0);
   const ready = Boolean((apiKey.trim() || id) && (openai.trim() || anthropic.trim()));
@@ -45,13 +51,21 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
     setFindingKey(discoverKey);
     setError('');
     try {
-      const r = await api<{ models: string[]; contexts?: Record<string, number>; errors: Record<string, string> }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
+      const r = await api<{
+        models: string[];
+        contexts?: Record<string, number>;
+        maxOutputs?: Record<string, number>;
+        errors: Record<string, string>;
+      }>('POST', '/api/providers/discover', { id, apiKey: apiKey.trim(), endpoints: { openai: openai.trim(), anthropic: anthropic.trim() } });
       if (mine !== seq.current) return;
       setFound(r.models);
       if (r.models.length) setUsePicker(true);
       const latestContexts = contextsRef.current;
       const stated = Object.entries(r.contexts ?? {}).filter(([m]) => !latestContexts[m]);
       if (stated.length) onContextsRef.current({ ...latestContexts, ...Object.fromEntries(stated.map(([m, n]) => [m, sizeText(n)])) });
+      const latestMaxOutputs = maxOutputsRef.current;
+      const statedOut = Object.entries(r.maxOutputs ?? {}).filter(([m]) => !latestMaxOutputs[m]);
+      if (statedOut.length) onMaxOutputsRef.current({ ...latestMaxOutputs, ...Object.fromEntries(statedOut.map(([m, n]) => [m, sizeText(n)])) });
       if (!r.models.length) setError(Object.values(r.errors)[0] ?? '没有找到模型');
       else if (!chosenRef.current.length && r.models.length <= 12) onChangeRef.current(r.models.join(', '));
     } catch (e) {
@@ -125,7 +139,12 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
               <Checkbox className="min-w-0 flex-1" checked={chosen.includes(m)} onChange={(on) => toggle(m, on)}>
                 <span className="truncate">{m}</span>
               </Checkbox>
-              {chosen.includes(m) ? <Input className="h-6 w-20 shrink-0 px-2 text-[12px]" placeholder="上下文" aria-label={`${m} 的上下文长度`} title="上下文长度，如 1M、200K；不填则 CLI 按它自己的默认值（pi 是 128K）" value={contexts[m] ?? ''} onChange={(e) => onContexts({ ...contexts, [m]: e.target.value })} /> : null}
+              {chosen.includes(m) ? (
+                <>
+                  <Input className="h-6 w-20 shrink-0 px-2 text-[12px]" placeholder="上下文" aria-label={`${m} 的上下文长度`} title="上下文长度，如 1M、200K；不填则 CLI 按它自己的默认值（pi 是 128K）" value={contexts[m] ?? ''} onChange={(e) => onContexts({ ...contexts, [m]: e.target.value })} />
+                  <Input className="h-6 w-[4.5rem] shrink-0 px-2 text-[12px]" placeholder="输出" aria-label={`${m} 的最大输出词元数`} title="单次最大输出词元数，如 64K、32K；不填默认按上下文一半封顶 64K" value={maxOutputs[m] ?? ''} onChange={(e) => onMaxOutputs({ ...maxOutputs, [m]: e.target.value })} />
+                </>
+              ) : null}
             </div>
           ))}
           {!shown.length ? <span className="text-[12.5px] text-muted">没有匹配的</span> : null}

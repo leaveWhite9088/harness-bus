@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, detectModelFamily, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, detectModelFamily, maxOutputTokensOf, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
 
 const BIN = 'step';
 const OFFICIAL_STEP_RE = /^https?:\/\/api\.stepfun\.(?:com|ai)(?:\/|$)/i;
@@ -114,7 +114,7 @@ export default defineDriver('stepcode', {
       const extraHeaders = openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`);
       const models = modelIds.map((id) => {
         const contextWindow = contextWindowOf(provider, id, 200000);
-        const maxTokens = Math.min(65536, Math.floor(contextWindow / 2));
+        const maxTokens = maxOutputTokensOf(provider, id, { contextWindow });
         const compat = isAnthropic ? null : stepCompatFor(id);
         return {
           id,

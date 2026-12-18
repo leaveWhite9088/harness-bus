@@ -78,6 +78,8 @@ export const VALUE_FLAGS = new Set([
   'jobId',
   'limit',
   'lines',
+  'max-output',
+  'max-outputs',
   'method',
   'mode',
   'model',
@@ -148,7 +150,7 @@ export const COMMAND_SPECS = {
   help: { flags: [], positionals: 1 },
   '__bg-update-check': { flags: [], positionals: 0, internal: true },
   provider: {
-    flags: ['id', 'name', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin', 'models', 'add-models', 'remove-models', 'contexts', 'context', 'types', 'add-types', 'remove-types', 'discover', 'test', 'model', 'clear-openai', 'clear-anthropic', 'json'],
+    flags: ['id', 'name', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin', 'models', 'add-models', 'remove-models', 'contexts', 'context', 'max-outputs', 'max-output', 'types', 'add-types', 'remove-types', 'discover', 'test', 'model', 'clear-openai', 'clear-anthropic', 'json'],
     subcommands: { help: 1, list: 1, ls: 1, show: 2, get: 2, discover: 2, probe: 2, add: 2, save: 2, update: 2, set: 2, edit: 2, remove: 2, rm: 2, test: 2 },
   },
   role: {
@@ -270,6 +272,8 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'remove-types',
   'contexts',
   'context',
+  'max-outputs',
+  'max-output',
 ]);
 
 export function parseArgv(argv) {

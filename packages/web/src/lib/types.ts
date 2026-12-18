@@ -29,6 +29,7 @@ export interface Provider {
   endpoints: { anthropic?: string; openai?: string };
   models: string[];
   contexts?: Record<string, number>;
+  maxOutputs?: Record<string, number>;
   types: string[];
   support: ProviderSupport[];
   usedBy: string[];

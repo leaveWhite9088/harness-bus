@@ -18,12 +18,23 @@ interface Draft {
   openai: string;
   models: string;
   contexts: Record<string, string>;
+  maxOutputs: Record<string, string>;
   types: string[];
 }
 
-const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, types: clis.map((c) => c.type) });
+const emptyDraft = (clis: ProviderCli[]): Draft => ({ id: '', name: '', apiKey: '', anthropic: '', openai: '', models: '', contexts: {}, maxOutputs: {}, types: clis.map((c) => c.type) });
 
-const draftOf = (p: Provider): Draft => ({ id: p.id, name: p.name, apiKey: '', anthropic: p.endpoints.anthropic ?? '', openai: p.endpoints.openai ?? '', models: p.models.join(', '), contexts: Object.fromEntries(Object.entries(p.contexts ?? {}).map(([m, n]) => [m, sizeText(n)])), types: p.types });
+const draftOf = (p: Provider): Draft => ({
+  id: p.id,
+  name: p.name,
+  apiKey: '',
+  anthropic: p.endpoints.anthropic ?? '',
+  openai: p.endpoints.openai ?? '',
+  models: p.models.join(', '),
+  contexts: Object.fromEntries(Object.entries(p.contexts ?? {}).map(([m, n]) => [m, sizeText(n)])),
+  maxOutputs: Object.fromEntries(Object.entries(p.maxOutputs ?? {}).map(([m, n]) => [m, sizeText(n)])),
+  types: p.types,
+});
 
 type Result = ProviderTest | { error: string };
 
@@ -79,6 +90,7 @@ export function ProvidersPanel() {
         endpoints: { anthropic: d.anthropic.trim(), openai: d.openai.trim() },
         models: d.models,
         contexts: Object.fromEntries(Object.entries(d.contexts).map(([m, t]): [string, number] => [m, parseSize(t)]).filter(([, n]) => n > 0)),
+        maxOutputs: Object.fromEntries(Object.entries(d.maxOutputs).map(([m, t]): [string, number] => [m, parseSize(t)]).filter(([, n]) => n >= 256)),
         types: d.types,
       });
       setEdit(null);
@@ -160,6 +172,8 @@ export function ProvidersPanel() {
           onChange={(models) => set({ models }, edit.session)}
           contexts={edit.d.contexts}
           onContexts={(contexts) => set({ contexts }, edit.session)}
+          maxOutputs={edit.d.maxOutputs}
+          onMaxOutputs={(maxOutputs) => set({ maxOutputs }, edit.session)}
         />
         <div className="grid grid-cols-[5.5em_minmax(0,1fr)] items-start gap-x-2 text-[12.5px] text-muted">
           <span className="pt-0.5">CLI</span>

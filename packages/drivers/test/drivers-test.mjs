@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpProcess, applyProvider, binaryEnvKey, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, probeDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
-import { isProcessAlive, waitForProcessExit } from '../shared/index.mjs';
+import { DEFAULT_MAX_OUTPUT_TOKENS, isProcessAlive, maxOutputTokensOf, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -526,7 +526,14 @@ await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
   const dshCtx = getDriver('dsh').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' });
   check('providers: dsh forwards configured model contextWindow', dshCtx.files[0].content.includes('contextWindow: 512000'));
   const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
-  check('providers: opencode forwards configured model limit.context', ocCtx.provider.mm.models.m1?.limit?.context === 512000 && !ocCtx.provider.mm.models.m2?.limit, JSON.stringify(ocCtx.provider.mm.models));
+  check(
+    'providers: opencode forwards configured model limit.context and emits default limit.output for unconfigured models',
+    ocCtx.provider.mm.models.m1?.limit?.context === 512000 &&
+      ocCtx.provider.mm.models.m1?.limit?.output === 65536 &&
+      !ocCtx.provider.mm.models.m2?.limit?.context &&
+      ocCtx.provider.mm.models.m2?.limit?.output === 64000,
+    JSON.stringify(ocCtx.provider.mm.models),
+  );
 
   const claudeProvNoModel = getDriver('claude').provider.apply({ provider: P, endpoint: 'https://relay.example/v1', model: null, dir: 'C:/iso/claude-cfg' });
   check(
@@ -1629,6 +1636,181 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     JSON.stringify({ okProbe: okProbe.checks, failProbe: failProbe.checks, noToolProbe: noToolProbe.checks }),
   );
 });
+
+// Regression: unified maxOutputTokensOf priority/clamping, driver maxOutputs overrides, discoverModels maxOutputs extraction, and testProvider 400 guidance
+{
+  check(
+    'shared: maxOutputTokensOf follows 4-level priority (provider.maxOutputs > catalogMaxTokens > fallback > default) and clamps > contextWindow',
+    DEFAULT_MAX_OUTPUT_TOKENS === 65536 &&
+      maxOutputTokensOf({ maxOutputs: { m1: 48000 } }, 'm1', { contextWindow: 200000, catalogMaxTokens: 32768, fallback: 16384 }) === 48000 &&
+      maxOutputTokensOf({ maxOutputs: { m1: 128 } }, 'm1', { contextWindow: 200000, catalogMaxTokens: 32768, fallback: 16384 }) === 32768 &&
+      maxOutputTokensOf({}, 'm1', { contextWindow: 200000, catalogMaxTokens: null, fallback: 24576 }) === 24576 &&
+      maxOutputTokensOf({}, 'm1', { contextWindow: 200000 }) === 65536 &&
+      maxOutputTokensOf({}, 'm1', { contextWindow: 128000 }) === 64000 &&
+      maxOutputTokensOf({}, 'm1') === 65536 &&
+      maxOutputTokensOf({}, 'm1', { contextWindow: 64000, catalogMaxTokens: 384000 }) === 32000 &&
+      maxOutputTokensOf({ maxOutputs: { m1: 90000 } }, 'm1', { contextWindow: 64000 }) === 32000,
+    JSON.stringify({
+      explicit: maxOutputTokensOf({ maxOutputs: { m1: 48000 } }, 'm1', { contextWindow: 200000, catalogMaxTokens: 32768 }),
+      clamped: maxOutputTokensOf({}, 'm1', { contextWindow: 64000, catalogMaxTokens: 384000 }),
+    }),
+  );
+
+  const piUncat = JSON.parse(
+    getDriver('pi').provider.apply({
+      provider: { ...P, models: ['brand-new-1', 'brand-new-200k', 'brand-new-custom'], contexts: { 'brand-new-200k': 200000 }, maxOutputs: { 'brand-new-custom': 32768 } },
+      endpoint: 'https://e.example/v1',
+      model: 'brand-new-200k',
+      dir: 'C:/cfg/pi-out',
+      env: {},
+    }).files[0].content,
+  ).providers.mm.models;
+  check(
+    'providers: pi never omits maxTokens for uncataloged models (64K at 128K ctx, 65536 at 200K ctx) and honors explicit maxOutputs',
+    piUncat.find((m) => m.id === 'brand-new-1')?.maxTokens === 64000 &&
+      piUncat.find((m) => m.id === 'brand-new-200k')?.maxTokens === 65536 &&
+      piUncat.find((m) => m.id === 'brand-new-custom')?.maxTokens === 32768,
+    JSON.stringify(piUncat),
+  );
+
+  const ocMaxOut = JSON.parse(
+    getDriver('opencode').provider.apply({
+      provider: { ...P, models: ['m-plain', 'm-out', 'm-both'], contexts: { 'm-both': 200000 }, maxOutputs: { 'm-out': 32768, 'm-both': 49152 } },
+      endpoint: 'https://e.example/v1',
+      model: 'm-both',
+      dir: 'C:/cfg/oc-out',
+      env: {},
+    }).env.OPENCODE_CONFIG_CONTENT,
+  ).provider.mm.models;
+  check(
+    'providers: opencode honors explicit maxOutputs with or without contexts and emits default output limit',
+    ocMaxOut['m-plain']?.limit?.output === 64000 &&
+      ocMaxOut['m-plain']?.limit?.context === undefined &&
+      ocMaxOut['m-out']?.limit?.output === 32768 &&
+      ocMaxOut['m-out']?.limit?.context === undefined &&
+      ocMaxOut['m-both']?.limit?.context === 200000 &&
+      ocMaxOut['m-both']?.limit?.output === 49152,
+    JSON.stringify(ocMaxOut),
+  );
+
+  const scMaxOut = JSON.parse(
+    getDriver('stepcode').provider.apply({
+      provider: { ...P, models: ['sc-def', 'sc-ovr'], maxOutputs: { 'sc-ovr': 24576 } },
+      endpoint: 'https://e.example/v1',
+      model: 'sc-ovr',
+      dir: 'C:/cfg/sc-out',
+    }).files.find((f) => f.name === 'models.json').content,
+  ).providers.mm.models;
+  const mcMaxOut = getDriver('mcode').provider.apply({
+    provider: { ...P, models: ['mc-def', 'mc-ovr'], maxOutputs: { 'mc-ovr': 16384 } },
+    endpoint: 'https://e.example/v1',
+    model: 'mc-ovr',
+    dir: 'C:/cfg/mc-out',
+  }).files[0].content;
+  const dshMaxOut = getDriver('dsh').provider.apply({
+    provider: { ...P, models: ['dsh-def', 'dsh-ovr'], contexts: { 'dsh-ovr': 128000 }, maxOutputs: { 'dsh-ovr': 32768 } },
+    endpoint: 'https://e.example/v1',
+    model: 'dsh-ovr',
+    dir: 'C:/cfg/dsh-out',
+  }).files[0].content;
+  check(
+    'providers: stepcode, mcode, and dsh emit maxTokens/output limits and honor explicit maxOutputs overrides',
+    scMaxOut.find((m) => m.id === 'sc-def')?.maxTokens === 65536 &&
+      scMaxOut.find((m) => m.id === 'sc-ovr')?.maxTokens === 24576 &&
+      mcMaxOut.includes('"mc-def":\n        limit:\n          context: 262144\n          output: 65536') &&
+      mcMaxOut.includes('"mc-ovr":\n        limit:\n          context: 262144\n          output: 16384') &&
+      dshMaxOut.includes('contextWindow: 200000\n            maxTokens: 65536') &&
+      dshMaxOut.includes('contextWindow: 128000\n            maxTokens: 32768'),
+    JSON.stringify({ scMaxOut, mcMaxOut, dshMaxOut }),
+  );
+
+  const discOut = await discoverModels({
+    endpoints: { openai: 'https://relay.example.test/v1' },
+    apiKey: P.apiKey,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () =>
+        JSON.stringify({
+          data: [
+            { id: 'a-out', max_output_tokens: 65536 },
+            { id: 'b-comp', max_completion_tokens: 32768 },
+            { id: 'c-camel', maxOutputTokens: 48000 },
+            { id: 'd-mt', maxTokens: 24576 },
+            { id: 'e-otl', output_token_limit: 16384 },
+            { id: 'f-snake', max_tokens: 8192 },
+            { id: 'g-top', top_provider: { max_completion_tokens: 12000 } },
+            { id: 'h-lim', limit: { output: 40000 } },
+            { id: 'i-lims', limits: { output: 20000 } },
+            { id: 'j-bad', max_output_tokens: 100, limit: { output: 999_999_999 } },
+          ],
+        }),
+    }),
+  });
+  check(
+    'probes/provider: discoverModels extracts maxOutputs from common flat and nested fields and drops out-of-range values',
+    discOut.maxOutputs['a-out'] === 65536 &&
+      discOut.maxOutputs['b-comp'] === 32768 &&
+      discOut.maxOutputs['c-camel'] === 48000 &&
+      discOut.maxOutputs['d-mt'] === 24576 &&
+      discOut.maxOutputs['e-otl'] === 16384 &&
+      discOut.maxOutputs['f-snake'] === 8192 &&
+      discOut.maxOutputs['g-top'] === 12000 &&
+      discOut.maxOutputs['h-lim'] === 40000 &&
+      discOut.maxOutputs['i-lims'] === 20000 &&
+      !('j-bad' in discOut.maxOutputs),
+    JSON.stringify(discOut.maxOutputs),
+  );
+
+  await withTmp('drivers-test-max-tokens-400-', async (tmp400) => {
+    const errAcp = join(tmp400, 'err-acp.mjs');
+    writeFileSync(
+      errAcp,
+      `import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'err-acp' } } });
+  else if (m.method === 'session/new') out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S1' } });
+  else if (m.method === 'session/prompt') {
+    out({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: process.env.ERR_MSG || '400 Invalid max_tokens value, valid range is [1, 8192]' } });
+  }
+});`,
+      'utf8',
+    );
+    const makeErrDriver = (errMsg) => ({
+      type: 'fake-max-err',
+      label: 'FakeMax',
+      launch: () => ({ cmd: process.execPath, args: [errAcp], env: { ERR_MSG: errMsg }, missing: [] }),
+      provider: { protocol: 'openai', scope: 'process', apply: () => ({ env: {}, args: [], files: [], model: null }) },
+    });
+    const res400 = await testProvider({
+      driver: makeErrDriver('400 Invalid max_tokens value, the valid range of max_tokens is [1, 8192]'),
+      install: full,
+      provider: { ...P, id: 'my-gw', endpoints: { openai: 'https://e.example/v1' } },
+      model: 'deepseek-r1',
+      workRoot: join(tmp400, 'w1'),
+      timeoutMs: 10_000,
+    });
+    const resFieldRename = await testProvider({
+      driver: makeErrDriver("400 Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."),
+      install: full,
+      provider: { ...P, id: 'my-gw', endpoints: { openai: 'https://e.example/v1' } },
+      model: 'o3',
+      workRoot: join(tmp400, 'w2'),
+      timeoutMs: 10_000,
+    });
+    check(
+      'probes/provider: testProvider appends --max-outputs guidance on max_tokens range/limit 400 errors without false-triggering field-rename errors',
+      res400.ok === false &&
+        res400.detail.includes('hbus provider update my-gw --max-outputs deepseek-r1=<上限>') &&
+        resFieldRename.ok === false &&
+        !resFieldRename.detail.includes('--max-outputs'),
+      JSON.stringify({ res400: res400.detail, resFieldRename: resFieldRename.detail }),
+    );
+  });
+}
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

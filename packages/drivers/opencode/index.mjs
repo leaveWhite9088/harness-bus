@@ -1,4 +1,4 @@
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, packageBin, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, maxOutputTokensOf, packageBin, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = 'opencode-ai';
 
@@ -38,8 +38,9 @@ export default defineDriver('opencode', {
       const models = Object.fromEntries(
         providerModels(provider, model).map((m) => {
           const roundedCtx = contextWindowOf(provider, m, null);
-          const limit = roundedCtx ? { limit: { context: roundedCtx, output: Math.min(65536, Math.floor(roundedCtx / 2)) } } : {};
-          return [m, { name: m, ...limit }];
+          const output = maxOutputTokensOf(provider, m, { contextWindow: roundedCtx ?? 128000 });
+          const limit = { ...(roundedCtx ? { context: roundedCtx } : {}), output };
+          return [m, { name: m, limit }];
         }),
       );
       const config = {

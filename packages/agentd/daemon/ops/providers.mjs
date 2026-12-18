@@ -49,7 +49,8 @@ export function providerOps(_ctx) {
         configChanged =
           Boolean(String(spec.apiKey ?? '').trim()) ||
           JSON.stringify(before.endpoints ?? {}) !== JSON.stringify(nextEndpoints) ||
-          JSON.stringify(before.contexts ?? {}) !== JSON.stringify(spec.contexts ?? before.contexts ?? {});
+          JSON.stringify(before.contexts ?? {}) !== JSON.stringify(spec.contexts ?? before.contexts ?? {}) ||
+          JSON.stringify(before.maxOutputs ?? {}) !== JSON.stringify(spec.maxOutputs ?? before.maxOutputs ?? {});
         const busyDropped = droppedTypes
           .flatMap((t) => usedBy(spec.id, t))
           .filter((key) => {

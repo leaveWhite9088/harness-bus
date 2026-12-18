@@ -331,8 +331,16 @@ console.log('\n=== drivers & pi-adapter fixes ===\n');
       '        sessionFile = join(sDir, "2026-12-10_" + sessionId + ".jsonl");',
       '        writeFileSync(sessionFile, "{}\\n");',
       '      }',
-      '      out({ type: "response", id: msg.id, success: true, data: { disposition: "handled" } });',
-      '      if (msg.message === "crash-after") setTimeout(() => process.exit(1), 20);',
+      '      if (msg.message === "hit-length") {',
+      '        out({ type: "response", id: msg.id, success: true, data: {} });',
+      '        out({ type: "agent_start" });',
+      '        out({ type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "deep reasoning..." } });',
+      '        out({ type: "message_end", message: { role: "assistant", stopReason: "length", content: [{ type: "thinking", thinking: "deep reasoning..." }], usage: { output: 16384, reasoning: 16000 } } });',
+      '        out({ type: "agent_settled" });',
+      '      } else {',
+      '        out({ type: "response", id: msg.id, success: true, data: { disposition: "handled" } });',
+      '        if (msg.message === "crash-after") setTimeout(() => process.exit(1), 20);',
+      '      }',
       '    }',
       '  }',
       '});',
@@ -392,7 +400,9 @@ console.log('\n=== drivers & pi-adapter fixes ===\n');
     const rPrompt1 = await req(4, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'crash-after' }] });
     await new Promise((r) => setTimeout(r, 150));
     const rPrompt2 = await req(5, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'after-crash' }] });
-    const rResume = await req(6, 'session/resume', { sessionId: 'sid-1', cwd: workDir });
+    const rLen = await req(6, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'hit-length' }] });
+    const rAfterLen = await req(7, 'session/prompt', { sessionId: sid, prompt: [{ type: 'text', text: 'normal-after-length' }] });
+    const rResume = await req(8, 'session/resume', { sessionId: 'sid-1', cwd: workDir });
 
     adapter.stdin.end();
     await new Promise((r) => adapter.once('exit', r));
@@ -412,6 +422,16 @@ console.log('\n=== drivers & pi-adapter fixes ===\n');
         !rResume.error &&
         String(mapData['sid-1'] ?? '').endsWith('2026-12-10_sid-1.jsonl'),
       JSON.stringify({ unexpected, sid, cfgErr: rCfg.error, p1: rPrompt1.result, p2: rPrompt2.result, cwds, resPath: mapData['sid-1'] }),
+    );
+    check(
+      'acp-adapter propagates assistant stopReason="length" as "max_tokens" with outputTokens/reasoningTokens/thinkingOnly and resets state on next turn',
+      rLen.result?.stopReason === 'max_tokens' &&
+        rLen.result?._meta?.outputTokens === 16384 &&
+        rLen.result?._meta?.reasoningTokens === 16000 &&
+        rLen.result?._meta?.thinkingOnly === true &&
+        rAfterLen.result?.stopReason === 'end_turn' &&
+        !rAfterLen.result?._meta,
+      JSON.stringify({ rLen: rLen.result, rAfterLen: rAfterLen.result }),
     );
   } finally {
     if (adapter.exitCode === null) adapter.kill();

@@ -12,7 +12,8 @@ process.env.AGENTD_DATA_DIR = dir;
 const { check } = await import('../lib/scheduler.mjs');
 const { throwsMatch } = await import('../lib/helpers.mjs');
 const { cleanInstanceProvider, cleanupTempDir, getProvider, listProviders, providerClis, providerForSpawn, providerSupport, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
-const { buildInstance, contextOf } = await import('../../core/pool/index.mjs');
+const { buildInstance, contextOf, pool } = await import('../../core/pool/index.mjs');
+const { providerOps } = await import('../../daemon/ops/providers.mjs');
 const { checkEndpoint, discoverModels, getDriver } = await import('@harness-bus/drivers');
 
 console.log('\n=== providers ===\n');
@@ -153,9 +154,57 @@ try {
     server.close();
   }
 
-  const ctxSaved = saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: KEY, endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'], contexts: { big: 1_000_000, small: 5, gone: 9_999_999 } });
+  const ctxSaved = saveProvider({
+    id: 'ctx-demo',
+    name: 'ctx',
+    apiKey: KEY,
+    endpoints: { openai: 'https://x.example/v1' },
+    models: ['big', 'small'],
+    contexts: { big: 1_000_000, small: 5, gone: 9_999_999 },
+    maxOutputs: { big: 65536, small: 128, gone: 32768 },
+  });
   check('a context length is kept for a chosen model; nonsense and models not chosen are dropped', JSON.stringify(ctxSaved.contexts) === '{"big":1000000}', JSON.stringify(ctxSaved.contexts));
-  check('saving without saying keeps what was there', saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: '', endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'] }).contexts.big === 1_000_000);
+  check('maxOutputs keeps valid 256..10M values for chosen models and drops invalid/unchosen entries', JSON.stringify(ctxSaved.maxOutputs) === '{"big":65536}', JSON.stringify(ctxSaved.maxOutputs));
+  const keptSaved = saveProvider({ id: 'ctx-demo', name: 'ctx', apiKey: '', endpoints: { openai: 'https://x.example/v1' }, models: ['big', 'small'] });
+  check('saving without saying keeps both contexts and maxOutputs that were there', keptSaved.contexts.big === 1_000_000 && keptSaved.maxOutputs.big === 65536, JSON.stringify(keptSaved));
+  const pOps = providerOps({});
+  let idleShutdowns = 0;
+  const fakeIdle = {
+    name: 'ws-p~idle',
+    type: 'pi',
+    spec: { provider: { id: 'ctx-demo', model: 'big' } },
+    child: { pid: 1234 },
+    inUse: false,
+    waitingJobs: () => [],
+    shutdown: async () => { idleShutdowns += 1; },
+  };
+  pool.set('ws-p~idle', fakeIdle);
+  try {
+    await pOps['provider.save']({
+      id: 'ctx-demo',
+      name: 'ctx',
+      endpoints: { openai: 'https://x.example/v1' },
+      models: ['big', 'small'],
+      contexts: { big: 1_000_000 },
+      maxOutputs: { big: 32768 },
+    });
+    const afterSame = idleShutdowns;
+    await pOps['provider.save']({
+      id: 'ctx-demo',
+      name: 'ctx',
+      endpoints: { openai: 'https://x.example/v1' },
+      models: ['big', 'small'],
+      contexts: { big: 1_000_000 },
+      maxOutputs: { big: 32768 },
+    });
+    check(
+      'provider.save configChanged restarts idle bound pool processes when maxOutputs changes and skips restart when unchanged',
+      afterSame === 1 && idleShutdowns === 1 && getProvider('ctx-demo').maxOutputs?.big === 32768,
+      JSON.stringify({ afterSame, idleShutdowns, maxOutputs: getProvider('ctx-demo').maxOutputs }),
+    );
+  } finally {
+    pool.delete('ws-p~idle');
+  }
   const piModels = JSON.parse(getDriver('pi').provider.apply({ provider: { id: 'ctx-demo', apiKey: KEY, models: ['big', 'small'], contexts: { big: 1_000_000 } }, endpoint: 'https://x.example/v1', model: 'big', dir: '/tmp/x' }).files.find((x) => x.name === 'models.json').content).providers['ctx-demo'].models;
   check("pi's models carry the context length, and a model without one is left to pi's default", piModels[0].contextWindow === 1_000_000 && piModels[1].contextWindow === undefined, JSON.stringify(piModels));
   const kimiToml = getDriver('kimi').provider.apply({ provider: { id: 'ctx-demo', apiKey: KEY, models: ['big', 'small'], contexts: { big: 1_000_000 } }, endpoint: 'https://x.example/v1', model: 'big', dir: '/tmp/x' }).files.find((x) => x.name === 'config.toml').content;

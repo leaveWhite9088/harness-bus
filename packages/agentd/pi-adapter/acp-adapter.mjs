@@ -106,6 +106,10 @@ class AdapterPi extends PiRpc {
     this.sessionId = null;
     this.sessionFile = null;
     this.activeAcpId = null;
+    this.lastAssistantStopReason = null;
+    this.lastAssistantOutputTokens = null;
+    this.lastAssistantReasoningTokens = null;
+    this.lastAssistantThinkingOnly = false;
     this.addListener((rec) => this._fanOut(rec));
   }
 
@@ -158,7 +162,33 @@ class AdapterPi extends PiRpc {
       return;
     }
     if (rec.type === 'message_end' && rec.message?.role === 'assistant') {
-      this.modelError = rec.message.stopReason === 'error' ? String(rec.message.errorMessage || 'the model call failed') : null;
+      const msg = rec.message;
+      this.modelError = msg.stopReason === 'error' ? String(msg.errorMessage || 'the model call failed') : null;
+      this.lastAssistantStopReason = typeof msg.stopReason === 'string' ? msg.stopReason : null;
+      const usage = msg.usage && typeof msg.usage === 'object' ? msg.usage : null;
+      const rawOut = usage?.output ?? usage?.outputTokens ?? usage?.completion_tokens ?? null;
+      const rawReason =
+        usage?.reasoning ??
+        usage?.reasoningTokens ??
+        usage?.reasoning_tokens ??
+        usage?.completion_tokens_details?.reasoning_tokens ??
+        usage?.output_tokens_details?.reasoning_tokens ??
+        null;
+      const outNum = rawOut == null ? NaN : Number(rawOut);
+      const reasonNum = rawReason == null ? NaN : Number(rawReason);
+      this.lastAssistantOutputTokens = Number.isFinite(outNum) && outNum >= 0 ? Math.round(outNum) : null;
+      this.lastAssistantReasoningTokens = Number.isFinite(reasonNum) && reasonNum >= 0 ? Math.round(reasonNum) : null;
+      const content = Array.isArray(msg.content) ? msg.content : [];
+      const hasThinking = content.some(
+        (b) => b && typeof b === 'object' && (b.type === 'thinking' || b.type === 'reasoning') && String(b.thinking ?? b.text ?? '').trim().length > 0,
+      );
+      const hasVisible = content.some(
+        (b) =>
+          b &&
+          typeof b === 'object' &&
+          ((b.type === 'text' && String(b.text ?? '').trim().length > 0) || b.type === 'toolCall' || b.type === 'tool_use'),
+      );
+      this.lastAssistantThinkingOnly = hasThinking && !hasVisible;
     }
     if (rec.type === 'agent_settled' && rec.failure && !this.modelError) {
       const f = rec.failure;
@@ -467,6 +497,10 @@ async function handle(method, params, id) {
       let settled = null;
       try {
         rpc.modelError = null;
+        rpc.lastAssistantStopReason = null;
+        rpc.lastAssistantOutputTokens = null;
+        rpc.lastAssistantReasoningTokens = null;
+        rpc.lastAssistantThinkingOnly = false;
         settled = rpc.waitSettled(0);
         settled.catch(() => {}); // if pi dies before the command is answered, the failure surfaces there, not as an unhandled rejection
         const r = await rpc.command('prompt', { message: text });
@@ -490,7 +524,21 @@ async function handle(method, params, id) {
           replyError(id, -32000, `model call failed: ${msg.slice(0, 500)}`);
           return;
         }
-        reply(id, { stopReason: cancelling.delete(sid) ? 'cancelled' : 'end_turn' });
+        if (cancelling.delete(sid)) {
+          reply(id, { stopReason: 'cancelled' });
+        } else if (rpc.lastAssistantStopReason === 'length' || rpc.lastAssistantStopReason === 'max_tokens') {
+          const meta = {
+            ...(rpc.lastAssistantOutputTokens != null ? { outputTokens: rpc.lastAssistantOutputTokens } : {}),
+            ...(rpc.lastAssistantReasoningTokens != null ? { reasoningTokens: rpc.lastAssistantReasoningTokens } : {}),
+            ...(rpc.lastAssistantThinkingOnly ? { thinkingOnly: true } : {}),
+          };
+          reply(id, {
+            stopReason: 'max_tokens',
+            ...(Object.keys(meta).length ? { _meta: meta } : {}),
+          });
+        } else {
+          reply(id, { stopReason: 'end_turn' });
+        }
       } finally {
         settled?.cancel?.();
         const i = rpc.textListeners.indexOf(onText);

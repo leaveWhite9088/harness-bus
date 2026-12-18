@@ -46,6 +46,18 @@ const tool = () => { const tid = 't' + Math.random(); upd({ sessionUpdate: 'tool
         if (dropCount < 2) { dropCount += 1; tool(); send({ id: m.id, error: { code: -32000, message: 'model call failed: connection reset by peer' } }); continue; }
         say('recovered after 2 net drops');
       } else if (current.startsWith('astext')) { if (isNudge) { tool(); say('done for real'); } else say('<｜DSML｜ invoke name="bash">'); }
+      else if (current.startsWith('trunc-recover')) {
+        if (isNudge) { say('compressed:' + (text.includes('输出上限') && text.includes('压缩思考') ? 'targeted' : 'generic')); }
+        else { think('very long reasoning...'); send({ id: m.id, result: { stopReason: 'max_tokens', _meta: { outputTokens: 16384, reasoningTokens: 16000, thinkingOnly: true } } }); continue; }
+      } else if (current.startsWith('trunc-exhaust')) {
+        think('still thinking past cap...');
+        send({ id: m.id, result: { stopReason: 'max_tokens', _meta: { outputTokens: 16384, reasoningTokens: 16384, thinkingOnly: true } } });
+        continue;
+      } else if (current.startsWith('trunc-partial')) {
+        say('partial reply cut off');
+        send({ id: m.id, result: { stopReason: 'length', _meta: { outputTokens: 32768 } } });
+        continue;
+      }
       else if (current.startsWith('never') || current.startsWith('/')) tool();
       else say('all good');
       endTurn(m.id);`,
@@ -75,6 +87,40 @@ const tool = () => { const tid = 't' + Math.random(); upd({ sessionUpdate: 'tool
 
   const never = await run('never');
   check('a turn that never answers is asked twice and then called unfinished', !(never instanceof Error) && never.metrics.attention.some((x) => x.code === 'ended_without_result' && /2 time/.test(x.text)), JSON.stringify(never.metrics?.attention));
+
+  const truncRecover = await run('trunc-recover');
+  check(
+    'a thinking-only turn truncated by max_tokens receives the targeted max_tokens nudge and records auto_continued with truncation details',
+    !(truncRecover instanceof Error) &&
+      truncRecover.text === 'compressed:targeted' &&
+      truncRecover.stopReason === 'end_turn' &&
+      truncRecover.metrics.attention.some((x) => x.code === 'auto_continued' && /16384/.test(x.text) && /max output token limit/i.test(x.text)) &&
+      !truncRecover.metrics.attention.some((x) => x.code === 'max_tokens_truncated'),
+    JSON.stringify({ text: truncRecover?.text, stopReason: truncRecover?.stopReason, attention: truncRecover?.metrics?.attention }),
+  );
+
+  const truncExhaust = await run('trunc-exhaust');
+  check(
+    'repeated max_tokens truncation exhausts nudges and emits max_tokens_truncated (with --max-outputs guidance) instead of generic ended_without_result',
+    !(truncExhaust instanceof Error) &&
+      truncExhaust.stopReason === 'max_tokens' &&
+      truncExhaust.metrics.stopReason === 'max_tokens' &&
+      truncExhaust.metrics.attention.some((x) => x.code === 'max_tokens_truncated' && x.severity === 'warn' && /16384/.test(x.text) && /2/.test(x.text) && x.text.includes('--max-outputs')) &&
+      !truncExhaust.metrics.attention.some((x) => x.code === 'ended_without_result'),
+    JSON.stringify({ stopReason: truncExhaust?.stopReason, attention: truncExhaust?.metrics?.attention }),
+  );
+
+  const truncPartial = await run('trunc-partial');
+  check(
+    'a partial visible reply ending with stopReason="length" normalizes to "max_tokens" and emits max_tokens_truncated without nudging',
+    !(truncPartial instanceof Error) &&
+      truncPartial.text === 'partial reply cut off' &&
+      truncPartial.stopReason === 'max_tokens' &&
+      truncPartial.metrics.stopReason === 'max_tokens' &&
+      truncPartial.metrics.attention.some((x) => x.code === 'max_tokens_truncated' && /32768/.test(x.text) && x.text.includes('--max-outputs')) &&
+      !truncPartial.metrics.attention.some((x) => x.code === 'auto_continued'),
+    JSON.stringify({ text: truncPartial?.text, stopReason: truncPartial?.stopReason, attention: truncPartial?.metrics?.attention }),
+  );
 
   const fine = await run('fine');
   check('a turn that ends with a message is left alone', !(fine instanceof Error) && fine.text === 'all good' && !fine.metrics.attention.some((x) => /auto_continued|ended_without/.test(x.code)));

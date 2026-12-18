@@ -35,6 +35,8 @@ const {
   parseArgv,
   parseContextMap,
   parseContextSize,
+  parseMaxOutputMap,
+  parseMaxOutputSize,
   parseRoleMarkdown,
   providerHelpText,
   runCli,
@@ -214,6 +216,21 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   );
   check('parseContextMap rejects malformed entries with actionable error', throwsMatch(() => parseContextMap('broken-entry'), /格式无效/));
 
+  const parsedOutMap = parseMaxOutputMap('glm-4.7=64k,deepseek-r1=32768,old=clear');
+  const repeatedOut = parseArgv(['provider', 'update', 'relay-1', '--max-outputs', 'a=32k', '--max-outputs', 'b=16k']);
+  check(
+    'parseMaxOutputSize, parseMaxOutputMap, and repeatable --max-outputs handle 256..10M sizes and clear tokens',
+    parseMaxOutputSize('256') === 256 &&
+      parseMaxOutputSize('64K') === 64_000 &&
+      parseMaxOutputSize('1M') === 1_000_000 &&
+      parseMaxOutputSize('off') === 0 &&
+      JSON.stringify(parsedOutMap) === JSON.stringify({ 'glm-4.7': 64_000, 'deepseek-r1': 32768, old: 0 }) &&
+      repeatedOut.flags['max-outputs'] === 'a=32k,b=16k' &&
+      throwsMatch(() => parseMaxOutputSize('128'), /超出范围/) &&
+      throwsMatch(() => parseMaxOutputMap('broken-entry'), /格式无效/),
+    JSON.stringify({ parsedOutMap, repeatedOut }),
+  );
+
   const provBase = { id: 'relay-1', name: 'My Relay', keyHint: '…9999', endpoints: { openai: 'https://relay.test/v1' }, models: ['glm-4.7'], contexts: { 'glm-4.7': 200_000 } };
   const provListText = formatProviderList({ providers: [{ ...provBase, types: ['codex', 'dsh'], usedBy: [] }], clis: [{ type: 'codex', label: 'Codex', protocol: 'openai', protocols: ['openai'], scope: 'process' }] });
   const provTestText = formatProviderTest({
@@ -222,12 +239,27 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   });
   const provShowText = formatProviderShow({ ...provBase, support: [{ type: 'codex', label: 'Codex', supported: true, enabled: true, protocol: 'openai', reason: null }], usedBy: ['ws-a~topic'] });
   const provDiscText = formatProviderDiscover({ models: ['glm-4.7'], contexts: { 'glm-4.7': 200_000 }, errors: {} }, { endpoints: { openai: 'https://relay.test/v1' } });
+  const provWithOut = { ...provBase, models: ['glm-4.7', 'm-out'], contexts: { 'glm-4.7': 1_000_000 }, maxOutputs: { 'glm-4.7': 64_000, 'm-out': 32_000 } };
+  const provListOutText = formatProviderList({ providers: [{ ...provWithOut, types: ['pi'], usedBy: [] }], clis: [] });
+  const provShowOutText = formatProviderShow({ ...provWithOut, types: ['pi'] });
+  const provDiscOutText = formatProviderDiscover({ models: ['glm-4.7', 'm-out'], contexts: { 'glm-4.7': 1_000_000 }, maxOutputs: { 'glm-4.7': 64_000, 'm-out': 32_000 }, errors: {} });
   check('formatProviderList shows endpoints, contexts, keyHint, and CLI protocol matrix', ['relay-1', 'https://relay.test/v1', 'glm-4.7(200K)', '…9999', '协议: openai'].every((s) => provListText.includes(s)), provListText);
   check('formatProviderTest renders readable endpoint precheck and per-CLI results', ['接口预检', 'HTTP 200', '工具实测 (1/1 通过', '跳过: needs an anthropic endpoint'].every((s) => provTestText.includes(s)), provTestText);
   check('formatProviderShow renders contexts, CLI support matrix, and active thread usage', ['上下文 200K', '可用 (openai)', 'ws-a~topic'].every((s) => provShowText.includes(s)), provShowText);
   check('formatProviderDiscover renders discovered models and context sizes', ['发现模型 (1)', 'glm-4.7', '[200K]'].every((s) => provDiscText.includes(s)), provDiscText);
+  check(
+    'provider formatters render maxOutputs compactly when set while leaving output unchanged when absent',
+    provListOutText.includes('glm-4.7(1M/64K)') &&
+      provListOutText.includes('m-out(out:32K)') &&
+      provShowOutText.includes('[上下文 1M · 输出 64K]') &&
+      provShowOutText.includes('[输出 32K]') &&
+      provDiscOutText.includes('[1M / 输出 64K]') &&
+      provDiscOutText.includes('[输出 32K]') &&
+      !provShowText.includes('输出'),
+    JSON.stringify({ provListOutText, provShowOutText, provDiscOutText }),
+  );
   const provHelpStr = providerHelpText();
-  check('providerHelpText documents discover, update, show, and key input options', ['hbus provider discover', 'hbus provider update', '--api-key-stdin'].every((s) => provHelpStr.includes(s)), provHelpStr.slice(0, 200));
+  check('providerHelpText documents discover, update, show, --max-outputs, and key input options', ['hbus provider discover', 'hbus provider update', '--max-outputs', '--api-key-stdin'].every((s) => provHelpStr.includes(s)), provHelpStr.slice(0, 200));
 }
 
 // 2. Skill distribution: idempotent install, selective client detection, custom.md preservation, env targets, provenance & #49 drift fixes
@@ -829,7 +861,7 @@ try {
     }
     if (req.url === '/v1/models' || req.url?.startsWith('/anthropic/v1/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ data: [{ id: 'glm-4.7', context_length: 200_000 }, { id: 'deepseek-r1', context_window: 128_000 }] }));
+      return res.end(JSON.stringify({ data: [{ id: 'glm-4.7', context_length: 200_000, max_output_tokens: 64_000 }, { id: 'deepseek-r1', context_window: 128_000, limit: { output: 32_768 } }] }));
     }
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: { message: 'not found' } }));
@@ -840,8 +872,13 @@ try {
     const discBefore = await runHbusAsync(['provider', 'discover', '--base-url', `${mockBase}/v1`, '--api-key-env', 'MOCK_RELAY_KEY', '--json'], { MOCK_RELAY_KEY: KEY_ONE });
     const discBeforeJson = parseJson(discBefore.stdout);
     check(
-      'hbus provider discover probes remote models and contexts via --base-url and --api-key-env',
-      discBefore.status === 0 && discBeforeJson?.models?.includes('glm-4.7') && discBeforeJson?.contexts?.['glm-4.7'] === 200_000 && !discBefore.stdout.includes(KEY_ONE),
+      'hbus provider discover probes remote models, contexts, and maxOutputs via --base-url and --api-key-env',
+      discBefore.status === 0 &&
+        discBeforeJson?.models?.includes('glm-4.7') &&
+        discBeforeJson?.contexts?.['glm-4.7'] === 200_000 &&
+        discBeforeJson?.maxOutputs?.['glm-4.7'] === 64_000 &&
+        discBeforeJson?.maxOutputs?.['deepseek-r1'] === 32_768 &&
+        !discBefore.stdout.includes(KEY_ONE),
       `${discBefore.status}: ${discBefore.stdout}${discBefore.stderr}`,
     );
 
@@ -855,22 +892,38 @@ try {
     const addAuto = await runHbusAsync(['provider', 'add', '--name', 'My Relay', '--base-url', `${mockBase}/v1`, '--api-key-stdin', '--discover', '--json'], {}, { input: `${KEY_ONE}\n` });
     const addAutoJson = parseJson(addAuto.stdout);
     check(
-      'hbus provider add supports auto-slug, --base-url, --api-key-stdin, and --discover',
+      'hbus provider add supports auto-slug, --base-url, --api-key-stdin, and --discover (including discovered maxOutputs)',
       addAuto.status === 0 && addAutoJson?.id === 'my-relay' && addAutoJson?.keyHint === '…aaaa' &&
         addAutoJson?.models?.includes('glm-4.7') && addAutoJson?.models?.includes('deepseek-r1') &&
-        addAutoJson?.contexts?.['glm-4.7'] === 200_000 && !addAuto.stdout.includes(KEY_ONE),
+        addAutoJson?.contexts?.['glm-4.7'] === 200_000 && addAutoJson?.maxOutputs?.['glm-4.7'] === 64_000 &&
+        addAutoJson?.maxOutputs?.['deepseek-r1'] === 32_768 && !addAuto.stdout.includes(KEY_ONE),
       `${addAuto.status}: ${addAuto.stdout}${addAuto.stderr}`,
     );
 
-    const updPatch = await runHbusAsync(['provider', 'update', 'my-relay', '--anthropic', `${mockBase}/anthropic`, '--add-models', 'gpt-5', '--remove-models', 'deepseek-r1', '--contexts', 'gpt-5=1m', '--api-key-env', 'MOCK_RELAY_KEY_2', '--json'], { MOCK_RELAY_KEY_2: KEY_TWO });
+    const updPatch = await runHbusAsync(['provider', 'update', 'my-relay', '--anthropic', `${mockBase}/anthropic`, '--add-models', 'gpt-5', '--remove-models', 'deepseek-r1', '--contexts', 'gpt-5=1m', '--max-outputs', 'gpt-5=48k', '--api-key-env', 'MOCK_RELAY_KEY_2', '--json'], { MOCK_RELAY_KEY_2: KEY_TWO });
     const updPatchJson = parseJson(updPatch.stdout);
     check(
-      'hbus provider update merges endpoints, models, contexts, and rotates key without wiping existing fields',
+      'hbus provider update merges endpoints, models, contexts, maxOutputs, and rotates key without wiping existing fields',
       updPatch.status === 0 && updPatchJson?.endpoints?.openai === `${mockBase}/v1` && updPatchJson?.endpoints?.anthropic === `${mockBase}/anthropic` &&
         updPatchJson?.keyHint === '…bbbb' && updPatchJson?.models?.includes('glm-4.7') && updPatchJson?.models?.includes('gpt-5') &&
         !updPatchJson?.models?.includes('deepseek-r1') && updPatchJson?.contexts?.['glm-4.7'] === 200_000 &&
-        updPatchJson?.contexts?.['gpt-5'] === 1_000_000 && !updPatch.stdout.includes(KEY_TWO),
+        updPatchJson?.contexts?.['gpt-5'] === 1_000_000 && updPatchJson?.maxOutputs?.['glm-4.7'] === 64_000 &&
+        updPatchJson?.maxOutputs?.['gpt-5'] === 48_000 && !('deepseek-r1' in (updPatchJson?.maxOutputs ?? {})) &&
+        !updPatch.stdout.includes(KEY_TWO),
       `${updPatch.status}: ${updPatch.stdout}${updPatch.stderr}`,
+    );
+
+    const updOnlyMaxOut = await runHbusAsync(['provider', 'update', 'my-relay', '--max-outputs', 'glm-4.7=0', '--max-output', 'gpt-5=32k', '--json']);
+    const updOnlyMaxOutJson = parseJson(updOnlyMaxOut.stdout);
+    const showMaxOut = await runHbusAsync(['provider', 'show', 'my-relay']);
+    check(
+      'hbus provider update --max-outputs alone updates and clears output limits cleanly and provider show displays them',
+      updOnlyMaxOut.status === 0 &&
+        !('glm-4.7' in (updOnlyMaxOutJson?.maxOutputs ?? {})) &&
+        updOnlyMaxOutJson?.maxOutputs?.['gpt-5'] === 32_000 &&
+        showMaxOut.status === 0 &&
+        showMaxOut.stdout.includes('[上下文 1M · 输出 32K]'),
+      JSON.stringify({ upd: updOnlyMaxOutJson?.maxOutputs, show: showMaxOut.stdout }),
     );
 
     const updClearEp = await runHbusAsync(['provider', 'update', 'my-relay', '--clear-openai', '--json']);

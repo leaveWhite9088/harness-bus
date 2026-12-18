@@ -18,20 +18,20 @@ function scrubSecret(text, secrets = []) {
     .reduce((out, s) => out.split(String(s)).join('***'), String(text ?? ''));
 }
 
-export function parseContextSize(raw) {
+function parseTokenSize(raw, { label, min, max, rangeText, example }) {
   const s = String(raw ?? '').trim().toLowerCase();
   if (!s || s === '0' || s === 'none' || s === 'clear' || s === 'off') return 0;
   const m = /^(\d+(?:\.\d+)?)\s*([km]?)$/.exec(s);
-  if (!m) throw new Error(`上下文大小格式无效: "${raw}"（示例: 128000、200K、1M；设 0 可清除）`);
+  if (!m) throw new Error(`${label}格式无效: "${raw}"（示例: ${example}；设 0 可清除）`);
   const mult = m[2] === 'm' ? 1_000_000 : m[2] === 'k' ? 1000 : 1;
   const val = Math.round(Number(m[1]) * mult);
-  if (!Number.isFinite(val) || val < 1000 || val > 1e8) {
-    throw new Error(`上下文大小超出范围: "${raw}"（需在 1K–100M 之间，或设 0 清除）`);
+  if (!Number.isFinite(val) || val < min || val > max) {
+    throw new Error(`${label}超出范围: "${raw}"（需在 ${rangeText} 之间，或设 0 清除）`);
   }
   return val;
 }
 
-export function parseContextMap(raw) {
+function parseTokenMap(raw, { flag, parseSize, example }) {
   const out = {};
   const normalized = String(raw ?? '')
     .replace(/\s*=\s*/g, '=')
@@ -40,14 +40,30 @@ export function parseContextMap(raw) {
   for (const item of items) {
     const eq = item.lastIndexOf('=');
     if (eq <= 0 || eq === item.length - 1) {
-      throw new Error(`--contexts 格式无效: "${item}"（应为 "模型名=大小"，例如 glm-4.7=200k,gpt-5=1m）`);
+      throw new Error(`${flag} 格式无效: "${item}"（应为 "模型名=大小"，例如 ${example}）`);
     }
     const model = item.slice(0, eq).trim();
-    const size = parseContextSize(item.slice(eq + 1));
-    if (!model) throw new Error(`--contexts 缺少模型名: "${item}"`);
+    const size = parseSize(item.slice(eq + 1));
+    if (!model) throw new Error(`${flag} 缺少模型名: "${item}"`);
     out[model] = size;
   }
   return out;
+}
+
+export function parseContextSize(raw) {
+  return parseTokenSize(raw, { label: '上下文大小', min: 1000, max: 1e8, rangeText: '1K–100M', example: '128000、200K、1M' });
+}
+
+export function parseContextMap(raw) {
+  return parseTokenMap(raw, { flag: '--contexts', parseSize: parseContextSize, example: 'glm-4.7=200k,gpt-5=1m' });
+}
+
+export function parseMaxOutputSize(raw) {
+  return parseTokenSize(raw, { label: '输出上限', min: 256, max: 1e7, rangeText: '256–10M', example: '8192、32K、64K' });
+}
+
+export function parseMaxOutputMap(raw) {
+  return parseTokenMap(raw, { flag: '--max-outputs', parseSize: parseMaxOutputSize, example: 'glm-4.7=64k,deepseek-r1=32k' });
 }
 
 function slugFromHint(hint, endpoints = {}, taken = []) {
@@ -130,7 +146,7 @@ async function resolveApiKey(flags, readStdin) {
 }
 
 function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, discoveredCount = null, discoveredAdded = 0 } = {}) {
-  const models = (saved.models ?? []).map((m) => formatModelWithCtx(m, saved.contexts));
+  const models = (saved.models ?? []).map((m) => formatModelWithCtx(m, saved.contexts, saved.maxOutputs));
   const lines = [
     `${isUpdate ? '已更新' : '已保存'}第三方渠道 "${saved.id}"${saved.name && saved.name !== saved.id ? ` (${saved.name})` : ''} (key=${saved.keyHint || '已脱敏'})`,
     `  地址: ${formatEndpointSummary(saved.endpoints, '(无)')}`,
@@ -150,14 +166,19 @@ function summarizeSavedProvider(saved, { isUpdate = false, keySource = null, dis
 }
 
 function parseExplicitContexts(flags) {
-  const raw = strVal(flags.contexts) || strVal(flags.context);
+  const raw = [strVal(flags.contexts), strVal(flags.context)].filter(Boolean).join(',');
   return raw ? parseContextMap(raw) : {};
 }
 
-function applyContextOverrides(contexts, explicit) {
+function parseExplicitMaxOutputs(flags) {
+  const raw = [strVal(flags['max-outputs']), strVal(flags['max-output'])].filter(Boolean).join(',');
+  return raw ? parseMaxOutputMap(raw) : {};
+}
+
+function applySizeOverrides(map, explicit) {
   for (const [m, sz] of Object.entries(explicit)) {
-    if (sz > 0) contexts[m] = sz;
-    else delete contexts[m];
+    if (sz > 0) map[m] = sz;
+    else delete map[m];
   }
 }
 
@@ -205,16 +226,16 @@ export function providerHelpText() {
     '                         [--base-url <url> [--protocol openai|anthropic]]',
     '                         (--api-key <key> | --api-key-env <VAR> | --api-key-stdin)',
     '                         (--models m1,m2 | --discover) [--contexts m1=200k,m2=1m]',
-    '                         [--types claude,codex,dsh] [--test] [--json]',
-    '      新增或覆盖第三方渠道。支持 --discover 自动拉取模型及上下文，--test 保存后立即实测。',
+    '                         [--max-outputs m1=64k,m2=32k] [--types claude,codex,dsh] [--test] [--json]',
+    '      新增或覆盖第三方渠道。支持 --discover 自动拉取模型、上下文与输出上限，--test 保存后立即实测。',
     '',
     '  hbus provider update <id> [--name <名称>] [--openai <url>] [--anthropic <url>] [--base-url <url>]',
     '                            [--clear-openai] [--clear-anthropic]',
     '                            [--api-key <key> | --api-key-env <VAR> | --api-key-stdin]',
     '                            [--models m1,m2 | --add-models m3 | --remove-models m1]',
-    '                            [--contexts m1=200k,m2=0] [--discover]',
+    '                            [--contexts m1=200k,m2=0] [--max-outputs m1=64k,m2=0] [--discover]',
     '                            [--types a,b | --add-types c | --remove-types d] [--test] [--json]',
-    '      增量更新已有渠道（未传字段与原密钥自动保留，绝不误清空）。',
+    '      增量更新已有渠道（未传字段与原密钥自动保留，绝不误清空；--max-outputs 可调整或设 0 清除单次最大输出词元数）。',
     '',
     '  hbus provider test <id> [--model <id>] [--types claude,codex] [--json]',
     '      先做接口预检，再按各启用 CLI 真实隔离进程端到端实测连通性。',
@@ -330,7 +351,9 @@ export async function runProviderCli({
 
       let models = strVal(flags.models) ? splitList(flags.models) : [];
       const explicitContexts = parseExplicitContexts(flags);
+      const explicitMaxOutputs = parseExplicitMaxOutputs(flags);
       let contexts = {};
+      let maxOutputs = {};
       let discoveredCount = null;
 
       if (flags.discover) {
@@ -351,9 +374,11 @@ export async function runProviderCli({
           models = disc.models;
         }
         contexts = { ...(disc.contexts ?? {}) };
+        maxOutputs = { ...(disc.maxOutputs ?? {}) };
       }
 
-      applyContextOverrides(contexts, explicitContexts);
+      applySizeOverrides(contexts, explicitContexts);
+      applySizeOverrides(maxOutputs, explicitMaxOutputs);
       if (!models.length) {
         io.err('缺少模型列表：请传入 --models m1,m2，或加 --discover 自动从远端拉取可用模型。');
         return 2;
@@ -367,7 +392,8 @@ export async function runProviderCli({
           endpoints,
           ...(apiKey ? { apiKey } : {}),
           models,
-          ...(Object.keys(contexts).length ? { contexts } : {}),
+          ...(Object.keys(contexts).length || Object.keys(explicitContexts).length ? { contexts } : {}),
+          ...(Object.keys(maxOutputs).length || Object.keys(explicitMaxOutputs).length ? { maxOutputs } : {}),
           ...(types !== undefined ? { types } : {}),
           ...getMeta(),
         }),
@@ -378,7 +404,7 @@ export async function runProviderCli({
     if (sub === 'update' || sub === 'set' || sub === 'edit') {
       const id = pickId(true);
       if (!id) {
-        io.err('用法: hbus provider update <id> [--name <名称>] [--openai <url>] [--anthropic <url>] [--api-key <key>] [--models ...|--add-models ...|--remove-models ...] [--contexts m=200k] [--types ...|--add-types ...|--remove-types ...] [--test]');
+        io.err('用法: hbus provider update <id> [--name <名称>] [--openai <url>] [--anthropic <url>] [--api-key <key>] [--models ...|--add-models ...|--remove-models ...] [--contexts m=200k] [--max-outputs m=64k] [--types ...|--add-types ...|--remove-types ...] [--test]');
         return 2;
       }
 
@@ -403,7 +429,9 @@ export async function runProviderCli({
       const nextTypes = typesPatch.list;
 
       const explicitContexts = parseExplicitContexts(flags);
+      const explicitMaxOutputs = parseExplicitMaxOutputs(flags);
       const nextContexts = { ...(existing.contexts ?? {}) };
+      const nextMaxOutputs = { ...(existing.maxOutputs ?? {}) };
       let discoveredCount = null;
       let discoveredAdded = 0;
       if (flags.discover) {
@@ -429,9 +457,11 @@ export async function runProviderCli({
         }
         for (const m of nextModels) {
           if (!nextContexts[m] && disc.contexts?.[m]) nextContexts[m] = disc.contexts[m];
+          if (!nextMaxOutputs[m] && disc.maxOutputs?.[m]) nextMaxOutputs[m] = disc.maxOutputs[m];
         }
       }
-      applyContextOverrides(nextContexts, explicitContexts);
+      applySizeOverrides(nextContexts, explicitContexts);
+      applySizeOverrides(nextMaxOutputs, explicitMaxOutputs);
 
       const nextName = strVal(flags.name).trim() || existing.name;
       const touched =
@@ -442,10 +472,11 @@ export async function runProviderCli({
         modelsPatch.touched ||
         typesPatch.touched ||
         Object.keys(explicitContexts).length > 0 ||
+        Object.keys(explicitMaxOutputs).length > 0 ||
         Boolean(flags.discover);
 
       if (!touched && !flags.test) {
-        io.err('未指定任何修改项。例如: --api-key <新密钥>、--openai <新地址>、--add-models <模型>、--contexts m=200k 或 --test。');
+        io.err('未指定任何修改项。例如: --api-key <新密钥>、--openai <新地址>、--add-models <模型>、--contexts m=200k、--max-outputs m=64k 或 --test。');
         return 2;
       }
 
@@ -458,6 +489,7 @@ export async function runProviderCli({
               ...(apiKey ? { apiKey } : {}),
               models: nextModels,
               contexts: nextContexts,
+              maxOutputs: nextMaxOutputs,
               types: nextTypes,
               ...getMeta(),
             }),

@@ -93,9 +93,35 @@ export function binaryPath(install, name, missing) {
 export const providerModels = (provider, model) =>
   [...new Set([...(provider.models?.length ? provider.models : []), ...(model ? [model] : [])].filter(Boolean))];
 
+export const DEFAULT_MAX_OUTPUT_TOKENS = 65536;
+
 export function contextWindowOf(provider, model, fallback = 200000) {
   const ctx = model ? Number(provider.contexts?.[model]) : NaN;
   return Number.isFinite(ctx) && ctx >= 1000 ? Math.round(ctx) : fallback;
+}
+
+export function maxOutputTokensOf(provider, model, { contextWindow = null, catalogMaxTokens = null, fallback = null } = {}) {
+  const ctxNum = contextWindow == null ? NaN : Number(contextWindow);
+  const validCtx = Number.isFinite(ctxNum) && ctxNum >= 1000 ? Math.round(ctxNum) : null;
+  const explicit = model && provider?.maxOutputs?.[model] != null ? Number(provider.maxOutputs[model]) : NaN;
+  const catalog = catalogMaxTokens == null ? NaN : Number(catalogMaxTokens);
+  const fb = fallback == null ? NaN : Number(fallback);
+
+  let chosen;
+  if (Number.isFinite(explicit) && explicit >= 256) {
+    chosen = Math.round(explicit);
+  } else if (Number.isFinite(catalog) && catalog >= 256) {
+    chosen = Math.round(catalog);
+  } else if (Number.isFinite(fb) && fb >= 256) {
+    chosen = Math.round(fb);
+  } else {
+    chosen = validCtx ? Math.min(DEFAULT_MAX_OUTPUT_TOKENS, Math.floor(validCtx / 2)) : DEFAULT_MAX_OUTPUT_TOKENS;
+  }
+
+  if (validCtx && chosen > validCtx) {
+    return Math.max(1000, Math.floor(validCtx / 2));
+  }
+  return chosen;
 }
 
 function stripTomlComment(line) {

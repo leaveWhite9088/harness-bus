@@ -156,8 +156,14 @@ test('format helpers normalize durations, sizes, model labels, and effort option
   for (const [ms, expected] of [[500, '0.5 秒'], [59_600, '1 分 0 秒'], [75_000, '1 分 15 秒'], [119_600, '2 分 0 秒']] as const) assert.equal(took(ms), expected);
   assert.equal(parseSize('256K'), 256_000);
   assert.equal(parseSize('1.5M'), 1_500_000);
+  assert.equal(parseSize('256'), 256);
+  assert.equal(parseSize('64K'), 64_000);
+  assert.equal(parseSize('65536'), 65_536);
   assert.equal(sizeText(1_000_000), '1M');
   assert.equal(sizeText(200_000), '200K');
+  assert.equal(sizeText(64_000), '64K');
+  assert.equal(sizeText(65_536), '65536');
+  assert.equal(sizeText(256), '256');
   assert.equal(compactNumber(0), '0');
   assert.equal(compactNumber(850), '850');
   assert.equal(compactNumber(1_250), '1.3K');

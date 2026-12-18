@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, maxOutputTokensOf, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -69,7 +69,7 @@ function mcodeCompatFor(model) {
   return { supportsDeveloperRole: false, maxTokensField: 'max_tokens' };
 }
 
-function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts }) {
+function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts, maxOutputs }) {
   const baseUrl = apiFormat === 'anthropic-messages' ? normalizeAnthropicBase(endpoint) : String(endpoint ?? '').trim().replace(/\/+$/, '');
   const lines = [
     ...(chosen ? [`defaultModel: ${JSON.stringify(`custom_provider:${id}/${chosen}`)}`] : []),
@@ -87,7 +87,7 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
   ];
   for (const m of models) {
     const ctx = contextWindowOf({ contexts }, m, 262144);
-    const output = Math.min(65536, Math.floor(ctx / 2));
+    const output = maxOutputTokensOf({ maxOutputs }, m, { contextWindow: ctx });
     lines.push(`      ${JSON.stringify(m)}:`, '        limit:', `          context: ${ctx}`, `          output: ${output}`);
     if (apiFormat === 'openai-completions') {
       lines.push(
@@ -228,6 +228,7 @@ export default defineDriver('mcode', {
         models,
         chosen,
         contexts: provider.contexts ?? {},
+        maxOutputs: provider.maxOutputs ?? {},
       });
       return {
         env: { MINIMAX_DATA_DIR: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },

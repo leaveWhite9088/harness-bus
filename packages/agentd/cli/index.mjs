@@ -17,6 +17,6 @@ export {
   padDisplay,
   padDisplayMiddle,
 } from './format.mjs';
-export { parseContextMap, parseContextSize, providerHelpText } from './provider.mjs';
+export { parseContextMap, parseContextSize, parseMaxOutputMap, parseMaxOutputSize, providerHelpText } from './provider.mjs';
 export { CUSTOM_SOURCE, PLAYBOOKS_SOURCE, ROUTING_SOURCE, SKILL_SOURCE, formatSkillInstallLines, formatSkillStatusLines, installSkills, skillTargets, statusSkills, uninstallSkills } from './skill-install.mjs';
 export { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, compareSemver, detectInstallPrefix, maybeNotifyUpdate, updateCacheFile, writeUpdateCache } from './update.mjs';

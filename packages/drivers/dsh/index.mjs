@@ -1,4 +1,4 @@
-import { RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, packageDir, providerModels } from '../shared/index.mjs';
+import { RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, maxOutputTokensOf, packageDir, providerModels } from '../shared/index.mjs';
 
 const PKG = '@deepseek-ai/dsh';
 
@@ -52,13 +52,18 @@ export default defineDriver('dsh', {
         '        compat:',
         '          supportsDeveloperRole: false',
         '        models:',
-        ...models.flatMap((m) => [
-          `          - id: ${JSON.stringify(m)}`,
-          `            name: ${JSON.stringify(m)}`,
-          `            contextWindow: ${contextWindowOf(provider, m, 200000)}`,
-          ...dshCompatLinesFor(m),
-          ...REASONING_EFFORTS,
-        ]),
+        ...models.flatMap((m) => {
+          const ctx = contextWindowOf(provider, m, 200000);
+          const maxTokens = maxOutputTokensOf(provider, m, { contextWindow: ctx });
+          return [
+            `          - id: ${JSON.stringify(m)}`,
+            `            name: ${JSON.stringify(m)}`,
+            `            contextWindow: ${ctx}`,
+            `            maxTokens: ${maxTokens}`,
+            ...dshCompatLinesFor(m),
+            ...REASONING_EFFORTS,
+          ];
+        }),
         '',
       ].join('\n');
       return {
