@@ -23,6 +23,7 @@ export {
   forgetJobsForWorkspace,
   getAgent,
   hasInflightJob,
+  inflightJobsForAgent,
   isJobInflight,
   lookupJobOwner,
   maxProcesses,

@@ -126,7 +126,7 @@ export const COMMAND_SPECS = {
     positionals: Infinity,
   },
   tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (_rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
-  wait: { flags: ['timeout', 'stall-warn', 'json'], positionals: Infinity },
+  wait: { flags: ['cwd', 'timeout', 'stall-warn', 'json'], positionals: Infinity },
   cancel: { flags: ['cwd', 'topic', 'thread', 'remove', 'force', 'json'], positionals: (_rest, flags) => (flags?.topic || flags?.thread ? 0 : 1) },
   ps: { flags: ['cwd', 'all', 'watch', 'interval', 'json'], positionals: 0 },
   stats: { flags: ['cwd', 'all', 'days', 'limit', 'n', 'json'], positionals: 0 },
@@ -161,7 +161,7 @@ export const COMMAND_SPECS = {
       'job', 'jobId', 'full', 'force', 'reset', 'symlink-dirs', 'clear-symlink-dirs', 'setup',
       'clear-setup', 'cleanup', 'clear-cleanup', 'hook-timeout', 'cooldown-hours', 'ttl-days', 'json',
     ],
-    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, isolation: 2, transcript: 2, queue: 2 },
+    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, remove: 2, isolation: 2, transcript: 2, queue: 2 },
   },
 };
 
@@ -232,7 +232,7 @@ export function isManagedCliEnv(env = process.env) {
 
 export function managedBlockedLabel(cmd, rest = []) {
   if (MANAGED_BLOCKED_COMMANDS.has(cmd)) return `hbus ${cmd}`;
-  if (cmd === 'thread' && ['recover', 'diff', 'absorb', 'discard', 'isolation'].includes(rest[0])) {
+  if (cmd === 'thread' && ['recover', 'diff', 'absorb', 'discard', 'remove', 'isolation'].includes(rest[0])) {
     return `hbus thread ${rest[0]}`;
   }
   return null;

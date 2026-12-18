@@ -162,6 +162,14 @@ async function runThreadCli({ rest, flags, io, print }) {
     print(res, [head, ...warnings.map((w) => `警告: ${w}`)].join('\n'));
     return 0;
   }
+  if (sub === 'remove') {
+    if (!target) return fail('请指定要移除的会话主题名或 thread key，例如: hbus thread remove api-fix');
+    const res = await withDaemon((c) =>
+      c.call('thread.remove', { ...targetSpecOf(target, flags), ...(flags.force ? { force: true } : {}), ...callerMeta() }),
+    );
+    print(res, `已移除会话: ${res?.removed || target}`);
+    return 0;
+  }
   if (sub === 'isolation') {
     const action = rest[1] || 'show';
     if (!['show', 'get', 'set', 'reset'].includes(action)) {

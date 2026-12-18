@@ -15,12 +15,12 @@ export function helpText() {
     '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --worktree|--no-worktree --base <ref> --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
     '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
-    '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
+    '  hbus wait [jobId|topic...] [-C <dir>] [--timeout <秒>] [--stall-warn <秒>]  零延迟等待任一任务或主题完成/预警',
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--force] 取消运行中的任务，或加 --remove 一并移除所属会话（有未收编改动需 --force）',
     '',
     '会话管理（统一入口，运行 hbus thread --help 查看详情）:',
-    '  hbus thread <show|update|reset|diff|absorb|discard|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
-    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃/私有隔离配置、探活、解除熔断、查历史或管理排队',
+    '  hbus thread <show|update|reset|diff|absorb|discard|remove|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
+    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃/移除会话/私有隔离配置、探活、解除熔断、查历史或管理排队',
     '',
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
@@ -86,6 +86,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
   hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
   hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
+  hbus thread remove <topic|key> [-C <dir>] [--force] [--json]   移除会话（有未收编隔离改动需加 --force）
   hbus thread isolation [show|set|reset] [-C <dir>] [选项] [--json]
       查看或配置当前工作区私有隔离选项（存于本机数据目录，绝不写入代码仓库）：
       --symlink-dirs <a,b> | --clear-symlink-dirs  配置共享依赖快捷链接白名单（相对仓库根，如 node_modules；多目录可用引号包裹或重复传参）
@@ -196,13 +197,13 @@ const SUB_HELP = Object.assign(Object.create(null), {
   最多接受 1 个位置参数；也可用 --job / --topic / --thread 指定目标。
   --mode 默认 summary，--full 等价 --mode full。`,
 
-  wait: `hbus wait — 零延迟等待任务完成或静默预警
+  wait: `hbus wait — 零延迟等待任务或会话完成与静默预警
 
 用法:
-  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>] [--json]
+  hbus wait [jobId|topic...] [-C <dir>] [--timeout <秒>] [--stall-warn <秒>] [--json]
 
 说明:
-  不传 jobId 时等待当前所有运行中的任务；可传多个 jobId。
+  不传参数时等待当前所有运行中的任务；支持传多个 jobId，也支持直接传当前目录的会话主题名或 thread key。
   --timeout 默认 60 秒；--stall-warn 默认 120 秒无进展即预警。`,
 
   cancel: `hbus cancel — 取消运行中的任务

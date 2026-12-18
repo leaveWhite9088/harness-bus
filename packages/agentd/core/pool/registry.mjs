@@ -13,6 +13,8 @@ export const untrackInflightJob = (jobId) => {
 };
 export const isJobInflight = (jobId) => Boolean(jobId && inflightJobs.has(String(jobId)));
 export const hasInflightJob = (inScope = null) => [...inflightJobs.values()].some((k) => !inScope || inScope(k));
+export const inflightJobsForAgent = (agentKey) =>
+  [...inflightJobs.entries()].filter(([, key]) => key === String(agentKey)).map(([jid]) => jid);
 
 export function forgetJobsForThread(threadKey) {
   const target = String(threadKey ?? '').trim();

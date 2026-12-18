@@ -7,6 +7,7 @@ import {
   findJobOwner,
   getAgent,
   hasInflightJob,
+  inflightJobsForAgent,
   isJobInflight,
   pool,
   providerChoiceOf,
@@ -631,14 +632,49 @@ export function runOps(_ctx) {
       return tailSnapshot(owner, jobId, mode);
     },
 
-    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, caller = null, callerAgent = null, _scopedWorkspaceId = null, _scopedThreadKey = null } = {}, sock = null) => {
+    wait: async ({ jobIds = null, cwd = null, timeoutMs = 60_000, stallWarnMs = 120_000, caller = null, callerAgent = null, _scopedWorkspaceId = null, _scopedThreadKey = null } = {}, sock = null) => {
       const isManaged = Boolean(callerAgent || caller === 'managed' || _scopedWorkspaceId || _scopedThreadKey);
-      const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
       const inScope = (agentName) => {
         const n = String(agentName ?? '');
         if (_scopedThreadKey) return n === _scopedThreadKey;
         return !_scopedWorkspaceId || n.startsWith(`${_scopedWorkspaceId}${threads.SEP}`);
       };
+      const resolvedIdleThreads = [];
+      let watchSet = null;
+      if (Array.isArray(jobIds) && jobIds.length) {
+        watchSet = new Set();
+        for (const item of jobIds) {
+          const raw = String(item);
+          if (isJobInflight(raw) || findJobOwner(raw)) {
+            watchSet.add(raw);
+            continue;
+          }
+          const matched = !isManaged ? (threads.findThreadByKey(raw) ?? (cwd ? threads.findThread({ cwd, topic: raw }) : null)) : null;
+          if (matched && inScope(matched.key)) {
+            const agent = pool.get(matched.key);
+            const activeIds = [
+              agent?.run?.jobId,
+              agent?.line?.activeJobId,
+              ...(agent?.waitingJobs?.() ?? []).map((w) => w.jobId),
+              ...inflightJobsForAgent(matched.key),
+            ].filter(Boolean);
+            if (activeIds.length) {
+              for (const jid of activeIds) watchSet.add(jid);
+            } else {
+              resolvedIdleThreads.push({ thread: matched.key, topic: matched.th?.topic ?? raw });
+            }
+          } else {
+            watchSet.add(raw);
+          }
+        }
+        if (watchSet.size === 0 && resolvedIdleThreads.length > 0) {
+          return {
+            reason: 'idle',
+            jobIds: [],
+            threads: resolvedIdleThreads,
+          };
+        }
+      }
 
       const listActive = () =>
         [...pool.values()]

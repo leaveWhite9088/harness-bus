@@ -325,7 +325,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const timeoutMs = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? rawTimeoutSec * 1000 : 60_000;
     const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
-    const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });
+    const cwd = resolveCwd(flags);
+    const res = await withDaemon((c) => c.call('wait', { jobIds, cwd, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
     const remLine = res.remaining?.length
@@ -339,11 +340,13 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
           ? `任务失败: ${res.jobId}${provTag} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
-            : res.reason === 'unknown'
-              ? `未找到指定任务 (${(res.jobIds ?? jobIds ?? []).join(', ')})；任务可能已超期淘汰或守护进程曾重启，请用 "hbus ps" / "hbus thread transcript" / "hbus stats" 核查。`
-              : res.reason === 'empty'
-                ? '当前没有在运行的目标任务。'
-                : `等待超时，仍有 ${(res.active ?? []).length} 个任务在后台运行。`;
+            : res.reason === 'idle'
+              ? `指定会话 (${(res.threads ?? []).map((t) => t.topic || t.thread).join(', ')}) 当前没有运行中或排队任务。`
+              : res.reason === 'unknown'
+                ? `未找到指定任务或活跃会话 (${(res.jobIds ?? jobIds ?? []).join(', ')})；请确认传的是 jobId 或当前目录的会话主题名（留空 "hbus wait" 可等待任意活跃任务），或用 "hbus ps" / "hbus stats" 核查。`
+                : res.reason === 'empty'
+                  ? '当前没有在运行的目标任务。'
+                  : `等待超时，仍有 ${(res.active ?? []).length} 个任务在后台运行。`;
     print(res, summary);
     return res.reason === 'error' || res.reason === 'unknown' ? 1 : 0;
   }
