@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -547,4 +547,128 @@ test('splitMiddleText snaps date/timestamp and model suffixes cleanly at wide an
 
   assert.deepEqual(splitMiddleText('gemini-4-neon', 10, 9), ['gemini-4-', 'neon']);
   assert.deepEqual(splitMiddleText('gemini-4-hydrogen', 10, 9), ['gemini-4-', 'hydrogen']);
+});
+
+test('isFinishedEphemeral and filterWorkspaceGroups fold finished ephemeral threads while keeping selected items and search hits visible', () => {
+  const mk = (wsId: string, id: string, extra: Partial<ThreadItem> = {}): ThreadItem =>
+    ({
+      key: `${wsId}~${id}`,
+      id,
+      workspaceId: wsId,
+      workspaceRoot: `/${wsId}`,
+      workspaceLabel: wsId,
+      topic: extra.ephemeral ? null : id,
+      ephemeral: false,
+      type: 'codex',
+      role: 'reviewer',
+      dir: '.',
+      cwd: `/${wsId}`,
+      model: 'gpt-5',
+      preferModel: null,
+      effort: null,
+      activeEffort: null,
+      sessionId: null,
+      busy: false,
+      waiting: 0,
+      alive: false,
+      unstable: false,
+      provider: null,
+      providerDetached: null,
+      isolation: null,
+      lastActiveAt: '2026-12-18T00:00:00Z',
+      ...extra,
+    }) as ThreadItem;
+
+  const namedIdle = mk('ws1', 'auth-fix', { ephemeral: false });
+  const ephFinished = mk('ws1', 'run-codex-done', { ephemeral: true, alive: true });
+  const ephBusy = mk('ws1', 'run-codex-busy', { ephemeral: true, busy: true });
+  const ephQueued = mk('ws1', 'run-codex-queue', { ephemeral: true, waiting: 1 });
+  const ephActiveRoom = mk('ws1', 'run-codex-room', {
+    ephemeral: true,
+    isolation: {
+      mode: 'worktree',
+      state: 'pending_review',
+      repoRoot: '/ws1',
+      slotPath: '/data/worktrees/room',
+      baseCommit: 'abc123',
+      baseRef: null,
+    },
+  });
+  const ephRemovedRoom = mk('ws1', 'run-codex-removed', {
+    ephemeral: true,
+    isolation: {
+      mode: 'worktree',
+      state: 'removed',
+      repoRoot: '/ws1',
+      slotPath: '/data/worktrees/removed',
+      baseCommit: null,
+      baseRef: null,
+    },
+  });
+  const ephOnlyWs = mk('ws2', 'run-claude-only', { ephemeral: true, type: 'claude' });
+
+  assert.equal(isFinishedEphemeral(namedIdle), false);
+  assert.equal(isFinishedEphemeral(ephFinished), true);
+  assert.equal(isFinishedEphemeral(ephBusy), false);
+  assert.equal(isFinishedEphemeral(ephQueued), false);
+  assert.equal(isFinishedEphemeral(ephActiveRoom), false);
+  assert.equal(isFinishedEphemeral(ephRemovedRoom), true);
+  assert.equal(isFinishedEphemeral(ephOnlyWs), true);
+
+  const groups = [
+    { id: 'ws1', root: '/ws1', label: 'ws1', threads: [namedIdle, ephFinished, ephBusy, ephQueued, ephActiveRoom, ephRemovedRoom] },
+    { id: 'ws2', root: '/ws2', label: 'ws2', threads: [ephOnlyWs] },
+  ];
+
+  // 3-arg backward compatibility keeps everything visible in 'all' mode
+  const compat = filterWorkspaceGroups(groups, '', 'all');
+  assert.equal(compat, groups);
+
+  // Default sidebar folding hides finished ephemeral threads and drops workspaces that become empty
+  const folded = filterWorkspaceGroups(groups, '', 'all', { hideFinishedEphemeral: true });
+  assert.deepEqual(
+    folded.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
+    [['ws1', ['auth-fix', 'run-codex-busy', 'run-codex-queue', 'run-codex-room']]],
+  );
+
+  // Whitespace-only query keeps finished ephemeral threads folded
+  const foldedWhitespace = filterWorkspaceGroups(groups, '   ', 'all', { hideFinishedEphemeral: true });
+  assert.deepEqual(
+    foldedWhitespace.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
+    [['ws1', ['auth-fix', 'run-codex-busy', 'run-codex-queue', 'run-codex-room']]],
+  );
+
+  // Currently selected finished ephemeral thread stays visible (along with its workspace) while others remain folded
+  const keepSelected = filterWorkspaceGroups(groups, '', 'all', {
+    hideFinishedEphemeral: true,
+    selectedKey: ephOnlyWs.key,
+  });
+  assert.deepEqual(
+    keepSelected.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
+    [
+      ['ws1', ['auth-fix', 'run-codex-busy', 'run-codex-queue', 'run-codex-room']],
+      ['ws2', ['run-claude-only']],
+    ],
+  );
+
+  // Typing a search query automatically searches across finished ephemeral threads even while folded
+  const searchEphemeral = filterWorkspaceGroups(groups, 'run-claude-only', 'all', { hideFinishedEphemeral: true });
+  assert.deepEqual(
+    searchEphemeral.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
+    [['ws2', ['run-claude-only']]],
+  );
+
+  // Expanding shows all threads including finished ephemeral ones
+  const expanded = filterWorkspaceGroups(groups, '', 'all', { hideFinishedEphemeral: false });
+  assert.equal(expanded, groups);
+
+  // Active filter still only shows busy/waiting threads even if an idle ephemeral thread is selected
+  const activeFiltered = filterWorkspaceGroups(groups, '', 'active', {
+    hideFinishedEphemeral: true,
+    selectedKey: ephOnlyWs.key,
+  });
+  assert.deepEqual(
+    activeFiltered.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
+    [['ws1', ['run-codex-busy', 'run-codex-queue']]],
+  );
 });

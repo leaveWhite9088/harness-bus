@@ -246,9 +246,18 @@ await withTmp('hbus-home-', async (fakeHome) => {
   const claudePlaybooks = join(claudeDir, 'references', 'playbooks.md');
   const claudeCustom = join(claudeDir, 'references', 'custom.md');
   const skillSrcText = readFileSync(SKILL_SOURCE, 'utf8');
+  const playbooksSrcText = readFileSync(PLAYBOOKS_SOURCE, 'utf8');
   const claudeSkillText = readFileSync(join(claudeDir, 'SKILL.md'), 'utf8');
   const codexSkillText = readFileSync(join(codexDir, 'SKILL.md'), 'utf8');
   const sharedSkillText = readFileSync(join(sharedDir, 'SKILL.md'), 'utf8');
+  check(
+    'skill manuals enforce fixed semantic --topic for persistent work and omitting --topic for one-off ephemeral runs',
+    skillSrcText.includes('禁止顺手拼日期/时间戳造一次性唯一名') &&
+      skillSrcText.includes('务必省略 `--topic` 走临时会话') &&
+      playbooksSrcText.includes('### 命名持久会话 vs 一次性临时会话') &&
+      playbooksSrcText.includes('必须省略 `--topic`') &&
+      playbooksSrcText.includes('避免挤占每目录 15 个命名会话额度'),
+  );
   check(
     'installed SKILL.md renders per-target self-check reminders and references match official sources',
     skillSrcText.includes('<!-- HOST_SELF_CHECK -->') &&

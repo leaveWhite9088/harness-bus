@@ -373,18 +373,31 @@ export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): I
 
 export type WorkspaceFilterMode = 'all' | 'active';
 
+export interface WorkspaceFilterOptions {
+  hideFinishedEphemeral?: boolean;
+  selectedKey?: string | null;
+}
+
+export function isFinishedEphemeral(t: ThreadItem): boolean {
+  return Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0) && !activeRoom(t.isolation);
+}
+
 export function filterWorkspaceGroups(
   workspaces: WorkspaceGroup[],
   query: string,
   filter: WorkspaceFilterMode = 'all',
+  options?: WorkspaceFilterOptions,
 ): WorkspaceGroup[] {
   const q = query.trim().toLowerCase();
-  if (!q && filter === 'all') return workspaces;
+  const hideEphemeral = Boolean(options?.hideFinishedEphemeral) && filter === 'all' && !q;
+  const selectedKey = options?.selectedKey || null;
+  if (!q && filter === 'all' && !hideEphemeral) return workspaces;
   return workspaces
     .map((ws) => {
       const wsHit = Boolean(q) && (ws.label.toLowerCase().includes(q) || ws.root.toLowerCase().includes(q));
       const threads = ws.threads.filter((t) => {
         if (filter === 'active' && !t.busy && !(t.waiting > 0)) return false;
+        if (hideEphemeral && isFinishedEphemeral(t) && t.key !== selectedKey) return false;
         if (!q || wsHit) return true;
         const isoBadge = formatIsolationBadge(t.isolation);
         return [

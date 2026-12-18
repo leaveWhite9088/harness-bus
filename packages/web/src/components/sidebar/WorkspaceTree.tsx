@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Folder, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, ChevronUp, Folder, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Button, Dot, Empty, MiddleTruncate, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
@@ -8,6 +8,7 @@ import {
   filterWorkspaceGroups,
   formatIsolationBadge,
   formatModelWithEffort,
+  isFinishedEphemeral,
   shortAgo,
   threadEffort,
   type WorkspaceFilterMode,
@@ -32,12 +33,27 @@ export function WorkspaceTree() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<WorkspaceFilterMode>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [showFinishedEphemeral, setShowFinishedEphemeral] = useState(false);
 
   const workspaces = data?.workspaces;
-  const totalThreads = data?.threads.length ?? 0;
-  const activeCount = (data?.threads ?? []).filter((t) => t.busy || t.waiting > 0).length;
+  const threads = data?.threads;
+  const totalThreads = threads?.length ?? 0;
+  const activeCount = (threads ?? []).filter((t) => t.busy || t.waiting > 0).length;
+  const hasQuery = Boolean(query.trim());
+  const foldableEphemeralCount = useMemo(
+    () => (threads ?? []).filter((t) => isFinishedEphemeral(t) && t.key !== sel).length,
+    [threads, sel],
+  );
+  const foldedEphemeralCount = filter === 'all' && !hasQuery && !showFinishedEphemeral ? foldableEphemeralCount : 0;
 
-  const filtered = useMemo(() => filterWorkspaceGroups(workspaces ?? [], query, filter), [workspaces, query, filter]);
+  const filtered = useMemo(
+    () =>
+      filterWorkspaceGroups(workspaces ?? [], query, filter, {
+        hideFinishedEphemeral: !showFinishedEphemeral,
+        selectedKey: sel,
+      }),
+    [workspaces, query, filter, showFinishedEphemeral, sel],
+  );
 
   const toggleWs = (id: string) =>
     setCollapsed((prev) => {
@@ -57,7 +73,10 @@ export function WorkspaceTree() {
             </span>
             <span className="whitespace-nowrap text-[14px] font-semibold tracking-tight text-ink">Harness Bus</span>
           </div>
-          <span className="shrink-0 whitespace-nowrap rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums">
+          <span
+            className="shrink-0 whitespace-nowrap rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums"
+            title={foldedEphemeralCount > 0 ? `共 ${totalThreads} 个会话（已折叠 ${foldedEphemeralCount} 个已结束临时会话）` : undefined}
+          >
             {activeCount > 0 ? `${activeCount} 运行中 · ` : ''}
             {totalThreads} 会话
           </span>
@@ -84,6 +103,7 @@ export function WorkspaceTree() {
               type="button"
               role="tab"
               aria-selected={filter === id}
+              title={id === 'all' && foldedEphemeralCount > 0 ? `共 ${totalThreads} 个会话（已折叠 ${foldedEphemeralCount} 个已结束临时会话）` : undefined}
               onClick={() => setFilter(id)}
               className={cn(
                 'flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap',
@@ -119,8 +139,18 @@ export function WorkspaceTree() {
                   在任意原生客户端通过 <code className="font-mono">hbus run</code> 或 <code className="font-mono">hbus fanout</code> 派活后，各目录会话会自动展开在此处。
                 </div>
               </>
-            ) : !query.trim() && filter === 'active' ? (
+            ) : !hasQuery && filter === 'active' ? (
               <div>当前没有运行或排队中的会话</div>
+            ) : !hasQuery && filter === 'all' && foldedEphemeralCount > 0 ? (
+              <div className="grid gap-2">
+                <div className="font-medium text-ink-2">当前无命名或活跃会话</div>
+                <div>已默认折叠 {foldedEphemeralCount} 个已结束的一次性临时会话。</div>
+                <div>
+                  <Button size="sm" onClick={() => setShowFinishedEphemeral(true)}>
+                    展开查看（{foldedEphemeralCount}）
+                  </Button>
+                </div>
+              </div>
             ) : (
               <div>未匹配到相关目录或会话</div>
             )}
@@ -128,7 +158,7 @@ export function WorkspaceTree() {
         ) : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
             {filtered.map((ws) => {
-              const isCollapsed = !query.trim() && filter === 'all' && collapsed.has(ws.id);
+              const isCollapsed = !hasQuery && filter === 'all' && collapsed.has(ws.id);
               const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
                 <section key={ws.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
@@ -250,6 +280,27 @@ export function WorkspaceTree() {
                 </section>
               );
             })}
+            {filter === 'all' && !hasQuery && foldableEphemeralCount > 0 ? (
+              <div className="border-t border-line/80 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFinishedEphemeral((v) => !v)}
+                  className="nav-item flex w-full items-center justify-center gap-1.5 px-2 py-1.5 text-center text-[11px] leading-snug text-muted hover:text-ink"
+                >
+                  {showFinishedEphemeral ? (
+                    <>
+                      <ChevronUp className="size-3 shrink-0" />
+                      <span>收起已结束临时会话（{foldableEphemeralCount}）</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="size-3 shrink-0" />
+                      <span>已折叠 {foldableEphemeralCount} 个已结束临时会话 · 展开查看</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
       </div>
