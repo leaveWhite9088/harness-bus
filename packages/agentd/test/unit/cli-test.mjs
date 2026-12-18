@@ -935,7 +935,9 @@ try {
         mdShowJson?.type === 'claude' && mdShowJson?.prompt === '请只读审查并按风险分级输出。' &&
         !String(mdShowJson?.prompt ?? '').includes('---') &&
         mdShowText.stdout.includes('派活注意: 仅提供变更文件与调用入口，不剧透主控判断') &&
+        mdShowText.stdout.includes('隔离模式: 默认直通主目录') &&
         mdListText.stdout.includes('派活注意: 仅提供变更文件与调用入口，不剧透主控判断') &&
+        mdListText.stdout.includes('[默认隔离]') &&
         mdOverride.status === 0 && parseJson(mdOverride.stdout)?.cautions === '覆盖后的派活注意' &&
         mdKeepCaution.status === 0 && parseJson(mdKeepCaution.stdout)?.cautions === '覆盖后的派活注意' &&
         mdClearCaution.status === 0 && parseJson(mdClearCaution.stdout)?.cautions === '' &&

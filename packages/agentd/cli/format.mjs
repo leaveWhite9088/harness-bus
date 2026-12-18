@@ -284,7 +284,8 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
     '',
     '推荐角色 (--role):',
     ...roles.flatMap((r) => {
-      const head = `  - ${r.id.padEnd(12)} ${r.name}${r.type ? ` [默认 ${r.type}]` : ''}${r.source && r.source !== 'builtin' ? ` (${r.source})` : ''}: ${r.role || ''}`.trimEnd();
+      const isoTag = r.defaultIsolate || r.isolate === true ? ' [默认隔离]' : '';
+      const head = `  - ${r.id.padEnd(12)} ${r.name}${r.type ? ` [默认 ${r.type}]` : ''}${isoTag}${r.source && r.source !== 'builtin' ? ` (${r.source})` : ''}: ${r.role || ''}`.trimEnd();
       return r.cautions ? [head, `      派活注意: ${r.cautions}`] : [head];
     }),
     '',

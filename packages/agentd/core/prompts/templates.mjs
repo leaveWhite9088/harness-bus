@@ -11,6 +11,12 @@ const deletedFile = () => join(userRolesDir(), '.deleted.json');
 const legacyDeletedFile = () => join(legacyTemplatesDir(), '.deleted.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const KEYS = ['name', 'role', 'dir', 'type', 'model', 'cautions', 'isolate'];
+const BUILTIN_WRITE_ROLES = new Set(['coder', 'debugger', 'tester']);
+
+export function isDefaultIsolateRole(role, roleDef = null) {
+  if (roleDef?.isolate === true) return true;
+  return Boolean(role && BUILTIN_WRITE_ROLES.has(String(role).trim()));
+}
 
 function parseIsolateFlag(raw) {
   if (raw === true) return true;
@@ -35,9 +41,12 @@ function unquote(raw) {
 
 function parse(id, raw, source) {
   const text = String(raw ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const out = { id, name: id, role: '', dir: '.', type: '', model: '', cautions: '', isolate: null, prompt: text.trim(), source };
+  const out = { id, name: id, role: '', dir: '.', type: '', model: '', cautions: '', isolate: null, defaultIsolate: false, prompt: text.trim(), source };
   const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/.exec(text);
-  if (!m) return out;
+  if (!m) {
+    out.defaultIsolate = isDefaultIsolateRole(id, out);
+    return out;
+  }
   for (const line of m[1].split('\n')) {
     const at = line.indexOf(':');
     if (at < 0) continue;
@@ -49,6 +58,7 @@ function parse(id, raw, source) {
   out.prompt = m[2].trim();
   if (!out.name) out.name = id;
   if (!out.dir) out.dir = '.';
+  out.defaultIsolate = isDefaultIsolateRole(id, out);
   return out;
 }
 

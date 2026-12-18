@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { WORKSPACES_DIR } from '../base/index.mjs';
+import { isDefaultIsolateRole } from '../prompts/index.mjs';
 import { copyIgnoredConfigs } from './copy-ignored.mjs';
 import {
   absorbWorktreeToMain,
@@ -22,12 +23,10 @@ import { allocatePortBlock, releasePortBlock } from './ports.mjs';
 import { findWorkspaceByRoot } from './store.mjs';
 import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
 
-const WRITE_ROLES = new Set(['coder', 'debugger', 'tester']);
 const COMMON_DEP_DIRS = ['node_modules', '.venv'];
 
 export function isWriteRole(role, roleDef = null) {
-  if (roleDef?.isolate === true) return true;
-  return Boolean(role && WRITE_ROLES.has(String(role).trim()));
+  return isDefaultIsolateRole(role, roleDef);
 }
 
 function worktreeSlotPath(wsId, threadId) {

@@ -113,7 +113,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus role add|save [id] (--file <角色.md> | --prompt <内容> | --stdin)
                           [--name <名称>] [--role <说明>] [--cautions <派活注意>] [--cli <cli>] [--model <m>] [--dir <d>] [--json]
       新增或更新用户级自定义角色：
-      - 传入 --file <路径.md> 时，可省略 id（自动取文件名），并自动解析文档内 YAML frontmatter（name/role/cautions/cli/type/model/dir/isolate）与首行标题；设置 isolate: true 可为自定义写码角色自动开启 Git 隔离工作树（关闭内置写码角色隔离仍需显式传 --no-worktree）
+      - 传入 --file <路径.md> 时，可省略 id（自动取文件名），并自动解析文档内 YAML frontmatter（name/role/cautions/cli/type/model/dir/isolate）与首行标题；设置 isolate: true 可为自定义写码角色自动开启 Git 隔离工作树；若需将已开启隔离的自定义角色改回直通，须在 frontmatter 显式写 isolate: false（仅删除该行会被局部更新保留原值；关闭内置写码角色隔离仍需显式传 --no-worktree）
       - cautions 仅在 hbus list / hbus role 中供主控派活参考，不会注入子代理提示词；省略时保留已有值，传 --cautions "" 可显式清空
       - 显式传入的 --name / --role / --cautions / --cli / --model / --dir 会覆盖 frontmatter 同名字段
   hbus role remove <id> [--json]                                删除用户级自定义角色`,

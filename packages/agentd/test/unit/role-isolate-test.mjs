@@ -2,8 +2,8 @@ import '../lib/isolate.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseRoleMarkdown } from '../../cli/index.mjs';
-import { getRole, removeRole, saveRole } from '../../core/prompts/index.mjs';
+import { formatList, parseRoleMarkdown, runCli } from '../../cli/index.mjs';
+import { getRole, listRoles, removeRole, saveRole } from '../../core/prompts/index.mjs';
 import { initThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, updateThread } from '../../core/threads/index.mjs';
 import { withTmp } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -37,11 +37,57 @@ await withTmp('hbus-role-isolate-', async (tmp) => {
   const saved = saveRole({ ...parsed });
   const reloaded = getRole('refactorer', { cwd: repo });
   const updatedWithoutIsolate = saveRole({ id: 'refactorer', name: '重构专家 v2', role: parsed.role, dir: '.', type: 'codex', model: '', prompt: parsed.prompt });
+  const coderDef = getRole('coder', { cwd: repo });
+  const reviewerDef = getRole('reviewer', { cwd: repo });
   check(
-    'parseRoleMarkdown + saveRole preserves explicit isolate: true across import and partial edits',
-    parsed.isolate === true && saved.isolate === true && reloaded?.isolate === true && updatedWithoutIsolate?.isolate === true,
-    JSON.stringify({ parsed: parsed.isolate, saved: saved.isolate, reloaded: reloaded?.isolate, afterEdit: updatedWithoutIsolate?.isolate }),
+    'parseRoleMarkdown + saveRole preserves explicit isolate: true across import and partial edits, and computes defaultIsolate truth',
+    parsed.isolate === true &&
+      saved.isolate === true &&
+      reloaded?.isolate === true &&
+      reloaded?.defaultIsolate === true &&
+      updatedWithoutIsolate?.isolate === true &&
+      updatedWithoutIsolate?.defaultIsolate === true &&
+      coderDef?.defaultIsolate === true &&
+      reviewerDef?.defaultIsolate === false,
+    JSON.stringify({
+      parsed: parsed.isolate,
+      saved: saved.isolate,
+      reloaded: reloaded?.defaultIsolate,
+      afterEdit: updatedWithoutIsolate?.defaultIsolate,
+      coder: coderDef?.defaultIsolate,
+      reviewer: reviewerDef?.defaultIsolate,
+    }),
   );
+
+  const listText = formatList({ clis: ['codex'], roles: listRoles({ cwd: repo }) });
+  let roleHelpOut = '';
+  const helpCode = await runCli(['role', '--help'], {
+    out: (s) => {
+      roleHelpOut += `${s}\n`;
+    },
+    err: () => {},
+  });
+  check(
+    'formatList surfaces [默认隔离] for isolated roles and hbus role --help documents explicit isolate: false reset',
+    listText.includes('refactorer') &&
+      /refactorer[^\n]*\[默认隔离\]/.test(listText) &&
+      /coder[^\n]*\[默认隔离\]/.test(listText) &&
+      !/reviewer[^\n]*\[默认隔离\]/.test(listText) &&
+      helpCode === 0 &&
+      roleHelpOut.includes('isolate: false'),
+    JSON.stringify({ helpCode, hasIsolateFalseHelp: roleHelpOut.includes('isolate: false'), listExcerpt: listText.slice(0, 400) }),
+  );
+
+  const disabledParsed = parseRoleMarkdown(mdText.replace('isolate: true', 'isolate: false'), { filePath: '/tmp/refactorer.md' });
+  const disabledSaved = saveRole({ ...disabledParsed });
+  const disabledReloaded = getRole('refactorer', { cwd: repo });
+  check(
+    'explicit isolate: false resets custom role defaultIsolate back to false',
+    disabledParsed.isolate === null && disabledSaved.isolate === null && disabledReloaded?.defaultIsolate === false,
+    JSON.stringify({ parsed: disabledParsed.isolate, saved: disabledSaved.isolate, reloaded: disabledReloaded?.defaultIsolate }),
+  );
+  // Restore isolate: true for the worktree resolution checks below
+  saveRole({ ...parsed });
 
   const isoTh = await resolveThread({ cwd: repo, topic: 'refactor-run', cli: 'codex', role: 'refactorer' });
   const directTh = await resolveThread({ cwd: repo, topic: 'discuss-first', cli: 'codex', role: 'reviewer' });

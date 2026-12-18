@@ -310,7 +310,8 @@ async function runRoleCli({ rest, flags, io, print }) {
   if (sub === 'list') {
     const res = await withDaemon((c) => c.call('role.list', { cwd, ...callerMeta() }));
     const lines = res.roles.flatMap((r) => {
-      const head = `  - ${r.id.padEnd(12)} ${r.name} [${r.source}] (${r.type || 'auto'}): ${r.role}`;
+      const isoTag = r.defaultIsolate || r.isolate === true ? ' [默认隔离]' : '';
+      const head = `  - ${r.id.padEnd(12)} ${r.name} [${r.source}] (${r.type || 'auto'})${isoTag}: ${r.role}`;
       return r.cautions ? [head, `      派活注意: ${r.cautions}`] : [head];
     });
     print(res, `角色列表 (${res.roles.length}):\n${lines.join('\n')}`);
@@ -320,8 +321,9 @@ async function runRoleCli({ rest, flags, io, print }) {
     const id = rest[1] || flags.id;
     if (!id) return fail('请指定要查看的角色 id，例如: hbus role show reviewer');
     const res = await withDaemon((c) => c.call('role.get', { id: String(id), cwd, ...callerMeta() }));
+    const isoLine = `\n隔离模式: ${res.defaultIsolate || res.isolate === true ? '默认进入 Git 隔离工作树' : '默认直通主目录'}`;
     const cautionLine = res.cautions ? `\n派活注意: ${res.cautions}` : '';
-    print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}${cautionLine}\n\n${res.prompt}`);
+    print(res, `# ${res.name} (${res.id}) [${res.source}]\n${res.role}${isoLine}${cautionLine}\n\n${res.prompt}`);
     return 0;
   }
   if (sub === 'add' || sub === 'save' || sub === 'edit') {
