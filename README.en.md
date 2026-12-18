@@ -95,16 +95,16 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.347" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.15.0" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.3.0-rc.2" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.352" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.16.1" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.3.0-rc.4" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.5.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/kimi-dark.svg" /><img src="assets/badges/kimi-light.svg" height="31" alt="Kimi Code v2.10.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.8" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.8.9" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.50" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.1.113" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.40.2" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.2.1" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.41.1" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
@@ -125,16 +125,16 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 <!-- BEGIN:CLI_MATRIX -->
 | CLI | Tool | Recommended Version | Recommended Install | Login |
 | --- | --- | --- | --- | --- |
-| `claude` | Claude Code | `2.1.347` (adapter `0.117.1`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.117.1 @anthropic-ai/claude-code@2.1.347` | `claude auth login` |
-| `codex` | Codex | `2.15.0` | `npm install -g @agentclientprotocol/codex-acp@2.15.0` (add `@openai/codex` for official login) | `codex login` |
-| `dsh` | DeepSeek Harness | `0.3.0-rc.2` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.2` | `dsh` |
+| `claude` | Claude Code | `2.1.352` (adapter `0.118.1`) | `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 @anthropic-ai/claude-code@2.1.352` | `claude auth login` |
+| `codex` | Codex | `2.16.1` | `npm install -g @agentclientprotocol/codex-acp@2.16.1` (add `@openai/codex` for official login) | `codex login` |
+| `dsh` | DeepSeek Harness | `0.3.0-rc.4` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` | `dsh` |
 | `agy` | Antigravity | `1.5.9` | Install via official Google Antigravity client (override path via `AGY_BIN`) | `agy` |
 | `kimi` | Kimi Code | `2.10.1` | `npm install -g @moonshot-ai/kimi-code@2.10.1` | `kimi login` |
-| `mcode` | MiniMax Code | `0.8.8` | `npm install -g @minimax-ai/code@0.8.8` | `mcode login` |
+| `mcode` | MiniMax Code | `0.8.9` | `npm install -g @minimax-ai/code@0.8.9` | `mcode login` |
 | `grok` | Grok Build | `1.0.50` | Install standalone binary from xAI Grok Build (override path via `GROK_BIN`) | `grok login` |
 | `stepcode` | Step Code | `0.1.9` | Install standalone `step` binary from StepFun (override path via `STEP_BIN`) | `step login` |
-| `qoder` | Qoder | `1.1.113` | `npm install -g @qoder-ai/qodercli@1.1.113` | `qodercli login` |
-| `doubao` | Doubao CLI | `2.40.2` | `npm install -g @bytedance/doubao-cli@2.40.2` (Requires npm `postinstall` scripts to download the native runtime) | `doubao login` |
+| `qoder` | Qoder | `1.2.1` | `npm install -g @qoder-ai/qodercli@1.2.1` | `qodercli login` |
+| `doubao` | Doubao CLI | `2.41.1` | `npm install -g @bytedance/doubao-cli@2.41.1` (Requires npm `postinstall` scripts to download the native runtime) | `doubao login` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
 <!-- END:CLI_MATRIX -->

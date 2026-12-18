@@ -93,7 +93,7 @@
       "packages": [
         {
           "name": "@minimax-ai/code",
-          "version": "0.8.8"
+          "version": "0.8.9"
         }
       ],
       "nodeModuleDirs": [
@@ -208,7 +208,7 @@
       "packages": [
         {
           "name": "@deepseek-ai/dsh",
-          "version": "0.3.0-rc.2"
+          "version": "0.3.0-rc.4"
         }
       ],
       "verified": {
@@ -380,12 +380,12 @@
       "packages": [
         {
           "name": "@agentclientprotocol/claude-agent-acp",
-          "version": "0.117.1",
+          "version": "0.118.1",
           "role": "adapter"
         },
         {
           "name": "@anthropic-ai/claude-code",
-          "version": "2.1.347"
+          "version": "2.1.352"
         }
       ],
       "verified": {
@@ -475,7 +475,7 @@
       "packages": [
         {
           "name": "@agentclientprotocol/codex-acp",
-          "version": "2.15.0",
+          "version": "2.16.1",
           "role": "adapter"
         }
       ],
@@ -863,7 +863,7 @@
       "packages": [
         {
           "name": "@qoder-ai/qodercli",
-          "version": "1.1.113"
+          "version": "1.2.1"
         }
       ],
       "verified": {
@@ -1166,7 +1166,7 @@
       "packages": [
         {
           "name": "@bytedance/doubao-cli",
-          "version": "2.40.2"
+          "version": "2.41.1"
         }
       ],
       "install": {
