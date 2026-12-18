@@ -1,11 +1,12 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { gitExec } from './git.mjs';
-import { resolveInside } from './paths.mjs';
+import { gitExec, isPathInCone, normalizeScopeDirs } from './git.mjs';
+import { relativeInside, resolveInside } from './paths.mjs';
 
 const DEFAULT_RULES = ['.env', '.env.*'];
 const MAX_CONFIG_FILE_BYTES = 1 * 1024 * 1024;
 const COPY_TIMEOUT_MS = 2_500;
+const SCAN_BATCH_SIZE = 200;
 
 const HARD_BLACKLIST_DIRS = new Set([
   'node_modules',
@@ -35,11 +36,22 @@ const HARD_BLACKLIST_DIRS = new Set([
   '.nyc_output',
 ]);
 
-function hasBlacklistedSegment(relPath) {
-  const segs = String(relPath ?? '')
-    .replace(/\\/g, '/')
-    .split('/')
-    .filter(Boolean);
+function stripScopePrefix(relPath, cleanScope) {
+  const norm = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleanScope || cleanScope.length === 0) return norm;
+  const cmp = process.platform === 'win32' ? norm.toLowerCase() : norm;
+  for (const sd of cleanScope) {
+    const sdCmp = process.platform === 'win32' ? sd.toLowerCase() : sd;
+    if (cmp === sdCmp) return '';
+    if (cmp.startsWith(`${sdCmp}/`)) return norm.slice(sd.length + 1);
+  }
+  return norm;
+}
+
+function hasBlacklistedSegment(relPath, cleanScope = null) {
+  const tail = stripScopePrefix(relPath, cleanScope);
+  if (!tail) return false;
+  const segs = tail.split('/').filter(Boolean);
   return segs.some((s) => HARD_BLACKLIST_DIRS.has(s.toLowerCase()));
 }
 
@@ -109,9 +121,9 @@ function matchesIncludeRules(relPath, rules) {
   return matched;
 }
 
-function collectFilesInDir(repoRoot, relDir, out, deadline, budget) {
+function collectFilesInDir(repoRoot, relDir, out, deadline, budget, cleanScope = null) {
   if (Date.now() > deadline || budget.left <= 0) return;
-  if (hasBlacklistedSegment(relDir)) return;
+  if (hasBlacklistedSegment(relDir, cleanScope)) return;
   let absDir;
   try {
     absDir = resolveInside(repoRoot, relDir);
@@ -128,9 +140,9 @@ function collectFilesInDir(repoRoot, relDir, out, deadline, budget) {
     if (Date.now() > deadline || budget.left <= 0) return;
     budget.left -= 1;
     const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
-    if (hasBlacklistedSegment(childRel)) continue;
+    if (hasBlacklistedSegment(childRel, cleanScope)) continue;
     if (ent.isDirectory()) {
-      collectFilesInDir(repoRoot, childRel, out, deadline, budget);
+      collectFilesInDir(repoRoot, childRel, out, deadline, budget, cleanScope);
     } else if (ent.isFile() || ent.isSymbolicLink()) {
       out.push(childRel);
     }
@@ -146,7 +158,71 @@ function lstatExists(p) {
   }
 }
 
-export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = COPY_TIMEOUT_MS } = {}) {
+function diskRelInRepo(repoRoot, rel) {
+  if (!rel) return '';
+  try {
+    const full = join(repoRoot, rel);
+    const st = lstatSync(full);
+    if (st.isSymbolicLink()) return rel;
+    const canon = relativeInside(repoRoot, full);
+    return canon === '.' ? '' : canon;
+  } catch {
+    return null;
+  }
+}
+
+function collectConeScanPaths(repoRoot, cleanScope) {
+  const normKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const ancestors = [''];
+  const ancSeen = new Set(['']);
+  for (const dir of cleanScope) {
+    const parts = dir.split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const anc = parts.slice(0, i).join('/');
+      const key = normKey(anc);
+      if (!ancSeen.has(key)) {
+        ancSeen.add(key);
+        ancestors.push(anc);
+      }
+    }
+  }
+
+  const scanPaths = [];
+  const seen = new Set();
+  const addPath = (p) => {
+    if (!p || hasBlacklistedSegment(p, cleanScope)) return;
+    const key = normKey(p);
+    if (seen.has(key)) return;
+    seen.add(key);
+    scanPaths.push(p);
+  };
+
+  for (const anc of ancestors) {
+    const exactAnc = anc ? diskRelInRepo(repoRoot, anc) : '';
+    if (exactAnc === null) continue;
+    const ancAbs = exactAnc ? join(repoRoot, exactAnc) : repoRoot;
+    let entries;
+    try {
+      entries = readdirSync(ancAbs, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const ent of entries) {
+      if (ent.name === '.git' || ent.isDirectory()) continue;
+      const rel = exactAnc ? `${exactAnc}/${ent.name}` : ent.name;
+      addPath(rel);
+    }
+  }
+
+  for (const sd of cleanScope) {
+    const diskSd = diskRelInRepo(repoRoot, sd);
+    if (diskSd) addPath(diskSd);
+  }
+
+  return scanPaths;
+}
+
+export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = COPY_TIMEOUT_MS, scopeDirs = null } = {}) {
   const copied = [];
   const warnings = [];
   const deadline = Date.now() + timeoutMs;
@@ -166,23 +242,55 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
   const rules = compileIncludeRules(ruleLines);
   if (!rules.length) return { copied, warnings };
 
-  const ignoredRes = await gitExec(
-    ['--no-optional-locks', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
-    { cwd: repoRoot, timeoutMs, allowFail: true },
-  );
-  if (ignoredRes.code !== 0) {
-    warnings.push(`扫描忽略配置文件失败: ${String(ignoredRes.stderr || 'unknown error').trim().slice(0, 160)}`);
-    return { copied, warnings };
+  const cleanScope = normalizeScopeDirs(scopeDirs);
+  const isScoped = cleanScope.length > 0;
+  const rawEntries = [];
+
+  if (!isScoped) {
+    const ignoredRes = await gitExec(
+      ['--no-optional-locks', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'],
+      { cwd: repoRoot, timeoutMs, allowFail: true },
+    );
+    if (ignoredRes.code !== 0) {
+      warnings.push(
+        `扫描忽略配置文件失败: ${String(ignoredRes.stderr || ignoredRes.error?.message || 'unknown error').trim().slice(0, 160)}`,
+      );
+      return { copied, warnings };
+    }
+    for (const item of ignoredRes.stdout.split('\0').filter(Boolean)) rawEntries.push(item);
+  } else {
+    const scanPaths = collectConeScanPaths(repoRoot, cleanScope);
+    if (scanPaths.length === 0) return { copied, warnings };
+    for (let i = 0; i < scanPaths.length; i += SCAN_BATCH_SIZE) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        warnings.push('扫描忽略配置文件超时，已跳过剩余项');
+        break;
+      }
+      const batch = scanPaths.slice(i, i + SCAN_BATCH_SIZE);
+      const ignoredRes = await gitExec(
+        ['--no-optional-locks', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', ...batch],
+        { cwd: repoRoot, env: { GIT_LITERAL_PATHSPECS: '1' }, timeoutMs: remainingMs, allowFail: true },
+      );
+      if (ignoredRes.code !== 0) {
+        warnings.push(
+          `扫描忽略配置文件失败: ${String(ignoredRes.stderr || ignoredRes.error?.message || 'unknown error').trim().slice(0, 160)}`,
+        );
+        return { copied, warnings };
+      }
+      for (const item of ignoredRes.stdout.split('\0').filter(Boolean)) rawEntries.push(item);
+    }
   }
 
   const directFiles = [];
   const ignoredDirs = [];
-  for (const raw of ignoredRes.stdout.split('\0').filter(Boolean)) {
+  for (const raw of rawEntries) {
     const clean = raw.replace(/\\/g, '/');
+    if (isScoped && !isPathInCone(clean, cleanScope)) continue;
     if (clean.endsWith('/')) {
       const dirRel = clean.replace(/\/+$/, '');
-      if (!hasBlacklistedSegment(dirRel)) ignoredDirs.push(dirRel);
-    } else if (!hasBlacklistedSegment(clean)) {
+      if (!hasBlacklistedSegment(dirRel, cleanScope)) ignoredDirs.push(dirRel);
+    } else if (!hasBlacklistedSegment(clean, cleanScope)) {
       directFiles.push(clean);
     }
   }
@@ -195,7 +303,7 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
       break;
     }
     const perDirDeadline = Math.min(deadline, Date.now() + 400);
-    collectFilesInDir(repoRoot, dirRel, candidateFiles, perDirDeadline, { left: 1000 });
+    collectFilesInDir(repoRoot, dirRel, candidateFiles, perDirDeadline, { left: 1000 }, cleanScope);
   }
 
   for (const rel of candidateFiles) {
@@ -203,7 +311,7 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
       warnings.push('拷贝忽略配置文件超时，已跳过剩余项');
       break;
     }
-    if (hasBlacklistedSegment(rel)) continue;
+    if (hasBlacklistedSegment(rel, cleanScope)) continue;
     if (!matchesIncludeRules(rel, rules)) continue;
     try {
       const safeSrc = resolveInside(repoRoot, rel);
