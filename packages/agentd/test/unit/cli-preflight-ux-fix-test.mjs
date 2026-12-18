@@ -73,14 +73,19 @@ try {
     }
     const stepWanted = wantedBinaries().filter((b) => b.name === 'step');
     const verifiedVer = stepWanted[0].version;
+    const probed = [];
     const det = detectBinaries(stepWanted, [{ label: 'PATH', path: pathDir }], {
       env: { STEP_BIN: customBin },
-      readVersion: (f) => (f === pathBin ? verifiedVer : '9.9.9'),
+      readVersion: (f) => {
+        probed.push(f);
+        return f === pathBin ? verifiedVer : '9.9.9';
+      },
     });
     check(
-      'detectBinaries honors explicit STEP_BIN override over verified-version binary in PATH',
-      det.step.dir === customBin && det.step.source === 'STEP_BIN' && det.step.version === '9.9.9',
-      JSON.stringify(det.step),
+      'detectBinaries honors explicit STEP_BIN override over verified-version binary in PATH without probing fallback binaries',
+      det.step.dir === customBin && det.step.source === 'STEP_BIN' && det.step.version === '9.9.9' &&
+        probed.length === 1 && probed[0] === customBin,
+      JSON.stringify({ step: det.step, probed }),
     );
   }
 

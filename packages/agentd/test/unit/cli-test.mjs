@@ -1047,6 +1047,15 @@ await withTmp('hbus-doc-meta-', (docDir) => {
     code2 === 1 && typeof waitDoc?.reason === 'string' && waitDoc.reason.length > 0 && out2.length === 1 && !out2.join('\n').includes('"ok"'),
     `code=${code2} out=${JSON.stringify(out2).slice(0, 200)} err=${JSON.stringify(err2).slice(0, 120)}`,
   );
+
+  const out3 = [];
+  const err3 = [];
+  const code3 = await runCli(['help', 'nosuchtopic', '--help', '--json'], { out: (s) => out3.push(s), err: (s) => err3.push(s) });
+  check(
+    'JSON mode skips fallback error JSON when a non-zero command wrote both stderr and stdout, while preserving stderr',
+    code3 === 2 && out3.length === 1 && !out3[0].includes('"ok": false') && err3.some((line) => line.includes('未知帮助主题')),
+    `code=${code3} outLen=${out3.length} err=${JSON.stringify(err3)}`,
+  );
 }
 
 console.log(process.exitCode ? '\n=> ✗ CLI TESTS BROKEN' : '\n=> ✓ CLI TESTS OK');

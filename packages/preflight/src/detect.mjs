@@ -148,8 +148,10 @@ export function detectBinaries(wanted, dirs, { env = process.env, readVersion = 
     };
     const envKey = binaryEnvKey(w.name);
     if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey, { explicit: true });
-    for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
-      for (const file of findBinaries(d.path, w.name, platform)) push(file, d.label);
+    if (!found.length) {
+      for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
+        for (const file of findBinaries(d.path, w.name, platform)) push(file, d.label);
+      }
     }
     out[w.name] = summarizeDetected(w, found);
   }

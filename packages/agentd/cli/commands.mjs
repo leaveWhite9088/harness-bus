@@ -49,6 +49,7 @@ export async function runCli(
   } catch (err) {
     if (!asJson) throw err;
     if (!wroteOut) trackedIo.out(JSON.stringify({ ok: false, error: { message: err?.message ?? String(err) } }, null, 2));
+    else io.err(err?.message ?? String(err));
     return 1;
   }
   if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
@@ -81,8 +82,21 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   const asJson = Boolean(flags.json);
   if (!asJson) return dispatchCliInner(positionals, flags, unknownShortFlags, io);
   const errors = [];
-  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, { ...io, err: (s) => errors.push(String(s)) });
-  if (code !== 0 && errors.length) io.out(JSON.stringify({ ok: false, error: { message: errors.join('\n') } }, null, 2));
+  let wroteOut = false;
+  const tracked = {
+    ...io,
+    out: (s) => {
+      wroteOut = true;
+      io.out(s);
+    },
+    err: (s) => errors.push(String(s)),
+  };
+  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, tracked);
+  if (code !== 0 && !wroteOut && errors.length) {
+    io.out(JSON.stringify({ ok: false, error: { message: errors.join('\n') } }, null, 2));
+  } else if (errors.length) {
+    for (const line of errors) io.err(line);
+  }
   return code;
 }
 
