@@ -117,8 +117,15 @@ export function computeStats({
   const recentLimit = Math.max(1, Math.min(Number(limit) || 20, 100));
 
   const rawRows = workspace === '__none__' ? [] : readAllReceipts(workspace || null);
+  const cliByAgent = new Map();
+  const modelByAgent = new Map();
   const filtered = [];
   for (const r of rawRows) {
+    const agentKey = String(r.agent || '');
+    if (agentKey) {
+      if (r.cli && String(r.cli) !== 'unknown') cliByAgent.set(agentKey, String(r.cli));
+      if (r.model) modelByAgent.set(agentKey, String(r.model));
+    }
     if (targetAgent && r.agent !== targetAgent) continue;
     const tsMs = Date.parse(r.ts || '');
     if (cutoff !== null && (!Number.isFinite(tsMs) || tsMs < cutoff)) continue;
@@ -140,8 +147,9 @@ export function computeStats({
     const thMeta = threadsByKey.get(agent) ?? null;
     const sepAt = agent.indexOf('~');
     const topic = r.topic ?? thMeta?.topic ?? (sepAt >= 0 ? agent.slice(sepAt + 1) : agent);
-    const cli = String(r.cli || thMeta?.type || inferCliFromTopic(topic) || 'unknown');
-    const model = r.model || thMeta?.model || null;
+    const rawCli = r.cli && String(r.cli) !== 'unknown' ? String(r.cli) : null;
+    const cli = String(rawCli || thMeta?.type || cliByAgent.get(agent) || inferCliFromTopic(topic) || 'unknown');
+    const model = r.model || thMeta?.model || thMeta?.provider?.model || modelByAgent.get(agent) || null;
     const status = String(r.status || 'done');
     const durationMs = nonNegNum(r.durationMs);
     const toolCalls = nonNegNum(r.toolCalls) ?? 0;
@@ -190,11 +198,21 @@ export function computeStats({
 
   const byCli = [...cliMap.entries()]
     .map(([cli, bucket]) => ({ cli, ...finalizeBucket(bucket) }))
-    .sort((a, b) => b.total - a.total || b.tokens.total - a.tokens.total || a.cli.localeCompare(b.cli));
+    .sort((a, b) => {
+      const aUnk = a.cli === 'unknown' ? 1 : 0;
+      const bUnk = b.cli === 'unknown' ? 1 : 0;
+      if (aUnk !== bUnk) return aUnk - bUnk;
+      return b.total - a.total || b.tokens.total - a.tokens.total || a.cli.localeCompare(b.cli);
+    });
 
   const byModel = [...modelMap.values()]
     .map(({ model, cli, bucket }) => ({ model, cli, ...finalizeBucket(bucket) }))
-    .sort((a, b) => b.total - a.total || b.tokens.total - a.tokens.total || a.model.localeCompare(b.model))
+    .sort((a, b) => {
+      const aEmpty = a.model === '(未记录)' ? 1 : 0;
+      const bEmpty = b.model === '(未记录)' ? 1 : 0;
+      if (aEmpty !== bEmpty) return aEmpty - bEmpty;
+      return b.total - a.total || b.tokens.total - a.tokens.total || a.model.localeCompare(b.model);
+    })
     .slice(0, 20);
 
   const byWorkspace = [...wsMap.values()]

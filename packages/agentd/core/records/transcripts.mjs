@@ -6,7 +6,7 @@ const safe = (s) => String(s).replace(/[^A-Za-z0-9._~-]/g, '_');
 const dirFor = (instance) => workspacePath(instance, 'transcripts', safe(instanceIdOf(instance)));
 const fileFor = (instance, sessionId) => join(dirFor(instance), `${safe(sessionId)}.jsonl`);
 
-export function findJobSession(instance, jobId) {
+export function findJobSessionInfo(instance, jobId) {
   try {
     const dir = dirFor(instance);
     const files = readdirSync(dir)
@@ -14,12 +14,31 @@ export function findJobSession(instance, jobId) {
       .map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs }))
       .sort((a, b) => b.t - a.t)
       .slice(0, 8);
+    const needle = `"jobId":"${jobId}"`;
     for (const { f } of files) {
-      if (readFileSync(join(dir, f), 'utf8').includes(`"jobId":"${jobId}"`)) return f.slice(0, -'.jsonl'.length);
+      const content = readFileSync(join(dir, f), 'utf8');
+      if (!content.includes(needle)) continue;
+      let model = null;
+      for (const line of content.split('\n')) {
+        if (!line.includes(needle)) continue;
+        try {
+          const rec = JSON.parse(line);
+          if (rec?.jobId === jobId && typeof rec.model === 'string' && rec.model.trim()) {
+            model = rec.model.trim();
+            break;
+          }
+        } catch {
+        }
+      }
+      return { sessionId: f.slice(0, -'.jsonl'.length), model };
     }
   } catch {
   }
   return null;
+}
+
+export function findJobSession(instance, jobId) {
+  return findJobSessionInfo(instance, jobId)?.sessionId ?? null;
 }
 
 export function appendEntry(instance, sessionId, entry) {

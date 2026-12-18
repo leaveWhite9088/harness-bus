@@ -1031,13 +1031,14 @@ export function formatStats(report) {
     : '(当前回执未包含 Token 用量)';
   lines.push(`Token: ${tokLine}`);
 
+  const cliLabel = (c) => (c && c !== 'unknown' ? c : '历史未记录');
   const byCli = report?.byCli ?? [];
   if (byCli.length) {
     lines.push('', '按 CLI 统计:');
     lines.push(`  ${padDisplay('CLI', 12)} ${padDisplay('次数', 6)} ${padDisplay('成功率', 8)} ${padDisplay('平均耗时', 10)} ${padDisplay('P95', 10)} Token`);
     for (const row of byCli) {
       lines.push(
-        `  ${padDisplay(row.cli, 12)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatRate(row.successRate), 8)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${padDisplay(formatDuration(row.p95DurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
+        `  ${padDisplay(cliLabel(row.cli), 12)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatRate(row.successRate), 8)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${padDisplay(formatDuration(row.p95DurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
       );
     }
   }
@@ -1048,7 +1049,7 @@ export function formatStats(report) {
     lines.push(`  ${padDisplay('模型', 30)} ${padDisplay('CLI', 10)} ${padDisplay('次数', 6)} ${padDisplay('平均耗时', 10)} Token`);
     for (const row of byModel.slice(0, 10)) {
       lines.push(
-        `  ${padDisplay(row.model, 30)} ${padDisplay(row.cli, 10)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
+        `  ${padDisplay(row.model === '(未记录)' ? '未记录模型' : row.model, 30)} ${padDisplay(cliLabel(row.cli), 10)} ${padDisplay(String(row.total), 6)} ${padDisplay(formatDuration(row.avgDurationMs), 10)} ${formatTokenCount(row.tokens?.total)}`,
       );
     }
   }
@@ -1062,7 +1063,7 @@ export function formatStats(report) {
       const dur = r.durationMs != null ? formatDuration(r.durationMs) : '-';
       const tokText = r.tokens?.total ? ` ${formatTokenCount(r.tokens.total)}tok` : '';
       const promptText = r.prompt ? ` — ${oneLineClip(r.prompt, 64)}` : '';
-      lines.push(`  ${mark} [${ts}] ${r.cli}/${r.topic} (${dur}${tokText})${promptText}`);
+      lines.push(`  ${mark} [${ts}] ${cliLabel(r.cli)}/${r.topic} (${dur}${tokText})${promptText}`);
     }
   }
 

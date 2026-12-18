@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { workspaceDir } from '../../core/base/index.mjs';
 import { issueManagedToken, revokeManagedTokens } from '../../core/pool/index.mjs';
-import { appendReceipt, computeStats } from '../../core/records/index.mjs';
+import { appendEntry, appendReceipt, computeStats, journalStart, recordInterruptedJobs } from '../../core/records/index.mjs';
 import { listWorkspaces, resetThreadsForTest, resolveThread } from '../../core/threads/index.mjs';
 import { scopeArgs } from '../../daemon/guard.mjs';
 import { systemOps } from '../../daemon/ops/system.mjs';
@@ -166,6 +166,74 @@ try {
     'hbus stats rejects non-positive --days with exit code 2',
     badDays === 2 && errLines.some((l) => l.includes('无效天数')),
     JSON.stringify({ badDays, errLines }),
+  );
+
+  // Test recordInterruptedJobs recovering model + sessionId from transcript when journal had no model
+  const crashAgent = `${alphaWsId}~crash-recover-thread`;
+  const crashJobId = 'j-crash-model-1';
+  appendEntry(crashAgent, 'sess-crash-1', { role: 'user', jobId: crashJobId, model: 'recovered-from-transcript', text: 'do work' });
+  journalStart({ jobId: crashJobId, agent: crashAgent, project: alphaWsId, prompt: 'do work', cli: 'opencode', topic: 'crash-recover-thread' });
+  recordInterruptedJobs();
+
+  // Legacy unknown CLI sorting & sibling-receipt cli/model propagation (appended raw like pre-upgrade receipts.jsonl)
+  const legacyAgent = `${alphaWsId}~legacy-removed-thread`;
+  const siblingAgent = `${alphaWsId}~sibling-thread`;
+  const alphaFile = join(workspaceDir(alphaWsId), 'receipts.jsonl');
+  const legacyRows = [
+    ...Array.from({ length: 6 }, (_, i) => ({
+      ts: daysAgoIso(2),
+      eventId: `ev-leg-${i}`,
+      jobId: `j-leg-${i}`,
+      caller: 'user',
+      agent: legacyAgent,
+      status: 'done',
+      durationMs: 1000,
+      toolCalls: 1,
+      model: 'Legacy-Model',
+      prompt: 'legacy task',
+    })),
+    {
+      ts: daysAgoIso(1),
+      eventId: 'ev-sib-1',
+      jobId: 'j-sib-1',
+      caller: 'user',
+      agent: siblingAgent,
+      cli: 'pi',
+      status: 'done',
+      durationMs: 1000,
+      toolCalls: 1,
+      model: 'sensenova-6.9-flash',
+      prompt: 'sibling ok',
+    },
+    {
+      ts: daysAgoIso(1),
+      eventId: 'ev-sib-2',
+      jobId: 'j-sib-2',
+      caller: 'user',
+      agent: siblingAgent,
+      status: 'interrupted',
+      durationMs: null,
+      toolCalls: 0,
+      model: null,
+      prompt: 'sibling interrupted',
+    },
+  ];
+  writeFileSync(alphaFile, `${legacyRows.map((r) => JSON.stringify(r)).join('\n')}\n`, { flag: 'a', encoding: 'utf8' });
+
+  const statsAfterLegacy = computeStats({ days: 7, threadsByKey, workspacesById, now });
+  const cliOrder = statsAfterLegacy.byCli.map((x) => x.cli);
+  const piRow = statsAfterLegacy.byCli.find((x) => x.cli === 'pi');
+  const legacyFmt = formatStats(statsAfterLegacy);
+  check(
+    'computeStats propagates sibling cli/model, pushes legacy unknown to bottom of byCli, recovers transcript model on crash, and renders Chinese label',
+    cliOrder[cliOrder.length - 1] === 'unknown' &&
+      cliOrder[0] !== 'unknown' &&
+      piRow?.total === 2 &&
+      statsAfterLegacy.byModel.some((x) => x.model === 'sensenova-6.9-flash' && x.cli === 'pi' && x.total === 2) &&
+      statsAfterLegacy.byModel.some((x) => x.model === 'recovered-from-transcript' && x.cli === 'opencode' && x.total === 1) &&
+      legacyFmt.includes('历史未记录') &&
+      !legacyFmt.includes('unknown'),
+    JSON.stringify({ cliOrder, byModel: statsAfterLegacy.byModel, hasUnknownText: legacyFmt.includes('unknown') }),
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

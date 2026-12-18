@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { buildDailyTrendChart, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
+import { buildDailyTrendChart, buildMonotoneAreaPath, buildMonotoneLinePath, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { WS_EXPANDED_KEY, readStorage, readWorkspaceExpanded, removeStorage, writeStorage, writeWorkspaceExpanded, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -935,4 +935,24 @@ test('buildDailyTrendChart handles single-day and multi-day data, stacked ratios
   assert.equal(multi.bars[2].donePct, 0);
   assert.equal(multi.bars[2].failedPct, 0);
   assert.equal(multi.bars[2].durationText, '—');
+
+  // Monotone area/line curve geometry stays bounded without overshooting
+  assert.equal(multi.hasFailed, true);
+  assert.equal(multi.hasGap, true);
+  assert.equal(multi.totalLinePath.startsWith('M '), true);
+  assert.equal(multi.totalAreaPath.endsWith(' Z'), true);
+  assert.equal(multi.doneLinePath.startsWith('M '), true);
+  assert.equal(single.bars[0].xPct, 50);
+  assert.equal(single.totalAreaPath, '');
+  assert.equal(buildMonotoneLinePath([]), '');
+  assert.equal(buildMonotoneAreaPath([{ x: 50, y: 20 }]), '');
+  const spikePath = buildMonotoneLinePath([
+    { x: 10, y: 100 },
+    { x: 30, y: 10 },
+    { x: 50, y: 100 },
+    { x: 70, y: 0 },
+  ]);
+  const yCoords = [...spikePath.matchAll(/(?:[ML]|C\s+[\d.]+\s+([\d.]+),\s+[\d.]+\s+([\d.]+),)\s*[\d.]+\s+([\d.]+)/g)]
+    .flatMap((m) => m.slice(1).filter(Boolean).map(Number));
+  assert.equal(yCoords.length > 0 && yCoords.every((y) => y >= 0 && y <= 100), true);
 });

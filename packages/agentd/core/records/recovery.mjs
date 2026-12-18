@@ -1,6 +1,6 @@
 import { initJournal, interruptedOf, reconcileJournal } from './journal.mjs';
 import { appendReceipt } from './receipts.mjs';
-import { appendEntry, findJobSession } from './transcripts.mjs';
+import { appendEntry, findJobSessionInfo } from './transcripts.mjs';
 
 export function initRecords() {
   initJournal();
@@ -10,15 +10,17 @@ export function recordInterruptedJobs() {
   const lostJobs = reconcileJournal();
   for (const j of lostJobs) {
     const error = 'the daemon stopped while this task was queued or running; the executor may have done part of it';
+    const jobInfo = findJobSessionInfo(j.agent, j.jobId);
+    const sid = jobInfo?.sessionId ?? null;
+    const taskMeta = !j.model && jobInfo?.model ? { ...j, model: jobInfo.model } : j;
     appendReceipt(
       j.agent,
-      { sessionId: null, metrics: { jobId: j.jobId, outcome: 'interrupted', error, health: 'error', attention: [{ code: 'interrupted', severity: 'error', source: 'system', text: error }] } },
+      { sessionId: sid, metrics: { jobId: j.jobId, outcome: 'interrupted', error, health: 'error', attention: [{ code: 'interrupted', severity: 'error', source: 'system', text: error }] } },
       j.prompt,
       null,
-      j,
+      taskMeta,
     );
     // The executor's own conversation must say so too: without this the person sees their message and then nothing.
-    const sid = findJobSession(j.agent, j.jobId);
     if (sid) {
       appendEntry(j.agent, sid, {
         role: 'error',
