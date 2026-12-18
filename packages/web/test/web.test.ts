@@ -3,9 +3,9 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
-import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
+import { WS_EXPANDED_KEY, readStorage, readWorkspaceExpanded, removeStorage, writeStorage, writeWorkspaceExpanded, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
 import type { Item, ModelCatalog, ThreadItem } from '../src/lib/types.ts';
 
@@ -670,5 +670,166 @@ test('isFinishedEphemeral and filterWorkspaceGroups fold finished ephemeral thre
   assert.deepEqual(
     activeFiltered.map((ws) => [ws.id, ws.threads.map((t) => t.id)]),
     [['ws1', ['run-codex-busy', 'run-codex-queue']]],
+  );
+});
+
+test('workspace expanded persistence safely handles corrupt JSON, non-boolean entries, and failing storage', () => {
+  const backing = new Map<string, string>();
+  const mock: StorageLike = {
+    getItem: (k) => backing.get(k) ?? null,
+    setItem: (k, v) => { backing.set(k, v); },
+    removeItem: (k) => { backing.delete(k); },
+  };
+
+  assert.deepEqual(readWorkspaceExpanded(mock), {});
+
+  assert.equal(writeWorkspaceExpanded({ ws1: false, ws2: true }, mock), true);
+  assert.equal(backing.get(WS_EXPANDED_KEY), JSON.stringify({ ws1: false, ws2: true }));
+  assert.deepEqual(readWorkspaceExpanded(mock), { ws1: false, ws2: true });
+
+  // Corrupt JSON or non-plain-object values safely fall back to {}
+  for (const invalid of ['{broken', 'null', '[]', '123', '"ws1"', 'true']) {
+    backing.set(WS_EXPANDED_KEY, invalid);
+    assert.deepEqual(readWorkspaceExpanded(mock), {});
+  }
+
+  // Dirty entries inside an object are stripped while valid booleans survive
+  backing.set(
+    WS_EXPANDED_KEY,
+    JSON.stringify({ ws1: true, ws2: false, ws3: 'yes', ws4: 1, ws5: null, '': true }),
+  );
+  assert.deepEqual(readWorkspaceExpanded(mock), { ws1: true, ws2: false });
+
+  // Throwing or null storage never throws
+  const broken: StorageLike = {
+    getItem: () => { throw new Error('SecurityError'); },
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => { throw new Error('SecurityError'); },
+  };
+  assert.deepEqual(readWorkspaceExpanded(broken), {});
+  assert.equal(writeWorkspaceExpanded({ ws1: true }, broken), false);
+  assert.deepEqual(readWorkspaceExpanded(null), {});
+  assert.equal(writeWorkspaceExpanded({ ws1: true }, null), false);
+});
+
+test('resolveWorkspaceExpandedMap applies explicit overrides, smart defaults, first-visible fallback, and non-destructive search expansion', () => {
+  const mkThread = (wsId: string, id: string, extra: Partial<ThreadItem> = {}): ThreadItem =>
+    ({
+      key: `${wsId}~${id}`,
+      id,
+      workspaceId: wsId,
+      workspaceRoot: `/${wsId}`,
+      workspaceLabel: wsId,
+      topic: id,
+      ephemeral: false,
+      type: 'codex',
+      dir: '.',
+      cwd: `/${wsId}`,
+      role: null,
+      model: 'gpt-5',
+      preferModel: null,
+      sessionId: null,
+      alive: false,
+      busy: false,
+      waiting: 0,
+      ...extra,
+    }) as ThreadItem;
+
+  const wsIdleA = { id: 'ws-a', root: '/a', label: 'a', threads: [mkThread('ws-a', 't1')] };
+  const wsIdleB = { id: 'ws-b', root: '/b', label: 'b', threads: [mkThread('ws-b', 't2')] };
+  const wsIdleC = { id: 'ws-c', root: '/c', label: 'c', threads: [mkThread('ws-c', 't3')] };
+  const wsBusy = { id: 'ws-busy', root: '/busy', label: 'busy', threads: [mkThread('ws-busy', 'run', { busy: true })] };
+  const wsQueued = { id: 'ws-queue', root: '/queue', label: 'queue', threads: [mkThread('ws-queue', 'wait', { waiting: 2 })] };
+
+  assert.deepEqual(resolveWorkspaceExpandedMap([]), {});
+
+  // All idle and no selection -> only first visible workspace (index 0) defaults to expanded
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsIdleB, wsIdleC], { saved: {}, selectedKey: '' }),
+    { 'ws-a': true, 'ws-b': false, 'ws-c': false },
+  );
+
+  // Stale saved record for a non-visible workspace does not suppress first-visible fallback
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsIdleB], { saved: { 'ws-deleted': true }, selectedKey: null }),
+    { 'ws-a': true, 'ws-b': false },
+  );
+
+  // Active (busy / queued) and selected workspaces expand by default; idle index-0 stays collapsed
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsBusy, wsQueued, wsIdleB, wsIdleC], {
+      saved: {},
+      selectedKey: 'ws-b~t2',
+    }),
+    { 'ws-a': false, 'ws-busy': true, 'ws-queue': true, 'ws-b': true, 'ws-c': false },
+  );
+
+  // Explicit false overrides busy, queued, selected, and index-0 fallback without popping open other idle workspaces
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsBusy, wsQueued, wsIdleB], {
+      saved: { 'ws-busy': false, 'ws-queue': false, 'ws-b': false },
+      selectedKey: 'ws-b~t2',
+    }),
+    { 'ws-a': false, 'ws-busy': false, 'ws-queue': false, 'ws-b': false },
+  );
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsIdleB], {
+      saved: { 'ws-a': false },
+      selectedKey: '',
+    }),
+    { 'ws-a': false, 'ws-b': false },
+  );
+
+  // Explicit true keeps an idle history workspace expanded and suppresses index-0 fallback
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsIdleA, wsIdleB, wsIdleC], {
+      saved: { 'ws-c': true },
+      selectedKey: '',
+    }),
+    { 'ws-a': false, 'ws-b': false, 'ws-c': true },
+  );
+
+  // Prototype keys (e.g. toString) are never treated as saved overrides
+  const wsProto = { id: 'toString', root: '/proto', label: 'proto', threads: [mkThread('toString', 't0')] };
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([wsProto, wsBusy], { saved: {}, selectedKey: '' }),
+    { toString: false, 'ws-busy': true },
+  );
+
+  // Full lifecycle: explicit toggles persist only clicked dirs, search/filter expands transiently without polluting saved state
+  const backing = new Map<string, string>();
+  const mock: StorageLike = {
+    getItem: (k) => backing.get(k) ?? null,
+    setItem: (k, v) => { backing.set(k, v); },
+    removeItem: (k) => { backing.delete(k); },
+  };
+  const workspaces = [wsIdleA, wsBusy, wsIdleB];
+
+  // Initial default: only ws-busy is expanded
+  let saved = readWorkspaceExpanded(mock);
+  let resolved = resolveWorkspaceExpandedMap(workspaces, { saved, selectedKey: '' });
+  assert.deepEqual(resolved, { 'ws-a': false, 'ws-busy': true, 'ws-b': false });
+
+  // User clicks ws-busy to collapse and ws-b to expand; ws-a remains unrecorded
+  saved = { ...saved, 'ws-busy': !resolved['ws-busy'] };
+  writeWorkspaceExpanded(saved, mock);
+  saved = { ...saved, 'ws-b': !resolved['ws-b'] };
+  writeWorkspaceExpanded(saved, mock);
+  assert.deepEqual(readWorkspaceExpanded(mock), { 'ws-busy': false, 'ws-b': true });
+
+  // Search / filter mode forces all matched workspaces open without touching saved preferences
+  const savedBeforeSearch = backing.get(WS_EXPANDED_KEY);
+  const frozenSaved = Object.freeze({ ...readWorkspaceExpanded(mock) });
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap(workspaces, { saved: frozenSaved, selectedKey: '', forceExpandAll: true }),
+    { 'ws-a': true, 'ws-busy': true, 'ws-b': true },
+  );
+  assert.equal(backing.get(WS_EXPANDED_KEY), savedBeforeSearch);
+
+  // Clearing search / returning to 'all' immediately restores persisted preferences, while new active dirs auto-expand
+  const reloaded = readWorkspaceExpanded(mock);
+  assert.deepEqual(
+    resolveWorkspaceExpandedMap([...workspaces, wsQueued], { saved: reloaded, selectedKey: '', forceExpandAll: false }),
+    { 'ws-a': false, 'ws-busy': false, 'ws-b': true, 'ws-queue': true },
   );
 });

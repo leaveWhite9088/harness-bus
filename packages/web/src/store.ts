@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { readStorage, writeStorage } from '@/lib/storage';
+import { readStorage, readWorkspaceExpanded, writeStorage, writeWorkspaceExpanded } from '@/lib/storage';
 import {
   applyTheme,
   nextToggledTheme,
@@ -45,6 +45,8 @@ interface UiState {
   syncSystemTheme: () => void;
   widths: Widths;
   setWidth: (k: keyof Widths, v: number | null) => void;
+  wsExpanded: Record<string, boolean>;
+  setWsExpanded: (wsId: string, expanded: boolean) => void;
   activity: Record<string, Activity>;
   setActivity: (key: string, a: Activity | null) => void;
   clearActivity: () => void;
@@ -86,6 +88,15 @@ export const useUi = create<UiState>((set, get) => ({
       writeStorage('widths', JSON.stringify(widths));
       return { widths };
     }),
+  wsExpanded: readWorkspaceExpanded(),
+  setWsExpanded: (wsId, expanded) => {
+    if (!wsId) return;
+    set((s) => {
+      const wsExpanded = { ...s.wsExpanded, [wsId]: expanded };
+      writeWorkspaceExpanded(wsExpanded);
+      return { wsExpanded };
+    });
+  },
   activity: {},
   setActivity: (key, a) => set((s) => ({ activity: updateMap(s.activity, key, a) })),
   clearActivity: () => set({ activity: {} }),

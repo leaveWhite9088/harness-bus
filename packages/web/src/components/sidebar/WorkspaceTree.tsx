@@ -9,6 +9,7 @@ import {
   formatIsolationBadge,
   formatModelWithEffort,
   isFinishedEphemeral,
+  resolveWorkspaceExpandedMap,
   shortAgo,
   threadEffort,
   type WorkspaceFilterMode,
@@ -30,9 +31,10 @@ export function WorkspaceTree() {
   const select = useUi((s) => s.select);
   const conn = useUi((s) => s.conn);
   const sideWidth = useUi((s) => s.widths.side);
+  const wsExpanded = useUi((s) => s.wsExpanded);
+  const setWsExpanded = useUi((s) => s.setWsExpanded);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<WorkspaceFilterMode>('all');
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [showFinishedEphemeral, setShowFinishedEphemeral] = useState(false);
 
   const workspaces = data?.workspaces;
@@ -40,6 +42,7 @@ export function WorkspaceTree() {
   const totalThreads = threads?.length ?? 0;
   const activeCount = (threads ?? []).filter((t) => t.busy || t.waiting > 0).length;
   const hasQuery = Boolean(query.trim());
+  const forceExpandAll = hasQuery || filter !== 'all';
   const foldableEphemeralCount = useMemo(
     () => (threads ?? []).filter((t) => isFinishedEphemeral(t) && t.key !== sel).length,
     [threads, sel],
@@ -55,13 +58,20 @@ export function WorkspaceTree() {
     [workspaces, query, filter, showFinishedEphemeral, sel],
   );
 
-  const toggleWs = (id: string) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const expandedMap = useMemo(
+    () =>
+      resolveWorkspaceExpandedMap(filtered, {
+        saved: wsExpanded,
+        selectedKey: sel,
+        forceExpandAll,
+      }),
+    [filtered, wsExpanded, sel, forceExpandAll],
+  );
+
+  const toggleWs = (id: string, currentlyExpanded: boolean) => {
+    if (forceExpandAll) return;
+    setWsExpanded(id, !currentlyExpanded);
+  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -158,13 +168,14 @@ export function WorkspaceTree() {
         ) : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
             {filtered.map((ws) => {
-              const isCollapsed = !hasQuery && filter === 'all' && collapsed.has(ws.id);
+              const isCollapsed = !expandedMap[ws.id];
               const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
                 <section key={ws.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
                   <button
                     type="button"
-                    onClick={() => toggleWs(ws.id)}
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleWs(ws.id, !isCollapsed)}
                     title={ws.root}
                     className="group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink"
                   >

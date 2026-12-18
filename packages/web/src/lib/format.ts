@@ -420,3 +420,46 @@ export function filterWorkspaceGroups(
     })
     .filter((ws) => ws.threads.length > 0);
 }
+
+export interface WorkspaceExpandedOptions {
+  saved?: Record<string, boolean>;
+  selectedKey?: string | null;
+  forceExpandAll?: boolean;
+}
+
+export function resolveWorkspaceExpandedMap(
+  workspaces: WorkspaceGroup[],
+  options: WorkspaceExpandedOptions = {},
+): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  if (workspaces.length === 0) return result;
+  if (options.forceExpandAll) {
+    for (const ws of workspaces) result[ws.id] = true;
+    return result;
+  }
+
+  const saved = options.saved ?? {};
+  const selectedKey = options.selectedKey || null;
+  let hasExplicitExpanded = false;
+  let hasSmartHit = false;
+
+  for (const ws of workspaces) {
+    const hasSelected = Boolean(selectedKey) && ws.threads.some((t) => t.key === selectedKey);
+    const hasActive = ws.threads.some((t) => t.busy || t.waiting > 0);
+    if (hasSelected || hasActive) hasSmartHit = true;
+
+    if (Object.hasOwn(saved, ws.id)) {
+      const expanded = Boolean(saved[ws.id]);
+      result[ws.id] = expanded;
+      if (expanded) hasExplicitExpanded = true;
+    } else {
+      result[ws.id] = hasSelected || hasActive;
+    }
+  }
+
+  if (!hasExplicitExpanded && !hasSmartHit && !Object.hasOwn(saved, workspaces[0].id)) {
+    result[workspaces[0].id] = true;
+  }
+
+  return result;
+}
