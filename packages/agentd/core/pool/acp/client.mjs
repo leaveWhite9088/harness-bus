@@ -110,7 +110,7 @@ export class AcpClient {
   prompt(text, opts = {}) { return this.startPrompt(text, opts).done; }
   setProgressSink(fn) { this.tracker.sink = fn; }
   _untilQuiet(run, idleMs) { return waitUntilQuiet(this, run, idleMs); }
-  _finishRun(run) { return this.runs.finish(run, (r) => this._metrics(r)); }
+  _finishRun(run) { return this.runs.finish(run, (r) => this._metrics(r), { recordRecent: !this._disposed }); }
   _metrics(run) { return runMetrics(this, run); }
   _modelName(value) { return modelName(this, value); }
   tail(jobId) {
@@ -201,10 +201,18 @@ export class AcpClient {
   }
 
   _beginRun(jobId, opts = {}) {
+    const rawProv = typeof this.spec?.provider === 'function' ? this.spec.provider() : (this.spec?.provider ?? null);
+    const providerId =
+      rawProv && typeof rawProv === 'object'
+        ? (rawProv.id ? String(rawProv.id) : null)
+        : typeof rawProv === 'string' && rawProv.trim()
+          ? rawProv.trim()
+          : null;
     const run = this.runs.begin(jobId, {
       sessionId: this.sessionId,
       model: this.currentModel(),
       effort: this.currentEffort() ?? this.preferEffort ?? null,
+      providerId,
       callDepth: opts.callDepth ?? 1,
       callChain: opts.callChain ?? null,
     });

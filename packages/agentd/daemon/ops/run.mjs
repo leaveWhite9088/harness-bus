@@ -59,9 +59,10 @@ function tailSnapshot(a, jobId, mode = 'summary') {
   const snapMetrics = { model: snap.model ?? snap.metrics?.model, effort: snap.effort ?? snap.metrics?.effort };
   const resolvedModel = effectiveModelOf(a, { metrics: snapMetrics, fallback: found?.th?.model, provider: found?.th?.provider });
   const resolvedEffort = effectiveEffortOf(a, { metrics: snapMetrics, fallback: found?.th?.effort });
-  const resolvedProviderId = providerIdOf(a, found?.th);
+  const { providerId: snapProviderId, ...snapRest } = snap;
+  const resolvedProviderId = snapProviderId !== undefined ? snapProviderId : providerIdOf(a, found?.th);
   const base = {
-    ...snap,
+    ...snapRest,
     thread: a.name,
     agent: a.name,
     cli: a.type ?? null,
@@ -665,7 +666,7 @@ export function runOps(_ctx) {
               const outcome = snap.metrics?.outcome ?? null;
               const errMsg = snap.metrics?.error ?? null;
               const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
-              const waitProv = providerIdOf(owner, threads.findThreadByKey(owner.name)?.th ?? null);
+              const waitProv = snap.providerId ?? null;
               const authHint = failed && !hasAuthHint(errMsg) ? formatAuthHint(owner.type, errMsg, authHintOpts(owner.type, waitProv)) : null;
               const ownerView = threads.findThreadByKey(owner.name) ? threads.getThreadView(owner.name) : null;
               const waitIso = ownerView?.isolation

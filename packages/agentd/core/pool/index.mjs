@@ -19,6 +19,7 @@ export {
   assertProcessLimit,
   ensureProcessSlot,
   findJobOwner,
+  forgetJobsForThread,
   forgetJobsForWorkspace,
   getAgent,
   hasInflightJob,

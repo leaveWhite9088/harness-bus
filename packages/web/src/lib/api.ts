@@ -12,8 +12,12 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
     headers,
     body: hasJsonBody ? JSON.stringify(body ?? {}) : body !== undefined ? JSON.stringify(body) : undefined,
   });
-  const data = (await r.json().catch(() => ({}))) as { error?: string };
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  const data = (await r.json().catch(() => ({}))) as { error?: string; code?: string };
+  if (!r.ok) {
+    const err = new Error(data.error || `HTTP ${r.status}`) as Error & { code?: string };
+    if (typeof data.code === 'string' && data.code) err.code = data.code;
+    throw err;
+  }
   return data as T;
 }
 

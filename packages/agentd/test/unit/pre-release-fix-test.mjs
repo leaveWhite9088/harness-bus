@@ -3,12 +3,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDriver } from '@harness-bus/drivers';
-import { formatFanoutResult, formatPs, formatRunResult, formatTail, runCli } from '../../cli/index.mjs';
+import { formatFanoutResult, formatPs, formatRunResult, formatTail, installSkills, runCli, uninstallSkills } from '../../cli/index.mjs';
 import { buildInitOnboarding } from '../../cli/lifecycle.mjs';
+import { lookupJobOwner, pool } from '../../core/pool/index.mjs';
 import { removeProvider, saveProvider } from '../../core/providers/index.mjs';
 import {
   diffThreadWorktree,
   finishThreadIsolationTurn,
+  getThreadView,
   initThreads,
   listWorkspaces,
   removeThread,
@@ -19,7 +21,7 @@ import {
 } from '../../core/threads/index.mjs';
 import { runOps } from '../../daemon/ops/run.mjs';
 import { threadOps } from '../../daemon/ops/threads.mjs';
-import { parseJson, runHbus, withTmp } from '../lib/helpers.mjs';
+import { parseJson, runHbus, withEnv, withTmp } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
 
 console.log('\n=== pre-release safety & UX fix regressions ===\n');
@@ -66,10 +68,12 @@ await withTmp('hbus-pre-release-fix-', async (tmp) => {
 
   const tOps = threadOps({ idleInstanceMs: 60_000 });
   let blockedErr = '';
+  let blockedCode = '';
   try {
     await tOps['thread.remove']({ thread: isoCoder.key });
   } catch (err) {
     blockedErr = err.message;
+    blockedCode = err.code ?? '';
   }
   const staleEmptyIso = await resolveThread({ cwd: repo, topic: 'stale-empty-cache', cli: 'codex', role: 'coder' });
   let staleRoomCwd = null;
@@ -88,13 +92,14 @@ await withTmp('hbus-pre-release-fix-', async (tmp) => {
   const diffStillAlive = await diffThreadWorktree(isoCoder.key, { includePatch: false });
   const forcedDel = await tOps['thread.remove']({ thread: isoCoder.key, force: true });
   check(
-    'thread.remove guards live un-absorbed worktree changes (even after stale empty lastDiff) unless force:true is passed',
+    'thread.remove guards live un-absorbed worktree changes (even after stale empty lastDiff) with structured WORKTREE_UNABSORBED code unless force:true is passed',
     /未收编成果/.test(blockedErr) &&
+      blockedCode === 'WORKTREE_UNABSORBED' &&
       /未收编成果/.test(staleBlockedErr) &&
       diffStillAlive.active === true &&
       forcedDel.removed === isoCoder.key &&
       !existsSync(roomCwd),
-    JSON.stringify({ blockedErr, staleBlockedErr, diffActive: diffStillAlive.active, forcedDel }),
+    JSON.stringify({ blockedErr, blockedCode, staleBlockedErr, diffActive: diffStillAlive.active, forcedDel }),
   );
 
   const directTh = await resolveThread({ cwd: repo, topic: 'discuss-then-code', cli: 'codex', role: 'reviewer' });
@@ -312,6 +317,157 @@ await withTmp('hbus-pre-release-fix-', async (tmp) => {
     'non-TTY diagnostic commands surface cached update notice for AI-first users',
     outBuf.includes('守护进程当前未运行') && errBuf.includes('9.9.9') && errBuf.includes('hbus upgrade'),
     JSON.stringify({ outBuf, errBuf }),
+  );
+
+  // 1. Stale jobId must not delete a recreated same-topic thread
+  const keeper = await resolveThread({ cwd: repo, topic: 'keep-ws-alive', cli: 'codex', role: 'reviewer' });
+  const recycled1 = await resolveThread({ cwd: repo, topic: 'recycled-topic', cli: 'codex', role: 'reviewer' });
+  const oldAgent = pool.get(recycled1.key);
+  const r1 = oldAgent.runs.begin('job-old-recycled-1', { sessionId: 's1', model: 'm1', providerId: null });
+  oldAgent.runs.finish(r1, () => ({ durationMs: 10, outcome: 'done' }));
+  await removeThread(recycled1.key);
+  const recycled2 = await resolveThread({ cwd: repo, topic: 'recycled-topic', cli: 'codex', role: 'reviewer' });
+  const rDisp = oldAgent.runs.begin('job-disposed-late', { sessionId: 's2', model: 'm1', providerId: null });
+  oldAgent.runs.finish(rDisp, () => ({ durationMs: 10, outcome: 'cancelled' }), { recordRecent: false });
+  let staleRmErr = '';
+  try {
+    await tOps['thread.remove']({ target: 'job-old-recycled-1', cwd: repo });
+  } catch (err) {
+    staleRmErr = err.message;
+  }
+  const lookupOld = lookupJobOwner('job-old-recycled-1');
+  const lookupDisp = lookupJobOwner('job-disposed-late');
+  check(
+    'removing a thread invalidates its recent job index and disposed agent late finish cannot re-pollute it',
+    recycled1.key === recycled2.key &&
+      lookupOld === null &&
+      lookupDisp === null &&
+      Boolean(staleRmErr) &&
+      Boolean(getThreadView(recycled2.key)) &&
+      Boolean(getThreadView(keeper.key)),
+    JSON.stringify({ staleRmErr, lookupOld: lookupOld?.threadKey ?? null, lookupDisp: lookupDisp?.threadKey ?? null }),
+  );
+
+  // 2. Historical job snapshots preserve their original providerId (including native null) after thread switches provider
+  saveProvider({
+    id: 'hist-a',
+    name: 'Hist A',
+    endpoints: { openai: 'https://hist-a.example.test/v1' },
+    apiKey: 'sk-test-hista-aaaa',
+    models: ['hist-m1'],
+    types: ['codex'],
+  });
+  saveProvider({
+    id: 'hist-b',
+    name: 'Hist B',
+    endpoints: { openai: 'https://hist-b.example.test/v1' },
+    apiKey: 'sk-test-histb-bbbb',
+    models: ['hist-m2'],
+    types: ['codex'],
+  });
+  const histTh = await resolveThread({ cwd: repo, topic: 'hist-prov', cli: 'codex', provider: 'hist-a', model: 'hist-m1', role: 'reviewer' });
+  const histAgent = pool.get(histTh.key);
+  const histRunA = histAgent.runs.begin('job-hist-a', { sessionId: 'sa', model: 'hist-m1', providerId: 'hist-a' });
+  histAgent.runs.finish(histRunA, () => ({ durationMs: 10, outcome: 'done' }));
+  const histRunNative = histAgent.runs.begin('job-hist-native', { sessionId: 'sn', model: 'native-m', providerId: null });
+  histAgent.runs.finish(histRunNative, () => ({ durationMs: 10, outcome: 'done' }));
+  await updateThread(histTh.key, { provider: 'hist-b', model: 'hist-m2' });
+  const tailHistA = await rOps.tail({ jobId: 'job-hist-a', mode: 'tools' });
+  const tailHistNative = await rOps.tail({ jobId: 'job-hist-native', mode: 'tools' });
+  const waitHistA = await rOps.wait({ jobIds: ['job-hist-a'], timeoutMs: 50 });
+  const waitHistNative = await rOps.wait({ jobIds: ['job-hist-native'], timeoutMs: 50 });
+  check(
+    'historical tail/wait preserve the providerId active during that run instead of adopting the thread current provider',
+    tailHistA?.providerId === 'hist-a' &&
+      tailHistNative?.providerId === undefined &&
+      waitHistA?.providerId === 'hist-a' &&
+      waitHistNative?.providerId === undefined,
+    JSON.stringify({ tailHistA: tailHistA?.providerId, tailHistNative: tailHistNative?.providerId, waitHistA: waitHistA?.providerId, waitHistNative: waitHistNative?.providerId }),
+  );
+  removeProvider('hist-a');
+  removeProvider('hist-b');
+
+  // 3. Default uninstall preserves user-owned files inside the skill directory
+  const uninstHome = join(tmp, 'safe-uninst-home');
+  mkdirSync(join(uninstHome, '.claude'), { recursive: true });
+  installSkills({ homeDir: uninstHome });
+  const userNote = join(uninstHome, '.claude', 'skills', 'harness-bus', 'my-notes', 'keep.md');
+  mkdirSync(join(uninstHome, '.claude', 'skills', 'harness-bus', 'my-notes'), { recursive: true });
+  writeFileSync(userNote, 'user owned content\n', 'utf8');
+  const safeRm1 = uninstallSkills({ homeDir: uninstHome, onlyTargets: ['claude'] })[0];
+  const safeRm2 = uninstallSkills({ homeDir: uninstHome, onlyTargets: ['claude'] })[0];
+  check(
+    'uninstallSkills deletes only Harness Bus managed files and preserves user-owned files inside the skill directory',
+    safeRm1?.removed === true &&
+      safeRm2?.removed === false &&
+      existsSync(userNote) &&
+      !existsSync(join(uninstHome, '.claude', 'skills', 'harness-bus', 'SKILL.md')) &&
+      !existsSync(join(uninstHome, '.claude', 'skills', 'harness-bus', 'references', 'custom.md')),
+    JSON.stringify({ safeRm1, safeRm2, noteExists: existsSync(userNote) }),
+  );
+
+  // 4. Newly created 16th named thread survives LRU eviction when all 15 existing named threads are protected
+  const lruRepo = join(tmp, 'lru-repo');
+  initGitRepo(lruRepo, { 'index.js': 'export const n = 1;\n' });
+  const protectedKeys = [];
+  for (let i = 1; i <= 15; i += 1) {
+    const t = await resolveThread({ cwd: lruRepo, topic: `busy-named-${i}`, cli: 'codex', role: 'reviewer' });
+    const a = pool.get(t.key);
+    if (a) a.runs.begin(`busy-named-job-${i}`, { sessionId: `s-${i}`, model: 'm1', providerId: null });
+    protectedKeys.push(t.key);
+  }
+  const sixteenth = await resolveThread({ cwd: lruRepo, topic: 'named-16-new', cli: 'codex', role: 'reviewer' });
+  const sixteenthView = getThreadView(sixteenth.key);
+  for (const k of protectedKeys) {
+    const a = pool.get(k);
+    if (a) a.runs.run = null;
+  }
+  check(
+    'newly created 16th named thread is protected during creation when 15 existing named threads are protected',
+    Boolean(sixteenth?.key) && sixteenthView?.topic === 'named-16-new',
+    JSON.stringify({ key: sixteenth?.key, topic: sixteenthView?.topic }),
+  );
+  for (const ws of listWorkspaces({ cwd: lruRepo })) {
+    for (const th of ws.threads) await removeThread(th.key);
+  }
+
+  // 5. Default CLI selection without explicit provider/model prefers natively env-ready CLI over channel-only CLI
+  const pickHome = join(tmp, 'pick-home');
+  const pickMods = join(pickHome, 'node_modules');
+  const pickBin = join(pickHome, 'bin');
+  mkdirSync(pickMods, { recursive: true });
+  mkdirSync(pickBin, { recursive: true });
+  for (const type of ['mcode', 'codex']) {
+    for (const pkg of getDriver(type).packages) {
+      mkdirSync(join(pickMods, pkg.name), { recursive: true });
+      writeFileSync(join(pickMods, pkg.name, 'package.json'), JSON.stringify({ name: pkg.name, version: pkg.version }));
+    }
+  }
+  saveProvider({
+    id: 'mcode-only-relay',
+    name: 'Mcode Only Relay',
+    endpoints: { openai: 'https://mcode-relay.example.test/v1' },
+    apiKey: 'sk-test-mcode-relay',
+    models: ['mcode-relay-m'],
+    types: ['mcode'],
+  });
+  const pickedNative = await withEnv(
+    {
+      AGENTD_NODE_MODULES: pickMods,
+      AGENTD_BIN_PATH: pickBin,
+      AGENTD_CLIS_FILE: join(pickHome, 'missing-clis.json'),
+      MINIMAX_API_KEY: '',
+      ANTHROPIC_API_KEY: '',
+      DEEPSEEK_API_KEY: '',
+      OPENAI_API_KEY: 'sk-test-native-codex',
+    },
+    () => resolveThread({ cwd: repo, topic: 'pick-native-over-channel' }),
+  );
+  removeProvider('mcode-only-relay');
+  check(
+    'default CLI selection without explicit provider/model prefers natively env-ready CLI over a channel-only CLI',
+    pickedNative.thread.type === 'codex' && pickedNative.thread.provider === null,
+    JSON.stringify({ type: pickedNative.thread.type, provider: pickedNative.thread.provider }),
   );
 
   for (const ws of listWorkspaces({ cwd: repo })) {

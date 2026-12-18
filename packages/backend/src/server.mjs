@@ -345,7 +345,7 @@ const server = http.createServer(async (req, res) => {
       err?.code === 'ECONNREFUSED' ||
       /agentd (?:connection )?(?:closed|disconnected|did not start|not running)|could not connect to agentd|timed out waiting for agentd/i.test(errMsg);
     const status = err?.status ?? (isDaemonConnErr ? 502 : 400);
-    json(res, status, { error: errMsg });
+    json(res, status, { error: errMsg, ...(typeof err?.code === 'string' && err.code ? { code: err.code } : {}) });
   }
 });
 

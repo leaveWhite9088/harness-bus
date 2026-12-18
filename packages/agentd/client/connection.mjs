@@ -100,7 +100,11 @@ export class AgentdClient {
       const { resolve, reject } = this.pending.get(msg.id);
       this.pending.delete(msg.id);
       if (msg.ok) resolve(msg.result);
-      else reject(new Error(msg.error ?? 'agentd error'));
+      else {
+        const err = new Error(msg.error ?? 'agentd error');
+        if (typeof msg.code === 'string' && msg.code) err.code = msg.code;
+        reject(err);
+      }
     }
   }
 

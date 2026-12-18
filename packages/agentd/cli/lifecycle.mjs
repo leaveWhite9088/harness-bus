@@ -508,7 +508,12 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         }
       }
     }
-    const { auth, ...preData } = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout });
+    const preParsed = parseJsonOr(pre.stdout, null);
+    const preflightError =
+      pre.status !== 0 || !preParsed || !Array.isArray(preParsed.rows)
+        ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim()
+        : null;
+    const { auth, ...preData } = preParsed && typeof preParsed === 'object' ? preParsed : { rows: [], raw: pre.stdout };
     const healthData = hRes ? parseJsonOr(hRes.stdout, { results: [], error: hRes.stderr || hRes.stdout || 'health check failed' }) : null;
     const authReport = auth ? (await collectAuthReport({ preflight: auth })).report : null;
     const skills = statusSkills();
@@ -517,6 +522,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       daemonRunning,
       ...(daemonInfo?.version ? { daemonVersion: daemonInfo.version } : {}),
       ...(daemonStale ? { daemonStale: true } : {}),
+      ...(preflightError ? { preflightError } : {}),
       preflight: preData,
       ...(healthData ? { health: healthData } : {}),
       ...(authReport ? { auth: authReport } : {}),
@@ -570,6 +576,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
     }
     const lines = [
       '=== Harness Bus Doctor ===',
+      ...(preflightError ? [`✗ 环境预检失败: ${preflightError}`] : []),
       `守护进程: ${
         !daemonRunning
           ? '未启动（按需自动拉起）'
@@ -590,6 +597,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         : []),
     ];
     print(payload, lines.join('\n'));
+    if (preflightError) return 1;
     if (healthData && ((healthData.results ?? []).some((r) => !r.skipped && !r.ok) || healthData.error)) {
       return 1;
     }

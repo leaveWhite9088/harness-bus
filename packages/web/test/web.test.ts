@@ -219,6 +219,25 @@ test('api helper sends X-Harness-Bus on every call and JSON content-type on POST
     assert.deepEqual(calls[i].init?.headers, headers);
     assert.equal(calls[i].init?.body, body);
   });
+
+  const origFetch2 = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'blocked', code: 'WORKTREE_UNABSORBED' }), {
+      status: 400,
+      headers: { 'content-type': 'application/json' },
+    })) as typeof fetch;
+  try {
+    let caught: (Error & { code?: string }) | null = null;
+    try {
+      await api('DELETE', '/api/threads/k');
+    } catch (e) {
+      caught = e as Error & { code?: string };
+    }
+    assert.equal(caught?.message, 'blocked');
+    assert.equal(caught?.code, 'WORKTREE_UNABSORBED');
+  } finally {
+    globalThis.fetch = origFetch2;
+  }
 });
 
 test('theme helpers parse saved mode, resolve system preference, and flip immediately on toggle', () => {

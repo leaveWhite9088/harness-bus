@@ -23,6 +23,14 @@ export function findRecentJob(jobId) {
   return jid ? (recentJobs.get(jid) ?? null) : null;
 }
 
+export function forgetRecentJobsForThread(threadKey) {
+  const key = String(threadKey ?? '').trim();
+  if (!key) return;
+  for (const [jid, rec] of recentJobs) {
+    if (rec.threadKey === key) recentJobs.delete(jid);
+  }
+}
+
 export function forgetRecentJobsForProject(projectId) {
   const prefix = `${projectId}${PROJECT_SEP}`;
   for (const [jid, rec] of recentJobs) {

@@ -533,6 +533,7 @@ try {
         const diffTrunc = await api4('GET', `/api/threads/${ekClean}/diff?maxDiffChars=20`);
         const diffFrac = await api4('GET', `/api/threads/${ekClean}/diff?maxDiffChars=0.5`);
 
+        const delGuard = await api4('DELETE', `/api/threads/${ekDiscard}`);
         const absClean = await api4('POST', `/api/threads/${ekClean}/absorb`);
         const absConflict = await api4('POST', `/api/threads/${ekConflict}/absorb`);
         const discActive = await api4('POST', `/api/threads/${ekDiscard}/discard`, { force: true });
@@ -541,10 +542,12 @@ try {
         const mainConflict = readFileSync(join(activeRepo, 'conflict.js'), 'utf8').replace(/\r\n/g, '\n');
 
         check(
-          'active worktree HTTP API supports diff/patch=0/truncation/fractional guard, clean & conflict absorb, active discard, and strict security headers',
+          'active worktree HTTP API supports diff/patch=0/truncation/fractional guard, WORKTREE_UNABSORBED delete code, clean & conflict absorb, active discard, and strict security headers',
           crossDiff.status === 403 &&
             badCtAbsorb.status === 415 &&
             badCtDiscard.status === 415 &&
+            delGuard.status === 400 &&
+            delGuard.body?.code === 'WORKTREE_UNABSORBED' &&
             diffFull.status === 200 &&
             diffFull.body?.active === true &&
             diffFull.body?.hasChanges === true &&

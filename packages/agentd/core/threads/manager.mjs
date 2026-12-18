@@ -10,6 +10,7 @@ import {
   cleanupRulesFile,
   effectiveEffortOf,
   effectiveModelOf,
+  forgetJobsForThread,
   forgetJobsForWorkspace,
   forgetProject as forgetPoolWorkspace,
   listInstances,
@@ -90,6 +91,7 @@ function touchThread(ws, th, now = new Date().toISOString()) {
 }
 
 function cleanupThreadState(key, type) {
+  forgetJobsForThread(key);
   unmarkEphemeral(key);
   forgetTranscriptsForInstance(key);
   cleanupInstanceProvider(key);
@@ -115,8 +117,9 @@ function releaseWorktreeResources(key, th) {
   }
 }
 
-function persistWorkspace(ws) {
+function persistWorkspace(ws, { protectId = null } = {}) {
   const busyIds = new Set();
+  if (protectId) busyIds.add(protectId);
   for (const t of ws.threads) {
     const k = keyOf(ws.id, t.id);
     const a = pool.get(k);
@@ -204,16 +207,16 @@ function normalizeProvider(provider, cli, model, existingProvider = null) {
   return inferProviderForModel(cli, model, existingProvider?.id ?? null);
 }
 
-function isCliLikelyReady(type) {
-  if (channelsForCli(type).length > 0) return true;
+function isCliLikelyReady(type, { allowChannel = false } = {}) {
+  if (allowChannel && channelsForCli(type).length > 0) return true;
   const envKeys = AGENTS[type]?.driver?.auth?.envKeys ?? [];
   return envKeys.some((k) => Boolean(String(process.env[k] ?? '').trim()));
 }
 
-function pickDefaultCli(installedSet = null) {
+function pickDefaultCli(installedSet = null, { allowChannel = false } = {}) {
   const installed = installedSet ?? new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
   const installedOrdered = DEFAULT_CLI_ORDER.filter((t) => installed.has(t));
-  const readyFirst = installedOrdered.find((t) => isCliLikelyReady(t));
+  const readyFirst = installedOrdered.find((t) => isCliLikelyReady(t, { allowChannel }));
   if (readyFirst) return readyFirst;
   if (installedOrdered.length) return installedOrdered[0];
   const avail = Object.keys(AGENTS);
@@ -572,16 +575,15 @@ export async function resolveThread({
       (roleDef.source !== 'builtin' || !installed || installed.size === 0 || installed.has(roleDef.type))
         ? roleDef.type
         : null;
-    const chosenCli = cli || roleCli || pickDefaultCli(installed);
-    if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
     const chosenModel = model || roleDef?.model || null;
+    const chosenCli = cli || roleCli || pickDefaultCli(installed, { allowChannel: Boolean(provider || chosenModel) });
+    if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
     const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
     const effectiveModel = chosenProvider ? null : chosenModel;
     const isoDecision = await decideIsolationMode({
       isolate,
       baseRef,
       role: roleDef?.id ?? null,
-      roleDef,
       cwd: targetCwd,
     });
 
@@ -623,7 +625,7 @@ export async function resolveThread({
     ws.threads.unshift(th);
     ws.updatedAt = now;
     registerThread(ws, th);
-    persistWorkspace(ws);
+    persistWorkspace(ws, { protectId: th.id });
     const key = keyOf(ws.id, th.id);
     const view = getThreadView(key);
     if (!cli && roleDef?.source === 'builtin' && roleDef.type && !roleCli && chosenCli !== roleDef.type) {
@@ -740,7 +742,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   touchThread(ws, th);
   persistWorkspace(ws);
   const view = getThreadView(key);
-  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole, nextRoleDef)) {
+  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole)) {
     view.directWriteNotice = `提示: 会话 "${th.topic || th.id}" 已绑定直通模式，切为写码角色 "${nextRole}" 后仍将直接修改主目录；如需工作树隔离请新建独立 --topic 会话。`;
   }
   return view;

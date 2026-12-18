@@ -247,24 +247,44 @@ export function uninstallSkills({ homeDir = homedir(), env, onlyTargets = null, 
       rows.push({ id: t.id, label: t.label, removed: false, customPreserved: false, action: 'not installed', skillFile: t.skillFile });
       continue;
     }
-    const cur = readTextSafe(t.customFile);
-    if (!purgeCustom && cur !== null && isCustomized(cur, starterNorm)) {
-      const managedFiles = [t.skillFile, t.routingFile, t.playbooksFile];
-      const hadManaged = managedFiles.some((f) => existsSync(f));
-      for (const f of managedFiles) rmSync(f, { force: true });
+    const officialFiles = [t.skillFile, t.routingFile, t.playbooksFile];
+    const hadOfficial = officialFiles.some((f) => existsSync(f));
+    const customExists = existsSync(t.customFile);
+    const cur = customExists ? readTextSafe(t.customFile) : null;
+    const preserveCustom = Boolean(!purgeCustom && customExists && (cur === null || isCustomized(cur, starterNorm)));
+
+    for (const f of officialFiles) {
+      if (existsSync(f)) rmSync(f, { force: true });
+    }
+    let removedCustom = false;
+    if (customExists && !preserveCustom) {
+      rmSync(t.customFile, { force: true });
+      removedCustom = true;
+    }
+    removeDirIfEmpty(join(t.skillDir, 'references'));
+    removeDirIfEmpty(t.skillDir);
+
+    const removed = hadOfficial || removedCustom;
+    if (preserveCustom) {
       rows.push({
         id: t.id,
         label: t.label,
-        removed: hadManaged,
+        removed,
         customPreserved: true,
-        action: hadManaged ? 'removed (kept custom.md)' : 'not installed (kept custom.md)',
+        action: removed ? 'removed (kept custom.md)' : 'not installed (kept custom.md)',
         skillFile: t.skillFile,
         customFile: t.customFile,
       });
       continue;
     }
-    rmSync(t.skillDir, { recursive: true, force: true });
-    rows.push({ id: t.id, label: t.label, removed: true, customPreserved: false, action: 'removed', skillFile: t.skillFile });
+    rows.push({
+      id: t.id,
+      label: t.label,
+      removed,
+      customPreserved: false,
+      action: removed ? 'removed' : 'not installed',
+      skillFile: t.skillFile,
+    });
   }
   return rows;
 }

@@ -1,6 +1,6 @@
 import { PROJECT_SEP } from '../base/index.mjs';
 import { CONFIG, log } from '../env/index.mjs';
-import { clearRecentJobs, findRecentJob, forgetRecentJobsForProject } from './support/index.mjs';
+import { clearRecentJobs, findRecentJob, forgetRecentJobsForProject, forgetRecentJobsForThread } from './support/index.mjs';
 
 export const pool = new Map();
 const inflightJobs = new Map();
@@ -13,6 +13,13 @@ export const untrackInflightJob = (jobId) => {
 };
 export const isJobInflight = (jobId) => Boolean(jobId && inflightJobs.has(String(jobId)));
 export const hasInflightJob = (inScope = null) => [...inflightJobs.values()].some((k) => !inScope || inScope(k));
+
+export function forgetJobsForThread(threadKey) {
+  const target = String(threadKey ?? '').trim();
+  if (!target) return;
+  for (const [jid, key] of inflightJobs) if (key === target) inflightJobs.delete(jid);
+  forgetRecentJobsForThread(target);
+}
 
 export function forgetJobsForWorkspace(workspaceId) {
   const prefix = `${workspaceId}${PROJECT_SEP}`;

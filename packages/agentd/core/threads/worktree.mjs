@@ -145,7 +145,7 @@ export async function decideIsolationMode({ isolate = null, baseRef = null, role
   if (isolate === false) {
     return { mode: 'direct', repo: null, baseRef: null };
   }
-  const shouldTryWorktree = explicitWorktree || Boolean(role && WRITE_ROLES.has(String(role).trim()));
+  const shouldTryWorktree = explicitWorktree || isWriteRole(role);
   if (!shouldTryWorktree) {
     return { mode: 'direct', repo: null, baseRef: null };
   }

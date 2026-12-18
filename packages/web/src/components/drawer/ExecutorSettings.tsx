@@ -177,8 +177,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       select('');
       await qc.invalidateQueries({ queryKey: ['threads'] });
     } catch (err) {
-      const msg = (err as Error).message || '';
-      if (!hasUnabsorbed && /未收编成果/.test(msg)) {
+      const apiErr = err as Error & { code?: string };
+      const msg = apiErr.message || '';
+      if (!hasUnabsorbed && apiErr.code === 'WORKTREE_UNABSORBED') {
         const confirmed = await confirm({
           title: `强制删除「${t.topic || t.id}」并丢弃未收编改动？`,
           description: `${msg}。确认强制删除将永久丢弃隔离房间中的未收编改动。`,

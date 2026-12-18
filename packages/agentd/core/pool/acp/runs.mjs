@@ -40,7 +40,7 @@ export class RunLog {
     return this.probe ? null : workspacePath(this.name, 'runs');
   }
 
-  begin(jobId, { sessionId, model, effort = null, callDepth = 1, callChain = null }) {
+  begin(jobId, { sessionId, model, effort = null, providerId = null, callDepth = 1, callChain = null }) {
     const runsDir = this._runsDir();
     const run = {
       jobId,
@@ -75,6 +75,7 @@ export class RunLog {
       sessionId,
       model,
       effort,
+      providerId: providerId ?? null,
       context: null,
       cost: null,
       tokens: null,
@@ -97,11 +98,11 @@ export class RunLog {
     return run;
   }
 
-  finish(run, metricsOf) {
+  finish(run, metricsOf, { recordRecent = true } = {}) {
     run.endedAt = Date.now();
     this.run = null;
     if (run.logFile) flushLogs(run.logFile);
-    noteFinishedJob(run.jobId, this.name, run.error ? (run.errorKind || 'error') : 'done');
+    if (recordRecent) noteFinishedJob(run.jobId, this.name, run.error ? (run.errorKind || 'error') : 'done');
     const metrics = metricsOf(run);
     // Fed only once per finished run, so a run is never its own baseline and repeated metric reads do not skew it.
     if (!run.error) {
@@ -131,6 +132,7 @@ export class RunLog {
       agent: run.agent,
       model: run.model ?? null,
       effort: run.effort ?? null,
+      providerId: run.providerId ?? null,
       running: !run.endedAt,
       elapsedMs: (run.endedAt ?? now) - run.startedAt,
       idleMs: !run.endedAt ? Math.max(0, now - (run.lastSignalAt ?? run.startedAt)) : 0,

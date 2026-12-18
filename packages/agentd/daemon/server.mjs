@@ -109,7 +109,14 @@ export function startServer({ ops, scopeArgs, pipe, port, host, endpointFile, in
         Promise.resolve()
           .then(() => op(scopeArgs(opName, msg.args ?? {}), sock))
           .then((result) => safeWrite(sock, { id: msg.id, ok: true, result }))
-          .catch((err) => safeWrite(sock, { id: msg.id, ok: false, error: err?.message ?? String(err) }));
+          .catch((err) =>
+            safeWrite(sock, {
+              id: msg.id,
+              ok: false,
+              error: err?.message ?? String(err),
+              ...(err?.code ? { code: String(err.code) } : {}),
+            }),
+          );
       },
       { maxLine: MAX_LINE, onOverflow: () => sock.destroy() },
     );

@@ -345,7 +345,7 @@ export async function executeTurn(client, jobId, text, opts) {
     throw refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true });
   }
   if (client._disposed || client._hardStopping || (client._shuttingDown && !client._stopPromise)) {
-    noteFinishedJob(jobId, client.name, 'cancelled');
+    if (!client._disposed) noteFinishedJob(jobId, client.name, 'cancelled');
     throw refusedWhileStopping(jobId);
   }
   if (client._stopPromise) {
@@ -354,7 +354,7 @@ export async function executeTurn(client, jobId, text, opts) {
       throw refusedRun(jobId, 'cancelled', 'cancelled before it started', { health: 'warn', text: 'the run was cancelled before it started', neverStarted: true });
     }
     if (client._disposed || client._hardStopping || client._shuttingDown) {
-      noteFinishedJob(jobId, client.name, 'cancelled');
+      if (!client._disposed) noteFinishedJob(jobId, client.name, 'cancelled');
       throw refusedWhileStopping(jobId);
     }
   }
