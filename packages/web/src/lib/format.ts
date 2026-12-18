@@ -1,4 +1,4 @@
-import type { ModelCatalog, ThreadIsolation, ThreadItem } from './types';
+import type { ModelCatalog, ThreadIsolation, ThreadItem, WorkspaceGroup } from './types';
 
 export function shortAgo(iso?: string | null, busy = false): string {
   if (busy) return 'now';
@@ -322,4 +322,39 @@ export function formatIsolationBadge(iso: ThreadIsolation | null | undefined): I
     title: parts.join(' · '),
     hasActiveRoom,
   };
+}
+
+export type WorkspaceFilterMode = 'all' | 'active';
+
+export function filterWorkspaceGroups(
+  workspaces: WorkspaceGroup[],
+  query: string,
+  filter: WorkspaceFilterMode = 'all',
+): WorkspaceGroup[] {
+  const q = query.trim().toLowerCase();
+  if (!q && filter === 'all') return workspaces;
+  return workspaces
+    .map((ws) => {
+      const wsHit = Boolean(q) && (ws.label.toLowerCase().includes(q) || ws.root.toLowerCase().includes(q));
+      const threads = ws.threads.filter((t) => {
+        if (filter === 'active' && !t.busy && !(t.waiting > 0)) return false;
+        if (!q || wsHit) return true;
+        const isoBadge = formatIsolationBadge(t.isolation);
+        return [
+          t.topic,
+          t.id,
+          t.type,
+          t.role,
+          t.model,
+          t.preferModel,
+          t.provider?.id,
+          t.provider?.model,
+          t.providerDetached?.providerId,
+          isoBadge?.label,
+          t.isolation?.mode,
+        ].some((v) => String(v ?? '').toLowerCase().includes(q));
+      });
+      return { ...ws, threads };
+    })
+    .filter((ws) => ws.threads.length > 0);
 }

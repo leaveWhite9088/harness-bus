@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, formatFileBytes, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -453,4 +453,64 @@ test('splitMiddleText and middleEllipsis preserve both ends of long ASCII, CJK, 
   assert.equal(cjkEllipsized.startsWith('核心支付'), true);
   assert.equal(cjkEllipsized.endsWith('会话记录'), true);
   assert.equal(cjkEllipsized.includes('…'), true);
+});
+
+test('filterWorkspaceGroups filters active threads strictly by busy/waiting and matches provider ids', () => {
+  const mk = (id: string, extra: Partial<ThreadItem> = {}): ThreadItem =>
+    ({
+      key: `ws~${id}`,
+      id,
+      workspaceId: 'ws',
+      workspaceRoot: '/repo',
+      workspaceLabel: 'repo',
+      topic: id,
+      ephemeral: false,
+      type: 'codex',
+      role: 'coder',
+      dir: '.',
+      model: 'gpt-5',
+      preferModel: null,
+      effort: null,
+      activeEffort: null,
+      busy: false,
+      waiting: 0,
+      alive: false,
+      unstable: false,
+      provider: null,
+      providerDetached: null,
+      isolation: null,
+      lastActiveAt: '2026-12-18T00:00:00Z',
+      ...extra,
+    }) as ThreadItem;
+
+  const groups = [
+    {
+      id: 'ws',
+      root: '/repo',
+      label: 'repo',
+      threads: [
+        mk('idle-native'),
+        mk('busy-relay', { busy: true, provider: { id: 'my-relay', model: 'm1' } }),
+        mk('queued-detached', { waiting: 1, providerDetached: { providerId: 'old-gw', reason: 'provider_removed', at: '2026-12-18T00:00:00Z' } }),
+      ],
+    },
+  ];
+
+  const activeOnly = filterWorkspaceGroups(groups, '', 'active');
+  assert.deepEqual(
+    activeOnly[0]?.threads.map((t) => t.id),
+    ['busy-relay', 'queued-detached'],
+  );
+
+  const byProvider = filterWorkspaceGroups(groups, 'my-relay', 'all');
+  assert.deepEqual(
+    byProvider[0]?.threads.map((t) => t.id),
+    ['busy-relay'],
+  );
+
+  const byDetachedProvider = filterWorkspaceGroups(groups, 'old-gw', 'active');
+  assert.deepEqual(
+    byDetachedProvider[0]?.threads.map((t) => t.id),
+    ['queued-detached'],
+  );
 });

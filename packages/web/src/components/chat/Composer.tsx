@@ -95,7 +95,13 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         ref={box}
         rows={1}
         value={text}
-        placeholder={creating ? '正在重置上下文，完成后即可发送…' : placeholder}
+        placeholder={
+          creating
+            ? '正在重置上下文，完成后即可发送…'
+            : busy
+              ? '当前执行中：发送将加入队列等待，或点击左侧停止按钮中断…'
+              : placeholder
+        }
         aria-label="消息"
         onChange={(e) => setThreadDraft(threadKey, e.target.value)}
         onKeyDown={(e) => {
@@ -116,8 +122,8 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         variant="primary"
         size="none"
         className="size-8 rounded-lg disabled:bg-hover disabled:text-muted disabled:opacity-100"
-        title={creating ? '正在重置上下文…' : sending ? '发送中…' : '发送'}
-        aria-label="发送"
+        title={creating ? '正在重置上下文…' : sending ? '发送中…' : busy ? '排队发送（当前任务完成后自动执行）' : '发送'}
+        aria-label={busy ? '排队发送' : '发送'}
         disabled={creating || sending || !text.trim()}
       >
         {creating || sending ? <Spinner /> : <ArrowUp className="size-4" />}

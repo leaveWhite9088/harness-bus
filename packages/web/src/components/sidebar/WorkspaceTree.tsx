@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Button, Dot, Empty, MiddleTruncate, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, formatIsolationBadge, shortAgo } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, filterWorkspaceGroups, formatIsolationBadge, shortAgo, type WorkspaceFilterMode } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -21,31 +21,14 @@ export function WorkspaceTree() {
   const select = useUi((s) => s.select);
   const conn = useUi((s) => s.conn);
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<WorkspaceFilterMode>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
   const workspaces = data?.workspaces;
   const totalThreads = data?.threads.length ?? 0;
   const activeCount = (data?.threads ?? []).filter((t) => t.busy || t.waiting > 0).length;
 
-  const filtered = useMemo(() => {
-    const list = workspaces ?? [];
-    const q = query.trim().toLowerCase();
-    if (!q) return list;
-    return list
-      .map((ws) => {
-        const wsHit = ws.label.toLowerCase().includes(q) || ws.root.toLowerCase().includes(q);
-        const threads = wsHit
-          ? ws.threads
-          : ws.threads.filter((t) => {
-              const isoBadge = formatIsolationBadge(t.isolation);
-              return [t.topic, t.id, t.type, t.role, t.model, t.preferModel, t.provider?.model, isoBadge?.label, t.isolation?.mode].some((v) =>
-                String(v ?? '').toLowerCase().includes(q),
-              );
-            });
-        return { ...ws, threads };
-      })
-      .filter((ws) => ws.threads.length > 0);
-  }, [workspaces, query]);
+  const filtered = useMemo(() => filterWorkspaceGroups(workspaces ?? [], query, filter), [workspaces, query, filter]);
 
   const toggleWs = (id: string) =>
     setCollapsed((prev) => {
@@ -76,9 +59,32 @@ export function WorkspaceTree() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索目录、会话或 CLI…"
+            placeholder="搜索目录、会话、渠道或 CLI…"
             className="field h-7.5 w-full pr-2 pl-7.5 text-[12px] text-ink"
           />
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-1" role="tablist" aria-label="会话筛选">
+          {(
+            [
+              ['all', '全部', totalThreads],
+              ['active', '运行中', activeCount],
+            ] as const
+          ).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={filter === id}
+              onClick={() => setFilter(id)}
+              className={cn(
+                'flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap',
+                filter === id ? 'nav-active font-medium' : 'nav-item text-muted',
+              )}
+            >
+              <span>{label}</span>
+              {count > 0 ? <span className="tabular-nums opacity-85">{count}</span> : null}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -104,6 +110,8 @@ export function WorkspaceTree() {
                   在任意原生客户端通过 <code className="font-mono">hbus run</code> 或 <code className="font-mono">hbus fanout</code> 派活后，各目录会话会自动展开在此处。
                 </div>
               </>
+            ) : !query.trim() && filter === 'active' ? (
+              <div>当前没有运行或排队中的会话</div>
             ) : (
               <div>未匹配到相关目录或会话</div>
             )}
@@ -111,7 +119,7 @@ export function WorkspaceTree() {
         ) : (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
             {filtered.map((ws) => {
-              const isCollapsed = !query.trim() && collapsed.has(ws.id);
+              const isCollapsed = !query.trim() && filter === 'all' && collapsed.has(ws.id);
               const wsActive = ws.threads.filter((t) => t.busy || t.waiting > 0).length;
               return (
                 <section key={ws.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-0.5">
