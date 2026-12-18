@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
-import { ISOLATION_TONE_CLASSES, comparisonPeers, formatIsolationBadge, sameRoom, threadLlm, took } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, comparisonPeers, formatIsolationBadge, sameRoom, threadEffort, threadLlm, took } from '@/lib/format';
 import type { ThreadAbsorbResponse, ThreadDiscardResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -45,6 +45,7 @@ export function ChatHeader() {
   const clearingQueue = clearingKey === thread.key;
 
   const llm = threadLlm(thread, catalog, providerName);
+  const effort = threadEffort(thread);
   const waitingCount = thread.waiting ?? 0;
 
   const retryInfo = thread.busy ? (live?.upstreamRetry ?? thread.activity?.upstreamRetry ?? null) : null;
@@ -241,7 +242,7 @@ export function ChatHeader() {
           <h1 className="m-0 flex min-w-0 max-w-[min(320px,52%)] shrink items-center text-[15px] font-semibold">
             <MiddleTruncate text={threadLabel} title={threadLabel} />
           </h1>
-          <Tag type={thread.type} llm={llm.text} faint={llm.faint} className="max-w-[min(260px,45%)] shrink-0" />
+          <Tag type={thread.type} llm={llm.text} effort={effort} faint={llm.faint} className="max-w-[min(280px,48%)] shrink-0" />
           {thread.role ? (
             <span className="shrink-0 rounded-md border border-line-2/80 bg-raised px-2 py-0.5 text-[12px] text-ink-2">{thread.role}</span>
           ) : null}

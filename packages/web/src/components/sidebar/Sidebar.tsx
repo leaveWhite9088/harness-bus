@@ -13,7 +13,7 @@ function StatusBar() {
   const { data } = useThreadsQuery();
   const l = data?.limits;
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] whitespace-nowrap text-muted">
+    <div className="flex min-w-0 items-center gap-1 text-[11px] whitespace-nowrap text-muted">
       <Dot state={conn === 'on' ? 'on' : conn === 'off' ? 'off' : 'busy'} className="size-1.5" />
       <span>{conn === 'on' ? '已连接' : conn === 'off' ? '未连接' : '连接中'}</span>
       {l ? (
@@ -60,7 +60,7 @@ export function Sidebar() {
         onReset={() => setWidth('side', null)}
       />
       <WorkspaceTree />
-      <div className="mt-auto flex min-w-0 items-center justify-between gap-2 border-t border-line px-3 py-2">
+      <div className="mt-auto flex min-w-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 border-t border-line px-2.5 py-2">
         <StatusBar />
         <div className="flex shrink-0 items-center gap-0.5">
           <IconButton

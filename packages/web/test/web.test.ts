@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadLlm, took } from '../src/lib/format.ts';
+import { compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, middleEllipsis, modelLabel, modelName, parseSize, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { readStorage, removeStorage, writeStorage, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -513,4 +513,38 @@ test('filterWorkspaceGroups filters active threads strictly by busy/waiting and 
     byDetachedProvider[0]?.threads.map((t) => t.id),
     ['queued-detached'],
   );
+
+  const withEffort = [
+    {
+      ...groups[0],
+      threads: [
+        mk('eff-xhigh', { activeEffort: 'xhigh', effort: 'high' }),
+        mk('eff-saved', { activeEffort: null, effort: 'low' }),
+        mk('eff-default', { activeEffort: 'default', effort: null }),
+      ],
+    },
+  ];
+  assert.deepEqual(
+    filterWorkspaceGroups(withEffort, 'xhigh', 'all')[0]?.threads.map((t) => t.id),
+    ['eff-xhigh'],
+  );
+  assert.equal(threadEffort(withEffort[0].threads[0]), 'xhigh');
+  assert.equal(threadEffort(withEffort[0].threads[1]), 'low');
+  assert.equal(threadEffort(withEffort[0].threads[2]), null);
+  assert.equal(formatModelWithEffort('gemini-4-neon', 'xhigh'), 'gemini-4-neon (xhigh)');
+  assert.equal(formatModelWithEffort('gpt-5', 'medium'), 'gpt-5 (medium)');
+  assert.equal(formatModelWithEffort('gpt-5', 'default'), 'gpt-5');
+  assert.equal(formatModelWithEffort('', 'low'), '(low)');
+});
+
+test('splitMiddleText snaps date/timestamp and model suffixes cleanly at wide and narrow budgets', () => {
+  const shortBench = 'b-sr-g4n-xhigh-1218-110143';
+  assert.deepEqual(splitMiddleText(shortBench, 10, 11), ['b-sr-g4n-xhigh-', '1218-110143']);
+  assert.deepEqual(splitMiddleText(shortBench, 10, 6), ['b-sr-g4n-xhigh-1218-', '110143']);
+
+  const longJudge = 'judge-silicon-rider-3366036e48ab-g4neon-1214-2039';
+  assert.deepEqual(splitMiddleText(longJudge, 10, 11), ['judge-silicon-rider-3366036e48ab-g4neon-', '1214-2039']);
+
+  assert.deepEqual(splitMiddleText('gemini-4-neon', 10, 9), ['gemini-4-', 'neon']);
+  assert.deepEqual(splitMiddleText('gemini-4-hydrogen', 10, 9), ['gemini-4-', 'hydrogen']);
 });

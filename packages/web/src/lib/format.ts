@@ -61,9 +61,12 @@ function charDisplayUnits(ch: string): number {
   return code > 0x2e7f ? 2 : 1;
 }
 
+const TAIL_SEPARATORS = new Set(['-', '_', '/', '.', ' ']);
+
 /**
  * Splits a long identifier into [head, tail] for responsive CSS middle-ellipsis:
  * head truncates with `…` while tail stays pinned on the right so both ends remain readable.
+ * Snaps cleanly to nearby delimiter boundaries so date/model suffixes are not sliced mid-token.
  * Returns null for short labels that do not benefit from splitting.
  */
 export function splitMiddleText(text: string, minUnits = 14, maxTailUnits = 9): [string, string] | null {
@@ -73,7 +76,8 @@ export function splitMiddleText(text: string, minUnits = 14, maxTailUnits = 9): 
   for (const ch of chars) totalUnits += charDisplayUnits(ch);
   if (totalUnits <= minUnits) return null;
 
-  const tailBudget = Math.min(maxTailUnits, Math.floor(totalUnits * 0.38));
+  const tailRatio = maxTailUnits >= 10 ? 0.44 : 0.38;
+  const tailBudget = Math.min(maxTailUnits, Math.floor(totalUnits * tailRatio));
   if (tailBudget < 3) return null;
 
   let tailUnits = 0;
@@ -83,6 +87,35 @@ export function splitMiddleText(text: string, minUnits = 14, maxTailUnits = 9): 
     if (tailUnits + u > tailBudget) break;
     tailUnits += u;
     splitIdx = i;
+  }
+  if (splitIdx <= 1 || splitIdx >= chars.length) return null;
+
+  // Avoid starting the pinned tail with a stray separator or 1-2 orphan chars adjacent to a separator.
+  if (TAIL_SEPARATORS.has(chars[splitIdx]) && splitIdx + 1 < chars.length && chars.length - (splitIdx + 1) >= 4) {
+    splitIdx += 1;
+  } else if (!TAIL_SEPARATORS.has(chars[splitIdx - 1])) {
+    let snapped = false;
+    for (let offset = 1; offset <= 2; offset += 1) {
+      const idx = splitIdx + offset;
+      if (idx + 1 < chars.length && TAIL_SEPARATORS.has(chars[idx]) && chars.length - (idx + 1) >= 4) {
+        splitIdx = idx + 1;
+        snapped = true;
+        break;
+      }
+    }
+    if (!snapped) {
+      let extraUnits = 0;
+      for (let offset = 1; offset <= 2; offset += 1) {
+        const prev = splitIdx - offset;
+        if (prev < 2) break;
+        extraUnits += charDisplayUnits(chars[prev]);
+        if (tailUnits + extraUnits > maxTailUnits) break;
+        if (TAIL_SEPARATORS.has(chars[prev - 1]) && totalUnits - (tailUnits + extraUnits) >= 4) {
+          splitIdx = prev;
+          break;
+        }
+      }
+    }
   }
   if (splitIdx <= 1 || splitIdx >= chars.length) return null;
   return [chars.slice(0, splitIdx).join(''), chars.slice(splitIdx).join('')];
@@ -130,6 +163,20 @@ export function modelName(catalog: ModelCatalog | undefined, value: string | nul
   if (!value) return null;
   const found = catalog?.models.find((m) => m.value === value);
   return found ? modelLabel(found.value, found.name) : (value.split(':')[2] ?? value);
+}
+
+export function threadEffort(t: Pick<ThreadItem, 'activeEffort' | 'effort'>): string | null {
+  const raw = String(t.activeEffort ?? t.effort ?? '').trim();
+  return raw && raw.toLowerCase() !== 'default' ? raw : null;
+}
+
+export function formatModelWithEffort(model: string | null | undefined, effort: string | null | undefined): string {
+  const m = String(model ?? '').trim();
+  const rawE = String(effort ?? '').trim();
+  const e = rawE && rawE.toLowerCase() !== 'default' ? rawE : '';
+  if (m && e) return `${m} (${e})`;
+  if (m) return m;
+  return e ? `(${e})` : '';
 }
 
 export function threadLlm(t: ThreadItem, catalog?: ModelCatalog, providerName?: (id: string) => string) {
@@ -347,6 +394,8 @@ export function filterWorkspaceGroups(
           t.role,
           t.model,
           t.preferModel,
+          t.activeEffort,
+          t.effort,
           t.provider?.id,
           t.provider?.model,
           t.providerDetached?.providerId,

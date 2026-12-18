@@ -120,8 +120,20 @@ export function Dot({ state = 'idle', className }: { state?: DotState; className
   );
 }
 
-export function MiddleTruncate({ text, title, className }: { text: string; title?: string; className?: string }) {
-  const parts = splitMiddleText(text);
+export function MiddleTruncate({
+  text,
+  title,
+  className,
+  minUnits,
+  maxTailUnits,
+}: {
+  text: string;
+  title?: string;
+  className?: string;
+  minUnits?: number;
+  maxTailUnits?: number;
+}) {
+  const parts = splitMiddleText(text, minUnits, maxTailUnits);
   if (!parts) {
     return (
       <span title={title ?? text} className={cn('inline-block min-w-0 max-w-full truncate align-bottom', className)}>
@@ -138,12 +150,28 @@ export function MiddleTruncate({ text, title, className }: { text: string; title
   );
 }
 
-export function Tag({ type, llm, faint, className }: { type: string; llm?: string | null; faint?: boolean; className?: string }) {
+export function Tag({
+  type,
+  llm,
+  effort,
+  faint,
+  className,
+}: {
+  type: string;
+  llm?: string | null;
+  effort?: string | null;
+  faint?: boolean;
+  className?: string;
+}) {
   const llmText = llm || '默认模型';
+  const fullLlm = effort ? `${llmText} (${effort})` : llmText;
   return (
-    <span title={`${type} · ${llmText}`} className={cn('inline-flex min-w-0 max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 text-[11.5px] leading-none', className)}>
+    <span title={`${type} · ${fullLlm}`} className={cn('inline-flex min-w-0 max-w-full items-stretch overflow-hidden rounded-sm border border-line-2 text-[11.5px] leading-none', className)}>
       <span data-cli={type} className="cli-chip shrink-0 px-1.5 py-1 font-mono font-semibold">{type}</span>
-      <MiddleTruncate text={llmText} title={`${type} · ${llmText}`} className={cn('bg-raised px-[7px] py-1', faint ? 'text-muted' : 'text-ink-2')} />
+      <span className={cn('inline-flex min-w-0 max-w-full items-center gap-1 bg-raised px-[7px] py-1', faint ? 'text-muted' : 'text-ink-2')}>
+        <MiddleTruncate text={llmText} title={`${type} · ${fullLlm}`} minUnits={10} />
+        {effort ? <span className="shrink-0 whitespace-nowrap font-mono text-[10.5px] opacity-85">({effort})</span> : null}
+      </span>
     </span>
   );
 }

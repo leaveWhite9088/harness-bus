@@ -3,7 +3,15 @@ import { useMemo, useState } from 'react';
 import { Button, Dot, Empty, MiddleTruncate, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, filterWorkspaceGroups, formatIsolationBadge, shortAgo, type WorkspaceFilterMode } from '@/lib/format';
+import {
+  ISOLATION_TONE_CLASSES,
+  filterWorkspaceGroups,
+  formatIsolationBadge,
+  formatModelWithEffort,
+  shortAgo,
+  threadEffort,
+  type WorkspaceFilterMode,
+} from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -20,6 +28,7 @@ export function WorkspaceTree() {
   const sel = useUi((s) => s.sel);
   const select = useUi((s) => s.select);
   const conn = useUi((s) => s.conn);
+  const sideWidth = useUi((s) => s.widths.side);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<WorkspaceFilterMode>('all');
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
@@ -41,14 +50,14 @@ export function WorkspaceTree() {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="border-b border-line px-3 pt-3 pb-2.5">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="grid size-7 shrink-0 place-items-center rounded-md border border-line-2 bg-raised shadow-card">
               <Logo state={conn} className="size-[18px]" />
             </span>
-            <span className="truncate text-[14px] font-semibold tracking-tight text-ink">Harness Bus</span>
+            <span className="whitespace-nowrap text-[14px] font-semibold tracking-tight text-ink">Harness Bus</span>
           </div>
-          <span className="shrink-0 rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums">
+          <span className="shrink-0 whitespace-nowrap rounded-full border border-line-2/90 bg-raised px-2 py-0.5 text-[11px] text-muted tabular-nums">
             {activeCount > 0 ? `${activeCount} 运行中 · ` : ''}
             {totalThreads} 会话
           </span>
@@ -135,7 +144,7 @@ export function WorkspaceTree() {
                       <ChevronDown className="size-3.5 shrink-0 text-muted" />
                     )}
                     <Folder className="size-3.5 shrink-0 text-muted" />
-                    <MiddleTruncate text={ws.label} title={ws.root} className="flex-1" />
+                    <MiddleTruncate text={ws.label} title={ws.root} maxTailUnits={sideWidth < 235 ? 6 : 9} className="flex-1" />
                     {wsActive > 0 ? (
                       <span
                         className="shrink-0 rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent tabular-nums"
@@ -156,13 +165,17 @@ export function WorkspaceTree() {
                         const selected = t.key === sel;
                         const label = t.topic || t.id;
                         const modelShort = t.provider?.model || t.model || t.preferModel || '';
+                        const effort = threadEffort(t);
+                        const modelDisplay = formatModelWithEffort(modelShort, effort);
                         const isoBadge = formatIsolationBadge(t.isolation);
+                        const hasRowBadges = Boolean(isoBadge || t.providerDetached || t.ephemeral);
+                        const titleTailUnits = sideWidth < 235 || (sideWidth < 265 && hasRowBadges) ? 6 : 11;
                         return (
                           <li key={t.key} className="min-w-0">
                             <button
                               type="button"
                               onClick={() => select(t.key)}
-                              title={modelShort ? `${label} (${t.type} · ${modelShort})` : `${label} (${t.type})`}
+                              title={modelDisplay ? `${label} (${t.type} · ${modelDisplay})` : `${label} (${t.type})`}
                               className={cn(
                                 'group flex w-full min-w-0 flex-col gap-0.5 overflow-hidden px-2 py-1.5 text-left',
                                 selected ? 'nav-active' : 'nav-item',
@@ -173,13 +186,15 @@ export function WorkspaceTree() {
                                 <MiddleTruncate
                                   text={label}
                                   title={label}
-                                  className={cn('flex-1 text-[12.5px]', selected && 'font-medium text-ink')}
+                                  minUnits={10}
+                                  maxTailUnits={titleTailUnits}
+                                  className={cn('min-w-0 flex-1 text-[12.5px]', selected && 'font-medium text-ink')}
                                 />
                                 {isoBadge ? (
                                   <span
                                     title={isoBadge.title}
                                     className={cn(
-                                      'shrink-0 rounded border px-1 text-[10px] leading-snug',
+                                      'shrink-0 whitespace-nowrap rounded border px-1 text-[10px] leading-snug',
                                       ISOLATION_TONE_CLASSES[isoBadge.tone],
                                     )}
                                   >
@@ -187,22 +202,44 @@ export function WorkspaceTree() {
                                   </span>
                                 ) : null}
                                 {t.providerDetached ? (
-                                  <span className="shrink-0 rounded border border-warn-line bg-warn-bg px-1 text-[10px] text-warn">
+                                  <span className="shrink-0 whitespace-nowrap rounded border border-warn-line bg-warn-bg px-1 text-[10px] text-warn">
                                     需重选
                                   </span>
                                 ) : null}
                                 {t.ephemeral ? (
-                                  <span className="shrink-0 rounded border border-line-2/90 bg-bg/80 px-1 text-[10px] text-muted">临时</span>
+                                  <span className="shrink-0 whitespace-nowrap rounded border border-line-2/90 bg-bg/80 px-1 text-[10px] text-muted">临时</span>
                                 ) : null}
-                                <span className="shrink-0 text-[10.5px] text-muted">{shortAgo(t.lastActiveAt, t.busy)}</span>
+                                <span className="shrink-0 whitespace-nowrap text-[10.5px] tabular-nums text-muted">
+                                  {shortAgo(t.lastActiveAt, t.busy)}
+                                </span>
                               </div>
-                              <div className="flex w-full min-w-0 items-center gap-1.5 pl-3.5 text-[11px] text-muted">
-                                <span className="shrink-0 font-mono text-ink-2">{t.type}</span>
-                                {t.role ? <span className="max-w-[72px] shrink-0 truncate">· {t.role}</span> : null}
-                                {modelShort ? (
-                                  <MiddleTruncate text={modelShort} title={modelShort} className="ml-auto opacity-85" />
+                              <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pl-2.5 text-[11px] text-muted">
+                                <span className="inline-flex min-w-0 items-center gap-1">
+                                  <span className="shrink-0 font-mono text-ink-2">{t.type}</span>
+                                  {t.role ? <span className="max-w-[76px] truncate">· {t.role}</span> : null}
+                                </span>
+                                {modelDisplay || t.waiting > 0 ? (
+                                  <span className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-0.5">
+                                    {modelShort ? (
+                                      <MiddleTruncate
+                                        text={modelShort}
+                                        title={modelDisplay}
+                                        minUnits={10}
+                                        maxTailUnits={8}
+                                        className="opacity-90"
+                                      />
+                                    ) : null}
+                                    {effort ? (
+                                      <span
+                                        className="shrink-0 whitespace-nowrap font-mono text-[10.5px] text-ink-2 opacity-85"
+                                        title={`思考强度: ${effort}`}
+                                      >
+                                        ({effort})
+                                      </span>
+                                    ) : null}
+                                    {t.waiting > 0 ? <span className="ml-0.5 shrink-0 whitespace-nowrap text-accent">+{t.waiting}排队</span> : null}
+                                  </span>
                                 ) : null}
-                                {t.waiting > 0 ? <span className="shrink-0 text-accent">+{t.waiting}排队</span> : null}
                               </div>
                             </button>
                           </li>

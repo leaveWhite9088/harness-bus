@@ -187,6 +187,7 @@ export interface ThreadItem {
   model: string | null;
   preferModel: string | null;
   effort?: string | null;
+  activeEffort?: string | null;
   provider?: { id: string; model: string } | null;
   providerDetached?: { providerId: string; model?: string | null; reason?: string; at?: string } | null;
   sessionId: string | null;
