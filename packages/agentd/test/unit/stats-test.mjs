@@ -225,15 +225,17 @@ try {
   const piRow = statsAfterLegacy.byCli.find((x) => x.cli === 'pi');
   const legacyFmt = formatStats(statsAfterLegacy);
   check(
-    'computeStats propagates sibling cli/model, pushes legacy unknown to bottom of byCli, recovers transcript model on crash, and renders Chinese label',
+    'computeStats propagates sibling cli/model, excludes null durations from averages, pushes legacy unknown to bottom of byCli, recovers transcript model on crash, and renders Chinese label',
     cliOrder[cliOrder.length - 1] === 'unknown' &&
       cliOrder[0] !== 'unknown' &&
       piRow?.total === 2 &&
+      piRow?.avgDurationMs === 1000 &&
+      piRow?.p50DurationMs === 1000 &&
       statsAfterLegacy.byModel.some((x) => x.model === 'sensenova-6.9-flash' && x.cli === 'pi' && x.total === 2) &&
       statsAfterLegacy.byModel.some((x) => x.model === 'recovered-from-transcript' && x.cli === 'opencode' && x.total === 1) &&
       legacyFmt.includes('历史未记录') &&
       !legacyFmt.includes('unknown'),
-    JSON.stringify({ cliOrder, byModel: statsAfterLegacy.byModel, hasUnknownText: legacyFmt.includes('unknown') }),
+    JSON.stringify({ cliOrder, piRow, byModel: statsAfterLegacy.byModel, hasUnknownText: legacyFmt.includes('unknown') }),
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

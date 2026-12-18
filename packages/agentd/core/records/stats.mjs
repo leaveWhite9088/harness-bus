@@ -13,6 +13,7 @@ function inferCliFromTopic(topic) {
 }
 
 function nonNegNum(v) {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }

@@ -37,10 +37,9 @@ export default defineDriver('opencode', {
       const base = parseOpencodeConfig(env);
       const models = Object.fromEntries(
         providerModels(provider, model).map((m) => {
-          const roundedCtx = contextWindowOf(provider, m, null);
-          const output = maxOutputTokensOf(provider, m, { contextWindow: roundedCtx ?? 128000 });
-          const limit = { ...(roundedCtx ? { context: roundedCtx } : {}), output };
-          return [m, { name: m, limit }];
+          const ctx = contextWindowOf(provider, m, 128000);
+          const output = maxOutputTokensOf(provider, m, { contextWindow: ctx });
+          return [m, { name: m, limit: { context: ctx, output } }];
         }),
       );
       const config = {

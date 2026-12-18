@@ -527,10 +527,10 @@ await withTmp('drivers-claude-cfg-', async (fakeClaudeDir) => {
   check('providers: dsh forwards configured model contextWindow', dshCtx.files[0].content.includes('contextWindow: 512000'));
   const ocCtx = JSON.parse(getDriver('opencode').provider.apply({ provider: { ...P, contexts: { m1: 512000 } }, endpoint: 'https://e.example/v1', model: 'm1', dir: 'C:/cfg' }).env.OPENCODE_CONFIG_CONTENT);
   check(
-    'providers: opencode forwards configured model limit.context and emits default limit.output for unconfigured models',
+    'providers: opencode forwards configured model limit.context and emits schema-valid default limit.context + limit.output for unconfigured models',
     ocCtx.provider.mm.models.m1?.limit?.context === 512000 &&
       ocCtx.provider.mm.models.m1?.limit?.output === 65536 &&
-      !ocCtx.provider.mm.models.m2?.limit?.context &&
+      ocCtx.provider.mm.models.m2?.limit?.context === 128000 &&
       ocCtx.provider.mm.models.m2?.limit?.output === 64000,
     JSON.stringify(ocCtx.provider.mm.models),
   );
@@ -1683,11 +1683,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     }).env.OPENCODE_CONFIG_CONTENT,
   ).provider.mm.models;
   check(
-    'providers: opencode honors explicit maxOutputs with or without contexts and emits default output limit',
-    ocMaxOut['m-plain']?.limit?.output === 64000 &&
-      ocMaxOut['m-plain']?.limit?.context === undefined &&
+    'providers: opencode always pairs limit.output with schema-required limit.context and honors explicit maxOutputs',
+    ocMaxOut['m-plain']?.limit?.context === 128000 &&
+      ocMaxOut['m-plain']?.limit?.output === 64000 &&
+      ocMaxOut['m-out']?.limit?.context === 128000 &&
       ocMaxOut['m-out']?.limit?.output === 32768 &&
-      ocMaxOut['m-out']?.limit?.context === undefined &&
       ocMaxOut['m-both']?.limit?.context === 200000 &&
       ocMaxOut['m-both']?.limit?.output === 49152,
     JSON.stringify(ocMaxOut),
