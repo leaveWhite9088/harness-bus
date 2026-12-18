@@ -25,7 +25,8 @@ import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
 const WRITE_ROLES = new Set(['coder', 'debugger', 'tester']);
 const COMMON_DEP_DIRS = ['node_modules', '.venv'];
 
-export function isWriteRole(role) {
+export function isWriteRole(role, roleDef = null) {
+  if (roleDef?.isolate === true) return true;
   return Boolean(role && WRITE_ROLES.has(String(role).trim()));
 }
 
@@ -136,7 +137,7 @@ export function isolationConfigForRepo(repoRoot, fallbackWsId = null) {
   return readWorkspaceIsolationConfig(wsId);
 }
 
-export async function decideIsolationMode({ isolate = null, baseRef = null, role = null, cwd }) {
+export async function decideIsolationMode({ isolate = null, baseRef = null, role = null, roleDef = null, cwd }) {
   const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
   if (isolate === false && cleanBase) {
     throw new Error('不能同时指定直通模式（--no-worktree）与隔离基线（--base）');
@@ -145,7 +146,7 @@ export async function decideIsolationMode({ isolate = null, baseRef = null, role
   if (isolate === false) {
     return { mode: 'direct', repo: null, baseRef: null };
   }
-  const shouldTryWorktree = explicitWorktree || isWriteRole(role);
+  const shouldTryWorktree = explicitWorktree || isWriteRole(role, roleDef);
   if (!shouldTryWorktree) {
     return { mode: 'direct', repo: null, baseRef: null };
   }

@@ -584,6 +584,7 @@ export async function resolveThread({
       isolate,
       baseRef,
       role: roleDef?.id ?? null,
+      roleDef,
       cwd: targetCwd,
     });
 
@@ -742,7 +743,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   touchThread(ws, th);
   persistWorkspace(ws);
   const view = getThreadView(key);
-  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole)) {
+  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole, nextRoleDef)) {
     view.directWriteNotice = `提示: 会话 "${th.topic || th.id}" 已绑定直通模式，切为写码角色 "${nextRole}" 后仍将直接修改主目录；如需工作树隔离请新建独立 --topic 会话。`;
   }
   return view;

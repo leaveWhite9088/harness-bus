@@ -10,7 +10,14 @@ const workspaceRolesDir = (cwd) => (cwd ? join(cwd, '.harness-bus', 'roles') : n
 const deletedFile = () => join(userRolesDir(), '.deleted.json');
 const legacyDeletedFile = () => join(legacyTemplatesDir(), '.deleted.json');
 const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
-const KEYS = ['name', 'role', 'dir', 'type', 'model', 'cautions'];
+const KEYS = ['name', 'role', 'dir', 'type', 'model', 'cautions', 'isolate'];
+
+function parseIsolateFlag(raw) {
+  if (raw === true) return true;
+  if (raw === false || raw == null || raw === '') return null;
+  const s = String(raw).trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'yes' ? true : null;
+}
 
 function checkId(id) {
   if (!ID.test(String(id ?? ''))) {
@@ -28,14 +35,16 @@ function unquote(raw) {
 
 function parse(id, raw, source) {
   const text = String(raw ?? '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
-  const out = { id, name: id, role: '', dir: '.', type: '', model: '', cautions: '', prompt: text.trim(), source };
+  const out = { id, name: id, role: '', dir: '.', type: '', model: '', cautions: '', isolate: null, prompt: text.trim(), source };
   const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/.exec(text);
   if (!m) return out;
   for (const line of m[1].split('\n')) {
     const at = line.indexOf(':');
     if (at < 0) continue;
     const key = line.slice(0, at).trim();
-    if (KEYS.includes(key)) out[key] = unquote(line.slice(at + 1));
+    if (!KEYS.includes(key)) continue;
+    const val = unquote(line.slice(at + 1));
+    out[key] = key === 'isolate' ? parseIsolateFlag(val) : val;
   }
   out.prompt = m[2].trim();
   if (!out.name) out.name = id;
@@ -46,7 +55,10 @@ function parse(id, raw, source) {
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 
 function render(t) {
-  const lines = KEYS.map((k) => [k, oneLine(t[k])])
+  const lines = KEYS.map((k) => {
+    if (k === 'isolate') return [k, t.isolate === true ? 'true' : ''];
+    return [k, oneLine(t[k])];
+  })
     .filter(([, v]) => Boolean(v))
     .map(([k, v]) => `${k}: ${v}`);
   return `---\n${lines.join('\n')}\n---\n\n${String(t.prompt ?? '').trim()}\n`;
@@ -134,10 +146,11 @@ export function getRole(id, { cwd = null } = {}) {
   return read(id, { cwd });
 }
 
-export function saveRole({ id, name, role, dir, type, model, cautions, prompt }) {
+export function saveRole({ id, name, role, dir, type, model, cautions, isolate, prompt }) {
   checkId(id);
-  const existing = cautions === undefined ? read(id) : null;
+  const existing = cautions === undefined || isolate === undefined ? read(id) : null;
   const resolvedCautions = cautions === undefined ? (existing?.cautions ?? '') : cautions;
+  const resolvedIsolate = isolate === undefined ? (existing?.isolate ?? null) : parseIsolateFlag(isolate);
   const t = {
     id,
     name: oneLine(name) || id,
@@ -146,6 +159,7 @@ export function saveRole({ id, name, role, dir, type, model, cautions, prompt })
     type: oneLine(type),
     model: oneLine(model).slice(0, 200),
     cautions: oneLine(resolvedCautions).slice(0, 500),
+    isolate: resolvedIsolate,
     prompt: String(prompt ?? ''),
   };
   if (/^(\/|[A-Za-z]:|\\)/.test(t.dir) || t.dir.split(/[\\/]/).includes('..')) {

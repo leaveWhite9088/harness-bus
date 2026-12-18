@@ -4,7 +4,7 @@ import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDa
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
-const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'cautions', 'dir', 'type', 'cli', 'model']);
+const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'cautions', 'dir', 'type', 'cli', 'model', 'isolate']);
 
 function unquoteScalar(raw) {
   const s = String(raw ?? '').trim();
@@ -54,6 +54,9 @@ export function parseRoleMarkdown(raw, { filePath = null } = {}) {
     dir: meta.dir || '',
     type: meta.type || meta.cli || '',
     model: meta.model || '',
+    ...(Object.hasOwn(meta, 'isolate')
+      ? { isolate: ['true', '1', 'yes'].includes(String(meta.isolate).trim().toLowerCase()) ? true : null }
+      : {}),
     prompt: body,
   };
 }
@@ -340,6 +343,7 @@ async function runRoleCli({ rest, flags, io, print }) {
         dir: strVal(flags.dir) || parsed.dir || '.',
         type: strVal(flags.cli) || parsed.type,
         model: strVal(flags.model) || parsed.model,
+        ...(parsed.isolate !== undefined ? { isolate: parsed.isolate } : {}),
         prompt: parsed.prompt,
         ...callerMeta(),
       }),
