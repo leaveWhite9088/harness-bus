@@ -313,7 +313,12 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   if (cmd === 'wait') {
     const jobIds = rest.length ? rest : null;
     if (!(await isRunning())) {
-      print({ reason: 'empty', jobIds: jobIds ?? [] }, '当前没有在运行的目标任务。');
+      if (jobIds?.length) {
+        const msg = `守护进程当前未运行，无法追踪指定任务 (${jobIds.join(', ')})；可能已重启或被宿主沙盒回收，请用 "hbus ps" / "hbus thread transcript" / "hbus logs" 核查。`;
+        print({ reason: 'daemon_stopped', jobIds }, msg);
+        return 1;
+      }
+      print({ reason: 'empty', jobIds: [] }, '当前没有在运行的目标任务。');
       return 0;
     }
     const rawTimeoutSec = flags.timeout !== undefined ? Number(flags.timeout) : 60;
@@ -323,18 +328,24 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const res = await withDaemon((c) => c.call('wait', { jobIds, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
+    const remLine = res.remaining?.length
+      ? `\n仍有 ${res.remaining.length} 个任务在后台运行: ${res.remaining.join(', ')}（可继续执行: hbus wait ${res.remaining.join(' ')}）`
+      : '';
+    const provTag = res.providerId ? ` [@${res.providerId}]` : '';
     const summary =
       res.reason === 'done'
-        ? `任务完成: ${res.jobId}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'summary')}`
+        ? `任务完成: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
-          ? `任务失败: ${res.jobId} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}\n${formatTail(res.snapshot, 'tools')}`
+          ? `任务失败: ${res.jobId}${provTag} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
-            : res.reason === 'empty'
-              ? '当前没有在运行的目标任务。'
-              : `等待超时，仍有 ${(res.active ?? []).length} 个任务在后台运行。`;
+            : res.reason === 'unknown'
+              ? `未找到指定任务 (${(res.jobIds ?? jobIds ?? []).join(', ')})；任务可能已超期淘汰或守护进程曾重启，请用 "hbus ps" / "hbus thread transcript" / "hbus stats" 核查。`
+              : res.reason === 'empty'
+                ? '当前没有在运行的目标任务。'
+                : `等待超时，仍有 ${(res.active ?? []).length} 个任务在后台运行。`;
     print(res, summary);
-    return res.reason === 'error' ? 1 : 0;
+    return res.reason === 'error' || res.reason === 'unknown' ? 1 : 0;
   }
 
   if (cmd === 'cancel') {
@@ -352,7 +363,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         ? { ...cwdFor(explicitThread), thread: explicitThread }
         : { ...cwdFor(target), target };
     const op = flags.remove ? 'thread.remove' : 'thread.cancel';
-    const res = await withDaemon((c) => c.call(op, { ...payload, ...callerMeta() }));
+    const res = await withDaemon((c) => c.call(op, { ...payload, ...(flags.remove && flags.force ? { force: true } : {}), ...callerMeta() }));
     if (flags.remove) {
       print(res, `已移除会话: ${res?.removed || target}`);
       return 0;

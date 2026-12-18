@@ -23,6 +23,11 @@ import { findWorkspaceByRoot } from './store.mjs';
 import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
 
 const WRITE_ROLES = new Set(['coder', 'debugger', 'tester']);
+const COMMON_DEP_DIRS = ['node_modules', '.venv'];
+
+export function isWriteRole(role) {
+  return Boolean(role && WRITE_ROLES.has(String(role).trim()));
+}
 
 function worktreeSlotPath(wsId, threadId) {
   return join(WORKSPACES_DIR, wsId, 'worktrees', threadId);
@@ -488,6 +493,17 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
         const linkRes = createSafeJunctions(iso.repoRoot, iso.slotPath, effectiveSymlinkDirs);
         linkedDirs = linkRes.linked;
         warnings.push(...linkRes.warnings);
+      } else if (!wsCfg.setup) {
+        const presentDeps = COMMON_DEP_DIRS.filter((d) => {
+          const st = lstatOrNull(join(iso.repoRoot, d));
+          return Boolean(st && st.isDirectory());
+        });
+        if (presentDeps.length > 0) {
+          const quotedRepo = /\s/.test(iso.repoRoot) ? `"${iso.repoRoot}"` : iso.repoRoot;
+          warnings.push(
+            `主仓存在 ${presentDeps.join(' / ')}，隔离房间默认不共享依赖；若跑测缺依赖可配置: hbus thread isolation set -C ${quotedRepo} --symlink-dirs ${presentDeps.join(',')}`,
+          );
+        }
       }
 
       cwd = worktreeWorkCwd(iso, th.dir);

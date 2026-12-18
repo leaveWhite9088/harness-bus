@@ -162,7 +162,32 @@ function summarizePendingTools({ ready, auth, rows, adapterRows }) {
               ? `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态，可直接试跑验证或在需要时再登录，也可以把第三方接口地址和密钥发给你代配。`
               : `检测到本机已装 ${installedUnknown.join('、')}，目前无法从本地线索确认登录状态（仅支持自带官方登录），可直接试跑验证或在需要时再登录。`;
 
-  return { askConfigure };
+  const humanSteps = [];
+  if (needsAdapter.length) {
+    humanSteps.push(`已检测到 ${needsAdapter.join('、')}，还差轻量连接组件；运行 "hbus doctor" 查看精确补装命令`);
+  }
+  if (brokenTools.length) {
+    humanSteps.push(`检测到 ${brokenTools.join('、')} 安装不完整；运行 "hbus doctor" 查看修复命令`);
+  }
+  if (installedEnvGap.length) {
+    humanSteps.push(`当前终端已有 ${installedEnvGap.join('、')} 凭证环境变量，运行 "hbus restart" 让后台进程继承即可使用`);
+  }
+  if (installedUnconfiguredRows.length) {
+    const loginCmds = installedUnconfiguredRows
+      .map((r) => (r.deviceLogin ? `hbus auth login ${r.type}` : r.login))
+      .filter(Boolean);
+    const providerHint = unconfiguredSupportsProvider ? '，或运行 "hbus ui" / "hbus provider add" 配置第三方中转渠道' : '';
+    humanSteps.push(
+      `已安装但未登录 ${installedUnconfigured.join('、')}：${loginCmds.length ? `可运行 "${loginCmds[0]}" 完成登录` : '请先完成官方登录'}${providerHint}`,
+    );
+  }
+  if (installedUnknownRows.length) {
+    humanSteps.push(
+      `已安装 ${installedUnknown.join('、')}（登录态无法离线确认）：可直接试跑验证，或运行 "hbus auth ${installedUnknownRows[0].type}" 查看详情`,
+    );
+  }
+
+  return { askConfigure, humanSteps };
 }
 
 export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers, nativeReady, preflightError = null, daemonError = null }) {
@@ -201,10 +226,10 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
       prompts,
       readyTargets,
       textLines: [
-        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径；结合用户当前目录和手头任务调整示例，避免让当前客户端“自己调自己”，也不要在空目录让用户审查项目）：',
-        `  - 试试直接对我说：“${prompts[0]}”`,
+        '下一步（回到你常用的 AI 客户端直接说自然语言即可；部分客户端首次安装技能需新开对话生效）:',
+        `  - 试试直接说：“${prompts[0]}”`,
         `  - 或者说：“${prompts[1]}”`,
-        '  - 复用提示：提醒用户换新对话时带一句“用 Harness Bus”更容易触发，第一次跑通真实任务后可顺口询问是否把默认搭档记进个人偏好。',
+        '  - 换新对话时带上“用 Harness Bus”更容易触发；个人偏好可写在技能目录的 references/custom.md（升级永不覆盖）。',
       ],
     };
   }
@@ -230,10 +255,14 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
       readyTargets,
       ...(askExpand ? { askExpand } : {}),
       textLines: [
-        '给用户的极简收尾话术（说人话，不要附带命令行、进程号或内部路径；若当前客户端本身就是已就绪工具，不要让用户“自己调自己”，也不要在空目录让用户审查项目）：',
-        `  - 若当前客户端不是 ${first.display}，可邀请用户先试跑一次：“${prompts[0]}”`,
-        ...(askExpand ? [`  - 扩展提示：${askExpand}`] : []),
-        '  - 复用提示：提醒用户换新对话时带一句“用 Harness Bus”更容易触发，跑通首次真实任务后可顺口询问是否把默认搭档记进个人偏好。',
+        '下一步（当前已就绪 1 款工具；回到其他客户端对话可直接试跑，避免在同一客户端内自己调自己）:',
+        `  - 试试说：“${prompts[0]}”`,
+        ...(pending?.humanSteps?.length
+          ? pending.humanSteps.map((s) => `  - 激活更多搭档：${s}`)
+          : suggest.length
+            ? [`  - 想多模型协同：运行 "hbus doctor" 查看其他工具的推荐安装方式（如 ${suggest.join('、')} 等）`]
+            : []),
+        '  - 换新对话时带上“用 Harness Bus”更容易触发；个人偏好可写在技能目录的 references/custom.md。',
       ],
     };
   }
@@ -246,8 +275,8 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
       readyTargets: [],
       askConfigure: pending.askConfigure,
       textLines: [
-        '下一步（先用大白话询问用户，征得同意后再操作，不要把命令行甩给用户）：',
-        `  - ${pending.askConfigure}`,
+        '下一步（补齐组件或登录后即可开始多模型协作）:',
+        ...pending.humanSteps.map((s) => `  - ${s}`),
       ],
     };
   }
@@ -263,8 +292,8 @@ export function buildInitOnboarding({ ready, auth, rows, adapterRows, providers,
     suggestedTools: suggest,
     askInstall,
     textLines: [
-      '下一步（先用大白话询问用户，征得同意后再由你代装，不要让用户自己敲安装命令）：',
-      `  - ${askInstall}`,
+      '下一步（本机暂未检测到已就绪的原生编程工具）:',
+      `  - 运行 "hbus doctor" 查看全部 ${CLI_SPECS.length} 款受支持工具与推荐安装方式${sampleText}`,
     ],
   };
 }
@@ -364,10 +393,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       readyClis,
       brokenClis,
       missingClis,
-      preflight: { rows },
-      auth,
       ...(preflightError ? { preflightError } : {}),
-      skills: skillRows,
       daemon: hello
         ? {
             pid: hello.pid,
@@ -387,6 +413,9 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         ...(onboarding.askConfigure ? { askConfigure: onboarding.askConfigure } : {}),
         ...(onboarding.askInstall ? { askInstall: onboarding.askInstall } : {}),
       },
+      skills: skillRows,
+      auth,
+      preflight: { rows },
     };
 
     const nextStepLines = !preflightError && !daemonError ? onboarding.textLines : [];
@@ -395,7 +424,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       '=== Harness Bus 初始化完成 ===',
       ...(preflightError ? [`✗ 环境预检失败: ${preflightError}`] : []),
       `已就绪原生工具 (${readyClis.length}): ${readyClis.join(', ') || '(暂无已确认可用的工具)'}`,
-      ...formatDoctorCliLines(adapterRows),
+      ...formatDoctorCliLines(adapterRows.filter((r) => r.status !== 'ok' && r.status !== 'outdated')),
       ...(auth ? formatAuthBrief(auth) : []),
       ...(brokenRows.length
         ? [
@@ -406,7 +435,7 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
             ]),
           ]
         : []),
-      ...(absent.length ? [`未安装工具: ${absent.join(', ')}（代理如需帮用户补装，运行 "hbus doctor" 查看已验证版本与精确安装命令）`] : []),
+      ...(absent.length ? [`未安装工具: ${absent.join(', ')}（可运行 "hbus doctor" 查看已验证版本与安装命令）`] : []),
       '',
       '技能分发结果:',
       ...formatSkillInstallLines(skillRows),
@@ -822,19 +851,30 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
       onlyTargets,
       purgeCustom: Boolean(flags.force),
     });
+    let daemonWasRunning = false;
     let stopped = false;
     let exited = false;
+    let daemonStopErr = null;
     if (await isRunning()) {
+      daemonWasRunning = true;
       try {
         const res = await stopRunningDaemon();
         stopped = true;
         exited = Boolean(res.exited);
-      } catch {
+      } catch (err) {
+        daemonStopErr = err?.message ?? String(err);
       }
     }
-    const payload = { skills: removed, daemonStopped: stopped, daemonExited: exited };
+    const dataDir = process.env.AGENTD_DATA_DIR || join(homedir(), '.harness-bus');
+    const payload = {
+      skills: removed,
+      daemonStopped: stopped,
+      daemonExited: exited,
+      ...(daemonStopErr ? { daemonStopError: daemonStopErr } : {}),
+      dataDir,
+    };
     const lines = [
-      '=== Harness Bus 无痕清理完成 ===',
+      '=== Harness Bus 卸载清理结果 ===',
       ...removed
         .filter((r) => r.removed)
         .map((r) =>
@@ -847,10 +887,16 @@ export async function runLifecycleCli({ cmd, rest, flags, io, print, readCurrent
         ? exited
           ? '  ✓ 已停止后台守护进程'
           : '  ✓ 已请求停止后台守护进程（仍在收尾退出）'
-        : '  · 后台守护进程未运行或存在忙碌任务',
+        : daemonWasRunning
+          ? `  ! 后台守护进程未能停止（${daemonStopErr || '可能存在忙碌任务'}）`
+          : '  · 后台守护进程未运行',
+      ...(existsSync(dataDir)
+        ? [`  · 仍保留本地数据目录: ${dataDir}（含中转渠道配置、会话历史与日志，可按需手动删除）`]
+        : []),
+      `  · 如通过 npm 全局安装，还需手动执行: npm uninstall -g ${PACKAGE_NAME}`,
     ];
     print(payload, lines.join('\n'));
-    return stopped && !exited ? 1 : 0;
+    return daemonWasRunning && (!stopped || !exited) ? 1 : 0;
   }
 
   return null;

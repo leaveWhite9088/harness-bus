@@ -32,6 +32,8 @@ function readCurrentVersion() {
   }
 }
 
+const NON_TTY_UPDATE_NOTICE_COMMANDS = new Set(['list', 'doctor', 'init', 'ps', 'stats', 'auth']);
+
 export async function runCli(
   argv = process.argv.slice(2),
   io = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) },
@@ -40,9 +42,9 @@ export async function runCli(
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
   const code = await dispatchCli(positionals, flags, unknownShortFlags, io);
-  if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version && process.stderr.isTTY) {
+  if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
     const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson });
-    if (notice) io.err(`\n${notice}`);
+    if (notice && (process.stderr.isTTY || NON_TTY_UPDATE_NOTICE_COMMANDS.has(cmd))) io.err(`\n${notice}`);
   }
   return code;
 }

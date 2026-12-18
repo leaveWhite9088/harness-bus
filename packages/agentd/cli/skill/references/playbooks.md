@@ -33,8 +33,8 @@ EOF
 
 ### 1. 高稳交付流（架构 → 实现 → 交叉评审 → 定点收口）
 1. 选架构强项工具戴上 `--role architect` 产出边界与接口方案；
-2. 选单一主力写码工具绑定固定 `--topic <模块名>` 和 `--role coder` 落地实现与自测（后续修补继续复用同一 `--topic`）；
-3. 用 `hbus fanout --targets claude,codex --role reviewer` 开干净新会话并行挑刺；
+2. 选单一主力写码工具绑定**独立的新 `--topic <模块名>`** 和 `--role coder` 落地实现与自测（不要复用只读讨论主题，以免沿用直通模式跳过隔离工作树；后续修补继续复用同一写码 `--topic`）；
+3. **对准正确代码发起交叉评审**：先看 `hbus thread diff <模块名>` 核对范围；若在收编前评审，必须把隔离工作树路径和改动清单（或 `diff`）写进任务书给只读 `reviewer`（仍传 `-C <主项目目录>`，不要把隔离路径传给 `-C`），或先 `hbus thread absorb <模块名>` 收编回当前分支后再用 `hbus fanout --targets claude,codex --role reviewer` 审主目录，并要求评审回执标明核查的目录与改动文件；
 4. 主控过滤误报，把确认要修的问题发回原 `--topic` 会话定点修复并复测。
 
 ### 2. 卡壳急诊流（Fresh Eyes 排障）
@@ -44,9 +44,9 @@ EOF
 涉及权限、资金、并发、数据迁移、公共契约变更，或主控需要核实关键结论与实验证据时，用 `hbus fanout` 并发拉起 2–3 个不同模型族的原生工具做 `--role reviewer` 只读审查。独立审查务必另开新会话（单路派活不传 `--topic` 或 `--thread`，使用 `fanout --spec-file` 时也不在目标项中指定已有会话），只交代客观背景、一手文件路径和通过线，避免把主控的偏好带进任务书。收卷后由主控亲自核对原始代码或运行结果，确认成立且直接影响结果的问题优先处理，脱离现实约束的过度防御直接放过，同一问题返修复审控制在 1 到 2 轮，没有新证据时直接交由用户拍板。
 
 ### 4. 隔离工作树写码闭环、多方案赛马与异构批量任务
-- **单路/多路写码隔离收口**：Git 仓库下，写码角色（`coder` / `debugger` / `tester`）默认自动启用独立隔离工作树（基于主目录当下含未提交改动的起点快照，可用 `--base <ref>` 指定干净基线，或 `--no-worktree` 强制直通）。子代理交卷后主控用 `hbus thread diff <topic>` 看纯净净改动，自主决定继续续聊返工、`hbus thread absorb <topic>` 无痕收编回当前开发分支并拆房，或 `hbus thread discard <topic>` 放弃拆房。
+- **单路/多路写码隔离收口**：Git 仓库下，写码角色（`coder` / `debugger` / `tester`）默认自动启用独立隔离工作树（基于主目录当下含未提交改动的起点快照，可用 `--base <ref>` 指定干净基线，或 `--no-worktree` 强制直通）。子代理交卷后主控先用 `hbus thread diff <topic>` 看纯净净改动（`.gitignore` 忽略的构建或数据产物不会随代码自动收编），自主决定继续续聊返工、`hbus thread absorb <topic>` 无痕收编回当前开发分支并拆房，或 `hbus thread discard <topic>` 放弃拆房。带有未收编改动的隔离房间不会被后台定时清理静默销毁，删除会话前也会先拦截提醒。
 - **并发写码铁律（赛马 vs 分工）**：平时同目录仍优先单写码者；若并发多路写码，务必先明确是**赛马模式**（多工具解同一难题 → 对比后只收编最优方案，**严禁端水强融，落选方案果断 `discard`**）还是**分工模式**（各改不同模块 → 逐一验收并依次 `absorb`）。若 `absorb` 报行级冲突（流派 A），主控直接在主目录解决冲突标记并跑终验，完毕后 `discard` 清理已移交房间；若回执提示依赖清单变动，主目录跑测前按需同步依赖。
-- **依赖加速、独占端口段与孤儿巡检**：大型仓库可通过 `hbus thread isolation set -C <目录> --symlink-dirs node_modules` 配置本机私有共享依赖链接白名单或 `--setup` / `--cleanup` 私有钩子（存于 `~/.harness-bus`，绝不写入代码仓库）；每个隔离房间自动分得 10 个独占端口（注入 `HARNESS_BUS_PORT` / `HARNESS_BUS_PORT_END`）；异常断电若遗留未登记孤儿工作树，可通过 `hbus doctor --prune-worktrees` 一键安全清理。
+- **依赖加速、独占端口段与孤儿巡检**：大型仓库（如 Node.js `node_modules` 或 Python `.venv`）可通过 `hbus thread isolation set -C <目录> --symlink-dirs node_modules` 配置本机私有共享依赖链接白名单或 `--setup` / `--cleanup` 私有钩子（存于 `~/.harness-bus`，绝不写入代码仓库）；每个隔离房间自动分得 10 个独占端口（注入 `HARNESS_BUS_PORT` / `HARNESS_BUS_PORT_END`）；异常断电若遗留未登记孤儿工作树，可通过 `hbus doctor --prune-worktrees` 一键安全清理。
 - **异构批量任务（`--spec-file tasks.json`）**：给不同工具分派不同子任务时使用任务清单文件（单项支持 `"worktree": true|false`、`"base": "HEAD"`）：
 
 ```json

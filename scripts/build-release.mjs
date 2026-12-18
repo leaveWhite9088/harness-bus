@@ -96,7 +96,19 @@ if (existsSync(bundledAgentdPkgPath)) {
 const binEntry = join(OUT, 'bin', 'hbus.mjs');
 writeFileSync(
   binEntry,
-  "#!/usr/bin/env node\nimport '../packages/agentd/cli/hbus.mjs';\n",
+  [
+    '#!/usr/bin/env node',
+    "const [maj, min] = String(process.versions.node || '0.0').split('.').map(Number);",
+    'if (maj < 22 || (maj === 22 && min < 12)) {',
+    '  process.stderr.write(`Harness Bus 需要 Node.js 22.12+，当前为 v${process.versions.node}。请升级 Node.js 后重试。\\n`);',
+    '  process.exit(1);',
+    '}',
+    "import('../packages/agentd/cli/hbus.mjs').catch((err) => {",
+    '  process.stderr.write(`${err?.stack || err?.message || err}\\n`);',
+    '  process.exit(1);',
+    '});',
+    '',
+  ].join('\n'),
   { encoding: 'utf8', mode: 0o755 },
 );
 if (process.platform !== 'win32') {

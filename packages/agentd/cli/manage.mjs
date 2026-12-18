@@ -105,7 +105,8 @@ async function runThreadCli({ rest, flags, io, print }) {
     setField('effort', flags['clear-effort'], flags.effort);
     if (!touched) return fail('未指定任何修改项。可使用 --cli / --provider / --native / --model / --effort / --role 或对应 --clear-* 选项。');
     const res = await withDaemon((c) => c.call('thread.update', patch));
-    print(res, `已更新会话配置:\n${formatThreadDetail(res)}`);
+    const detail = formatThreadDetail(res);
+    print(res, `已更新会话配置:\n${detail}${res?.directWriteNotice ? `\n${res.directWriteNotice}` : ''}`);
     return 0;
   }
   if (sub === 'reset' || sub === 'new') {

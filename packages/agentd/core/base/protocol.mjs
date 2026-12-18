@@ -14,7 +14,6 @@ export function defaultPosixPipe(dataDir, { tmpDir = tmpdir(), uid = process.get
   return Buffer.byteLength(candidate) <= 100 ? candidate : posix.join('/tmp', fileName);
 }
 function defaultWinPipe() {
-  if (!process.env.AGENTD_DATA_DIR) return '\\\\.\\pipe\\pi-agentd';
   const hash = createHash('sha1').update(DATA_DIR.toLowerCase()).digest('hex').slice(0, 12);
   return `\\\\.\\pipe\\harness-bus-${hash}`;
 }

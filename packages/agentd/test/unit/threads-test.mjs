@@ -66,8 +66,13 @@ await withTmp('hbus-threads-test-', async (tmp) => {
   const [e1, e2] = await Promise.all([resolveThread({ cwd: ws1, cli: 'dsh' }), resolveThread({ cwd: ws1, cli: 'dsh' })]);
   check('omitting topic creates independent ephemeral threads', e1.key !== e2.key && e1.thread.ephemeral && e2.thread.ephemeral, `${e1.key} vs ${e2.key}`);
 
-  // 4. Role preference picks default CLI when cli is omitted
-  const byRole = await resolveThread({ cwd: ws2, topic: 'arch-review', role: 'architect' });
+  // 4. Role preference picks default CLI when cli is omitted (isolated from host PATH/node_modules)
+  const emptyInstallDir = join(tmp, 'empty-install');
+  mkdirSync(emptyInstallDir, { recursive: true });
+  const byRole = await withEnv(
+    { AGENTD_NODE_MODULES: emptyInstallDir, AGENTD_BIN_PATH: emptyInstallDir, AGENTD_CLIS_FILE: join(tmp, 'missing-clis.json') },
+    () => resolveThread({ cwd: ws2, topic: 'arch-review', role: 'architect' }),
+  );
   check('role preferred CLI is used when cli is omitted', byRole.thread.type === 'claude' && byRole.thread.role === 'architect', JSON.stringify({ type: byRole.thread.type, role: byRole.thread.role }));
 
   // 5. Restart persistence: named threads AND recent ephemeral threads reload for dashboard inspection

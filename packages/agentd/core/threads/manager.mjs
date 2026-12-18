@@ -18,7 +18,7 @@ import {
   unmarkEphemeral,
 } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
-import { cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
+import { channelsForCli, cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { appendAudit, forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
 import { deleteInternalRef, detectGitRepo } from './git.mjs';
 import { pruneOrphanWorktrees, scanOrphanWorktrees } from './orphans.mjs';
@@ -48,6 +48,7 @@ import {
   hasActiveWorktree,
   hydrateRoomPorts,
   isWorktreeThread,
+  isWriteRole,
   isolationConfigForRepo,
   isolationEnvFor,
   isolationRulesFor,
@@ -182,11 +183,13 @@ function inferProviderForModel(cli, model, preferProviderId = null) {
       return { id: cur.id, model };
     }
   }
-  for (const p of all) {
-    if (!Array.isArray(p.types) || !p.types.includes(cli)) continue;
-    const models = Array.isArray(p.models) ? p.models : [];
-    if (models.includes(model)) return { id: p.id, model };
+  const matches = all.filter((p) => Array.isArray(p.types) && p.types.includes(cli) && Array.isArray(p.models) && p.models.includes(model));
+  if (matches.length > 1) {
+    throw new Error(
+      `模型 "${model}" 同时存在于多个适配 ${cli} 的第三方渠道 (${matches.map((p) => p.id).join(', ')})，请显式指定 --provider <id> 或 --native`,
+    );
   }
+  if (matches.length === 1) return { id: matches[0].id, model };
   return null;
 }
 
@@ -201,11 +204,18 @@ function normalizeProvider(provider, cli, model, existingProvider = null) {
   return inferProviderForModel(cli, model, existingProvider?.id ?? null);
 }
 
-function pickDefaultCli() {
-  const installed = new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
-  for (const t of DEFAULT_CLI_ORDER) {
-    if (installed.has(t)) return t;
-  }
+function isCliLikelyReady(type) {
+  if (channelsForCli(type).length > 0) return true;
+  const envKeys = AGENTS[type]?.driver?.auth?.envKeys ?? [];
+  return envKeys.some((k) => Boolean(String(process.env[k] ?? '').trim()));
+}
+
+function pickDefaultCli(installedSet = null) {
+  const installed = installedSet ?? new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
+  const installedOrdered = DEFAULT_CLI_ORDER.filter((t) => installed.has(t));
+  const readyFirst = installedOrdered.find((t) => isCliLikelyReady(t));
+  if (readyFirst) return readyFirst;
+  if (installedOrdered.length) return installedOrdered[0];
   const avail = Object.keys(AGENTS);
   for (const t of DEFAULT_CLI_ORDER) {
     if (avail.includes(t)) return t;
@@ -479,7 +489,12 @@ export function listWorkspaces({ cwd = null } = {}) {
         .map((th) => viewThread(ws, th, liveByKey))
         .sort((a, b) => Number(b.busy) - Number(a.busy) || String(b.lastActiveAt ?? '').localeCompare(String(a.lastActiveAt ?? ''))),
     }))
-    .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+    .sort((a, b) => {
+      const aActive = a.threads.some((t) => t.busy || t.waiting > 0);
+      const bActive = b.threads.some((t) => t.busy || t.waiting > 0);
+      if (aActive !== bActive) return Number(bActive) - Number(aActive);
+      return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''));
+    });
 }
 
 export function listThreads({ cwd = null, onlyBusy = false } = {}) {
@@ -537,7 +552,7 @@ export async function resolveThread({
       if (existing) {
         assertIsolationImmutable(existing, { isolate, baseRef, label: cleanTopic });
         const key = keyOf(existingWs.id, existing.id);
-        await updateThreadUnlocked(key, {
+        const updated = await updateThreadUnlocked(key, {
           ...(cli && cli !== existing.type ? { type: cli } : {}),
           ...(role !== null && role !== undefined ? { role } : {}),
           ...(model !== null && model !== undefined ? { model } : {}),
@@ -546,11 +561,18 @@ export async function resolveThread({
           allowMutate: allowMutateExisting,
           mutateLabel: cleanTopic,
         });
-        return { key, created: false, thread: getThreadView(key) };
+        return { key, created: false, thread: updated };
       }
     }
 
-    const chosenCli = cli || (roleDef?.type && AGENTS[roleDef.type] ? roleDef.type : null) || pickDefaultCli();
+    const installed = cli ? null : new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
+    const roleCli =
+      roleDef?.type &&
+      AGENTS[roleDef.type] &&
+      (roleDef.source !== 'builtin' || !installed || installed.size === 0 || installed.has(roleDef.type))
+        ? roleDef.type
+        : null;
+    const chosenCli = cli || roleCli || pickDefaultCli(installed);
     if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
     const chosenModel = model || roleDef?.model || null;
     const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
@@ -559,6 +581,7 @@ export async function resolveThread({
       isolate,
       baseRef,
       role: roleDef?.id ?? null,
+      roleDef,
       cwd: targetCwd,
     });
 
@@ -602,7 +625,11 @@ export async function resolveThread({
     registerThread(ws, th);
     persistWorkspace(ws);
     const key = keyOf(ws.id, th.id);
-    return { key, created: true, thread: getThreadView(key) };
+    const view = getThreadView(key);
+    if (!cli && roleDef?.source === 'builtin' && roleDef.type && !roleCli && chosenCli !== roleDef.type) {
+      view.cliFallbackNotice = `提示: 角色 "${roleDef.id}" 默认工具 ${roleDef.type} 未安装，已自动改用本机已安装的 ${chosenCli}。`;
+    }
+    return { key, created: true, thread: view };
   });
 }
 
@@ -624,7 +651,8 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
   }
   const nextType = typeChanged ? type : th.type;
   const nextRole = role !== undefined ? (role || null) : th.role;
-  if (role !== undefined && role && !getRole(role, { cwd: resolve(ws.root, th.dir || '.') })) {
+  const nextRoleDef = role !== undefined && role ? getRole(role, { cwd: resolve(ws.root, th.dir || '.') }) : null;
+  if (role !== undefined && role && !nextRoleDef) {
     throw new Error(`unknown role "${role}"`);
   }
   const hasExplicitModel = model !== undefined;
@@ -652,7 +680,7 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
       else if (explicitModel) nextProvider = inferred;
     }
   } else if (hasExplicitModel && !th.provider && explicitModel) {
-    if (typeChanged || th.providerDetached || explicitModel !== th.model) {
+    if (typeChanged || th.providerDetached) {
       const inferred = inferProviderForModel(nextType, explicitModel);
       if (inferred) nextProvider = inferred;
     }
@@ -711,7 +739,11 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
 
   touchThread(ws, th);
   persistWorkspace(ws);
-  return getThreadView(key);
+  const view = getThreadView(key);
+  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole, nextRoleDef)) {
+    view.directWriteNotice = `提示: 会话 "${th.topic || th.id}" 已绑定直通模式，切为写码角色 "${nextRole}" 后仍将直接修改主目录；如需工作树隔离请新建独立 --topic 会话。`;
+  }
+  return view;
 }
 
 export async function updateThread(key, opts = {}) {
@@ -881,6 +913,7 @@ export function finishThreadIsolationTurn(key, { ok = true, cancelled = false, e
       slotPath: th.isolation.slotPath,
       baseCommit: th.isolation.baseCommit,
       diff: summary,
+      ...(th.isolation.warnings?.length ? { warnings: [...th.isolation.warnings] } : {}),
       ...(depNotice ? { dependencyNotice: depNotice } : {}),
     };
   });
@@ -990,8 +1023,40 @@ export function discardThreadWorktree(key, { force = false } = {}) {
   });
 }
 
-export function removeThread(key) {
+export function removeThread(key, { guardUnabsorbed = false } = {}) {
   const run = withThreadIsoLock(key, async () => {
+    if (guardUnabsorbed) {
+      const checkFound = findThreadByKey(key);
+      if (checkFound && hasActiveWorktree(checkFound.th)) {
+        const label = checkFound.th.topic || checkFound.th.id;
+        if (isAgentInUse(checkFound.agent)) {
+          throw new Error(
+            `会话 "${label}" 正在运行或有排队任务，不能直接删除隔离工作树；请先取消或等本轮结束，或加 --force 强制删除`,
+          );
+        }
+        let diff;
+        try {
+          diff = await diffRoom(checkFound.ws, checkFound.th, { includePatch: false });
+        } catch (err) {
+          throw new Error(
+            `无法确认会话 "${label}" 隔离房间的改动状态（${err?.message ?? err}），已拒绝直接删除；请先用 hbus thread diff 核查，或加 --force 强制删除`,
+          );
+        }
+        const changedFiles = diff?.changedFiles ?? 0;
+        const skippedLarge = diff?.skippedLargeFiles?.length ?? 0;
+        if (diff?.hasChanges || changedFiles > 0 || skippedLarge > 0) {
+          const parts = [
+            changedFiles > 0 ? `${changedFiles} 个改动文件` : '',
+            skippedLarge > 0 ? `${skippedLarge} 个超过 5 MiB 未入快照大文件` : '',
+          ].filter(Boolean);
+          const guardErr = new Error(
+            `会话 "${label}" 的隔离房间仍有未收编成果（${parts.join('、')}），已拒绝直接删除；请先用 hbus thread diff / absorb / discard 处理，或加 --force 强制删除并丢弃改动`,
+          );
+          guardErr.code = 'WORKTREE_UNABSORBED';
+          throw guardErr;
+        }
+      }
+    }
     let slotNorm = null;
     const removed = await withResolveLock(async () => {
       const found = findThreadByKey(key);
@@ -1169,24 +1234,8 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
         Date.parse(th.isolation?.createdAt || 0) || 0,
       );
       const ageMs = now - last;
-      if (ageMs >= ttlMs) {
-        try {
-          await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
-          lastDriftProbeAt.delete(key);
-          appendAudit({
-            actor: 'daemon:sweep',
-            project: ws.id,
-            op: 'worktree.expire',
-            target: key,
-            status: 'cleaned',
-            detail: `超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 自动清理隔离房间`,
-          });
-          threadHooks?.onThreadsChanged?.({ workspaceId: ws.id, thread: key, reason: 'worktree.expire' });
-        } catch {
-        }
-        return;
-      }
-      if (ageMs < cooldownMs) return;
+      const expiredByTtl = ageMs >= ttlMs;
+      if (!expiredByTtl && ageMs < cooldownMs) return;
       const lastProbe = lastDriftProbeAt.get(key) ?? -Infinity;
       if (now - lastProbe < DRIFT_PROBE_INTERVAL_MS) return;
       lastDriftProbeAt.set(key, now);
@@ -1196,24 +1245,42 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
       } catch {
         return;
       }
+      if (!probe.active) return;
       const hasSkippedLargeFiles = (probe.skippedLargeFiles?.length ?? 0) > 0;
-      if (probe.active && !hasSkippedLargeFiles && (!probe.hasChanges || probe.conflicted)) {
-        const detail = probe.conflicted
-          ? `超过冷却期且与主目录产生冲突 (${probe.conflicts.slice(0, 5).join(', ')})，自动清理过期隔离房间`
+      const hasWork = Boolean(probe.hasChanges || hasSkippedLargeFiles);
+      if (!hasWork) {
+        const op = expiredByTtl ? 'worktree.expire' : 'worktree.drift_cleanup';
+        const detail = expiredByTtl
+          ? `超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 且净改动为空，自动清理空置隔离房间`
           : '超过冷却期且净改动为空，自动清理空置隔离房间';
         try {
           await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
           lastDriftProbeAt.delete(key);
+          appendAudit({ actor: 'daemon:sweep', project: ws.id, op, target: key, status: 'cleaned', detail });
+          threadHooks?.onThreadsChanged?.({ workspaceId: ws.id, thread: key, reason: op });
+        } catch {
+        }
+        return;
+      }
+      const warnMsg = expiredByTtl
+        ? `隔离房间已闲置超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 但仍含未收编成果，已保留现场未自动删除，请查看 diff 后收编或放弃`
+        : probe.conflicted
+          ? `主目录已有冲突改动 (${probe.conflicts.slice(0, 5).join(', ')})，已保留隔离房间未自动删除，请查看 diff 后决定收编或放弃`
+          : null;
+      if (warnMsg) {
+        const warnings = Array.isArray(th.isolation.warnings) ? th.isolation.warnings : [];
+        if (!warnings.includes(warnMsg)) {
+          th.isolation.warnings = [...warnings.slice(-4), warnMsg];
+          persistWorkspace(ws);
           appendAudit({
             actor: 'daemon:sweep',
             project: ws.id,
-            op: 'worktree.drift_cleanup',
+            op: expiredByTtl ? 'worktree.expire' : 'worktree.drift_cleanup',
             target: key,
-            status: 'cleaned',
-            detail,
+            status: 'preserved',
+            detail: warnMsg,
           });
-          threadHooks?.onThreadsChanged?.({ workspaceId: ws.id, thread: key, reason: 'worktree.drift_cleanup' });
-        } catch {
+          threadHooks?.onThreadsChanged?.({ workspaceId: ws.id, thread: key, reason: expiredByTtl ? 'worktree.expire' : 'worktree.drift_cleanup' });
         }
       }
     });

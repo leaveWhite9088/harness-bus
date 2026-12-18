@@ -16,7 +16,7 @@ export function helpText() {
     '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
     '  hbus wait [jobId...] [--timeout <秒>] [--stall-warn <秒>]                零延迟等待任一任务完成或静默预警',
-    '  hbus cancel <jobId|topic> [-C <dir>] [--remove] 取消运行中的任务，或加 --remove 一并移除所属会话',
+    '  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--force] 取消运行中的任务，或加 --remove 一并移除所属会话（有未收编改动需 --force）',
     '',
     '会话管理（统一入口，运行 hbus thread --help 查看详情）:',
     '  hbus thread <show|update|reset|diff|absorb|discard|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
@@ -92,8 +92,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --setup <cmd> | --clear-setup                配置建房后私有初始化钩子
       --cleanup <cmd> | --clear-cleanup            配置拆房前私有清理钩子
       --hook-timeout <秒>                          钩子超时（5-600，默认 120）
-      --cooldown-hours <小时>                      无人认领漂移冲突清理冷却期（默认 24）
-      --ttl-days <天>                              保底超期清盘天数（默认 7）
+      --cooldown-hours <小时>                      空闲空房间清理与冲突漂移提醒冷却期（默认 24，有未收编改动绝不自动删除）
+      --ttl-days <天>                              超期提醒天数（默认 7，空房自动清理，未收编改动保留并提醒）
   hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  在隔离临时实例上探活端到端连通性
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
   hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
@@ -208,11 +208,11 @@ const SUB_HELP = Object.assign(Object.create(null), {
   cancel: `hbus cancel — 取消运行中的任务
 
 用法:
-  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--json]
+  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--force] [--json]
 
 说明:
   最多接受 1 个位置参数；也可用 --topic / --thread 指定目标。
-  --remove 一并移除所属会话。`,
+  --remove 一并移除所属会话；若会话仍有未收编隔离改动，需加 --force 强制丢弃。`,
 
   ps: `hbus ps — 查看活跃任务与命名会话
 
@@ -286,8 +286,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus uninstall [--targets <a,b>] [--force] [--json]
 
 说明:
-  默认保留已修改的 custom.md；--force 一并清除。--targets 只卸载指定目标。
-  不接受位置参数。`,
+  默认移除官方技能并停机，保留已修改的 custom.md 与 ~/.harness-bus 数据目录；--force 一并清除各端 custom.md。--targets 只卸载指定目标。
+  如通过 npm 全局安装，另需执行 npm uninstall -g @leavewhite9088/harness-bus。不接受位置参数。`,
 
   version: `hbus version — 打印版本号
 

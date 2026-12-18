@@ -118,7 +118,7 @@ const routes = [
   ['POST', '/api/threads', ({ body }) => call('thread.resolve', body)],
   ['GET', '/api/threads/:key', ({ params }) => call('thread.get', { thread: params.key })],
   ['PATCH', '/api/threads/:key', ({ params, body }) => call('thread.update', { thread: params.key, type: body.type, role: body.role, model: body.model, effort: body.effort, provider: body.provider, native: body.native })],
-  ['DELETE', '/api/threads/:key', ({ params }) => call('thread.remove', { thread: params.key })],
+  ['DELETE', '/api/threads/:key', ({ params, query }) => call('thread.remove', { thread: params.key, ...(query.force === '1' || query.force === 'true' ? { force: true } : {}) })],
   ['POST', '/api/threads/:key/run', ({ params, body }) => startRun(params.key, body)],
   ['GET', '/api/threads/:key/tail', ({ params, query }) => call('tail', { thread: params.key, mode: query.mode || 'full' })],
   ['POST', '/api/threads/:key/start', ({ params }) => call('thread.start', { thread: params.key })],

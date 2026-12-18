@@ -100,7 +100,7 @@ export function threadOps(ctx) {
 
     'thread.remove': async (args) => {
       const key = resolveRemoveKey(args);
-      const res = await threads.removeThread(key);
+      const res = await threads.removeThread(key, { guardUnabsorbed: !args?.force });
       publish(allocEvent('threads.changed', { thread: key, removed: true }));
       return res;
     },

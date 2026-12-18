@@ -150,7 +150,8 @@ async function authResults(rows, checkFiles) {
   return Promise.all(
     chosenDrivers.map(async (d) => {
       const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
-      const probe = await probeAuthAsync(d, { install, installed, checkFiles });
+      const wantFiles = checkFiles === true || (checkFiles === 'no-status-only' && !d.auth?.status);
+      const probe = await probeAuthAsync(d, { install, installed, checkFiles: wantFiles });
       return { ...probe, guidance: authGuidance(d, probe) };
     }),
   );
@@ -184,7 +185,7 @@ if (command === 'write' || (command === 'install' && flag('yes'))) {
 }
 
 if (flag('json')) {
-  const auth = flag('with-auth') ? { node, results: await authResults(rows, false) } : undefined;
+  const auth = flag('with-auth') ? { node, results: await authResults(rows, 'no-status-only') } : undefined;
   console.log(JSON.stringify({ node, roots, rows, auth }, null, 2));
 } else {
   console.log((command === 'check' ? '' : '\n') + formatReport({ node, roots, rows }));

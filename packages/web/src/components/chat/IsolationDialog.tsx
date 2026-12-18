@@ -275,6 +275,9 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
                     <pre className="tint-block max-h-[38vh] overflow-x-auto break-normal whitespace-pre">{data.patch}</pre>
                   </div>
                 ) : null}
+                <div className="text-[11.5px] text-muted">
+                  说明：.gitignore 忽略的构建或数据产物不会随代码自动收编，如需保留请从隔离房间目录手动取出。
+                </div>
               </>
             )}
           </div>

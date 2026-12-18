@@ -263,16 +263,17 @@ export function formatIsoTurnLine(iso, target = null) {
   if (!d) return `隔离房间: ${formatIsoStateLabel(iso)}`;
   const ref = target ? ` ${target}` : '';
   const dep = iso.dependencyNotice ? ` | ${iso.dependencyNotice}` : '';
+  const firstWarn = Array.isArray(iso.warnings) && iso.warnings.length ? `\n  提示: ${iso.warnings[0]}` : '';
   const skippedCount = d.skippedLargeFiles?.length ?? 0;
   if (!d.hasChanges) {
     if (skippedCount > 0) {
-      return `隔离房间: 净改动为空，但有 ${skippedCount} 个超过 5 MiB 的新文件未纳入快照（查看: hbus thread diff${ref} / 放弃: hbus thread discard${ref}）${dep}`;
+      return `隔离房间（尚未合入主目录）: 净改动为空，但有 ${skippedCount} 个超过 5 MiB 的新文件未纳入快照（查看: hbus thread diff${ref} / 放弃: hbus thread discard${ref}）${dep}${firstWarn}`;
     }
-    return `隔离房间: 净改动为空（未改动文件）（拆除空闲房间: hbus thread discard${ref}）${dep}`;
+    return `隔离房间: 净改动为空（未改动文件）（拆除空闲房间: hbus thread discard${ref}）${dep}${firstWarn}`;
   }
   const skippedPart = skippedCount > 0 ? `，另有 ${skippedCount} 个大文件未纳入快照` : '';
   const summary = `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})${skippedPart}`;
-  return `隔离房间: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}`;
+  return `隔离房间（尚未合入主目录）: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}${firstWarn}`;
 }
 
 export function formatList({ clis = [], cliStatus = null, roles = [], workspaces = [], providers = [] }) {
@@ -334,16 +335,40 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
   const running = rows.filter((x) => x.thread.busy || x.thread.waiting > 0);
   const hasUnclosedWorktree = (t) => t.isolation?.mode === 'worktree' && t.isolation.state !== 'removed';
   const isFinishedEphemeral = (t) => Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0) && !hasUnclosedWorktree(t);
-  const visible = all ? rows : rows.filter((x) => !isFinishedEphemeral(x.thread));
-  const folded = rows.length - visible.length;
+  const isPriorityRow = (t) =>
+    Boolean(t.busy || t.waiting > 0 || hasUnclosedWorktree(t) || t.unstable || t.providerDetached || t.interrupted || t.lastError);
+  const rankOf = (t) => (t.busy ? 0 : t.waiting > 0 ? 1 : t.alive ? 2 : 3);
+  const ordered = rows
+    .filter((x) => all || !isFinishedEphemeral(x.thread))
+    .sort(
+      (a, b) =>
+        rankOf(a.thread) - rankOf(b.thread) ||
+        String(b.thread.lastActiveAt ?? '').localeCompare(String(a.thread.lastActiveAt ?? '')),
+    );
+  const foldedEphemeral = rows.length - ordered.length;
+  let visible = ordered;
+  let foldedSaved = 0;
+  if (!all && ordered.length > 25) {
+    const priority = ordered.filter((x) => isPriorityRow(x.thread));
+    const regular = ordered.filter((x) => !isPriorityRow(x.thread));
+    const keepRegular = Math.max(0, 20);
+    if (regular.length > keepRegular) {
+      foldedSaved = regular.length - keepRegular;
+      visible = [...priority, ...regular.slice(0, keepRegular)];
+    }
+  }
   const lines = [];
+  const foldParts = [
+    foldedEphemeral > 0 ? `已折叠 ${foldedEphemeral} 个已结束临时会话` : '',
+    foldedSaved > 0 ? `已折叠 ${foldedSaved} 个较早历史会话` : '',
+  ].filter(Boolean);
   lines.push(
-    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 个会话${folded > 0 ? `（已折叠 ${folded} 个已结束临时会话）` : ''}`,
+    `Harness Bus 状态: ${running.length} 个运行/排队中 / 共 ${rows.length} 个会话${foldParts.length ? `（${foldParts.join('，')}）` : ''}`,
   );
   if (!visible.length) {
     lines.push(
-      folded > 0
-        ? `  (当前无运行中任务或命名会话；已折叠 ${folded} 个已结束的一次性临时会话，加 --all 查看全部)`
+      foldedEphemeral > 0
+        ? `  (当前无运行中任务或命名会话；已折叠 ${foldedEphemeral} 个已结束的一次性临时会话，加 --all 查看全部)`
         : '  (当前无活跃或已登记会话)',
     );
     return lines.join('\n');
@@ -386,9 +411,9 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
       `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${modelCell} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
     );
   }
-  if (folded > 0) {
+  if (foldedEphemeral > 0 || foldedSaved > 0) {
     lines.push('');
-    lines.push(`(已折叠 ${folded} 个已结束的一次性临时会话，加 --all 查看全部)`);
+    lines.push(`(${foldParts.join('，')}，加 --all 查看全部，或用 -C <目录> 筛选)`);
   }
   return lines.join('\n');
 }
@@ -396,7 +421,9 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
 export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const lines = [];
   const mTag = formatModelTag(res.model ?? res.metrics?.model, res.effort ?? res.metrics?.effort);
-  const head = `[${res.cli ?? 'agent'}${mTag ? ` / ${mTag}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
+  const provSuffix = res.providerId ? `@${res.providerId}` : '';
+  const modelPart = mTag ? `${mTag}${provSuffix}` : provSuffix;
+  const head = `[${res.cli ?? 'agent'}${modelPart ? ` / ${modelPart}` : ''}${res.topic ? ` / ${res.topic}` : ''}] job=${res.jobId} thread=${res.thread}`;
   if (res.async || res.timedOut) {
     const isQueued = res.state ? res.state === 'queued' : Boolean(res.queued && (res.ahead ?? 0) > 0 && res.async);
     const why = isQueued
@@ -407,6 +434,8 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
         ? '已超出同步等待时限，任务仍在后台继续运行'
         : '任务已在后台异步启动';
     lines.push(`${head} — ${why}`);
+    if (res.cliFallbackNotice) lines.push(res.cliFallbackNotice);
+    if (res.directWriteNotice) lines.push(res.directWriteNotice);
     if (res.isolation?.mode === 'worktree') {
       const slot = res.isolation.slotPath ? ` (${res.isolation.slotPath})` : '';
       lines.push(`隔离房间: ${formatIsoStateLabel(res.isolation)}${slot}`);
@@ -427,6 +456,8 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   const tools = res.metrics?.toolCalls ?? 0;
   const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
   lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
+  if (res.cliFallbackNotice) lines.push(res.cliFallbackNotice);
+  if (res.directWriteNotice) lines.push(res.directWriteNotice);
   const isoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res, invokeCwd));
   if (isoLine) lines.push(isoLine);
   const body = res.reply?.text ?? res.text ?? '';
@@ -447,12 +478,14 @@ export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
   );
   for (const r of res.results ?? []) {
     const mTag = formatModelTag(r.model ?? r.metrics?.model ?? r.target?.model, r.effort ?? r.metrics?.effort ?? r.target?.effort);
-    const tag = [r.cli ?? r.target?.cli ?? 'auto', mTag, r.role, r.topic].filter(Boolean).join('/');
+    const provId = r.providerId ?? (typeof r.target?.provider === 'string' ? r.target.provider : null);
+    const mWithProv = provId ? `${mTag || 'default'}@${provId}` : mTag;
+    const tag = [r.cli ?? r.target?.cli ?? 'auto', mWithProv, r.role, r.topic].filter(Boolean).join('/');
     lines.push('');
     if (!r.ok) {
       lines.push(`--- [${tag}] 失败 ---`);
       lines.push(r.error || 'unknown error');
-      const hint = r.authHint || authFixHint(r.cli ?? r.target?.cli, r.error, null, { providerId: r.providerId ?? r.target?.provider ?? null });
+      const hint = r.authHint || authFixHint(r.cli ?? r.target?.cli, r.error, null, { providerId: provId ?? null });
       if (hint && !String(r.error ?? '').includes(hint)) lines.push(hint);
       continue;
     }
@@ -472,6 +505,8 @@ export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
     }
     const dur = formatDuration(r.metrics?.durationMs);
     lines.push(`--- [${tag}] 完成 (${dur}, ${r.metrics?.toolCalls ?? 0} 次工具, job=${r.jobId}, thread=${r.thread}) ---`);
+    if (r.cliFallbackNotice) lines.push(r.cliFallbackNotice);
+    if (r.directWriteNotice) lines.push(r.directWriteNotice);
     const isoLine = formatIsoTurnLine(r.isolation, threadCommandRef(r, invokeCwd));
     if (isoLine) lines.push(isoLine);
     lines.push(r.reply?.text ?? r.text ?? '(无输出)');
@@ -484,7 +519,8 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   const lines = [];
   const keepFullTools = full || mode === 'full';
   const mTag = formatModelTag(snap.model ?? snap.metrics?.model, snap.effort ?? snap.metrics?.effort);
-  const tagParts = [snap.cli, mTag, snap.topic].filter(Boolean);
+  const mWithProv = snap.providerId ? `${mTag || 'default'}@${snap.providerId}` : mTag;
+  const tagParts = [snap.cli, mWithProv, snap.topic].filter(Boolean);
   const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
   lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次`);
@@ -519,7 +555,7 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   }
   if (snap.error) lines.push(`错误: ${snap.error}`);
   if (mode !== 'tools') {
-    const body = snap.preview ?? snap.reply?.text ?? snap.text ?? '';
+    const body = snap.preview || snap.reply?.text || snap.text || '';
     if (body) {
       lines.push('');
       lines.push(body);
@@ -809,6 +845,7 @@ export function formatThreadDiff(res, { isFull = false, invokeCwd = process.cwd(
         : `提示: 差异已截断，运行 "hbus thread diff ${ref} --full" 可查看更多完整差异。`,
     );
   }
+  lines.push('说明: .gitignore 忽略的构建或数据产物不会随代码自动收编，如需保留请从隔离房间手动取出。');
   return lines.join('\n');
 }
 
@@ -890,8 +927,8 @@ export function formatIsolationConfig(res) {
     `私有 setup 钩子: ${fmtHook(c.setup)}`,
     `私有 cleanup 钩子: ${fmtHook(c.cleanup)}`,
     `钩子超时: ${c.hookTimeoutSec ?? 120} 秒`,
-    `无人认领冷却期（漂移冲突销毁）: ${c.cooldownHours ?? 24} 小时`,
-    `保底超期清盘天数: ${c.ttlDays ?? 7} 天`,
+    `空房冷却清理周期（有改动仅提醒不删码）: ${c.cooldownHours ?? 24} 小时`,
+    `超期空房清理与过期提醒天数: ${c.ttlDays ?? 7} 天`,
   );
   return lines.join('\n');
 }

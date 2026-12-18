@@ -407,34 +407,39 @@ await withTmp('wt2-sweep-', async (repo) => {
   };
   const objectsBeforeSweep = countObjects(join(repo, '.git', 'objects'));
 
-  // 5b: Past cooldown (+3h, < TTL 5d) -> conflict room & empty room cleaned; non-conflicting dirty room preserved; main repo & .git/objects untouched
   await sweepIdle(60_000, { now: baseNow + 3 * 3600 * 1000 });
   const objectsAfterSweep = countObjects(join(repo, '.git', 'objects'));
   const auditsAfterDrift = readAudits(100);
-  const driftAudited = auditsAfterDrift.some(
-    (a) => a.op === 'worktree.drift_cleanup' && a.target === thConflict.key && a.status === 'cleaned',
+  const driftPreserved = auditsAfterDrift.some(
+    (a) => a.op === 'worktree.drift_cleanup' && a.target === thConflict.key && a.status === 'preserved',
   );
+  const emptyCleaned = auditsAfterDrift.some(
+    (a) => a.op === 'worktree.drift_cleanup' && a.target === thEmpty.key && a.status === 'cleaned',
+  );
+  const conflictWarn = getThreadView(thConflict.key)?.isolation?.warnings?.some((w) => w.includes('主目录已有冲突改动'));
   check(
-    'Phase2-5b: after cooldown, sweepIdle auto-cleans conflicting & empty rooms with audit while preserving non-conflicting dirty room, leaving main untouched, and writing zero loose objects into .git/objects',
+    'Phase2-5b: after cooldown, sweepIdle auto-cleans empty room while safely preserving conflicted & dirty rooms with warning and audit, leaving main untouched and writing zero loose objects',
     existsSync(pNoConflict.cwd) &&
-      !existsSync(pConflict.cwd) &&
-      !existsSync(pYoung.cwd) &&
+      existsSync(pConflict.cwd) &&
+      existsSync(pYoung.cwd) &&
       !existsSync(pEmpty.cwd) &&
       readNorm(join(repo, 'shared.txt')) === 'main-drifted-line1\nline2\nline3\n' &&
       objectsAfterSweep === objectsBeforeSweep &&
-      driftAudited,
+      driftPreserved &&
+      emptyCleaned &&
+      Boolean(conflictWarn),
     JSON.stringify({
       noConflictAlive: existsSync(pNoConflict.cwd),
       conflictAlive: existsSync(pConflict.cwd),
       emptyAlive: existsSync(pEmpty.cwd),
       objectsBeforeSweep,
       objectsAfterSweep,
-      driftAudited,
+      driftPreserved,
+      emptyCleaned,
+      conflictWarn,
     }),
   );
 
-  // 5c: Backdate persisted timestamps on disk to 10 days ago, simulate daemon restart (fresh AcpClient construction
-  // sets in-memory lastActive = Date.now()), and run sweepIdle just 60s later — must STILL expire via persisted timestamps!
   const wsMetaFile = join(WORKSPACES_DIR, thNoConflict.thread.workspaceId, 'threads.json');
   const wsMeta = JSON.parse(readFileSync(wsMetaFile, 'utf8'));
   const tenDaysAgo = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString();
@@ -449,13 +454,14 @@ await withTmp('wt2-sweep-', async (repo) => {
   initThreads();
   await sweepIdle(60_000, { now: Date.now() + 60_000 });
   const auditsAfterTtl = readAudits(100);
-  const ttlAudited = auditsAfterTtl.some(
-    (a) => a.op === 'worktree.expire' && a.target === thNoConflict.key && a.status === 'cleaned',
+  const ttlPreserved = auditsAfterTtl.some(
+    (a) => a.op === 'worktree.expire' && a.target === thNoConflict.key && a.status === 'preserved',
   );
+  const ttlWarn = getThreadView(thNoConflict.key)?.isolation?.warnings?.some((w) => w.includes('超过保底期限'));
   check(
-    'Phase2-5c: after daemon restart and hard TTL fallback, sweepIdle auto-cleans abandoned non-conflicting room using persisted timestamps (not boot time) and writes worktree.expire audit',
-    !existsSync(pNoConflict.cwd) && ttlAudited,
-    JSON.stringify({ noConflictAlive: existsSync(pNoConflict.cwd), ttlAudited }),
+    'Phase2-5c: after daemon restart and hard TTL fallback, sweepIdle preserves abandoned dirty room with expiration warning and audit rather than silently deleting un-absorbed code',
+    existsSync(pNoConflict.cwd) && ttlPreserved && Boolean(ttlWarn),
+    JSON.stringify({ noConflictAlive: existsSync(pNoConflict.cwd), ttlPreserved, ttlWarn }),
   );
 
   for (const k of [thYoung.key, thNoConflict.key, thConflict.key, thEmpty.key]) {

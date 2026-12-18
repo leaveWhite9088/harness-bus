@@ -59,6 +59,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
   const snapMetrics = { model: snap.model ?? snap.metrics?.model, effort: snap.effort ?? snap.metrics?.effort };
   const resolvedModel = effectiveModelOf(a, { metrics: snapMetrics, fallback: found?.th?.model, provider: found?.th?.provider });
   const resolvedEffort = effectiveEffortOf(a, { metrics: snapMetrics, fallback: found?.th?.effort });
+  const resolvedProviderId = providerIdOf(a, found?.th);
   const base = {
     ...snap,
     thread: a.name,
@@ -67,6 +68,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
     topic: found?.th?.topic ?? null,
     model: resolvedModel,
     effort: resolvedEffort,
+    ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
     reply,
   };
   if (mode === 'tools') {
@@ -77,6 +79,7 @@ function tailSnapshot(a, jobId, mode = 'summary') {
       topic: base.topic,
       model: base.model,
       effort: base.effort,
+      ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
       running: base.running,
       phase: base.phase,
       upstreamRetry: base.upstreamRetry ?? null,
@@ -246,6 +249,8 @@ async function executeRun(params, sock) {
   }
   const hasExplicitConfig =
     cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
+  let directWriteNotice = resolvedMeta?.directWriteNotice ?? null;
+  const cliFallbackNotice = resolvedMeta?.cliFallbackNotice ?? null;
   if (!resolvedMeta && hasExplicitConfig) {
     if (!found) {
       if (model && String(model) !== String(a.preferModel ?? '')) {
@@ -253,7 +258,7 @@ async function executeRun(params, sock) {
       }
     } else {
       try {
-        await threads.updateThread(a.name, {
+        const updatedView = await threads.updateThread(a.name, {
           ...(cli !== undefined ? { type: cli } : {}),
           ...(role !== undefined ? { role } : {}),
           ...(model !== undefined ? { model } : {}),
@@ -261,6 +266,7 @@ async function executeRun(params, sock) {
           ...(provider !== undefined ? { provider } : {}),
           allowMutate: !isManaged,
         });
+        if (updatedView?.directWriteNotice) directWriteNotice = updatedView.directWriteNotice;
       } catch (err) {
         if (isManaged && /not allowed to mutate/i.test(err?.message ?? '')) {
           const actor = callerAgent ? `agent:${callerAgent}` : 'managed';
@@ -300,6 +306,8 @@ async function executeRun(params, sock) {
     cli: a.type,
     role: a.role ?? null,
     ...(runProviderId ? { providerId: runProviderId } : {}),
+    ...(directWriteNotice ? { directWriteNotice } : {}),
+    ...(cliFallbackNotice ? { cliFallbackNotice } : {}),
   };
 
   const launchPrompt = (prep) => {
@@ -622,7 +630,8 @@ export function runOps(_ctx) {
       return tailSnapshot(owner, jobId, mode);
     },
 
-    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, _scopedWorkspaceId = null, _scopedThreadKey = null } = {}, sock = null) => {
+    wait: async ({ jobIds = null, timeoutMs = 60_000, stallWarnMs = 120_000, caller = null, callerAgent = null, _scopedWorkspaceId = null, _scopedThreadKey = null } = {}, sock = null) => {
+      const isManaged = Boolean(callerAgent || caller === 'managed' || _scopedWorkspaceId || _scopedThreadKey);
       const watchSet = Array.isArray(jobIds) && jobIds.length ? new Set(jobIds.map(String)) : null;
       const inScope = (agentName) => {
         const n = String(agentName ?? '');
@@ -634,6 +643,16 @@ export function runOps(_ctx) {
         [...pool.values()]
           .filter((a) => a.run && inScope(a.name) && (!watchSet || watchSet.has(a.run.jobId)))
           .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
+
+      const remainingActiveOf = (doneJobId) => {
+        if (!watchSet || watchSet.size <= 1) return [];
+        return [...watchSet].filter((jid) => {
+          if (jid === doneJobId) return false;
+          const o = findJobOwner(jid);
+          if (!o || !inScope(o.name)) return false;
+          return isJobInflight(jid) || o.run?.jobId === jid || o.line?.activeJobId === jid || o.waitingJobs().some((w) => w.jobId === jid);
+        });
+      };
 
       const checkImmediate = () => {
         if (watchSet) {
@@ -655,6 +674,7 @@ export function runOps(_ctx) {
                     ...(ownerView.isolation.lastDiff ? { diff: ownerView.isolation.lastDiff } : {}),
                   }
                 : null;
+              const remaining = remainingActiveOf(jid);
               return {
                 reason: failed ? 'error' : 'done',
                 jobId: jid,
@@ -666,6 +686,7 @@ export function runOps(_ctx) {
                 ...(waitIso ? { isolation: waitIso } : {}),
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
                 ...(authHint ? { authHint } : {}),
+                ...(remaining.length ? { remaining } : {}),
                 snapshot: snap,
               };
             }
@@ -680,7 +701,7 @@ export function runOps(_ctx) {
               o.waitingJobs().some((w) => w.jobId === jid)
             );
           });
-          if (active.length === 0) return { reason: 'empty', jobIds: [...watchSet] };
+          if (active.length === 0) return { reason: isManaged ? 'empty' : 'unknown', jobIds: [...watchSet] };
         } else {
           const running = [...pool.values()].filter((a) => a.run && inScope(a.name));
           if (running.length === 0 && !hasInflightJob(inScope)) return { reason: 'empty', jobIds: [] };
@@ -730,6 +751,7 @@ export function runOps(_ctx) {
           const cancelledResult = !ev.error && (ev.result?.stopReason === 'cancelled' || ev.result?.metrics?.outcome === 'cancelled');
           const waitErr = ev.error ?? (cancelledResult ? 'cancelled' : null);
           const authHint = waitErr && !hasAuthHint(waitErr) ? formatAuthHint(cliName, waitErr, authHintOpts(cliName, waitProv)) : null;
+          const remaining = remainingActiveOf(ev.jobId);
           finish({
             reason: waitErr ? 'error' : 'done',
             jobId: ev.jobId,
@@ -741,6 +763,7 @@ export function runOps(_ctx) {
             ...(ev.isolation ? { isolation: ev.isolation } : {}),
             error: waitErr,
             ...(authHint ? { authHint } : {}),
+            ...(remaining.length ? { remaining } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,
           });
         });

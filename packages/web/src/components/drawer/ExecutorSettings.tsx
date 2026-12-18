@@ -99,9 +99,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
     try {
-      await api('PATCH', `/api/threads/${enc(t.key)}`, patch);
+      const updated = await api<{ directWriteNotice?: string }>('PATCH', `/api/threads/${enc(t.key)}`, patch);
       draft.clear();
-      toast('已更新会话配置');
+      toast(updated?.directWriteNotice || '已更新会话配置');
       await qc.invalidateQueries({ queryKey: ['threads'] });
       if (patch.type !== undefined && useUi.getState().sel === t.key) reloadConversation();
     } catch (err) {
@@ -145,24 +145,62 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   };
 
   const remove = async () => {
+    const activeIso = Boolean(t.isolation?.mode === 'worktree' && t.isolation.state !== 'removed');
+    const changedFiles = t.isolation?.lastDiff?.changedFiles ?? 0;
+    const skippedLarge = t.isolation?.lastDiff?.skippedLargeFiles?.length ?? 0;
+    const hasUnabsorbed = activeIso && (changedFiles > 0 || skippedLarge > 0 || Boolean(t.isolation?.lastDiff?.hasChanges));
+    const changeSummary = [
+      changedFiles > 0 ? `${changedFiles} 个未收编改动文件` : '',
+      skippedLarge > 0 ? `${skippedLarge} 个未入快照大文件` : '',
+    ]
+      .filter(Boolean)
+      .join('、');
+    const desc = hasUnabsorbed
+      ? `警告：该会话的隔离工作树中仍有 ${changeSummary || '未收编改动'}，删除会话将一并拆除工作树并永久丢弃这些改动！建议先点击「查看改动」或「收编」；历史对话记录保留在本地磁盘。`
+      : activeIso
+        ? '将停止其进程、清理隔离工作树并从左侧目录树移除，历史对话记录保留在本地磁盘。'
+        : '将停止其进程并从左侧目录树移除，历史对话记录保留在本地磁盘。';
     if (
       !(await confirm({
         title: `删除会话「${t.topic || t.id}」？`,
-        description: '将停止其进程并从左侧目录树移除，历史对话记录保留在本地磁盘。',
-        confirmText: '删除',
+        description: desc,
+        confirmText: hasUnabsorbed ? '删除并丢弃改动' : '删除',
         danger: true,
       }))
     ) {
       return;
     }
     try {
-      await api('DELETE', `/api/threads/${enc(t.key)}`);
+      await api('DELETE', `/api/threads/${enc(t.key)}${hasUnabsorbed ? '?force=1' : ''}`);
       draft.clear();
       setDrawer(false);
       select('');
       await qc.invalidateQueries({ queryKey: ['threads'] });
     } catch (err) {
-      toast((err as Error).message);
+      const msg = (err as Error).message || '';
+      if (!hasUnabsorbed && /未收编成果/.test(msg)) {
+        const confirmed = await confirm({
+          title: `强制删除「${t.topic || t.id}」并丢弃未收编改动？`,
+          description: `${msg}。确认强制删除将永久丢弃隔离房间中的未收编改动。`,
+          confirmText: '强制删除并丢弃',
+          danger: true,
+        });
+        if (confirmed) {
+          try {
+            await api('DELETE', `/api/threads/${enc(t.key)}?force=1`);
+            draft.clear();
+            setDrawer(false);
+            select('');
+            await qc.invalidateQueries({ queryKey: ['threads'] });
+            return;
+          } catch (err2) {
+            toast((err2 as Error).message);
+            return;
+          }
+        }
+        return;
+      }
+      toast(msg);
     }
   };
 
