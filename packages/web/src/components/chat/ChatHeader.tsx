@@ -78,10 +78,10 @@ export function ChatHeader() {
               : '工作中'
           : thread.interrupted
             ? '上次任务因服务重启中断，请检查文件状态'
-            : thread.alive
-              ? '待命'
-              : thread.lastError
-                ? `启动失败：${thread.lastError.slice(0, 80)}`
+            : thread.lastError
+              ? `启动失败：${thread.lastError.split('\n', 1)[0].slice(0, 80)}`
+              : thread.alive
+                ? '待命'
                 : '未启动，发消息时自动拉起';
 
   const runAction = async (fn: () => Promise<void>, setPending?: (updater: (cur: string | null) => string | null) => void, okMsg?: string) => {
@@ -393,7 +393,7 @@ export function ChatHeader() {
         <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <ContextRing c={thread.context} />
           <span
-            className={`inline-flex max-w-[340px] min-w-0 items-center gap-1.5 text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-warn' : 'text-muted'}`}
+            className={`inline-flex max-w-[340px] min-w-0 items-center max-[620px]:max-w-[220px] gap-1.5 text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-warn' : 'text-muted'}`}
             title={retryInfo?.message ?? thread.lastError ?? state}
           >
             {creating || starting ? <Spinner /> : null}
@@ -410,7 +410,7 @@ export function ChatHeader() {
             </Button>
           ) : null}
           {thread.unstable ? <Button onClick={() => void recover()}>恢复</Button> : null}
-          {!thread.alive && thread.lastError ? (
+          {!thread.busy && thread.lastError ? (
             <Button size="sm" disabled={starting} onClick={() => void retry()}>
               重试启动
             </Button>

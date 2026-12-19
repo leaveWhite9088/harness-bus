@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { GLOBAL_DIR, instanceIdOf, workspacePath } from '../base/index.mjs';
-import { AGENTS } from '../env/index.mjs';
+import { AGENTS, formatAuthHint } from '../env/index.mjs';
+import { channelsForCli } from '../providers/index.mjs';
 import { AcpClient } from './acp/index.mjs';
 import { assertProcessLimit, ensureProcessSlot, pool, providerChoiceOf, withStartLock } from './registry.mjs';
 import { canCompact, contextOf, effectiveEffortOf, effectiveModelOf, markEphemeral, saved } from './support/index.mjs';
@@ -38,6 +39,14 @@ export function buildInstance({ id, type, cwd, project = null, shortId = id, rol
     extraEnv,
   };
   return new AcpClient(id, spec, { assertProcessLimit, ensureProcessSlot, withStartLock });
+}
+
+function startErrorOf(a) {
+  const message = a.sessions.startError;
+  if (!message) return null;
+  const providerId = providerChoiceOf(a.spec)?.id ?? null;
+  const hint = formatAuthHint(a.type, message, providerId ? { providerId } : { channels: channelsForCli(a.type) });
+  return hint ? `${message}\n${hint}` : message;
 }
 
 export function listInstances() {
@@ -81,7 +90,7 @@ export function listInstances() {
     waiting: a.waitingJobs().length,
     waitingJobs: a.waitingJobs(),
     unstable: a.unstable,
-    lastError: a.child ? null : (a.lastError ?? null),
+    lastError: startErrorOf(a) ?? (a.child ? null : (a.lastError ?? null)),
     context: contextOf(a),
     canCompact: canCompact(a.type),
     compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,

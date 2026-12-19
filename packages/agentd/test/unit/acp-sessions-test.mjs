@@ -421,5 +421,39 @@ check(
   }
 }
 
+// A turn that fails before its session opens has no transcript, so the thread view has to carry the failure.
+{
+  const { listInstances, pool } = await import('../../core/pool/index.mjs');
+  const client = new AcpClient('start-error-guard', {
+    type: 'kimi',
+    defaultCwd: 'C:/work/k',
+    driver: {},
+    launch: () => ({ cmd: 'fake', args: [], env: {}, missing: [] }),
+  });
+  let failWith = new Error('Authentication required');
+  client.transport.child = {};
+  client.sessions.init = async () => {};
+  client.sessions.request = async () => {
+    if (failWith) throw failWith;
+    return { sessionId: 'K1', configOptions: [] };
+  };
+  pool.set(client.name, client);
+  const lastError = () => listInstances().find((x) => x.id === client.name).lastError;
+  await catchAsync(() => client.ensureReady());
+  const shown = lastError();
+  check('a live process that could not open a session reports why, with the login hint', Boolean(shown?.startsWith('Authentication required\n') && shown.includes('kimi login')), String(shown));
+  failWith = Object.assign(new Error('process stopped'), { stopped: true });
+  await catchAsync(() => client.ensureReady());
+  check('a start the user cancelled is not reported as a failure', lastError() === null, String(lastError()));
+  failWith = new Error('session store is locked');
+  await catchAsync(() => client.ensureReady());
+  const plain = lastError();
+  failWith = null;
+  await client.ensureReady();
+  check('the failure clears once a session opens', plain === 'session store is locked' && lastError() === null, JSON.stringify({ plain, after: lastError() }));
+  client.transport.child = null;
+  pool.delete(client.name);
+}
+
 console.log(process.exitCode ? '\n=> ✗ SESSIONS BROKEN' : '\n=> ✓ SESSIONS OK');
 process.exit(process.exitCode ?? 0);

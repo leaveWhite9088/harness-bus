@@ -47,6 +47,7 @@ export class Sessions {
     this.models = null;
     this.configOptions = [];
     this.loadingSession = false;
+    this.startError = null;
   }
 
   _resumeMethod() {
@@ -210,7 +211,18 @@ export class Sessions {
     }
   }
 
-  async ensureReady(cwd, { skipModel = false } = {}) {
+  async ensureReady(cwd, opts) {
+    this.startError = null;
+    try {
+      return await this._openSession(cwd, opts);
+    } catch (err) {
+      // No transcript exists yet at this point, so the thread view is the only place left to show the failure.
+      if (!err?.stopped && err?.kind !== 'cancelled' && !this.agent.run?.cancelRequested) this.startError = err.message;
+      throw err;
+    }
+  }
+
+  async _openSession(cwd, { skipModel = false } = {}) {
     await this.init();
     const wantCwd = cwd || this.agent.spec.defaultCwd || this.cwd;
     if (this.sessionId && wantCwd === this.cwd) {

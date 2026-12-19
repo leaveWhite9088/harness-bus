@@ -54,7 +54,7 @@ function NoticeCard({ title, detail, actionLabel, onAction }: { title: string; d
   );
 }
 
-function EmptyState({ hasThread }: { hasThread: boolean }) {
+function EmptyState({ hasThread, startError }: { hasThread: boolean; startError: string | null }) {
   return (
     <div className="mx-auto mt-[14vh] max-w-[560px] px-6">
       <div className="notebook-card">
@@ -63,13 +63,16 @@ function EmptyState({ hasThread }: { hasThread: boolean }) {
             <Logo state="on" className="size-5" />
           </span>
           <h2 className="m-0 text-[16px] font-semibold tracking-tight text-ink">
-            {hasThread ? '这个会话还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
+            {startError ? '上次任务没有启动成功' : hasThread ? '这个会话还没有对话记录' : '欢迎使用 Harness Bus 仪表盘'}
           </h2>
         </div>
+        {startError ? <p className="mt-3 mb-0 text-[13px] leading-[1.65] break-words whitespace-pre-line text-danger">{startError}</p> : null}
         <p className="mt-3 mb-0 text-[13px] leading-[1.65] text-muted">
-          {hasThread
-            ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
-            : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；会话会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管对话。'}
+          {startError
+            ? '处理好上面的问题后，重新派发任务，或直接在下方输入框发送消息即可。'
+            : hasThread
+              ? '可以直接在下方输入框向当前执行者发消息接管对话，或在你的原生客户端中通过 hbus 派发任务。'
+              : '日常派活请留在你最顺手的原生客户端中运行 hbus run / hbus fanout；会话会自动出现在左侧目录树，随时可在此围观实时进展、配置第三方渠道或人工接管对话。'}
         </p>
       </div>
     </div>
@@ -292,7 +295,7 @@ export function Chat() {
               loading ? null : loadError ? (
                 <NoticeCard title="加载对话记录失败" detail={loadError} actionLabel="重新加载" onAction={() => void retry()} />
               ) : (
-                <EmptyState hasThread={Boolean(thread)} />
+                <EmptyState hasThread={Boolean(thread)} startError={thread && !thread.busy ? (thread.lastError ?? null) : null} />
               )
             ) : (
               <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-3.5 px-6 pt-1.5 pb-3 *:min-w-0">
