@@ -7,6 +7,7 @@ import { atomicWriteText, isManagedCliEnv } from './common.mjs';
 
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_NOTICE_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_REGISTRY_URL = `https://registry.npmjs.org/${PACKAGE_NAME}`;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HBUS_ENTRY = join(HERE, 'hbus.mjs');
@@ -92,6 +93,8 @@ function readUpdateCache({ dataDir } = {}) {
     return {
       checkedAt: Number(parsed.checkedAt) || 0,
       latest: typeof parsed.latest === 'string' ? parsed.latest : null,
+      notifiedAt: Number(parsed.notifiedAt) || 0,
+      notifiedVersion: typeof parsed.notifiedVersion === 'string' ? parsed.notifiedVersion : null,
     };
   } catch {
     return null;
@@ -99,10 +102,17 @@ function readUpdateCache({ dataDir } = {}) {
 }
 
 export function writeUpdateCache(record, { dataDir } = {}) {
-  atomicWriteText(
-    updateCacheFile(dataDir),
-    `${JSON.stringify({ checkedAt: Number(record.checkedAt) || Date.now(), latest: record.latest ?? null }, null, 2)}\n`,
-  );
+  const prev = record.preserveNotified ? readUpdateCache({ dataDir }) : null;
+  const notifiedAt = record.notifiedAt !== undefined ? Number(record.notifiedAt) || 0 : (prev?.notifiedAt ?? 0);
+  const notifiedVersion =
+    record.notifiedVersion !== undefined ? (record.notifiedVersion ?? null) : (prev?.notifiedVersion ?? null);
+  const payload = {
+    checkedAt: Number(record.checkedAt) || Date.now(),
+    latest: record.latest ?? null,
+    ...(notifiedAt > 0 ? { notifiedAt } : {}),
+    ...(notifiedVersion ? { notifiedVersion } : {}),
+  };
+  atomicWriteText(updateCacheFile(dataDir), `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), intervalMs = CHECK_INTERVAL_MS } = {}) {
@@ -110,7 +120,15 @@ function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), inte
   const stale = !cache || !cache.checkedAt || now - cache.checkedAt >= intervalMs;
   const latest = cache?.latest ?? null;
   const hasUpdate = Boolean(latest && compareSemver(latest, currentVersion) > 0);
-  return { hasUpdate, current: currentVersion, latest, checkedAt: cache?.checkedAt ?? 0, stale };
+  return {
+    hasUpdate,
+    current: currentVersion,
+    latest,
+    checkedAt: cache?.checkedAt ?? 0,
+    notifiedAt: cache?.notifiedAt ?? 0,
+    notifiedVersion: cache?.notifiedVersion ?? null,
+    stale,
+  };
 }
 
 function fetchViaNpmView(timeoutMs) {
@@ -192,14 +210,14 @@ export async function checkForUpdate({
   if (!fetched.ok) {
     if (!cached.checkedAt || now - cached.checkedAt >= intervalMs) {
       try {
-        writeUpdateCache({ checkedAt: now, latest: cached.latest }, { dataDir });
+        writeUpdateCache({ checkedAt: now, latest: cached.latest, preserveNotified: true }, { dataDir });
       } catch {
       }
     }
     return { ...cached, fromCache: true, ok: false, error: fetched.error };
   }
   try {
-    writeUpdateCache({ checkedAt: now, latest: fetched.latest }, { dataDir });
+    writeUpdateCache({ checkedAt: now, latest: fetched.latest, preserveNotified: true }, { dataDir });
   } catch {
   }
   const hasUpdate = compareSemver(fetched.latest, currentVersion) > 0;
@@ -212,7 +230,29 @@ function formatUpdateNotice({ current, latest }) {
 
 const SKIP_NOTICE_COMMANDS = new Set(['upgrade', 'update', 'uninstall', 'stop', 'version', '__bg-update-check', 'ui']);
 
-export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = false, now = Date.now(), spawnBg = true } = {}) {
+function resolveNoticeCooldownMs(override) {
+  if (override !== undefined && override !== null) {
+    const n = Number(override);
+    return Number.isFinite(n) && n >= 0 ? n : DEFAULT_NOTICE_COOLDOWN_MS;
+  }
+  const envVal = process.env.HBUS_UPDATE_NOTICE_COOLDOWN_MS;
+  if (envVal !== undefined && envVal !== '') {
+    const n = Number(envVal);
+    if (Number.isFinite(n) && n >= 0) return n;
+  }
+  return DEFAULT_NOTICE_COOLDOWN_MS;
+}
+
+export function maybeNotifyUpdate({
+  currentVersion,
+  dataDir,
+  command,
+  asJson = false,
+  now = Date.now(),
+  spawnBg = true,
+  emitNotice = true,
+  noticeCooldownMs,
+} = {}) {
   if (asJson || SKIP_NOTICE_COMMANDS.has(command) || isManagedCliEnv()) return null;
 
   const info = getCachedUpdateNotice({ currentVersion, dataDir, now });
@@ -237,5 +277,17 @@ export function maybeNotifyUpdate({ currentVersion, dataDir, command, asJson = f
     }
   }
 
-  return info.hasUpdate ? formatUpdateNotice(info) : null;
+  if (!emitNotice || !info.hasUpdate) return null;
+  const cooldownMs = resolveNoticeCooldownMs(noticeCooldownMs);
+  if (cooldownMs > 0 && info.notifiedVersion === info.latest && info.notifiedAt > 0 && now - info.notifiedAt < cooldownMs) {
+    return null;
+  }
+  try {
+    writeUpdateCache(
+      { checkedAt: info.checkedAt || now, latest: info.latest, notifiedAt: now, notifiedVersion: info.latest },
+      { dataDir },
+    );
+  } catch {
+  }
+  return formatUpdateNotice(info);
 }

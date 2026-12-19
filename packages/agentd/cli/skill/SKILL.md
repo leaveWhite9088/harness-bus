@@ -43,7 +43,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 4. **查看轨迹、零延迟等待与取消**
    ```bash
    hbus tail <jobId|topic> [-C <目录>] --mode tools      # 只拉单行截断的工具轨迹、上游重连状态、思考活跃度与报错（加 --full 看完整命令）
-   hbus wait <jobId1> [jobId2...]                        # 任一任务完成、报错或静默预警立即返回
+   hbus wait <jobId1> [jobId2...] [--timeout <秒>]       # 任一任务完成、报错或静默预警立即返回（长任务可加 --timeout）
    hbus cancel <jobId|topic> [-C <目录>] [--remove]      # 取消运行中的任务；加 --remove 支持直接传 jobId 一并移除所属会话
    ```
 5. **会话与隔离工作树管理（统一收口至 `hbus thread`）**
@@ -53,7 +53,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    hbus thread absorb <topic|key> [-C <目录>]                                # 无痕三方收编净改动回当前分支并拆房（冲突时交回主目录就地解决）
    hbus thread discard <topic|key> [-C <目录>] [--force]                     # 放弃改动并拆除隔离房间（主目录零污染）
    hbus thread isolation [show|set|reset] [-C <目录>]                        # 查看或配置该工作区私有隔离选项（共享依赖快捷链接与私有 setup/cleanup 钩子）
-   hbus thread transcript <topic|key> [-C <目录>] [--tail] [--limit <N>]     # 查看会话持久化完整对话历史
+   hbus thread transcript <topic|key> [-C <目录>] [--all|--tail|--limit <N>] # 查看或导出会话持久化对话历史（默认 50 条，归档导出全量加 --all）
    hbus thread queue [list|clear|promote] <topic|key> [jobId] [-C <目录>]    # 查看、清空或置顶该会话的排队任务
    ```
    - 若某会话原绑定的第三方渠道被移除或不再支持当前 CLI，状态会标为 `reconfig`（需重选）：待空闲态运行 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或加 `--native` 切回自带登录后即可恢复派活。
@@ -79,7 +79,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 
 ## 五、观测、运维与无痛更新
 
-- `hbus ps`（默认折叠已结束临时会话，加 `--all` 看全部，加 `--watch` 实时刷新）：查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
+- `hbus ps`（默认折叠已结束临时会话，加 `--all` 看全部，加 `--full` 不截断长主题名，加 `--watch` 实时刷新）：查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
 <!-- BEGIN:SKILL_OPS_SUMMARY -->
 - `hbus init`（自动体检 12 款原生 CLI 并向本机已存在的 **13 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 12 款工具本机版本、推荐版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`doubao`/`grok`/`kimi`/`mcode`/`opencode`/`qoder` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；

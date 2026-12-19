@@ -79,6 +79,7 @@ export class RunTracker {
     this.implicitToolCompletion = Boolean(implicitToolCompletion);
     this.sink = null;
     this.lastSignal = Date.now();
+    this.hasSignal = false;
     this.openTools = new Set();
     this.lastProgressAt = 0;
     this.streamedText = '';
@@ -91,6 +92,7 @@ export class RunTracker {
 
   begin() {
     this.lastSignal = Date.now();
+    this.hasSignal = false;
     this.openTools.clear();
     const run = this.getRun();
     if (run) run.openToolCount = 0;
@@ -101,6 +103,7 @@ export class RunTracker {
   quiet() {
     return {
       forMs: Date.now() - this.lastSignal,
+      hasSignal: this.hasSignal,
       waitingOnTool: this.openTools.size > 0,
       upstreamRetries: this.upstreamRetries,
       upstreamRetryMessage: this.lastUpstreamWarning,
@@ -123,6 +126,7 @@ export class RunTracker {
 
   onPermission({ toolCallId = null, optionId = null, outcome = 'selected' } = {}) {
     this.lastSignal = Date.now();
+    this.hasSignal = true;
     const run = this.getRun();
     if (!run) return;
     run.lastSignalAt = this.lastSignal;
@@ -249,7 +253,10 @@ export class RunTracker {
   }
 
   _noteSignal(u) {
-    if (isMeaningfulActivity(u)) this.lastSignal = Date.now();
+    if (isMeaningfulActivity(u)) {
+      this.lastSignal = Date.now();
+      this.hasSignal = true;
+    }
     const id = u.toolCallId ?? null;
     if (u.sessionUpdate === 'tool_call' && id && !finished(u.status)) this.openTools.add(id);
     else if (u.sessionUpdate === 'tool_call_update' && id) {

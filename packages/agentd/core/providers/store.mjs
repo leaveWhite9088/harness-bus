@@ -227,13 +227,13 @@ export function cleanInstanceProvider(value, type) {
 
 const safeInstOf = (name) => String(instanceIdOf(name)).replace(/[^a-zA-Z0-9._~-]/g, '_');
 
-export function providerForSpawn({ driver, name, choice, env, probe = false, ephemeral = false }) {
+export function providerForSpawn({ driver, name, choice, effort = null, env, probe = false, ephemeral = false }) {
   const p = getProvider(choice.id);
   const extraEnv = driver.providerEnv?.(currentInstall(), env);
   if (extraEnv && Object.keys(extraEnv).length) env = { ...env, ...extraEnv };
   const safeInst = safeInstOf(name);
   const dir = probe || ephemeral ? join(GLOBAL_DIR, 'probe', 'provider-config', safeInst) : workspacePath(name, 'provider-config', safeInst);
-  const r = applyProvider({ driver, provider: p, model: choice.model, dir, env });
+  const r = applyProvider({ driver, provider: p, model: choice.model, effort, dir, env });
   if (!r.ok) throw new Error(`provider "${p.id}" cannot be used by ${driver.type}: ${r.skipped}`);
   return { env: r.env, args: r.args, model: r.model };
 }

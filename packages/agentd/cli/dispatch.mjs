@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
 import { callerMeta, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
-import { authFixHint, formatCliStatusLines, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
+import { authFixHint, formatCliStatusLines, formatDuration, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
   const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
@@ -107,7 +107,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
 
   if (cmd === 'ps') {
     const cwd = resolveCwd(flags, { fallbackNull: true });
-    const psOpts = { all: Boolean(flags.all), active: Boolean(flags.active) };
+    const psOpts = { all: Boolean(flags.all), active: Boolean(flags.active), full: Boolean(flags.full) };
     const renderOnce = async () => {
       const running = await isRunning();
       const data = running
@@ -341,6 +341,23 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       ? `\n仍有 ${res.remaining.length} 个任务在后台运行: ${res.remaining.join(', ')}（可继续执行: hbus wait ${res.remaining.join(' ')}）`
       : '';
     const provTag = res.providerId ? ` [@${res.providerId}]` : '';
+    const formatWaitTimeout = () => {
+      const waitedSec = Math.round(timeoutMs / 1000);
+      const activeList = Array.isArray(res.active) ? res.active : [];
+      const activeIds = activeList.map((a) => a.jobId).filter(Boolean);
+      const nextTimeout = Math.max(300, waitedSec * 2);
+      const continueCmd = activeIds.length ? `hbus wait --timeout ${nextTimeout} ${activeIds.join(' ')}` : `hbus wait --timeout ${nextTimeout}`;
+      const rows = activeList.map((a) => {
+        const label = a.topic || a.jobId || a.thread || 'unknown';
+        const stage = [a.cli, a.phase || 'running'].filter(Boolean).join('/');
+        return `  - ${label} (${stage}, 已用时 ${formatDuration(a.elapsedMs)}, 静默 ${formatDuration(a.idleMs)})`;
+      });
+      return [
+        `等待超时（已等待 ${waitedSec}s，后台任务未被取消），仍有 ${activeList.length} 个任务在后台运行。`,
+        ...rows,
+        `长任务可加大 --timeout 继续等待: ${continueCmd}（也可用 "hbus ps --active" 查看全部进度）`,
+      ].join('\n');
+    };
     const summary =
       res.reason === 'done'
         ? `任务完成: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'summary')}`
@@ -354,7 +371,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
                 ? `未找到指定任务或活跃会话 (${(res.jobIds ?? jobIds ?? []).join(', ')})；请确认传的是 jobId 或当前目录的会话主题名（留空 "hbus wait" 可等待任意活跃任务），或用 "hbus ps" / "hbus stats" 核查。`
                 : res.reason === 'empty'
                   ? '当前没有在运行的目标任务。'
-                  : `等待超时，仍有 ${(res.active ?? []).length} 个任务在后台运行。`;
+                  : formatWaitTimeout();
     print(res, summary);
     return res.reason === 'error' || res.reason === 'unknown' ? 1 : 0;
   }

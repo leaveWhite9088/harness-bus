@@ -19,6 +19,7 @@ export {
   isEffortOption,
   log,
   maxRunMs,
+  recoveryFirstSignalTimeoutMs,
   stuckToolMs,
 } from './config.mjs';
 export { CLIS_FILE, candidateNodeModuleRoots, currentInstall } from './install.mjs';

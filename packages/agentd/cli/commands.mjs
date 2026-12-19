@@ -53,8 +53,9 @@ export async function runCli(
     return 1;
   }
   if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
-    const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson });
-    if (notice && (process.stderr.isTTY || NON_TTY_UPDATE_NOTICE_COMMANDS.has(cmd))) io.err(`\n${notice}`);
+    const emitNotice = Boolean(process.stderr.isTTY || NON_TTY_UPDATE_NOTICE_COMMANDS.has(cmd));
+    const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson, emitNotice });
+    if (notice) io.err(`\n${notice}`);
   }
   return code;
 }

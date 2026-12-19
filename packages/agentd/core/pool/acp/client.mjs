@@ -158,8 +158,8 @@ export class AcpClient {
     }
   }
 
-  _request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, toolLimitMs = null } = {}) {
-    return this.transport.request(method, params, { timeoutMs, idleMs, toolLimitMs, quiet: this.tracker, forceStop: (reason) => this._forceStop(reason) });
+  _request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, firstSignalMs = null, toolLimitMs = null } = {}) {
+    return this.transport.request(method, params, { timeoutMs, idleMs, firstSignalMs, toolLimitMs, quiet: this.tracker, forceStop: (reason) => this._forceStop(reason) });
   }
 
   recover() {

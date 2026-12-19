@@ -194,7 +194,13 @@ export class Sessions {
     const want = this.preferEffort;
     const opt = this.configOptions?.find(isEffortOption);
     if (!want || !opt || opt.currentValue === want || !this.sessionId) return;
-    if (!effortOf(this.configOptions)?.options.some((o) => o.value === want)) return;
+    const offered = effortOf(this.configOptions)?.options ?? [];
+    if (!offered.some((o) => o.value === want)) {
+      log(
+        `[${this.agent.name}] requested reasoning level "${want}" is not offered by CLI (available: ${offered.map((o) => o.value).join(', ') || 'none'}; active: "${opt.currentValue ?? 'unknown'}")`,
+      );
+      return;
+    }
     try {
       const r = await this.request('session/set_config_option', { sessionId: this.sessionId, configId: opt.id, value: want });
       this.captureConfig(r);
@@ -253,6 +259,7 @@ export class Sessions {
     }
 
     let resumed = true;
+    const t0 = Date.now();
     try {
       const res = await this._requestResume({ sessionId, cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
       this.sessionId = res?.sessionId ?? sessionId;
@@ -260,6 +267,7 @@ export class Sessions {
       this.models = res?.models ?? this.models;
       this.captureConfig(res);
       noteSession(this.agent.name, this.sessionId, { cwd: wantCwd, updatedAt: new Date().toISOString() });
+      log(`[${this.agent.name}] resumed session ${this.sessionId} in ${Date.now() - t0}ms`);
     } catch (err) {
       if (!/already active/i.test(err.message)) throw err;
       resumed = false;

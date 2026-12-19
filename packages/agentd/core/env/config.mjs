@@ -117,10 +117,16 @@ export function cliAvailability(install = currentInstall()) {
 const HIGH_EFFORT_RE = /^(high|xhigh|max)$/i;
 
 const DEFAULT_STUCK_TOOL_MS = 300_000;
+const DEFAULT_RECOVERY_FIRST_SIGNAL_MS = 120_000;
 export const controlTimeoutMs = () => {
   const envMs = Number(process.env.AGENTD_CONTROL_TIMEOUT_MS);
   if (envMs > 0) return Math.max(5_000, envMs);
   return 60_000;
+};
+export const recoveryFirstSignalTimeoutMs = () => {
+  const envMs = Number(process.env.AGENTD_RECOVERY_FIRST_SIGNAL_TIMEOUT_MS);
+  if (Number.isFinite(envMs) && envMs > 0) return Math.max(500, envMs);
+  return DEFAULT_RECOVERY_FIRST_SIGNAL_MS;
 };
 const resolveLimitMs = (envKey, cfgKey, fallback) => {
   const envMs = Number(process.env[envKey]);

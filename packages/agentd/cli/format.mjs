@@ -131,6 +131,17 @@ function oneLineClip(str, max = 120) {
   return `${flat.slice(0, Math.max(1, max - 1))}…`;
 }
 
+function formatEffortTag(requested, active) {
+  const clean = (v) => {
+    const s = String(v ?? '').trim();
+    return s && s !== 'default' ? s : '';
+  };
+  const req = clean(requested);
+  const act = clean(active);
+  if (req && act && req !== act) return `${req}→${act}`;
+  return act || req || '';
+}
+
 function formatModelTag(model, effort) {
   const m = model ? String(model).trim() : '';
   const rawE = effort ? String(effort).trim() : '';
@@ -160,7 +171,7 @@ function formatIsoRunningPrefix(iso) {
   return iso.ports ? `[隔离 :${iso.ports.start}-${iso.ports.end}]` : '[隔离]';
 }
 
-function formatDuration(ms) {
+export function formatDuration(ms) {
   if (ms === null || ms === undefined || ms === '') return '-';
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return '-';
@@ -305,7 +316,7 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
             : 'saved';
       const idTag = t.topic || `临时 ${t.id}`;
       const label = t.title ? `${t.title} (${idTag})` : (t.topic || `(临时 ${t.id})`);
-      const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
+      const mTag = formatModelTag(t.model, formatEffortTag(t.effort, t.activeEffort));
       const isoTag = formatIsoStateLabel(t.isolation);
       const flagsStr = [isoTag, t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
       const meta = [
@@ -324,7 +335,7 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
   return lines.join('\n');
 }
 
-export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all = false, active = false } = {}) {
+export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all = false, active = false, full = false } = {}) {
   if (daemonRunning === false) {
     return 'Harness Bus 状态: 守护进程当前未运行（已保存会话将在下次派活或运行 "hbus list" 时按需拉起；常驻看板请运行 "hbus ui"）';
   }
@@ -379,16 +390,16 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
     );
     return lines.join('\n');
   }
-  lines.push('');
-  lines.push('STATE        WORKSPACE          TOPIC/ID             CLI       MODEL                        PHASE        ELAPSED  IDLE     INFO / LAST TOOL');
-  for (const { ws, thread: t } of visible) {
+  const prepared = visible.map(({ ws, thread: t }) => {
     const state = t.busy ? (t.waiting > 0 ? `RUN(+${t.waiting})` : 'RUNNING') : t.waiting > 0 ? `QUEUED(${t.waiting})` : t.alive ? 'IDLE' : 'SAVED';
     const baseName = t.topic || t.id;
     const name = t.dir && t.dir !== '.' ? `${baseName} (${t.dir})` : baseName;
-    const rawModel = formatModelTag(t.model, t.activeEffort ?? t.effort) || '-';
-    const modelCell = t.provider?.id
-      ? padModelColumn(rawModel, t.provider.id, 28)
-      : padDisplayMiddle(t.providerDetached ? `需重选(${t.providerDetached.providerId})` : rawModel, 28);
+    const rawModel = formatModelTag(t.model, formatEffortTag(t.effort, t.activeEffort)) || '-';
+    const fullModel = t.provider?.id
+      ? `${rawModel}@${t.provider.id}`
+      : t.providerDetached
+        ? `需重选(${t.providerDetached.providerId})`
+        : rawModel;
     const phase = t.busy
       ? (t.activity?.phase ?? 'running')
       : t.unstable
@@ -404,17 +415,43 @@ export function formatPs({ workspaces = [], daemonRunning = true } = {}, { all =
     const liveDetail = t.activity?.upstreamRetry
       ? `重连(${t.activity.upstreamRetry.count}): ${t.activity.upstreamRetry.message}`
       : t.activity?.openToolSummary || t.activity?.tool || '';
-    const tool = t.busy
-      ? oneLineClip([isoPrefix, liveDetail].filter(Boolean).join(' ') || '-', 56)
+    const rawTool = t.busy
+      ? [isoPrefix, liveDetail].filter(Boolean).join(' ') || '-'
       : t.providerDetached
-        ? oneLineClip(`原渠道 ${t.providerDetached.providerId} 已失效，请重选`, 48)
+        ? `原渠道 ${t.providerDetached.providerId} 已失效，请重选`
         : t.interrupted
           ? '上次服务重启中断'
           : t.lastError
-            ? `ERR: ${oneLineClip(t.lastError, 32)}`
+            ? `ERR: ${String(t.lastError).replace(/\s+/g, ' ').trim()}`
             : formatIsoStateLabel(t.isolation) || '-';
+    const tool = full
+      ? rawTool
+      : t.busy
+        ? oneLineClip(rawTool, 56)
+        : t.providerDetached
+          ? oneLineClip(rawTool, 48)
+          : t.lastError
+            ? `ERR: ${oneLineClip(t.lastError, 32)}`
+            : rawTool;
+    return { ws, t, state, name, rawModel, fullModel, phase, elapsed, idle, tool };
+  });
+  const wsW = full ? Math.max(18, ...prepared.map((r) => displayWidth(r.ws))) : 18;
+  const topicW = full ? Math.max(20, ...prepared.map((r) => displayWidth(r.name))) : 20;
+  const modelW = full ? Math.max(28, ...prepared.map((r) => displayWidth(r.fullModel))) : 28;
+  lines.push('');
+  lines.push(
+    `${padDisplay('STATE', 12)} ${padDisplay('WORKSPACE', wsW)} ${padDisplay('TOPIC/ID', topicW)} ${padDisplay('CLI', 9)} ${padDisplay('MODEL', modelW)} ${padDisplay('PHASE', 12)} ${padDisplay('ELAPSED', 8)} ${padDisplay('IDLE', 8)} INFO / LAST TOOL`,
+  );
+  for (const r of prepared) {
+    const wsCell = full ? padDisplay(r.ws, wsW) : padDisplayMiddle(r.ws, wsW);
+    const topicCell = full ? padDisplay(r.name, topicW) : padDisplayMiddle(r.name, topicW);
+    const modelCell = full
+      ? padDisplay(r.fullModel, modelW)
+      : r.t.provider?.id
+        ? padModelColumn(r.rawModel, r.t.provider.id, modelW)
+        : padDisplayMiddle(r.fullModel, modelW);
     lines.push(
-      `${padDisplay(state, 12)} ${padDisplayMiddle(ws, 18)} ${padDisplayMiddle(name, 20)} ${padDisplay(t.type, 9)} ${modelCell} ${padDisplay(phase, 12)} ${padDisplay(elapsed, 8)} ${padDisplay(idle, 8)} ${tool}`,
+      `${padDisplay(r.state, 12)} ${wsCell} ${topicCell} ${padDisplay(r.t.type, 9)} ${modelCell} ${padDisplay(r.phase, 12)} ${padDisplay(r.elapsed, 8)} ${padDisplay(r.idle, 8)} ${r.tool}`,
     );
   }
   if (foldedEphemeral > 0 || foldedSaved > 0) {
@@ -786,13 +823,23 @@ export function formatProviderTest(res) {
 export function formatThreadDetail(t) {
   if (!t) return '未找到对应会话。';
   const idLabel = t.topic || t.id;
+  const cleanEff = (v) => {
+    const s = String(v ?? '').trim();
+    return s && s !== 'default' ? s : '';
+  };
+  const reqEff = cleanEff(t.effort);
+  const actEff = cleanEff(t.activeEffort);
+  const modelLine =
+    reqEff && actEff && reqEff !== actEff
+      ? `模型: ${t.model || '(默认)'}（推理强度: 请求 ${reqEff} / 工具实际 ${actEff}）`
+      : `模型: ${formatModelTag(t.model, actEff || reqEff) || '(默认)'}`;
   const lines = [
     `=== 会话详情: ${t.title || idLabel} ===`,
     ...(t.title ? [`标识: ${idLabel}`] : []),
     `Key: ${t.key}`,
     `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
-    `模型: ${formatModelTag(t.model, t.activeEffort ?? t.effort) || '(默认)'}`,
+    modelLine,
     `渠道: ${t.provider?.id ? `${t.provider.id} (${t.provider.model || '默认模型'})` : t.providerDetached ? `已失效（原渠道 ${t.providerDetached.providerId}，需重新选择供应商和模型）` : '原生自带登录'}`,
     `状态: ${t.busy ? `运行中 (${t.activity?.phase ?? 'busy'})${t.waiting > 0 ? ` · 排队 ${t.waiting} 条` : ''}` : t.waiting > 0 ? `排队中 (${t.waiting})` : t.alive ? '待命' : '已保存未拉起'}${t.unstable ? ' [不稳定熔断]' : ''}${t.interrupted ? ' [上次中断]' : ''}`,
     `底层上下文编号: ${t.sessionId || '(尚未建立)'}`,

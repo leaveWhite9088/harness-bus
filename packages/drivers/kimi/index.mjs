@@ -114,10 +114,12 @@ export default defineDriver('kimi', {
   endpointInfo: readKimiEndpointInfo,
 
   provider: {
-    apply({ provider, endpoint, model, dir }) {
+    apply({ provider, endpoint, model, effort = null, dir }) {
       const models = providerModels(provider, model);
       const exact = model || models[0] || null;
       const q = (s) => JSON.stringify(String(s));
+      const cleanReqEffort = String(effort ?? '').trim();
+      const concreteReqEffort = cleanReqEffort && !/^(on|off|default)$/i.test(cleanReqEffort) ? cleanReqEffort : null;
       const extraHeaders = Object.entries(openCodeHeaders(endpoint, `${provider.id}:${dir || ''}`));
       const lines = [
         `default_provider = ${q(provider.id)}`,
@@ -134,14 +136,18 @@ export default defineDriver('kimi', {
           ? [`custom_headers = { ${extraHeaders.map(([k, v]) => `${q(k)} = ${q(v)}`).join(', ')} }`]
           : []),
         '',
-        ...models.flatMap((m) => [
-          `[models.${q(m)}]`,
-          `provider = ${q(provider.id)}`,
-          `model = ${q(m)}`,
-          `max_context_size = ${contextWindowOf(provider, m, 262144)}`,
-          'capabilities = ["image_in", "thinking"]',
-          '',
-        ]),
+        ...models.flatMap((m) => {
+          const emitEffort = Boolean(concreteReqEffort && (!exact || m === exact));
+          return [
+            `[models.${q(m)}]`,
+            `provider = ${q(provider.id)}`,
+            `model = ${q(m)}`,
+            `max_context_size = ${contextWindowOf(provider, m, 262144)}`,
+            'capabilities = ["image_in", "thinking"]',
+            ...(emitEffort ? [`support_efforts = [${q(concreteReqEffort)}]`, `default_effort = ${q(concreteReqEffort)}`] : []),
+            '',
+          ];
+        }),
       ];
       return {
         env: { KIMI_CODE_HOME: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },
@@ -176,6 +182,28 @@ export default defineDriver('kimi', {
         return msg;
       }
       return null;
+    }
+    return null;
+  },
+
+  activeTurn({ sessionId, env = {} }) {
+    const found = findWireFile(sessionId, env);
+    if (!found) return null;
+    const lines = readWireLines(found.wire);
+    if (!lines) return null;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i];
+      if (!line || (!line.includes('"turn.') && !line.includes('"prompt.aborted"'))) continue;
+      let rec;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (rec?.type === 'turn.ended' || rec?.type === 'prompt.aborted') return null;
+      if (rec?.type === 'turn.prompt' || rec?.type === 'turn.started') {
+        return { active: true, promptId: rec.promptId ?? null, trigger: rec.trigger ?? null, time: rec.time ?? null };
+      }
     }
     return null;
   },

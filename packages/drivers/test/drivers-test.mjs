@@ -1810,6 +1810,71 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       JSON.stringify({ res400: res400.detail, resFieldRename: resFieldRename.detail }),
     );
   });
+
+  // Kimi activeTurn detection + effort discovery + support_efforts config emission
+  await withTmp('drivers-test-kimi-reliability-', async (tmpKimi) => {
+    const kimiDriver = getDriver('kimi');
+    const sessDir = join(tmpKimi, 'home', 'sessions', 'wd_demo', 'session_abc', 'agents', 'main');
+    mkdirSync(sessDir, { recursive: true });
+    const wire = join(sessDir, 'wire.jsonl');
+
+    writeFileSync(
+      wire,
+      [
+        JSON.stringify({ type: 'turn.prompt', promptId: 'msg_1', time: 1000 }),
+        JSON.stringify({ type: 'turn.ended', reason: 'completed', time: 2000 }),
+        JSON.stringify({ type: 'turn.prompt', promptId: 'task:bash-xyz:killed', trigger: 'steered', time: 2002 }),
+        JSON.stringify({ type: 'context.append_loop_event', time: 3000 }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    const active = kimiDriver.activeTurn({ sessionId: 'session_abc', env: { KIMI_CODE_HOME: join(tmpKimi, 'home') } });
+    check(
+      'kimi: activeTurn detects unclosed background turn.prompt after turn.ended in wire.jsonl',
+      active?.active === true && active.promptId === 'task:bash-xyz:killed',
+      JSON.stringify(active),
+    );
+
+    writeFileSync(
+      wire,
+      [
+        JSON.stringify({ type: 'turn.prompt', promptId: 'task:bash-xyz:killed', time: 2002 }),
+        JSON.stringify({ type: 'turn.ended', reason: 'completed', time: 4000 }),
+      ].join('\n') + '\n',
+      'utf8',
+    );
+    const closed = kimiDriver.activeTurn({ sessionId: 'session_abc', env: { KIMI_CODE_HOME: join(tmpKimi, 'home') } });
+    check('kimi: activeTurn returns null once latest turn is closed by turn.ended', closed === null, JSON.stringify(closed));
+
+    const cfgDir1 = join(tmpKimi, 'cfg1');
+    const apReq = applyProvider({
+      driver: kimiDriver,
+      provider: { id: 'moonshot-cn', apiKey: 'sk-test-kimi', endpoints: { openai: 'https://api.moonshot.cn/v1' }, models: ['kimi-1218-preview'], contexts: { 'kimi-1218-preview': 1048576 } },
+      model: 'kimi-1218-preview',
+      effort: 'high',
+      dir: cfgDir1,
+    });
+    const toml1 = readFileSync(join(cfgDir1, 'config.toml'), 'utf8');
+    check(
+      'kimi: provider.apply emits support_efforts and default_effort when explicit effort is requested',
+      apReq.ok && toml1.includes('support_efforts = ["high"]') && toml1.includes('default_effort = "high"'),
+      toml1,
+    );
+
+    const cfgDir3 = join(tmpKimi, 'cfg3');
+    applyProvider({
+      driver: kimiDriver,
+      provider: { id: 'relay', apiKey: 'sk-test-relay', endpoints: { openai: 'https://relay.example/v1' }, models: ['plain-model'] },
+      model: 'plain-model',
+      dir: cfgDir3,
+    });
+    const toml3 = readFileSync(join(cfgDir3, 'config.toml'), 'utf8');
+    check(
+      'kimi: provider.apply omits support_efforts when no explicit effort is set',
+      !toml3.includes('support_efforts'),
+      toml3,
+    );
+  });
 }
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');

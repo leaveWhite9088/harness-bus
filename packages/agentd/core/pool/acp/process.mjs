@@ -36,7 +36,7 @@ export function spawnProcess(client) {
     };
     let extraArgs = [];
     if (choice) {
-      const prov = providerForSpawn({ driver, name: client.name, choice, env, probe: Boolean(client.spec.probe) });
+      const prov = providerForSpawn({ driver, name: client.name, choice, effort: client.preferEffort, env, probe: Boolean(client.spec.probe) });
       for (const [k, v] of Object.entries(prov.env ?? {})) {
         if (v === undefined || v === null) delete env[k];
         else env[k] = v;

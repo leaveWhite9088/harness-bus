@@ -154,7 +154,7 @@ export function providerProtocolOf(driver, endpoints = {}) {
   return list.find((p) => Boolean(endpoints?.[p])) ?? cap.protocol;
 }
 
-export function applyProvider({ driver, provider, model, dir, env = {} }) {
+export function applyProvider({ driver, provider, model, effort = null, dir, env = {} }) {
   const cap = driver.provider;
   if (!cap) return { ok: false, skipped: 'this CLI has no way to take another provider' };
   if (cap.scope !== 'process') {
@@ -166,7 +166,7 @@ export function applyProvider({ driver, provider, model, dir, env = {} }) {
     const needed = Array.isArray(cap.protocols) && cap.protocols.length > 1 ? cap.protocols.join(' or ') : cap.protocol;
     return { ok: false, skipped: `needs an ${needed} endpoint, and this provider has none` };
   }
-  const applied = cap.apply({ provider, endpoint, model, dir: slash(dir), env, protocol });
+  const applied = cap.apply({ provider, endpoint, model, effort, dir: slash(dir), env, protocol });
   if (applied?.global) {
     return { ok: false, skipped: 'global provider hooks are not allowed; only process-level isolation is supported' };
   }

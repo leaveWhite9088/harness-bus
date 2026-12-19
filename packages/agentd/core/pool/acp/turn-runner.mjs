@@ -1,4 +1,4 @@
-import { MAX_RUN_MS, log } from '../../env/index.mjs';
+import { MAX_RUN_MS, log, recoveryFirstSignalTimeoutMs } from '../../env/index.mjs';
 import { appendEntry } from '../../records/index.mjs';
 import { isCompactCommand, noteFinishedJob, noteSession, revokeManagedTokens } from '../support/index.mjs';
 import { stoppedError } from './process.mjs';
@@ -59,25 +59,37 @@ async function prepareTurn(client, run, { reset, cwd }) {
 const appendUser = (client, run, meta, text) =>
   appendEntry(client.name, client.sessionId, { role: 'user', jobId: run.jobId, ...meta, text, model: run.model });
 
+async function stopProcessCleanly(client) {
+  client.initPromise = null;
+  client.sessions.forgetProcess();
+  if (!client.child) return;
+  revokeManagedTokens(client.name);
+  client.stopping = true;
+  try {
+    await client.transport.stop();
+  } finally {
+    client.stopping = false;
+  }
+}
+
 async function restartProcessForRecovery(client, sessionId, cwd) {
   const gen = client._shutdownGen ?? 0;
   const aborted = () => Boolean(client._disposed || client._shuttingDown || (client._shutdownGen ?? 0) !== gen || client.run?.cancelRequested);
   if (aborted()) throw stoppedError(client.name);
-  client.initPromise = null;
-  client.sessions.forgetProcess();
-  if (client.child) {
-    revokeManagedTokens(client.name);
-    client.stopping = true;
-    try { await client.transport.stop(); } finally { client.stopping = false; }
-  }
+  await stopProcessCleanly(client);
   if (aborted()) throw stoppedError(client.name);
   client.preferSession = sessionId;
-  await client._init();
-  if (aborted()) {
-    await client.transport.stop();
-    throw stoppedError(client.name);
+  try {
+    await client._init();
+    if (aborted()) {
+      await stopProcessCleanly(client);
+      throw stoppedError(client.name);
+    }
+    await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
+  } catch (err) {
+    await stopProcessCleanly(client).catch(() => {});
+    throw err;
   }
-  await client.sessions.attach(sessionId, cwd || client.cwd || client.spec.defaultCwd);
 }
 
 function assertNotCancelled(client, run) {
@@ -96,7 +108,7 @@ function hardCapError(client, hardCapMs) {
   return err;
 }
 
-async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS } = {}) {
+async function promptTurn(client, promptText, timeoutMs, run = client.run, { toolLimitMs = null, hardCapMs = MAX_RUN_MS, firstSignalMs = null } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     assertNotCancelled(client, run);
@@ -105,11 +117,12 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
     const sidBefore = client.sessionId;
     const wasPrimed = Boolean(sidBefore && client.primed?.has(sidBefore));
     const progressBefore = (run?.toolCalls ?? 0) + (run?.text?.length ?? 0) + (run?.thoughtChars ?? 0);
+    const boundedFirstSignal = firstSignalMs ? Math.min(firstSignalMs, Math.max(100, remCap)) : null;
     try {
       return await client._request(
         'session/prompt',
         { sessionId: client.sessionId, prompt: [{ type: 'text', text: client._withRules(promptText) }] },
-        { timeoutMs: Math.max(100, remCap), idleMs: Math.min(timeoutMs, Math.max(100, remCap)), toolLimitMs },
+        { timeoutMs: Math.max(100, remCap), idleMs: Math.min(timeoutMs, Math.max(100, remCap)), firstSignalMs: boundedFirstSignal, toolLimitMs },
       );
     } catch (err) {
       lastErr = err;
@@ -147,19 +160,25 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
 
 async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimitMs = null, hardCapMs = MAX_RUN_MS, meta }) {
   let currentPrompt = promptText;
+  let postRestartFirstSignalMs = null;
   const startGen = client._shutdownGen ?? 0;
   const isAborted = () =>
     client.run !== run || run.cancelRequested || client._shuttingDown || client._disposed || (client._shutdownGen ?? 0) !== startGen;
   for (;;) {
     let result;
     try {
-      result = await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs });
+      result = await promptTurn(client, currentPrompt, timeoutMs, run, { toolLimitMs, hardCapMs, firstSignalMs: postRestartFirstSignalMs });
+      postRestartFirstSignalMs = null;
     } catch (err) {
+      if (err.recoveryTimeout) {
+        await stopProcessCleanly(client).catch(() => {});
+        throw err;
+      }
       const retries = run.netRetries ?? 0;
       const stallRetries = run.stallRetries ?? 0;
       const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && hadProgress;
-      const baseEligible = !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap;
+      const baseEligible = !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap && !err.recoveryTimeout;
       const upstreamStall = err.upstreamStall || (!err.forced && err.kind === 'timeout' && (run.upstreamRetries ?? 0) > 0);
       const upstreamStallRecover = baseEligible && upstreamStall && retries < MAX_NET_RETRIES;
       const silentMidTurnRecover =
@@ -211,6 +230,7 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
         if (!sid) throw err;
         await restartProcessForRecovery(client, sid, client.cwd);
         if (isAborted()) throw err;
+        postRestartFirstSignalMs = Math.min(timeoutMs, recoveryFirstSignalTimeoutMs());
       }
       const notice = upstreamStallRecover
         ? hadProgress
@@ -223,6 +243,7 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
             : `（网络闪断自动重试 ${attemptLabel}）首轮请求尚未产出，正在重发原始任务…`;
       appendUser(client, run, meta, notice);
       client.tracker.lastKind = null;
+      run.lastKind = null;
       client.tracker.textMark = client.tracker.streamedText.length;
       currentPrompt = hadProgress ? NET_CONTINUE : promptText;
       continue;
@@ -261,6 +282,20 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
 
   // Skip auto-nudge for slash commands (e.g. /compact legitimately ends without text).
   const nudgeable = !isCompactCommand(client.type, text) && !String(text).trim().startsWith('/');
+  let hadOpenTools = false;
+  let openToolDetail = '';
+  let detachedTurn = null;
+  let nudgesAttempted = 0;
+  let nudgeMadeProgress = false;
+  const noteOpenTools = () => {
+    if (client.openTools.size > 0) {
+      hadOpenTools = true;
+      if (!openToolDetail) openToolDetail = client.tracker.openToolText();
+    }
+  };
+  const checkDetachedTurn = () =>
+    client.spec.driver?.activeTurn?.({ sessionId: client.sessionId, env: client.spawnedEnv }) ?? null;
+
   for (let n = 0; n < MAX_NUDGES; n += 1) {
     const why = nudgeable && client.child && client.run === run && !run.cancelRequested && res?.stopReason !== 'cancelled' ? classifyUnfinished(client, res) : null;
     if (!why) break;
@@ -268,16 +303,29 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
     while (client.openTools.size > 0 && client.child && client.run === run && !run.cancelRequested && Date.now() < settleDeadline) {
       await new Promise((r) => setTimeout(r, 50));
     }
+    noteOpenTools();
     client.tracker.clearOpenTools(run);
     const settleMs = Number(process.env.AGENTD_NUDGE_SETTLE_MS ?? Math.min(600, Math.max(20, Math.floor(timeoutMs / 30))));
     if (settleMs > 0) await new Promise((r) => setTimeout(r, settleMs));
     if (!client.child || client.run !== run || run.cancelRequested) break;
     const whyAfterSettle = classifyUnfinished(client, res);
     if (!whyAfterSettle) break;
+    if (whyAfterSettle === 'no_final') {
+      detachedTurn = checkDetachedTurn();
+      if (detachedTurn?.active) {
+        log(
+          `[${client.name}] detected detached active turn${detachedTurn.promptId ? ` (${detachedTurn.promptId})` : ''} after no_final; aborting nudges and stopping process`,
+        );
+        break;
+      }
+    }
+    const progressBefore = (run.toolCalls ?? 0) + (run.text?.length ?? 0) + (run.thoughtChars ?? 0);
+    nudgesAttempted += 1;
     run.nudges = n + 1;
     log(`[${client.name}] the turn ended without a result (${whyAfterSettle}); asking it to go on (${n + 1}/${MAX_NUDGES})`);
     appendUser(client, run, meta, `（自动提醒）${NUDGE[whyAfterSettle].replace(/^【系统提示】/, '')}`);
     client.tracker.lastKind = null;
+    run.lastKind = null;
     client.tracker.textMark = client.tracker.streamedText.length;
     try {
       res = await promptWithRecovery(client, run, NUDGE[whyAfterSettle], { timeoutMs, toolLimitMs, hardCapMs, meta });
@@ -288,10 +336,32 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
       }
       throw err;
     }
+    const progressAfter = (run.toolCalls ?? 0) + (run.text?.length ?? 0) + (run.thoughtChars ?? 0);
+    if (progressAfter > progressBefore) nudgeMadeProgress = true;
+    noteOpenTools();
     recordMaxTokensHit(run, res);
     if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
   }
   run.unfinished = nudgeable && client.child && client.run === run && res?.stopReason !== 'cancelled' ? classifyUnfinished(client, res) : null;
+  if (run.unfinished === 'no_final' && !run.cancelRequested && !client._disposed) {
+    noteOpenTools();
+    if (!detachedTurn?.active) detachedTurn = checkDetachedTurn();
+    const zeroProgressNudges = nudgesAttempted >= MAX_NUDGES && !nudgeMadeProgress;
+    if (detachedTurn?.active || hadOpenTools || zeroProgressNudges) {
+      const reason = detachedTurn?.active
+        ? `底层进程在返回 no_final 后仍在后台脱管运行${detachedTurn.promptId ? ` (${detachedTurn.promptId})` : ''}`
+        : hadOpenTools
+          ? `会话以 no_final 结束时仍有未完成工具调用${openToolDetail ? ` (${openToolDetail})` : ''}`
+          : `会话在 no_final 后连续 ${nudgesAttempted} 次自动续推均无任何进展（疑似底层协议失步或后台脱管）`;
+      log(`[${client.name}] ${reason}; terminating child process tree to prevent orphaned writes`);
+      await stopProcessCleanly(client);
+      const err = new Error(`${reason}，已强行终止并回收底层子进程树以防并发改写目录；请检查工作目录现状后重试或另开会话`);
+      err.kind = 'failed';
+      err.source = 'cli';
+      err.detachedProcessStopped = true;
+      throw err;
+    }
+  }
   return res;
 }
 

@@ -94,9 +94,9 @@ hbus fanout --spec-file tasks.json
 `hbus run` 默认硬同步等待 **90 秒**、`hbus fanout` 默认硬同步等待 **180 秒**（均可用 `--sync-wait <秒>` 覆盖，按真实墙钟时间计，不会被工具活动无限延长；超时**不会取消后台任务**，而是返回 `jobId` 与当前阶段）。收到后台任务后遵守以下节奏：
 
 1. **禁止写死循环反复轮询状态**：浪费回合和上下文。
-2. **用 `hbus wait` 零延迟收结果**：传入一个或多个 `jobId`，任一任务完成、报错或触发静默预警会立刻返回。
+2. **用 `hbus wait` 零延迟收结果**：传入一个或多个 `jobId`，任一任务完成、报错或触发静默预警会立刻返回（默认等待 60 秒，长程任务可显式传 `--timeout <秒>`，超时不会取消后台任务）。
 3. **中途想看进展只看轨迹**：执行 `hbus tail <jobId> --mode tools`，默认将多行命令折叠截断为单行并展示思考活跃度（近 60 秒思考增量与末尾摘要）及上游重连提示，极省上下文；确需看完整多行命令再加 `--full`。
-4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时会话默认折叠，加 `--all` 查看全部）；调整同一会话的排队顺序用 `hbus thread queue list|promote|clear <topic>`，回顾完整持久化对话用 `hbus thread transcript <topic> --tail`。
+4. **随时全局盘点与排班历史**：用 `hbus ps` 一眼查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` / `reconfig`）与静默时长（已结束的一次性临时会话默认折叠，加 `--all` 查看全部，加 `--full` 不截断长主题名）；调整同一会话的排队顺序用 `hbus thread queue list|promote|clear <topic>`，回顾最近历史用 `hbus thread transcript <topic> --tail`，归档导出全量历史务必加 `--all`。
 
 ---
 

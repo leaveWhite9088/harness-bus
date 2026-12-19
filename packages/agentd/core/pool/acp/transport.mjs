@@ -135,7 +135,7 @@ export class AcpTransport {
     }
   }
 
-  request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, toolLimitMs = null, quiet = null, forceStop = () => false } = {}) {
+  request(method, params, { timeoutMs = controlTimeoutMs(), idleMs = null, firstSignalMs = null, toolLimitMs = null, quiet = null, forceStop = () => false } = {}) {
     const stdin = this.child?.stdin;
     if (!this.child || !stdin || stdin.destroyed || !stdin.writable) {
       return Promise.reject(new Error(`${this.name} ACP process is not running`));
@@ -149,11 +149,12 @@ export class AcpTransport {
       let timer = null;
       let watch = null;
       let expired = null;
-      const fail = (message, { upstreamStall = false, hardCap = false } = {}) => {
+      const fail = (message, { upstreamStall = false, hardCap = false, recoveryTimeout = false } = {}) => {
         expired = new Error(message);
         expired.kind = 'timeout';
         if (upstreamStall) expired.upstreamStall = true;
         if (hardCap) expired.hardCap = true;
+        if (recoveryTimeout) expired.recoveryTimeout = true;
         clear();
         if (method === 'session/prompt' && params?.sessionId) {
           this.write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: params.sessionId } });
@@ -179,8 +180,10 @@ export class AcpTransport {
         quiet?.begin();
         const started = Date.now();
         const effectiveIdleMs = idleMs;
+        const effectiveFirstSignalMs = Number.isFinite(Number(firstSignalMs)) && Number(firstSignalMs) > 0 ? Number(firstSignalMs) : null;
         const effectiveToolLimit = toolLimitMs ?? stuckToolMs();
         const maxUpstreamRetries = Number(process.env.AGENTD_MAX_UPSTREAM_RETRIES ?? 3);
+        const minLimit = Math.min(effectiveIdleMs, effectiveToolLimit, ...(effectiveFirstSignalMs ? [effectiveFirstSignalMs] : []));
         watch = setInterval(() => {
           const q = quiet ? quiet.quiet() : null;
           if (Date.now() - started > timeoutMs) {
@@ -196,6 +199,11 @@ export class AcpTransport {
               `ACP ${method} aborted: upstream reconnected ${q.upstreamRetries} times with no progress (${q.upstreamRetryMessage || 'connection stalled'}), cancelled`,
               { upstreamStall: true },
             );
+          } else if (effectiveFirstSignalMs && q && !q.hasSignal && !q.waitingOnTool && Date.now() - started > effectiveFirstSignalMs) {
+            fail(
+              `ACP ${method} timed out after recovery restart: no response within ${Math.round(effectiveFirstSignalMs / 1000)}s, cancelled`,
+              { recoveryTimeout: true },
+            );
           } else if (q && !q.waitingOnTool && q.forMs > effectiveIdleMs) {
             fail(`ACP ${method} timed out: no activity for ${Math.round(effectiveIdleMs / 1000)}s, cancelled`);
           } else if (q && q.waitingOnTool) {
@@ -208,7 +216,7 @@ export class AcpTransport {
               expired.stuckTool = true;
             }
           }
-        }, Math.max(100, Math.min(5_000, Math.min(effectiveIdleMs, effectiveToolLimit) / 4)));
+        }, Math.max(100, Math.min(5_000, minLimit / 4)));
       } else {
         timer = setTimeout(() => {
           this.pending.delete(id);

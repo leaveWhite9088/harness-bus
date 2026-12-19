@@ -25,7 +25,7 @@ export function helpText() {
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
     '  hbus upgrade [--check] [--tag|--to <ver>] [--reset-custom] [--force]  检查或一键升级到最新 npm 版本',
-    '  hbus ps [--active] [--all] [--watch] [-C <dir>] [--json]  查看活跃任务与命名会话（--active 仅看运行/排队中，--all 显示全部）',
+    '  hbus ps [--active] [--all] [--full] [--watch] [-C <dir>] [--json]  查看活跃任务与命名会话（--full 不截断长主题名）',
     '  hbus stats [-C <dir>] [--all] [--days <N>] [--limit <N>] [--json]  查看回执、耗时与 Token 汇总统计',
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
@@ -39,6 +39,7 @@ export function helpText() {
     '',
     '环境变量:',
     '  HBUS_CWD=<目录>   设置默认工作目录，避免在同一子项目下反复传 -C / --cwd',
+    '  AGENTD_MAX_PROCESSES=<数量>        进程池最大常驻子进程上限（默认 12；高并发场景可调高）',
     '  AGENTD_NODE_MODULES=<目录[:目录]>  显式覆盖原生 CLI 的 node_modules 根（默认已自动从 PATH 推导；Windows 用 ; 分隔）',
     '  AGENTD_BIN_PATH=<目录[:目录]>      额外声明原生 CLI 可执行文件目录（默认已扫描 PATH）',
   ].join('\n');
@@ -100,8 +101,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --ttl-days <天>                              超期提醒天数（默认 7，空房自动清理，未收编改动保留并提醒）
   hbus thread probe <topic|key> [-C <dir>] [--timeout <秒>] [--json]  在隔离临时实例上探活端到端连通性
   hbus thread recover <topic|key> [-C <dir>] [--json]     解除会话的不稳定熔断状态，恢复派活
-  hbus thread transcript <topic|key> [-C <dir>] [--limit <N>] [--tail] [--after <seq>] [--json]
-                                                          查看会话持久化完整历史对话
+  hbus thread transcript <topic|key> [-C <dir>] [--all] [--limit <N>] [--tail] [--after <seq>] [--json]
+                                                          查看或导出会话持久化历史对话（默认返回前 50 条，加 --all 自动翻页导出全量）
   hbus thread queue [list] <topic|key> [-C <dir>] [--json]              查看当前运行及所有排队中任务
   hbus thread queue clear <topic|key> [-C <dir>] [--json]               清空该会话全部未开始排队任务
   hbus thread queue promote <topic|key> <jobId> [-C <dir>] [--json]     将指定排队任务置顶优先执行`,
@@ -209,7 +210,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
 
 说明:
   不传参数时等待当前所有运行中的任务；支持传多个 jobId，也支持直接传当前目录的会话主题名或 thread key。
-  --timeout 默认 60 秒；--stall-warn 默认 120 秒无进展即预警。`,
+  --timeout 默认 60 秒（长程任务可传更大值如 --timeout 300，超时绝不取消后台任务）；--stall-warn 默认 120 秒无进展即预警。`,
 
   cancel: `hbus cancel — 取消运行中的任务
 
@@ -223,10 +224,10 @@ const SUB_HELP = Object.assign(Object.create(null), {
   ps: `hbus ps — 查看活跃任务与命名会话
 
 用法:
-  hbus ps [--active] [--all] [--watch] [--interval <毫秒>] [-C <dir>] [--json]
+  hbus ps [--active] [--all] [--full] [--watch] [--interval <毫秒>] [-C <dir>] [--json]
 
 说明:
-  默认折叠已结束的临时会话，--active 仅显示运行或排队中的会话，--all 显示全部；--watch 持续刷新（--interval 默认 1500，最小 500）。
+  默认折叠已结束的临时会话，--active 仅显示运行或排队中的会话，--all 显示全部；--full 不截断长主题名、工作区与模型列；--watch 持续刷新（--interval 默认 1500，最小 500）。
   不接受位置参数。`,
 
   init: `hbus init — 一键体检本机工具并刷新官方技能

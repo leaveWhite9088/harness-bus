@@ -79,7 +79,7 @@ export function assertProcessLimit() {
   const limit = maxProcesses();
   if (aliveCount() >= limit) {
     throw new Error(
-      `process limit reached (${limit} agent processes are running); stop an idle instance or raise limits.maxProcesses`,
+      `process limit reached (${limit} agent processes are running); stop an idle instance or raise via AGENTD_MAX_PROCESSES (or limits.maxProcesses)`,
     );
   }
 }
@@ -93,11 +93,11 @@ export function ensureProcessSlot(requester = null, spawnFn = null) {
       const victim = pickIdleEvictionVictim(requester, tried);
       if (!victim) {
         throw new Error(
-          `process limit reached (${limit} active agent processes are busy); wait for a running task to finish or cancel one`,
+          `process limit reached (${limit} active agent processes are busy); wait for a running task to finish, cancel one, or raise via AGENTD_MAX_PROCESSES`,
         );
       }
       tried.add(victim);
-      log(`[pool] process limit (${limit}) reached; evicting least-recently-used idle process ${victim.name}`);
+      log(`[pool] process limit (${limit}) reached; evicting least-recently-used idle process ${victim.name} (raise via AGENTD_MAX_PROCESSES)`);
       await victim.shutdown({ clearQueue: false }).catch(() => {});
     }
     if (typeof spawnFn === 'function') spawnFn();

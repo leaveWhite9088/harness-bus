@@ -20,6 +20,7 @@ const tool = async (id, title) => {
     onPrompt: `
       if (text === 'steps') { think('weighing the options. '); say("I'll start by looking around. "); await tool('t1', 'ls'); say('Now step two. '); await tool('t2', 'build'); say('All done.'); }
       else if (text === 'ends-on-tool') { say('Running it. '); await tool('t3', 'run'); }
+      else if (text.includes('系统提示')) { await tool('t3n-' + Math.random().toString(36).slice(2, 6), 'follow'); }
       else if (text === 'plain') say('just an answer');
       else if (text === 'dies') { say('half an answer. '); await tool('t4', 'x'); say('and then '); send({ id: m.id, error: { code: -32000, message: 'the model went away' } }); continue; }
       else if (text === 'slow') { say('first part. '); await tool('t5', 'step'); say('second part so far'); await wait(800); }

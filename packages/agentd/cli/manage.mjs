@@ -258,18 +258,57 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'transcript') {
     if (!target) return fail('请指定要查看对话历史的会话主题名或 thread key，例如: hbus thread transcript api-fix --tail');
-    const limit = flags.limit || flags.n ? Number(flags.limit || flags.n) : 50;
+    if (flags.all && flags.tail) {
+      return fail('参数冲突：--all 不能与 --tail 同时使用。');
+    }
     const afterSeq = flags.after !== undefined ? Number(flags.after) : undefined;
-    const res = await withDaemon((c) =>
-      c.call('thread.transcript', {
-        ...targetSpecOf(target, flags),
-        ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
-        ...(flags.tail ? { tail: true } : {}),
-        ...(Number.isFinite(afterSeq) ? { afterSeq } : {}),
-        ...callerMeta(),
-      }),
-    );
+    const baseSpec = { ...targetSpecOf(target, flags), ...callerMeta() };
+    let res;
+    if (flags.all) {
+      res = await withDaemon(async (c) => {
+        const PAGE_LIMIT = 1000;
+        const MAX_PAGES = 200;
+        let cursor = Number.isFinite(afterSeq) && afterSeq > 0 ? afterSeq : 0;
+        const entries = [];
+        let lastPage = null;
+        for (let pageNo = 0; pageNo < MAX_PAGES; pageNo += 1) {
+          const page = await c.call('thread.transcript', {
+            ...baseSpec,
+            limit: PAGE_LIMIT,
+            ...(cursor > 0 ? { afterSeq: cursor } : {}),
+          });
+          lastPage = page;
+          const batch = Array.isArray(page?.entries) ? page.entries : [];
+          entries.push(...batch);
+          const lastSeq = batch.length ? Number(batch.at(-1)?.seq) : NaN;
+          if (!page?.hasMore || !batch.length || !Number.isFinite(lastSeq) || lastSeq <= cursor) break;
+          cursor = lastSeq;
+        }
+        return {
+          ...(lastPage ?? { recorded: false, total: 0, hasMore: false }),
+          entries,
+          hasMore: Boolean(lastPage?.hasMore && (entries.length < Number(lastPage?.total ?? 0))),
+        };
+      });
+    } else {
+      const limit = flags.limit || flags.n ? Number(flags.limit || flags.n) : 50;
+      res = await withDaemon((c) =>
+        c.call('thread.transcript', {
+          ...baseSpec,
+          ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+          ...(flags.tail ? { tail: true } : {}),
+          ...(Number.isFinite(afterSeq) ? { afterSeq } : {}),
+        }),
+      );
+    }
     print(res, formatTranscript(res, String(target)));
+    if (res?.hasMore) {
+      const shown = Array.isArray(res.entries) ? res.entries.length : 0;
+      const total = res.total ?? shown;
+      const lastSeq = Array.isArray(res.entries) && res.entries.length ? res.entries.at(-1)?.seq : null;
+      const afterPart = lastSeq != null ? `，或使用 "--after ${lastSeq}" 续拉后续条目` : '';
+      io.err(`提示: 对话历史已截断（当前仅返回 ${shown} / 共 ${total} 条）；导出全量请加 "--all"${afterPart}。`);
+    }
     return 0;
   }
   if (sub === 'queue') {
