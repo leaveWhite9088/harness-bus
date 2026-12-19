@@ -12,8 +12,8 @@ export function helpText() {
     '高频协作:',
     '  hbus list [-C|--cwd <dir>] [--json]             查看已安装/未安装原生工具、推荐角色与当前目录会话',
     '  hbus models [cli] [--refresh] [--model <id>]    查看原生工具支持的模型列表（含默认项）、推理强度与适配渠道',
-    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --model --effort --provider --native --worktree|--no-worktree --base <ref> --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
-    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
+    '  hbus run [选项] <任务>                          单路派活（支持 -C/--cwd --dir --thread --cli --role --topic --title --model --effort --provider --native --worktree|--no-worktree --base <ref> --stdin --file --async --reset --sync-wait|--wait <秒> --timeout <秒> --json）',
+    '  hbus fanout --targets a,b [选项] <任务>         多路并行扇出并汇总对比（支持 -C/--cwd --dir --title --role --model --effort --provider --worktree|--no-worktree --base <ref> --spec-file --stdin --file --async --sync-wait|--wait <秒> --timeout <秒>）',
     '  hbus tail <jobId|topic> [-C <dir>] [--mode tools|summary|full] [--full]  查看运行进度与工具轨迹',
     '  hbus wait [jobId|topic...] [-C <dir>] [--timeout <秒>] [--stall-warn <秒>]  零延迟等待任一任务或主题完成/预警',
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--force] 取消运行中的任务，或加 --remove 一并移除所属会话（有未收编改动需 --force）',
@@ -78,7 +78,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
 子命令:
   hbus thread show <topic|key> [-C <dir>] [--json]        查看单个会话的完整配置与状态
   hbus thread update <topic|key> [-C <dir>] [选项] [--json]
-      修改空闲会话配置（忙碌或排队中拒绝修改，空闲修改自动停旧进程、下次重拉生效）：
+      修改会话标题或空闲会话配置（仅改 --title 运行中也可直接生效；改底层配置需空闲态）：
+      --title <文本> | --clear-title   设置或清空给人看的展示标题（不影响 topic 与上下文）
       --cli <cli>                      切换底层 CLI（会重置上下文）
       --provider <id> | --native | --clear-provider   切换第三方渠道，或切回自带登录
       --model <id> | --clear-model     设置或清空固定模型
@@ -149,6 +150,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --cli <cli>         指定原生工具（默认按角色与选型）
   --role <id>         绑定角色模板
   --topic <name>      命名会话（同一 topic 复用上下文）
+  --title <text>      可选人类可读展示标题（仅用于展示，不影响 topic 寻址与上下文）
   --thread <key>      指定已有会话 key
   --model <id>        指定模型
   --effort <level>    推理强度
@@ -175,6 +177,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   --spec-file <json>  任务清单（JSON 数组，可为字符串或对象）
   -C, --cwd <dir>     工作目录
   --dir <dir>         任务限定目录
+  --title <text>      统一设置展示标题（--spec-file 单项可单独覆盖 title）
   --role <id>         统一绑定角色模板
   --model <id>        统一指定模型
   --effort <level>    统一推理强度

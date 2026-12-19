@@ -9,15 +9,26 @@ import { Markdown } from './Markdown';
 type Say = Extract<Item, { kind: 'user' | 'assistant' | 'error' }>;
 const STREAM_DROP_RE = /upstream error|terminated|fetch failed|ECONNRESET|socket hang up|network error|connection reset|Transport channel closed|50[234]/i;
 
-export function Message({ item, onRetry, retrying = false }: { item: Say; onRetry?: () => void; retrying?: boolean }) {
+export function Message({
+  item,
+  assistantLabel,
+  onRetry,
+  retrying = false,
+}: {
+  item: Say;
+  assistantLabel?: string;
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
   const user = item.kind === 'user';
   const error = item.kind === 'error';
+  const speaker = item.kind === 'assistant' ? (assistantLabel || item.who) : item.who;
   const streamDropped = error && STREAM_DROP_RE.test(item.text);
   return (
     <div className={cn('group grid gap-[3px]', user && 'justify-items-end')}>
-      {!user && (item.who || item.at) ? (
+      {!user && (speaker || item.at) ? (
         <div className="flex items-baseline gap-2 text-[11.5px] text-muted">
-          {item.who ? <span className={cn(error && 'text-danger')}>{item.who}</span> : null}
+          {speaker ? <span className={cn(error && 'text-danger')}>{speaker}</span> : null}
           {item.at ? <span title="开始的时刻">{clock(item.at)}</span> : null}
         </div>
       ) : null}

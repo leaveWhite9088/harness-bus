@@ -34,6 +34,7 @@ export function appendReceipt(agent, result, prompt, eventId = null, task = {}) 
     agent,
     ...(task.cli ? { cli: String(task.cli) } : {}),
     ...(task.topic ? { topic: String(task.topic) } : {}),
+    ...(task.title ? { title: String(task.title) } : {}),
     sessionId: result?.sessionId ?? null,
     status,
     forced: Boolean(m.forced),

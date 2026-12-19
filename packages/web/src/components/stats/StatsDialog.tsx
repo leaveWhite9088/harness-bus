@@ -616,7 +616,16 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                                 )}
                                 <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-medium text-ink">
                                   <span className="shrink-0">{item.workspaceLabel} /</span>
-                                  <MiddleTruncate text={item.topic} className="max-w-[240px]" />
+                                  <MiddleTruncate
+                                    text={item.title?.trim() || item.topic}
+                                    title={item.title?.trim() && item.title.trim() !== item.topic ? `${item.title.trim()} (${item.topic})` : item.topic}
+                                    className="max-w-[220px]"
+                                  />
+                                  {item.title?.trim() && item.title.trim() !== item.topic ? (
+                                    <span className="max-w-[120px] truncate font-mono text-[10.5px] font-normal text-muted" title={`程序标识: ${item.topic}`}>
+                                      {item.topic}
+                                    </span>
+                                  ) : null}
                                 </span>
                                 {item.model ? <span className="font-mono text-[11px] text-muted">{item.model}</span> : null}
                               </div>

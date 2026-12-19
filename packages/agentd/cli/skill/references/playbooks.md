@@ -17,7 +17,7 @@
 长提示词、含代码块或多行说明时，**优先直接用 `--stdin <<'EOF'` 传参（无需先创建临时文件，也完全避免引号转义问题）**；仅当任务书本身已是现成文件时再传 `--file <路径>`：
 
 ```bash
-hbus run -C ./subproject --cli codex --role coder --topic auth-fix --stdin <<'EOF'
+hbus run -C ./subproject --cli codex --role coder --topic auth-fix --title "修复空 Token 误放行" --stdin <<'EOF'
 目标：修复鉴权中间件在空 Token 场景下误放行的问题。
 范围：仅修改 src/auth/middleware.ts 与对应单测。
 验收：运行 npm test 确认全绿。
@@ -34,7 +34,9 @@ EOF
 | 会话类型 | 参数用法 | 适用场景 | 纪律与回收机制 |
 | --- | --- | --- | --- |
 | **命名持久会话** | 必须传固定 `--topic <简短语义名>`（如 `auth-fix`、`billing-api`） | 同一模块多轮开发/返工、分阶段推进的长任务、后续需要续聊复用上下文与提示词缓存的任务 | **禁止**顺手拼日期或时间戳造一次性唯一名（如 `review-1218-1430`）；每目录滚动保留 15 个命名会话，同模块后续回合复用同一个短名 |
-| **一次性临时会话** | **必须省略 `--topic`**（由总线自动分配临时会话） | 一次性问答与核查、独立只读审查/盲审、单轮对比、批量跑分或模型快评 | 避免挤占每目录 15 个命名会话额度并刷屏侧栏；任务结束后在 `hbus ps` 与仪表盘默认折叠，并按 LRU 自动回收 |
+| **一次性临时会话** | **必须省略 `--topic`**（可顺手带 `--title "<简短中文目标>"`） | 一次性问答与核查、独立只读审查/盲审、单轮对比、批量跑分或模型快评 | 避免挤占每目录 15 个命名会话额度并刷屏侧栏；任务结束后在 `hbus ps` 与仪表盘默认折叠，并按 LRU 自动回收 |
+
+> 提示：`--title` 是纯展示给人类看的简短标题，与机器续聊寻址的 `--topic` 相互独立（命名和临时会话均可携带，且运行中也可通过 `hbus thread update --title` 或仪表盘随时修改，不影响上下文）。
 
 ---
 
@@ -60,8 +62,8 @@ EOF
 
 ```json
 [
-  { "cli": "claude", "role": "reviewer", "prompt": "只读审查 src/auth/ 权限越权与边界漏洞" },
-  { "cli": "codex", "role": "tester", "prompt": "只读梳理 src/auth/ 缺失的异常路径并列出需补单测清单" }
+  { "cli": "claude", "role": "reviewer", "title": "审查鉴权越权漏洞", "prompt": "只读审查 src/auth/ 权限越权与边界漏洞" },
+  { "cli": "codex", "role": "tester", "title": "梳理鉴权异常单测清单", "prompt": "只读梳理 src/auth/ 缺失的异常路径并列出需补单测清单" }
 ]
 ```
 ```bash

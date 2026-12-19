@@ -3,7 +3,7 @@ import test from 'node:test';
 import { api } from '../src/lib/api.ts';
 import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
 import { emitLive, onLive } from '../src/lib/events.ts';
-import { buildDailyTrendChart, buildMonotoneAreaPath, buildMonotoneLinePath, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadEffort, threadLlm, took } from '../src/lib/format.ts';
+import { buildDailyTrendChart, buildMonotoneAreaPath, buildMonotoneLinePath, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadDisplayName, threadEffort, threadHasCustomTitle, threadIdLabel, threadLlm, took } from '../src/lib/format.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { WS_EXPANDED_KEY, readStorage, readWorkspaceExpanded, removeStorage, writeStorage, writeWorkspaceExpanded, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -955,4 +955,55 @@ test('buildDailyTrendChart handles single-day and multi-day data, stacked ratios
   const yCoords = [...spikePath.matchAll(/(?:[ML]|C\s+[\d.]+\s+([\d.]+),\s+[\d.]+\s+([\d.]+),)\s*[\d.]+\s+([\d.]+)/g)]
     .flatMap((m) => m.slice(1).filter(Boolean).map(Number));
   assert.equal(yCoords.length > 0 && yCoords.every((y) => y >= 0 && y <= 100), true);
+});
+
+test('thread display title helpers and sidebar search support both human title and machine id', () => {
+  const namedWithTitle = {
+    key: 'ws~auth-fix',
+    id: 'auth-fix',
+    workspaceId: 'ws',
+    workspaceRoot: '/repo',
+    workspaceLabel: 'repo',
+    topic: 'auth-fix',
+    title: '排查登录刷新死循环',
+    ephemeral: false,
+    type: 'codex',
+    dir: '.',
+    cwd: '/repo',
+    role: 'coder',
+    model: 'gpt-5',
+    preferModel: null,
+    provider: null,
+    sessionId: null,
+    createdAt: '2026-12-19T00:00:00Z',
+    lastActiveAt: '2026-12-19T00:00:00Z',
+    alive: false,
+    busy: false,
+    waiting: 0,
+  } as ThreadItem;
+  const ephemeralWithoutTitle = {
+    ...namedWithTitle,
+    key: 'ws~run-pi-1b9527',
+    id: 'run-pi-1b9527',
+    topic: null,
+    title: null,
+    ephemeral: true,
+    type: 'pi',
+  } as ThreadItem;
+  const sameAsTopic = { ...namedWithTitle, title: 'auth-fix' } as ThreadItem;
+
+  assert.equal(threadDisplayName(namedWithTitle), '排查登录刷新死循环');
+  assert.equal(threadIdLabel(namedWithTitle), 'auth-fix');
+  assert.equal(threadHasCustomTitle(namedWithTitle), true);
+
+  assert.equal(threadDisplayName(ephemeralWithoutTitle), 'run-pi-1b9527');
+  assert.equal(threadIdLabel(ephemeralWithoutTitle), 'run-pi-1b9527');
+  assert.equal(threadHasCustomTitle(ephemeralWithoutTitle), false);
+
+  assert.equal(threadHasCustomTitle(sameAsTopic), false);
+
+  const groups = [{ id: 'ws', root: '/repo', label: 'repo', updatedAt: '2026-12-19T00:00:00Z', threads: [namedWithTitle, ephemeralWithoutTitle] }];
+  assert.deepEqual(filterWorkspaceGroups(groups, '死循环')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
+  assert.deepEqual(filterWorkspaceGroups(groups, 'auth-fix')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
+  assert.deepEqual(filterWorkspaceGroups(groups, '1b9527')[0]?.threads.map((t) => t.key), ['ws~run-pi-1b9527']);
 });

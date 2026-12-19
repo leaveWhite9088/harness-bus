@@ -5,7 +5,7 @@ import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from 
 import { Select } from '@/components/ui/select';
 import { useUi } from '@/store';
 import { useThreadDiff } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, formatFileBytes, formatIsolationBadge, middleEllipsis } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatFileBytes, formatIsolationBadge, middleEllipsis, threadDisplayName, threadHasCustomTitle, threadIdLabel } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -71,7 +71,7 @@ export function IsolationDialog({
                   onChange={(key) => onCompare(peers.find((t) => t.key === key))}
                   options={[
                     { value: '', label: '只看当前会话' },
-                    ...peers.map((t) => ({ value: t.key, label: `${middleEllipsis(t.topic || t.id, 24)} · ${t.type}` })),
+                    ...peers.map((t) => ({ value: t.key, label: `${middleEllipsis(threadDisplayName(t), 24)} · ${t.type}` })),
                   ]}
                 />
               </div>
@@ -100,7 +100,9 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
   const badge = formatIsolationBadge(thread.isolation);
   const creating = useUi((s) => s.creatingSession[thread.key]);
   const acting = actions[thread.key];
-  const label = thread.topic || thread.id;
+  const label = threadDisplayName(thread);
+  const idLabel = threadIdLabel(thread);
+  const hasCustomTitle = threadHasCustomTitle(thread);
   const qc = useQueryClient();
   const { data, isPending, isFetching, isError, error, refetch } = useThreadDiff(thread.key, thread.isolation?.baseCommit, true);
   const busyOrQueued = Boolean(thread.busy || thread.waiting > 0 || creating);
@@ -142,9 +144,10 @@ function IsolationPanel({ thread, pending, actions, onAbsorb, onDiscard }: Actio
       <div className="flex shrink-0 items-start gap-2 border-b border-line px-4 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="m-0 flex min-w-0 max-w-full items-center text-sm font-semibold text-ink" title={label}>
-              <MiddleTruncate text={label} title={label} />
+            <h3 className="m-0 flex min-w-0 max-w-full items-center text-sm font-semibold text-ink" title={hasCustomTitle ? `${label} · ${idLabel}` : label}>
+              <MiddleTruncate text={label} title={hasCustomTitle ? `${label} · ${idLabel}` : label} />
             </h3>
+            {hasCustomTitle ? <span className="truncate font-mono text-[11px] text-muted" title={`程序标识: ${idLabel}`}>{idLabel}</span> : null}
             <span className="truncate text-xs text-muted">{thread.type}{thread.model ? ` · ${thread.model}` : ''}</span>
             {badge ? (
               <span className={cn('rounded border px-1.5 py-0.5 text-[11px] font-medium', ISOLATION_TONE_CLASSES[badge.tone])}>

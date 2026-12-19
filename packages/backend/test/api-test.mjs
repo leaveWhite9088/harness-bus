@@ -197,6 +197,19 @@ try {
     const patched = await api('PATCH', `/api/threads/${ek}`, { role: 'coder', type: 'dsh' });
     check('PATCH /api/threads/:key updates role and switches CLI', patched.status === 200 && patched.body?.role === 'coder' && patched.body?.type === 'dsh');
 
+    const titled = await api('PATCH', `/api/threads/${ek}`, { title: '修复后端鉴权' });
+    const clearedTitle = await api('PATCH', `/api/threads/${ek}`, { title: null });
+    check(
+      'PATCH /api/threads/:key sets and clears human-friendly display title without altering topic',
+      titled.status === 200 &&
+        titled.body?.title === '修复后端鉴权' &&
+        titled.body?.topic === 'api-check' &&
+        clearedTitle.status === 200 &&
+        clearedTitle.body?.title === null &&
+        clearedTitle.body?.topic === 'api-check',
+      JSON.stringify({ titled: titled.body?.title, cleared: clearedTitle.body?.title, topic: clearedTitle.body?.topic }),
+    );
+
     const emptyTx = await api('GET', `/api/threads/${ek}/transcript`);
     check('GET /api/threads/:key/transcript returns empty entries on fresh 1:1 thread', emptyTx.status === 200 && Array.isArray(emptyTx.body?.entries) && emptyTx.body.entries.length === 0);
 

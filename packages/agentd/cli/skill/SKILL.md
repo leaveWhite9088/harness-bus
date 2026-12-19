@@ -28,15 +28,16 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    - 派活前先核对 `hbus list` 中的**已安装工具**（登录与渠道可用性以 `hbus auth` 或已配置渠道为准），不向未安装工具盲目派活（新装的 CLI 会自动识别，无需重启总线）。
 2. **单路派活（支持命名会话续聊）**
    ```bash
-   hbus run [-C <目录>] --cli codex --role coder --topic auth [--model <id>] [--effort high] [--provider <id>|--native] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"
+   hbus run [-C <目录>] --cli codex --role coder --topic auth --title "实现鉴权校验" [--model <id>] [--effort high] [--provider <id>|--native] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"
    ```
    - **长任务书首选 `--stdin <<'EOF'`**：多行提示词、含代码块或特殊引号时直接走标准输入，不必先建临时文件再传 `--file`（已有现成文件时再传 `--file <路径>`）。
+   - **人话标题与机器标识分离**：派活（无论命名会话还是临时会话，含 `fanout`）顺手带简短中文 `--title "<10字左右目标>"` 供用户在仪表盘一眼看懂，与机器寻址的 `--topic` 彻底分离，绝不影响上下文复用；`--topic` 仍只用于同模块多轮续聊。
    - **会话分工与压缩**：仅同模块多轮开发/返工、分阶段长任务或需续聊复用上下文时传固定 `--topic <简短语义名>`（禁止顺手拼日期/时间戳造一次性唯一名；每目录滚动保留 **15 个**命名会话）；一次性问答核查、独立只读审查/盲审、单轮对比、批量跑分或模型快评务必省略 `--topic` 走临时会话（避免挤占名额并刷屏侧栏，结束后在 `hbus ps` 与仪表盘默认折叠回收，判定对照见 `references/playbooks.md`）。上下文占用偏高（如超过 75%）且阶段收口时可发 `/compact` 压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；方向跑偏或换全新任务时，空闲后用 `hbus thread reset <topic>` 或 `--reset` 重置。
    - **自然语言定根与省参技巧**：当用户口头指定某个子目录作为本次项目根目录时，统一使用短参数 `-C <该目录>`（等价 `--cwd`），或提前设置环境变量 `HBUS_CWD=<该目录>` 避免每条命令重复传长路径；只传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录参数。
    - **同步等待上限 vs 后台静默超时**：`hbus run` 默认**硬同步等待 90 秒**（可用 `--sync-wait <秒>` 或 `--wait <秒>` 覆盖，设 `0` 或 `--async` 立即转后台；超时**不会取消任务**，仅返回 `jobId` 交回主控）；`--timeout <秒>` 控制的是**后台任务单步静默超时**（默认 8 分钟，高推理档 10 分钟）。
 3. **多路并行扇出（交叉评审 / 赛马对照）**
    ```bash
-   hbus fanout [-C <目录>] --targets claude,codex,dsh --role reviewer "并行评审刚修改的鉴权逻辑，各列高危问题"
+   hbus fanout [-C <目录>] --targets claude,codex,dsh --role reviewer --title "交叉评审鉴权逻辑" "并行评审刚修改的鉴权逻辑，各列高危问题"
    ```
    - 默认硬同步等待 180 秒（可用 `--sync-wait <秒>` 调整）；给不同工具派不同任务时用 `--spec-file tasks.json`（写法见 `references/playbooks.md`）。
 4. **查看轨迹、零延迟等待与取消**

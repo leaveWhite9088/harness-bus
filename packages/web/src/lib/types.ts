@@ -180,6 +180,7 @@ export interface ThreadItem {
   workspaceRoot: string;
   workspaceLabel: string;
   topic: string | null;
+  title?: string | null;
   ephemeral: boolean;
   type: string;
   dir: string;
@@ -340,6 +341,7 @@ export interface ReceiptStatsItem {
   workspaceLabel: string;
   agent: string;
   topic: string;
+  title?: string | null;
   cli: string;
   model: string | null;
   status: string;

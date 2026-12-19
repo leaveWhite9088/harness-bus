@@ -177,6 +177,12 @@ function cleanEffort(v) {
   return s ? s.slice(0, 40) : null;
 }
 
+function cleanTitle(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const s = String(v).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s ? s.slice(0, 80) : null;
+}
+
 function inferProviderForModel(cli, model, preferProviderId = null) {
   if (!model) return null;
   const all = listProviders();
@@ -443,6 +449,7 @@ function viewThread(ws, th, liveByKey) {
     workspaceRoot: ws.root,
     workspaceLabel: ws.label,
     topic: th.topic ?? null,
+    title: th.title ?? null,
     ephemeral: Boolean(th.ephemeral),
     type: th.type,
     dir: th.dir || '.',
@@ -516,6 +523,7 @@ export function getThreadView(key) {
 export async function resolveThread({
   cwd,
   topic = null,
+  title = undefined,
   cli = null,
   role = null,
   model = null,
@@ -556,6 +564,7 @@ export async function resolveThread({
         assertIsolationImmutable(existing, { isolate, baseRef, label: cleanTopic });
         const key = keyOf(existingWs.id, existing.id);
         const updated = await updateThreadUnlocked(key, {
+          ...(title !== undefined ? { title } : {}),
           ...(cli && cli !== existing.type ? { type: cli } : {}),
           ...(role !== null && role !== undefined ? { role } : {}),
           ...(model !== null && model !== undefined ? { model } : {}),
@@ -563,6 +572,7 @@ export async function resolveThread({
           ...(provider !== undefined ? { provider } : {}),
           allowMutate: allowMutateExisting,
           mutateLabel: cleanTopic,
+          touch: true,
         });
         return { key, created: false, thread: updated };
       }
@@ -601,6 +611,7 @@ export async function resolveThread({
     const th = {
       id,
       topic: cleanTopic || null,
+      title: cleanTitle(title),
       ephemeral: !cleanTopic,
       type: chosenCli,
       dir: relDir,
@@ -636,15 +647,18 @@ export async function resolveThread({
   });
 }
 
-async function updateThreadUnlocked(key, { type, role, model, effort, provider, native = false, allowMutate = true, mutateLabel = key } = {}) {
+async function updateThreadUnlocked(key, { title, type, role, model, effort, provider, native = false, allowMutate = true, mutateLabel = key, touch = undefined } = {}) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
   let agent = found.agent ?? registerThread(ws, th);
   const typeChanged = type !== undefined && type !== th.type;
+  const hasExplicitTitle = title !== undefined;
+  const nextTitle = hasExplicitTitle ? cleanTitle(title) : (th.title ?? null);
+  const titleChanged = hasExplicitTitle && nextTitle !== (th.title ?? null);
 
   // Validate managed-agent mutation denial before CLI/role lookup so invalid mutation attempts still hit security audit.
-  if (!allowMutate && (typeChanged || (role !== undefined && (role || null) !== (th.role ?? null)))) {
+  if (!allowMutate && (typeChanged || titleChanged || (role !== undefined && (role || null) !== (th.role ?? null)))) {
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
@@ -700,12 +714,16 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     Boolean(th.providerDetached) && (typeChanged || explicitNative || provider !== undefined || (hasExplicitModel && Boolean(explicitModel)));
   const anyChanged = typeChanged || roleChanged || modelChanged || effortChanged || providerChanged || detachedCleared;
 
-  if (anyChanged && !allowMutate) {
+  if ((anyChanged || titleChanged) && !allowMutate) {
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
   if (anyChanged && (isAgentInUse(agent) || threadIsoLocks.has(key))) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
+  }
+
+  if (titleChanged) {
+    th.title = nextTitle;
   }
 
   if (typeChanged || anyChanged) {
@@ -740,7 +758,9 @@ async function updateThreadUnlocked(key, { type, role, model, effort, provider, 
     }
   }
 
-  touchThread(ws, th);
+  const titleOnlyUpdate = hasExplicitTitle && type === undefined && role === undefined && model === undefined && effort === undefined && provider === undefined && !native;
+  const shouldTouch = touch !== undefined ? Boolean(touch) : !titleOnlyUpdate;
+  if (shouldTouch) touchThread(ws, th);
   persistWorkspace(ws);
   const view = getThreadView(key);
   if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole, nextRoleDef)) {

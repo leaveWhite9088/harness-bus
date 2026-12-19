@@ -14,7 +14,7 @@ import {
 } from '@/hooks/queries';
 import { useDraft } from '@/hooks/useDraft';
 import { api, enc } from '@/lib/api';
-import { effortOptions, modelLabel, modelName } from '@/lib/format';
+import { effortOptions, modelLabel, modelName, threadDisplayName, threadIdLabel } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { useUi } from '@/store';
 import { RuntimeFields } from './RuntimeFields';
@@ -29,7 +29,34 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const providers = useProviders().data?.providers ?? [];
 
   const [saving, setSaving] = useState(false);
+  const [titleDraft, setTitleDraft] = useState<{ base: string; value: string } | null>(null);
+  const [savingTitle, setSavingTitle] = useState(false);
   const busy = Boolean(t.busy || (t.waiting ?? 0) > 0);
+  const idLabel = threadIdLabel(t);
+  const displayName = threadDisplayName(t);
+  const savedTitle = t.title ?? '';
+  const titleInput = titleDraft && titleDraft.base === savedTitle ? titleDraft.value : savedTitle;
+  const titleDirty = titleInput.trim().slice(0, 80) !== savedTitle.trim();
+
+  const submitTitle = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingTitle || !titleDirty) return;
+    const trimmed = titleInput.trim().slice(0, 80);
+    setSavingTitle(true);
+    try {
+      await api('PATCH', `/api/threads/${enc(t.key)}`, { title: trimmed || null });
+      setTitleDraft(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['threads'] }),
+        qc.invalidateQueries({ queryKey: ['stats'] }),
+      ]);
+      toast(trimmed ? '已更新会话标题' : '已恢复显示程序标识');
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setSavingTitle(false);
+    }
+  };
 
   const { data: threadCatalog } = useCatalog(t.type);
   const rawSavedModel = t.preferModel ?? '';
@@ -117,7 +144,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     if (resetting || busy) return;
     if (
       !(await confirm({
-        title: `重置「${t.topic || t.id}」的上下文？`,
+        title: `重置「${displayName}」的上下文？`,
         description: '将清空这个会话的模型记忆并以全新上下文继续；历史对话流水保留在本地磁盘，不新增会话。',
         confirmText: '重置上下文',
       }))
@@ -135,7 +162,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       ]);
       await qc.invalidateQueries({ queryKey: ['threads'] });
       if (useUi.getState().sel === t.key) reloadConversation();
-      toast(`已重置「${t.topic || t.id}」为全新上下文`);
+      toast(`已重置「${displayName}」为全新上下文`);
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -162,7 +189,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         : '将停止其进程并从左侧目录树移除，历史对话记录保留在本地磁盘。';
     if (
       !(await confirm({
-        title: `删除会话「${t.topic || t.id}」？`,
+        title: `删除会话「${displayName}」？`,
         description: desc,
         confirmText: hasUnabsorbed ? '删除并丢弃改动' : '删除',
         danger: true,
@@ -181,7 +208,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       const msg = apiErr.message || '';
       if (!hasUnabsorbed && apiErr.code === 'WORKTREE_UNABSORBED') {
         const confirmed = await confirm({
-          title: `强制删除「${t.topic || t.id}」并丢弃未收编改动？`,
+          title: `强制删除「${displayName}」并丢弃未收编改动？`,
           description: `${msg}。确认强制删除将永久丢弃隔离房间中的未收编改动。`,
           confirmText: '强制删除并丢弃',
           danger: true,
@@ -207,6 +234,33 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
 
   return (
     <>
+      <form onSubmit={(e) => void submitTitle(e)} className="grid gap-2 border-b border-line pb-4">
+        <Field label="标题">
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={titleInput}
+              maxLength={80}
+              disabled={savingTitle}
+              onChange={(e) => setTitleDraft({ base: savedTitle, value: e.target.value })}
+              placeholder={`留空则显示 ${idLabel}`}
+              className="field h-8 min-w-0 flex-1 px-2.5 text-[12.5px] text-ink"
+            />
+            <Button size="sm" type="submit" disabled={!titleDirty || savingTitle}>
+              {savingTitle ? '保存中…' : '保存'}
+            </Button>
+          </div>
+        </Field>
+        <Field label="程序标识">
+          <div className="truncate font-mono text-[12px] text-muted" title={t.key}>
+            {idLabel}
+          </div>
+        </Field>
+        <p className="m-0 text-[11.5px] leading-relaxed text-muted">
+          标题仅用于界面展示，不影响程序标识和上下文，运行中也可随时修改。
+        </p>
+      </form>
+
       <form onSubmit={(e) => void submit(e)} className="grid gap-2">
         {t.providerDetached ? (
           <div className="notice-warn rounded-md px-2.5 py-2 text-[12px] leading-relaxed">

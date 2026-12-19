@@ -9,7 +9,7 @@ import { useClock } from '@/hooks/useClock';
 import { useConversation } from '@/hooks/useConversation';
 import { api, enc } from '@/lib/api';
 import { DEFAULT_VISIBLE_BLOCKS, groupBlocks, sliceVisibleBlocks } from '@/lib/conversation';
-import { middleEllipsis, took } from '@/lib/format';
+import { middleEllipsis, threadDisplayName, took } from '@/lib/format';
 import type { Item, Turn } from '@/lib/types';
 import { useUi } from '@/store';
 import { Composer } from './Composer';
@@ -308,6 +308,7 @@ export function Chat() {
                     <Message
                       key={b.item.id}
                       item={b.item}
+                      assistantLabel={thread ? threadDisplayName(thread) : undefined}
                       retrying={retrying}
                       onRetry={
                         b.item.id === lastErrorId
@@ -377,7 +378,7 @@ export function Chat() {
       {thread ? (
         <Composer
           threadKey={thread.key}
-          placeholder={`直接对「${middleEllipsis(thread.topic || thread.id, 30)}」插话接管（Enter 发送，Shift+Enter 换行）`}
+          placeholder={`直接对「${middleEllipsis(threadDisplayName(thread), 30)}」插话接管（Enter 发送，Shift+Enter 换行）`}
           busy={isBusy}
           onSend={(text) => {
             stick.current = true;

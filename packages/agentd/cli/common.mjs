@@ -23,6 +23,7 @@ export const BOOL_FLAGS = new Set([
   'clear-role',
   'clear-setup',
   'clear-symlink-dirs',
+  'clear-title',
   'discover',
   'force',
   'full',
@@ -104,6 +105,7 @@ export const VALUE_FLAGS = new Set([
   'targets',
   'thread',
   'timeout',
+  'title',
   'to',
   'topic',
   'ttl-days',
@@ -121,11 +123,11 @@ export const COMMAND_SPECS = {
   list: { flags: ['cwd', 'json'], positionals: 0 },
   models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (_rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
   run: {
-    flags: ['cwd', 'dir', 'thread', 'topic', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    flags: ['cwd', 'dir', 'thread', 'topic', 'title', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
   fanout: {
-    flags: ['cwd', 'dir', 'targets', 'spec-file', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    flags: ['cwd', 'dir', 'targets', 'spec-file', 'title', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
   tail: { flags: ['cwd', 'job', 'topic', 'thread', 'mode', 'full', 'json'], positionals: (_rest, flags) => (flags?.job || flags?.topic || flags?.thread ? 0 : 1) },
@@ -159,7 +161,7 @@ export const COMMAND_SPECS = {
   },
   thread: {
     flags: [
-      'cwd', 'thread', 'topic', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider',
+      'cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider',
       'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after',
       'job', 'jobId', 'full', 'force', 'reset', 'symlink-dirs', 'clear-symlink-dirs', 'setup',
       'clear-setup', 'cleanup', 'clear-cleanup', 'hook-timeout', 'cooldown-hours', 'ttl-days', 'json',

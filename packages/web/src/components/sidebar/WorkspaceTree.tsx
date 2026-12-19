@@ -11,7 +11,10 @@ import {
   isFinishedEphemeral,
   resolveWorkspaceExpandedMap,
   shortAgo,
+  threadDisplayName,
   threadEffort,
+  threadHasCustomTitle,
+  threadIdLabel,
   type WorkspaceFilterMode,
 } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
@@ -204,7 +207,10 @@ export function WorkspaceTree() {
                     <ul className="m-0 grid min-w-0 grid-cols-[minmax(0,1fr)] list-none gap-0.5 pl-3">
                       {ws.threads.map((t) => {
                         const selected = t.key === sel;
-                        const label = t.topic || t.id;
+                        const displayName = threadDisplayName(t);
+                        const idLabel = threadIdLabel(t);
+                        const hasCustomTitle = threadHasCustomTitle(t);
+                        const titleHint = hasCustomTitle ? `${displayName} (${idLabel})` : displayName;
                         const modelShort = t.provider?.model || t.model || t.preferModel || '';
                         const effort = threadEffort(t);
                         const modelDisplay = formatModelWithEffort(modelShort, effort);
@@ -216,7 +222,7 @@ export function WorkspaceTree() {
                             <button
                               type="button"
                               onClick={() => select(t.key)}
-                              title={modelDisplay ? `${label} (${t.type} · ${modelDisplay})` : `${label} (${t.type})`}
+                              title={modelDisplay ? `${titleHint} (${t.type} · ${modelDisplay})` : `${titleHint} (${t.type})`}
                               className={cn(
                                 'group flex w-full min-w-0 flex-col gap-0.5 overflow-hidden px-2 py-1.5 text-left',
                                 selected ? 'nav-active' : 'nav-item',
@@ -225,8 +231,8 @@ export function WorkspaceTree() {
                               <div className="flex w-full min-w-0 items-center gap-1.5">
                                 <Dot state={dotStateOf(t)} />
                                 <MiddleTruncate
-                                  text={label}
-                                  title={label}
+                                  text={displayName}
+                                  title={titleHint}
                                   minUnits={10}
                                   maxTailUnits={titleTailUnits}
                                   className={cn('min-w-0 flex-1 text-[12.5px]', selected && 'font-medium text-ink')}
@@ -254,6 +260,17 @@ export function WorkspaceTree() {
                                   {shortAgo(t.lastActiveAt, t.busy)}
                                 </span>
                               </div>
+                              {hasCustomTitle ? (
+                                <div className="flex w-full min-w-0 items-center pl-2.5 text-[10.5px] leading-tight text-muted/85">
+                                  <MiddleTruncate
+                                    text={idLabel}
+                                    title={`程序标识: ${idLabel}`}
+                                    minUnits={10}
+                                    maxTailUnits={8}
+                                    className="font-mono"
+                                  />
+                                </div>
+                              ) : null}
                               <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pl-2.5 text-[11px] text-muted">
                                 <span className="inline-flex min-w-0 items-center gap-1">
                                   <span className="shrink-0 font-mono text-ink-2">{t.type}</span>

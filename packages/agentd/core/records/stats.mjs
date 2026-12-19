@@ -120,12 +120,14 @@ export function computeStats({
   const rawRows = workspace === '__none__' ? [] : readAllReceipts(workspace || null);
   const cliByAgent = new Map();
   const modelByAgent = new Map();
+  const titleByAgent = new Map();
   const filtered = [];
   for (const r of rawRows) {
     const agentKey = String(r.agent || '');
     if (agentKey) {
       if (r.cli && String(r.cli) !== 'unknown') cliByAgent.set(agentKey, String(r.cli));
       if (r.model) modelByAgent.set(agentKey, String(r.model));
+      if (r.title) titleByAgent.set(agentKey, String(r.title));
     }
     if (targetAgent && r.agent !== targetAgent) continue;
     const tsMs = Date.parse(r.ts || '');
@@ -148,6 +150,7 @@ export function computeStats({
     const thMeta = threadsByKey.get(agent) ?? null;
     const sepAt = agent.indexOf('~');
     const topic = r.topic ?? thMeta?.topic ?? (sepAt >= 0 ? agent.slice(sepAt + 1) : agent);
+    const title = thMeta ? (thMeta.title ?? null) : (r.title || titleByAgent.get(agent) || null);
     const rawCli = r.cli && String(r.cli) !== 'unknown' ? String(r.cli) : null;
     const cli = String(rawCli || thMeta?.type || cliByAgent.get(agent) || inferCliFromTopic(topic) || 'unknown');
     const model = r.model || thMeta?.model || thMeta?.provider?.model || modelByAgent.get(agent) || null;
@@ -186,6 +189,7 @@ export function computeStats({
       workspaceLabel,
       agent,
       topic,
+      title,
       cli,
       model,
       status,

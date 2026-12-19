@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { Button, MiddleTruncate } from '@/components/ui/primitives';
 import { Resizer } from '@/components/ui/resizer';
 import { useSelectedThread } from '@/hooks/queries';
+import { threadDisplayName, threadHasCustomTitle, threadIdLabel } from '@/lib/format';
 import { WIDTH_LIMITS, useUi } from '@/store';
 import { ExecutorSettings } from './ExecutorSettings';
 
@@ -25,6 +26,9 @@ export function Drawer() {
   }, [open, setDrawer]);
 
   if (!open || !thread) return null;
+  const displayName = threadDisplayName(thread);
+  const idLabel = threadIdLabel(thread);
+  const titleHint = threadHasCustomTitle(thread) ? `${displayName} · 程序标识 ${idLabel}` : displayName;
   return (
     <>
       <div
@@ -49,7 +53,7 @@ export function Drawer() {
         <div className="flex min-h-[52px] items-center justify-between gap-2 py-2.5 pr-3.5 pl-5">
           <h2 className="m-0 flex min-w-0 flex-1 items-center gap-2 text-[15px] font-semibold">
             <SlidersHorizontal className="size-4 shrink-0 text-muted" />
-            <MiddleTruncate text={thread.topic || thread.id} className="flex-1" />
+            <MiddleTruncate text={displayName} title={titleHint} className="flex-1" />
           </h2>
           <Button size="icon" variant="ghost" className="shrink-0" aria-label="关闭设置" onClick={() => setDrawer(false)}>
             <X className="size-4" />

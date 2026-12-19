@@ -8,6 +8,7 @@ const { removeProvider, saveProvider } = await import('../../core/providers/inde
 const { reconcileJournal } = await import('../../core/records/index.mjs');
 const { findThreadByKey, initThreads, listThreads, listWorkspaces, removeThread, resetThreadsForTest, resolveThread, setThreadHooks, sweepIdle, touchThreadByKey, updateThread } = await import('../../core/threads/index.mjs');
 const { addClient, allocEvent, onEvent, publish, subscribe } = await import('../../daemon/events.mjs');
+const { formatList, formatThreadDetail } = await import('../../cli/format.mjs');
 const { providerOps } = await import('../../daemon/ops/providers.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
 const { systemOps } = await import('../../daemon/ops/system.mjs');
@@ -576,6 +577,89 @@ await withTmp('hbus-threads-test-', async (tmp) => {
     );
     removeProvider('b1-relay-a');
     removeProvider('b1-relay-b');
+
+    // Display title: named & ephemeral creation, normalization, busy-safe rename without process restart or lastActiveAt bump, managed denial, fanout inheritance, and CLI format
+    const titledNamed = await resolveThread({
+      cwd: wsRace,
+      topic: 'auth-fix',
+      title: '  修复登录态\n\t刷新死循环  ',
+      cli: 'codex',
+    });
+    const titledEph = await resolveThread({
+      cwd: wsRace,
+      title: '盲审支付退款边界',
+      cli: 'dsh',
+    });
+    const tNamedAgent = pool.get(titledNamed.key);
+    let tNamedShutdowns = 0;
+    Object.defineProperty(tNamedAgent, 'child', { value: { pid: 88901 }, configurable: true });
+    tNamedAgent.shutdown = async () => { tNamedShutdowns += 1; delete tNamedAgent.child; };
+    Object.defineProperty(tNamedAgent, 'run', {
+      value: { jobId: 'title-busy-j1', startedAt: Date.now(), text: '', thoughtChars: 0, toolCalls: 0, toolTrace: [] },
+      configurable: true,
+    });
+    const prevLastActive = titledNamed.thread.lastActiveAt;
+    await sleep(15);
+    const busyRenamed = await updateThread(titledNamed.key, { title: '排查 Token 刷新死循环' });
+    const busyConfigStillBlocked = await expectBusy(() => updateThread(titledNamed.key, { title: '顺带改角色', role: 'reviewer' }));
+    const managedTitleDenied = await rejectsMatch(
+      () => updateThread(titledNamed.key, { title: '子代理乱改标题', allowMutate: false }),
+      /not allowed to mutate/,
+    );
+    const clearedTitle = await updateThread(titledNamed.key, { title: '' });
+    delete tNamedAgent.run;
+    delete tNamedAgent.child;
+
+    const listFmtWithTitle = formatList({ clis: ['codex', 'dsh'], roles: [], workspaces: [{ threads: [titledEph.thread] }] });
+    const detailFmtWithTitle = formatThreadDetail(busyRenamed);
+    check(
+      'display title separates human title from machine topic/id, allows busy-safe rename without restart or lastActiveAt bump, blocks managed mutation, and renders clearly in CLI',
+      titledNamed.thread.topic === 'auth-fix' &&
+        titledNamed.thread.title === '修复登录态 刷新死循环' &&
+        titledEph.thread.ephemeral === true &&
+        titledEph.thread.title === '盲审支付退款边界' &&
+        busyRenamed.title === '排查 Token 刷新死循环' &&
+        busyRenamed.topic === 'auth-fix' &&
+        busyRenamed.lastActiveAt === prevLastActive &&
+        tNamedShutdowns === 0 &&
+        busyConfigStillBlocked &&
+        managedTitleDenied &&
+        clearedTitle.title === null &&
+        listFmtWithTitle.includes('盲审支付退款边界 (临时 ') &&
+        detailFmtWithTitle.includes('=== 会话详情: 排查 Token 刷新死循环 ===') &&
+        detailFmtWithTitle.includes('标识: auth-fix'),
+      JSON.stringify({
+        named: titledNamed.thread.title,
+        eph: titledEph.thread.title,
+        busyRenamed: busyRenamed.title,
+        sameTs: busyRenamed.lastActiveAt === prevLastActive,
+        tNamedShutdowns,
+        busyConfigStillBlocked,
+        managedTitleDenied,
+        cleared: clearedTitle.title,
+      }),
+    );
+
+    const ft1 = await resolveThread({ cwd: wsRace, topic: 'fan-t1', cli: 'codex' });
+    const ft2 = await resolveThread({ cwd: wsRace, topic: 'fan-t2', cli: 'dsh' });
+    pool.get(ft1.key).startPrompt = () => ({ jobId: `${ft1.key}-ft1`, ahead: 0, done: Promise.resolve({ text: 'ok', sessionId: 's-ft1', metrics: { outcome: 'done', durationMs: 5 } }) });
+    pool.get(ft2.key).startPrompt = () => ({ jobId: `${ft2.key}-ft2`, ahead: 0, done: Promise.resolve({ text: 'ok', sessionId: 's-ft2', metrics: { outcome: 'done', durationMs: 5 } }) });
+    const fanTitleRes = await ops.fanout({
+      cwd: wsRace,
+      title: '统一并行标题',
+      prompt: 'ping',
+      targets: [
+        { topic: 'fan-t1', cli: 'codex' },
+        { topic: 'fan-t2', cli: 'dsh', title: '独立单路标题' },
+      ],
+    });
+    const fanT1View = listThreads({ cwd: wsRace }).find((t) => t.topic === 'fan-t1');
+    const fanT2View = listThreads({ cwd: wsRace }).find((t) => t.topic === 'fan-t2');
+    check(
+      'fanout applies shared title and allows per-target title override',
+      fanTitleRes.succeeded === 2 && fanT1View?.title === '统一并行标题' && fanT2View?.title === '独立单路标题',
+      JSON.stringify({ succeeded: fanTitleRes.succeeded, t1: fanT1View?.title, t2: fanT2View?.title }),
+    );
   }
 
   for (const t of [...listThreads({ cwd: wsRace })]) await removeThread(t.key);

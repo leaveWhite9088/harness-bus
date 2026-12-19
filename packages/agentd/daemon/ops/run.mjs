@@ -164,6 +164,7 @@ async function executeRun(params, sock) {
     thread,
     cwd,
     topic,
+    title,
     cli,
     role,
     model,
@@ -228,6 +229,7 @@ async function executeRun(params, sock) {
       res = await threads.resolveThread({
         cwd,
         topic,
+        ...(title !== undefined ? { title } : {}),
         cli,
         role,
         model,
@@ -259,11 +261,12 @@ async function executeRun(params, sock) {
   if (!resolvedMeta && found) {
     threads.assertIsolationImmutable(found.th, { isolate: wantIsolate, baseRef: wantBaseRef });
   }
+  const hasExplicitTitle = title !== undefined;
   const hasExplicitConfig =
     cli !== undefined || role !== undefined || model !== undefined || effort !== undefined || provider !== undefined;
   let directWriteNotice = resolvedMeta?.directWriteNotice ?? null;
   const cliFallbackNotice = resolvedMeta?.cliFallbackNotice ?? null;
-  if (!resolvedMeta && hasExplicitConfig) {
+  if (!resolvedMeta && (hasExplicitConfig || hasExplicitTitle)) {
     if (!found) {
       if (model && String(model) !== String(a.preferModel ?? '')) {
         throw new Error(`cannot hot-switch model on live instance "${a.name}"; update thread config while idle`);
@@ -271,6 +274,7 @@ async function executeRun(params, sock) {
     } else {
       try {
         const updatedView = await threads.updateThread(a.name, {
+          ...(hasExplicitTitle ? { title } : {}),
           ...(cli !== undefined ? { type: cli } : {}),
           ...(role !== undefined ? { role } : {}),
           ...(model !== undefined ? { model } : {}),
@@ -309,11 +313,13 @@ async function executeRun(params, sock) {
   const latestFound = threads.findThreadByKey(a.name);
   const runProviderId = providerIdOf(a, latestFound?.th ?? resolvedMeta);
   const taskId = `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const taskTitle = latestFound?.th?.title ?? found?.th?.title ?? resolvedMeta?.title ?? null;
   const task = {
     taskId,
     caller: caller ?? (callerAgent ? `agent:${callerAgent}` : 'user'),
     thread: a.name,
     topic: latestFound?.th?.topic ?? found?.th?.topic ?? resolvedMeta?.topic ?? null,
+    ...(taskTitle ? { title: taskTitle } : {}),
     workspaceRoot: latestFound?.ws?.root ?? found?.ws?.root ?? resolvedMeta?.workspaceRoot ?? null,
     cli: a.type,
     role: a.role ?? null,
@@ -541,7 +547,7 @@ export function runOps(_ctx) {
   return {
     run: (params, sock) => executeRun(params, sock),
 
-    fanout: async ({ cwd, dir, isolate, worktree, baseRef, base, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth, _scopedWorkspaceId } = {}, sock) => {
+    fanout: async ({ cwd, dir, title, isolate, worktree, baseRef, base, prompt, targets, timeoutMs, waitMs, async: isAsync, caller, callerAgent, maxDepth, _scopedWorkspaceId } = {}, sock) => {
       if (!Array.isArray(targets) || targets.length === 0) throw new Error('targets array (1-8 items) is required');
       if (targets.length > 8) throw new Error('fanout supports at most 8 targets at once');
       const topIsolate = isolate !== undefined ? isolate : worktree;
@@ -564,6 +570,7 @@ export function runOps(_ctx) {
               ...(item.thread ? { thread: item.thread } : {}),
               cwd: item.cwd || cwd,
               ...(item.topic !== undefined ? { topic: item.topic } : {}),
+              ...(item.title !== undefined ? { title: item.title } : title !== undefined ? { title } : {}),
               ...(item.cli !== undefined ? { cli: item.cli } : {}),
               ...(item.role !== undefined ? { role: item.role } : {}),
               ...(item.model !== undefined ? { model: item.model } : {}),

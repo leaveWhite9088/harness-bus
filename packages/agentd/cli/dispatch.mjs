@@ -187,6 +187,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
             ...cwdPatch,
             ...(flags.thread ? { thread: String(flags.thread) } : {}),
             ...(flags.topic ? { topic: String(flags.topic) } : {}),
+            ...(strVal(flags.title) ? { title: String(flags.title) } : {}),
             ...(flags.cli ? { cli: String(flags.cli) } : {}),
             ...(flags.role ? { role: String(flags.role) } : {}),
             ...(flags.model ? { model: String(flags.model) } : {}),
@@ -227,6 +228,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const cwd = resolveCwd(flags);
     const providerPatch = providerPatchOf(flags);
     const shared = {
+      ...(strVal(flags.title) ? { title: String(flags.title) } : {}),
       ...(strVal(flags.role) ? { role: String(flags.role) } : {}),
       ...(strVal(flags.model) ? { model: String(flags.model) } : {}),
       ...(strVal(flags.effort) ? { effort: String(flags.effort) } : {}),

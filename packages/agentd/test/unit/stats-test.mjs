@@ -237,6 +237,36 @@ try {
       !legacyFmt.includes('unknown'),
     JSON.stringify({ cliOrder, piRow, byModel: statsAfterLegacy.byModel, hasUnknownText: legacyFmt.includes('unknown') }),
   );
+
+  // Recent receipts surface live thread title over receipt title and fall back to receipt title when thread is gone
+  appendReceipt(
+    'ws-alpha~auth-fix',
+    { sessionId: 's-title-1', metrics: { jobId: 'j-title-1', outcome: 'done', durationMs: 800, toolCalls: 1 } },
+    'fix auth',
+    null,
+    { cli: 'codex', topic: 'auth-fix', title: '旧标题', model: 'gpt-5' },
+  );
+  appendReceipt(
+    'ws-alpha~gone-topic',
+    { sessionId: 's-title-2', metrics: { jobId: 'j-title-2', outcome: 'done', durationMs: 600, toolCalls: 0 } },
+    'gone run',
+    null,
+    { cli: 'dsh', topic: 'gone-topic', title: '已归档任务标题', model: 'deepseek-chat' },
+  );
+  threadsByKey.set('ws-alpha~auth-fix', { key: 'ws-alpha~auth-fix', topic: 'auth-fix', title: '实时重命名标题', type: 'codex', model: 'gpt-5' });
+  const statsWithTitles = computeStats({ days: 7, threadsByKey, workspacesById, now });
+  const liveItem = statsWithTitles.recent.find((r) => r.jobId === 'j-title-1');
+  const goneItem = statsWithTitles.recent.find((r) => r.jobId === 'j-title-2');
+  const titleFmt = formatStats(statsWithTitles);
+  check(
+    'computeStats prefers live thread title, preserves receipt title for evicted threads, and formats title alongside topic',
+    liveItem?.title === '实时重命名标题' &&
+      liveItem?.topic === 'auth-fix' &&
+      goneItem?.title === '已归档任务标题' &&
+      titleFmt.includes('实时重命名标题 (auth-fix)') &&
+      titleFmt.includes('已归档任务标题 (gone-topic)'),
+    JSON.stringify({ liveItem: { title: liveItem?.title, topic: liveItem?.topic }, goneItem: { title: goneItem?.title, topic: goneItem?.topic } }),
+  );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

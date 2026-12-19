@@ -91,6 +91,7 @@ async function runThreadCli({ rest, flags, io, print }) {
         touched = true;
       }
     };
+    setField('title', flags['clear-title'], flags.title);
     if (strVal(flags.cli)) {
       patch.type = String(flags.cli);
       touched = true;
@@ -106,7 +107,7 @@ async function runThreadCli({ rest, flags, io, print }) {
     }
     setField('model', flags['clear-model'], flags.model);
     setField('effort', flags['clear-effort'], flags.effort);
-    if (!touched) return fail('未指定任何修改项。可使用 --cli / --provider / --native / --model / --effort / --role 或对应 --clear-* 选项。');
+    if (!touched) return fail('未指定任何修改项。可使用 --title / --cli / --provider / --native / --model / --effort / --role 或对应 --clear-* 选项。');
     const res = await withDaemon((c) => c.call('thread.update', patch));
     const detail = formatThreadDetail(res);
     print(res, `已更新会话配置:\n${detail}${res?.directWriteNotice ? `\n${res.directWriteNotice}` : ''}`);

@@ -303,7 +303,8 @@ export function formatList({ clis = [], cliStatus = null, roles = [], workspaces
           : t.alive
             ? 'idle'
             : 'saved';
-      const label = t.topic || `(临时 ${t.id})`;
+      const idTag = t.topic || `临时 ${t.id}`;
+      const label = t.title ? `${t.title} (${idTag})` : (t.topic || `(临时 ${t.id})`);
       const mTag = formatModelTag(t.model, t.activeEffort ?? t.effort);
       const isoTag = formatIsoStateLabel(t.isolation);
       const flagsStr = [isoTag, t.unstable ? '熔断' : '', t.interrupted ? '上次中断' : ''].filter(Boolean).join('/');
@@ -784,8 +785,10 @@ export function formatProviderTest(res) {
 
 export function formatThreadDetail(t) {
   if (!t) return '未找到对应会话。';
+  const idLabel = t.topic || t.id;
   const lines = [
-    `=== 会话详情: ${t.topic || t.id} ===`,
+    `=== 会话详情: ${t.title || idLabel} ===`,
+    ...(t.title ? [`标识: ${idLabel}`] : []),
     `Key: ${t.key}`,
     `目录: ${t.cwd}${t.dir && t.dir !== '.' ? ` (子目录: ${t.dir})` : ''}`,
     `CLI: ${t.type}${t.role ? ` | 角色: ${t.role}` : ''}`,
@@ -1063,7 +1066,8 @@ export function formatStats(report) {
       const dur = r.durationMs != null ? formatDuration(r.durationMs) : '-';
       const tokText = r.tokens?.total ? ` ${formatTokenCount(r.tokens.total)}tok` : '';
       const promptText = r.prompt ? ` — ${oneLineClip(r.prompt, 64)}` : '';
-      lines.push(`  ${mark} [${ts}] ${cliLabel(r.cli)}/${r.topic} (${dur}${tokText})${promptText}`);
+      const topicText = r.title && r.title !== r.topic ? `${r.title} (${r.topic})` : r.topic;
+      lines.push(`  ${mark} [${ts}] ${cliLabel(r.cli)}/${topicText} (${dur}${tokText})${promptText}`);
     }
   }
 

@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
 import { settleOrphanedTools } from '@/lib/conversation';
 import { onLive } from '@/lib/events';
+import { threadDisplayName } from '@/lib/format';
 import type { Item, ThreadItem, TranscriptEntry, Turn } from '@/lib/types';
 import { useUi } from '@/store';
 
@@ -127,7 +128,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       : false;
 
     let addedOrUpdated = false;
-    const who = cur.topic || cur.id;
+    const who = threadDisplayName(cur);
     for (const e of entries) {
       if (e.seq <= s.lastSeq) continue;
       s.lastSeq = e.seq;
@@ -387,7 +388,7 @@ export function useConversation(thread: ThreadItem | undefined) {
         const liveChanged = syncLive(
           tail.running ? (tail.pendingThought ?? '').trim() : '',
           tail.running ? (tail.pendingText ?? tail.text ?? '').trim() : '',
-          cur.topic || cur.id,
+          threadDisplayName(cur),
         );
         if (liveChanged) commit();
       } finally {

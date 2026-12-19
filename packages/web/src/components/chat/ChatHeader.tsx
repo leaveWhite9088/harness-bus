@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { GitBranch, SlidersHorizontal } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Check, GitBranch, Pencil, SlidersHorizontal, X } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
 import { useConfirm } from '@/components/ui/confirm';
 import { ContextRing } from '@/components/ui/context-ring';
 import { Button, IconButton, MiddleTruncate, Spinner, Tag } from '@/components/ui/primitives';
@@ -8,7 +8,18 @@ import { toast } from '@/components/ui/toast';
 import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries';
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
-import { ISOLATION_TONE_CLASSES, comparisonPeers, formatIsolationBadge, sameRoom, threadEffort, threadLlm, took } from '@/lib/format';
+import {
+  ISOLATION_TONE_CLASSES,
+  comparisonPeers,
+  formatIsolationBadge,
+  sameRoom,
+  threadDisplayName,
+  threadEffort,
+  threadHasCustomTitle,
+  threadIdLabel,
+  threadLlm,
+  took,
+} from '@/lib/format';
 import type { ThreadAbsorbResponse, ThreadDiscardResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -27,6 +38,10 @@ export function ChatHeader() {
   const [isoActs, setIsoActs] = useState<Record<string, 'absorb' | 'discard'>>({});
   const isoInFlight = useRef<Set<string>>(new Set());
   const [diffDialog, setDiffDialog] = useState<{ current: ThreadItem; peer?: ThreadItem } | null>(null);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [titleDraft, setTitleDraft] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const live = useActivity(thread?.busy ? thread.key : undefined);
   if (diffDialog && !sameRoom(diffDialog.current, thread)) {
@@ -142,7 +157,7 @@ export function ChatHeader() {
 
   const absorbIsolation = async (target: ThreadItem): Promise<boolean> => {
     const key = target.key;
-    const label = target.topic || target.id;
+    const label = threadDisplayName(target);
     if (isoInFlight.current.has(key) || target.isolation?.state === 'conflicted') return false;
     const ok = await confirm({
       title: `收编隔离改动「${label}」？`,
@@ -198,7 +213,7 @@ export function ChatHeader() {
 
   const discardIsolation = async (target: ThreadItem): Promise<boolean> => {
     const key = target.key;
-    const label = target.topic || target.id;
+    const label = threadDisplayName(target);
     if (isoInFlight.current.has(key)) return false;
     const ok = await confirm({
       title: `放弃隔离房间「${label}」？`,
@@ -234,14 +249,133 @@ export function ChatHeader() {
     }
   };
 
-  const threadLabel = thread.topic || thread.id;
+  const displayName = threadDisplayName(thread);
+  const idLabel = threadIdLabel(thread);
+  const hasCustomTitle = threadHasCustomTitle(thread);
+  const isEditingTitle = editingKey === thread.key;
+
+  const startRename = () => {
+    setEditingKey(thread.key);
+    setTitleDraft(thread.title ?? '');
+    requestAnimationFrame(() => {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+    });
+  };
+
+  const cancelRename = () => {
+    if (renaming) return;
+    setEditingKey(null);
+  };
+
+  const saveRename = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (renaming) return;
+    const trimmed = titleDraft.trim().slice(0, 80);
+    const current = (thread.title ?? '').trim();
+    if (trimmed === current) {
+      setEditingKey(null);
+      return;
+    }
+    setRenaming(true);
+    try {
+      await api('PATCH', `/api/threads/${enc(thread.key)}`, { title: trimmed || null });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['threads'] }),
+        qc.invalidateQueries({ queryKey: ['stats'] }),
+      ]);
+      setEditingKey(null);
+      toast(trimmed ? '已更新会话标题' : '已恢复显示程序标识');
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setRenaming(false);
+    }
+  };
+
   return (
     <header className="border-b border-line bg-bg/92 backdrop-blur-[2px]">
       <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-6 py-2.5 max-[620px]:px-3.5">
         <div className="flex min-w-[min(240px,100%)] flex-1 items-center gap-2.5 overflow-hidden">
-          <h1 className="m-0 flex min-w-0 max-w-[min(320px,52%)] shrink items-center text-[15px] font-semibold">
-            <MiddleTruncate text={threadLabel} title={threadLabel} />
-          </h1>
+          {isEditingTitle ? (
+            <form
+              onSubmit={(e) => void saveRename(e)}
+              className="flex min-w-0 max-w-[min(380px,62%)] flex-1 items-center gap-1"
+            >
+              <input
+                ref={titleInputRef}
+                type="text"
+                value={titleDraft}
+                maxLength={80}
+                disabled={renaming}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelRename();
+                  }
+                }}
+                placeholder={`给会话起个好认的标题（留空恢复 ${idLabel}）`}
+                aria-label="会话标题"
+                className="field h-7 min-w-0 flex-1 px-2 text-[13.5px] font-medium text-ink"
+              />
+              <button
+                type="submit"
+                disabled={renaming}
+                aria-label="保存标题"
+                title="保存（Enter）"
+                className="inline-flex size-6.5 shrink-0 items-center justify-center rounded border border-accent/40 bg-accent-soft text-accent transition-colors hover:bg-accent hover:text-accent-ink disabled:opacity-50"
+              >
+                <Check className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={renaming}
+                onClick={cancelRename}
+                aria-label="取消修改"
+                title="取消（Esc）"
+                className="inline-flex size-6.5 shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+              >
+                <X className="size-3.5" />
+              </button>
+            </form>
+          ) : (
+            <div className="group/title flex min-w-[96px] max-w-[min(440px,62%)] shrink items-center gap-1.5">
+              <h1 className="m-0 flex min-w-[64px] shrink items-center text-[15px] font-semibold">
+                <button
+                  type="button"
+                  onDoubleClick={startRename}
+                  className="flex min-w-0 max-w-full cursor-text items-center bg-transparent p-0 text-left font-inherit text-inherit"
+                  title={hasCustomTitle ? `${displayName} · 程序标识 ${idLabel}（双击可改名）` : `${displayName}（双击可起中文标题）`}
+                >
+                  <MiddleTruncate
+                    text={displayName}
+                    title={hasCustomTitle ? `${displayName} · 程序标识 ${idLabel}` : displayName}
+                  />
+                </button>
+              </h1>
+              {hasCustomTitle ? (
+                <span
+                  className={cn(
+                    'max-w-[136px] shrink-[2] items-center rounded border border-line/90 bg-raised/70 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted',
+                    drawer ? 'hidden min-[1440px]:inline-flex' : 'hidden min-[1040px]:inline-flex',
+                  )}
+                  title={`程序标识: ${idLabel}`}
+                >
+                  <MiddleTruncate text={idLabel} title={`程序标识: ${idLabel}`} minUnits={8} maxTailUnits={6} />
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={startRename}
+                aria-label="修改会话标题"
+                title="修改会话标题（运行中也可改，不影响上下文）"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted/75 opacity-70 transition-colors hover:bg-hover hover:text-ink hover:opacity-100 focus-visible:opacity-100"
+              >
+                <Pencil className="size-3.5" />
+              </button>
+            </div>
+          )}
           <Tag type={thread.type} llm={llm.text} effort={effort} faint={llm.faint} className="max-w-[min(280px,48%)] shrink-0" />
           {thread.role ? (
             <span className="shrink-0 rounded-md border border-line-2/80 bg-raised px-2 py-0.5 text-[12px] text-ink-2">{thread.role}</span>

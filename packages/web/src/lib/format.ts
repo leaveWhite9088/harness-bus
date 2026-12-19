@@ -640,6 +640,19 @@ export interface WorkspaceFilterOptions {
   selectedKey?: string | null;
 }
 
+export function threadIdLabel(t: Pick<ThreadItem, 'topic' | 'id'>): string {
+  return t.topic || t.id;
+}
+
+export function threadDisplayName(t: Pick<ThreadItem, 'title' | 'topic' | 'id'>): string {
+  return t.title?.trim() || t.topic || t.id;
+}
+
+export function threadHasCustomTitle(t: Pick<ThreadItem, 'title' | 'topic' | 'id'>): boolean {
+  const title = t.title?.trim();
+  return Boolean(title && title !== (t.topic || t.id));
+}
+
 export function isFinishedEphemeral(t: ThreadItem): boolean {
   return Boolean(t.ephemeral) && !t.busy && !(t.waiting > 0) && !activeRoom(t.isolation);
 }
@@ -663,6 +676,7 @@ export function filterWorkspaceGroups(
         if (!q || wsHit) return true;
         const isoBadge = formatIsolationBadge(t.isolation);
         return [
+          t.title,
           t.topic,
           t.id,
           t.type,

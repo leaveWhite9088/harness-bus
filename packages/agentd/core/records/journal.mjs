@@ -28,6 +28,7 @@ export const journalStart = ({
   retryOf = null,
   cli = null,
   topic = null,
+  title = null,
   model = null,
   providerId = null,
 }) => {
@@ -44,6 +45,7 @@ export const journalStart = ({
     retryOf,
     ...(cli ? { cli: String(cli) } : {}),
     ...(topic ? { topic: String(topic) } : {}),
+    ...(title ? { title: String(title) } : {}),
     ...(model ? { model: String(model) } : {}),
     ...(providerId ? { providerId: String(providerId) } : {}),
   });
