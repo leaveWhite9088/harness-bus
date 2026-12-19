@@ -6,6 +6,8 @@ import { AcpProcess, buildProbeEnv, probeDriver, readJsonSafe } from '@harness-b
 import { dataDir } from './detect.mjs';
 import { writeManifest } from './manifest.mjs';
 
+const HEALTH_TIMEOUT_MS = 60_000;
+
 const probesPath = () => process.env.AGENTD_PROBES_FILE || join(dataDir(), 'global', 'clis-probes.json');
 
 export const piAdapterPath = () =>
@@ -50,7 +52,7 @@ export async function runProbes({ drivers, detected, binaries = {}, node, log = 
   return results;
 }
 
-export async function healthCheckDriver({ driver, install, piAdapterPath: adapter = piAdapterPath(), workRoot = null, timeoutMs = 15_000 }) {
+export async function healthCheckDriver({ driver, install, piAdapterPath: adapter = piAdapterPath(), workRoot = null, timeoutMs = HEALTH_TIMEOUT_MS }) {
   const t0 = Date.now();
   const launch = driver.launch(install, { piAdapterPath: adapter });
   if (launch.missing?.length) {
@@ -93,7 +95,7 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
   return workRoot ? runIn(workRoot) : withTempWorkRoot(`preflight-health-${driver.type}-`, runIn);
 }
 
-export function runHealthChecks({ drivers, detected, binaries = {}, node, timeoutMs = 15_000 }) {
+export function runHealthChecks({ drivers, detected, binaries = {}, node, timeoutMs = HEALTH_TIMEOUT_MS }) {
   const install = installFrom(detected, node, binaries);
   return Promise.all(
     drivers.map((driver) =>
