@@ -105,7 +105,7 @@ hbus init --json
 | `mcode` | MiniMax Code | `0.8.9` | `npm install -g @minimax-ai/code@0.8.9` | `mcode login` |
 | `dsh` | DeepSeek Harness | `0.3.0-rc.4` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` | `dsh` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
-| `claude` | Claude Code | `@agentclientprotocol/claude-agent-acp@0.118.1` + `@anthropic-ai/claude-code@2.1.352` | `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 @anthropic-ai/claude-code@2.1.352` | `claude auth login` |
+| `claude` | Claude Code | `@agentclientprotocol/claude-agent-acp@0.118.1` + `@anthropic-ai/claude-code@2.1.353` | `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 @anthropic-ai/claude-code@2.1.353` | `claude auth login` |
 | `codex` | Codex | `2.16.1` | `npm install -g @agentclientprotocol/codex-acp@2.16.1`（官方登录建议同时安装 @openai/codex；仅走第三方渠道时只需 @agentclientprotocol/codex-acp） | `codex login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
 | `kimi` | Kimi Code | `2.10.1` | `npm install -g @moonshot-ai/kimi-code@2.10.1` | `kimi login` |

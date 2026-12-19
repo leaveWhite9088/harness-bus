@@ -95,7 +95,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.352" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.353" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.16.1" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.3.0-rc.4" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.5.9" /></picture></a><br />
@@ -125,7 +125,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 <!-- BEGIN:CLI_MATRIX -->
 | 命令 | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
 | --- | --- | --- | --- | --- |
-| `claude` | Claude Code | `2.1.352`（适配器 `0.118.1`） | `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 @anthropic-ai/claude-code@2.1.352` | `claude auth login` |
+| `claude` | Claude Code | `2.1.353`（适配器 `0.118.1`） | `npm install -g @agentclientprotocol/claude-agent-acp@0.118.1 @anthropic-ai/claude-code@2.1.353` | `claude auth login` |
 | `codex` | Codex | `2.16.1` | `npm install -g @agentclientprotocol/codex-acp@2.16.1`（官方登录建议同装 `@openai/codex`） | `codex login` |
 | `dsh` | DeepSeek Harness | `0.3.0-rc.4` | `npm install -g @deepseek-ai/dsh@0.3.0-rc.4` | `dsh` |
 | `agy` | Antigravity | `1.5.9` | 通过 Google Antigravity 官方客户端安装（可用 `AGY_BIN` 指定路径） | `agy` |

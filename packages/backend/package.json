@@ -1,6 +1,6 @@
 {
   "name": "@harness-bus/backend",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "description": "HTTP + SSE gateway in front of agentd. No logic of its own.",

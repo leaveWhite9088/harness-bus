@@ -385,7 +385,7 @@
         },
         {
           "name": "@anthropic-ai/claude-code",
-          "version": "2.1.352"
+          "version": "2.1.353"
         }
       ],
       "verified": {
