@@ -236,6 +236,8 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     if (ap.model) {
       const set = await proc.request('session/set_config_option', { sessionId: sid, configId: 'model', value: ap.model }, 30_000);
       if (set.error) return out(false, `the CLI does not offer the model: ${set.error.message}`);
+      const active = set.result?.configOptions?.find((o) => o.id === 'model')?.currentValue;
+      if (active && active !== ap.model) return out(false, `the CLI kept model "${active}" instead of "${ap.model}"`);
     }
     const r = await proc.prompt(sid, 'Reply with exactly the word PONG and nothing else.', timeoutMs);
     if (r.error) return out(false, r.error);

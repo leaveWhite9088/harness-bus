@@ -96,7 +96,7 @@ try {
       !readFileSync(mcodeCfg, 'utf8').includes(KEY) &&
       readFileSync(mcodeCfg, 'utf8').includes('"${SCAFFOLD_PROVIDER_KEY}"') &&
       mcode.env.SCAFFOLD_PROVIDER_KEY === KEY &&
-      mcode.model === 'm:custom_provider%3Aacme:m1:v:thinking',
+      mcode.model === 'custom_provider:acme/m1',
     JSON.stringify({ dir: mcode.env.MINIMAX_DATA_DIR, model: mcode.model }),
   );
   check('a CLI with no provider support cannot start with a custom provider', throwsMatch(() => providerForSpawn({ driver: getDriver('agy'), name: 'p~a', choice: { id: 'acme', model: 'm1' }, env: {} }), /cannot be used/));

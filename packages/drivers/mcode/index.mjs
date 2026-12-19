@@ -234,7 +234,7 @@ export default defineDriver('mcode', {
         env: { MINIMAX_DATA_DIR: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },
         args: [],
         files: [{ name: 'config.yaml', content }],
-        model: chosen ? `m:custom_provider%3A${encodeURIComponent(provider.id)}:${encodeURIComponent(chosen)}:v:thinking` : null,
+        model: chosen ? `custom_provider:${provider.id}/${chosen}` : null,
       };
     },
   },

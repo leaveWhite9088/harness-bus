@@ -249,7 +249,7 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
     applied.mcode.env.MINIMAX_DATA_DIR === 'C:/cfg' &&
       applied.mcode.env.SCAFFOLD_PROVIDER_KEY === P.apiKey &&
       applied.mcode.args.length === 0 &&
-      applied.mcode.model === 'm:custom_provider%3Amm:m1:v:thinking' &&
+      applied.mcode.model === 'custom_provider:mm/m1' &&
       applied.mcode.files.length === 1 &&
       applied.mcode.files[0].name === 'config.yaml' &&
       mcodeAnthYaml.includes('defaultModel: "custom_provider:mm/m1"') &&
@@ -281,7 +281,7 @@ check('providers: dsh and opencode union an ad-hoc model and opencode clamps out
   check(
     'providers: mcode openai-completions sets compat for deepseek/zai, clamps output for small contexts, and encodes colon models',
     mcodeOpenai.env.MINIMAX_DATA_DIR === 'C:/cfg/mcode-oai' &&
-      mcodeOpenai.model === 'm:custom_provider%3Amm:qwen3%3A32b:v:thinking' &&
+      mcodeOpenai.model === 'custom_provider:mm/qwen3:32b' &&
       mcodeOaiYaml.includes('defaultModel: "custom_provider:mm/qwen3:32b"') &&
       mcodeOaiYaml.includes('api: openai-completions') &&
       mcodeOaiYaml.includes('baseURL: "https://e.example/v1"') &&
@@ -1808,6 +1808,48 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         resFieldRename.ok === false &&
         !resFieldRename.detail.includes('--max-outputs'),
       JSON.stringify({ res400: res400.detail, resFieldRename: resFieldRename.detail }),
+    );
+  });
+
+  await withTmp('drivers-test-model-kept-', async (tmpKept) => {
+    const keepAcp = join(tmpKept, 'keep-acp.mjs');
+    writeFileSync(
+      keepAcp,
+      `import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') out({ jsonrpc: '2.0', id: m.id, result: {} });
+  else if (m.method === 'session/new') out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S1' } });
+  else if (m.method === 'session/set_config_option') {
+    out({ jsonrpc: '2.0', id: m.id, result: { configOptions: [{ id: 'model', currentValue: process.env.KEPT_MODEL || m.params.value }] } });
+  } else if (m.method === 'session/prompt') {
+    out({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'PONG' } } } });
+    out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});`,
+      'utf8',
+    );
+    const runKept = (kept, root) =>
+      testProvider({
+        driver: {
+          type: 'fake-kept',
+          launch: () => ({ cmd: process.execPath, args: [keepAcp], env: { KEPT_MODEL: kept }, missing: [] }),
+          provider: { protocol: 'openai', scope: 'process', apply: () => ({ env: {}, args: [], files: [], model: 'want-model' }) },
+        },
+        install: full,
+        provider: { ...P, id: 'my-gw', endpoints: { openai: 'https://e.example/v1' } },
+        model: 'want-model',
+        workRoot: join(tmpKept, root),
+        timeoutMs: 10_000,
+      });
+    const kept = await runKept('other-model', 'w1');
+    const switched = await runKept('', 'w2');
+    check(
+      'probes/provider: testProvider fails when the CLI keeps another model, as real runs do',
+      kept.ok === false && kept.detail.includes('other-model') && switched.ok === true,
+      JSON.stringify({ kept: kept.detail, switched: switched.detail }),
     );
   });
 
