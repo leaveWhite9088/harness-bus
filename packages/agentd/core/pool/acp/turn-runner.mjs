@@ -271,6 +271,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
   let res = await promptWithRecovery(client, run, text, { timeoutMs, toolLimitMs, hardCapMs, meta });
   recordMaxTokensHit(run, res);
   if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
+  client.tracker.settleText();
   if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
     const cliErr = client.spec.driver.turnError({ sessionId: client.sessionId, env: client.spawnedEnv, sinceMs: run.startedAt });
     if (cliErr) {
@@ -382,6 +383,7 @@ function completeTurn(client, run, text, res, meta) {
       startedAt: run.thoughtAt ? new Date(run.thoughtAt).toISOString() : undefined,
     });
   }
+  client.tracker.settleText();
   appendEntry(client.name, client.sessionId, {
     role: 'assistant',
     jobId,

@@ -211,5 +211,46 @@ check(
   );
 }
 
+{
+  // Models such as MiniMax stream reasoning as inline <think> blocks inside the answer.
+  const turn = (chunks) => {
+    run = newRun();
+    t.streamedText = '';
+    t.lastKind = null;
+    t.begin();
+    for (const c of chunks) {
+      if (typeof c === 'string') say(c);
+      else t.onUpdate(c);
+    }
+    const unfinished = t.unfinished();
+    return { text: t.streamedText, thought: run.thought, unfinished };
+  };
+  const answer = '<think>plan it</think>\n\nAll good.';
+  const whole = turn([answer]);
+  const byChar = turn([...answer]);
+  check(
+    'inline <think> at the start of an answer is reasoning, however the stream is cut',
+    [whole, byChar].every((r) => r.text === 'All good.' && r.thought === 'plan it' && r.unfinished === null),
+    JSON.stringify({ whole, byChar }),
+  );
+  const tool = { sessionUpdate: 'tool_call', toolCallId: 'think-tool', title: 'read', status: 'completed' };
+  const aroundTool = turn(['<think>look first</think>', tool, '<think>now answer</think>Found it.']);
+  check(
+    'each text segment around a tool call is split on its own',
+    aroundTool.text === 'Found it.' && aroundTool.thought === 'look firstnow answer',
+    JSON.stringify(aroundTool),
+  );
+  const openBeforeTool = turn(['<think>never closed', tool, 'Final answer.']);
+  check('an unclosed block before a tool call does not swallow the answer after it', openBeforeTool.text === 'Final answer.', JSON.stringify(openBeforeTool));
+  const mention = turn(['The `<think>` tag wraps ', '<think>reasoning</think>.']);
+  check('an answer that mentions the tag is left alone', mention.text === 'The `<think>` tag wraps <think>reasoning</think>.' && mention.thought === '', JSON.stringify(mention));
+  const unclosed = turn(['<think> 标签用来', '包住思考过程。']);
+  check('a block that never closes is kept as the answer', unclosed.text === '<think> 标签用来包住思考过程。' && unclosed.unfinished === null, JSON.stringify(unclosed));
+  const shortText = turn(['<']);
+  check('a held partial tag is released when the turn ends', shortText.text === '<', JSON.stringify(shortText));
+  const onlyThought = turn(['<think>hmm</think>\n']);
+  check('a turn with nothing but inline reasoning has no final answer', onlyThought.text === '' && onlyThought.unfinished === 'no_final', JSON.stringify(onlyThought));
+}
+
 console.log(process.exitCode ? '\n=> ✗ RUN TRACKER BROKEN' : '\n=> ✓ RUN TRACKER OK');
 process.exit(process.exitCode ?? 0);

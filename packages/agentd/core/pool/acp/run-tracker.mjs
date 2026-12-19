@@ -1,3 +1,4 @@
+import { InlineThinkSplitter } from './inline-think.mjs';
 import { appendLog } from './log-writer.mjs';
 import { TOOL_CALL_AS_TEXT } from '../../base/index.mjs';
 import { log } from '../../env/index.mjs';
@@ -83,6 +84,7 @@ export class RunTracker {
     this.openTools = new Set();
     this.lastProgressAt = 0;
     this.streamedText = '';
+    this.inlineThink = new InlineThinkSplitter();
     this.lastKind = null;
     this.textMark = 0;
     this.lastUsage = null;
@@ -93,6 +95,7 @@ export class RunTracker {
   begin() {
     this.lastSignal = Date.now();
     this.hasSignal = false;
+    this.inlineThink.reset();
     this.openTools.clear();
     const run = this.getRun();
     if (run) run.openToolCount = 0;
@@ -141,6 +144,7 @@ export class RunTracker {
   }
 
   unfinished() {
+    this.settleText();
     if (this.lastKind === 'text') {
       const prose = stripClosedCodeSpans(this.streamedText.slice(this.textMark));
       return TOOL_CALL_AS_TEXT.test(prose.slice(-600)) ? 'tool_as_text' : null;
@@ -149,6 +153,27 @@ export class RunTracker {
   }
 
   onUpdate(u, sessionId = null) {
+    if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
+      const pieces = this.inlineThink.push(u.content.text);
+      if (!pieces.length) this._noteSignal(u);
+      for (const { kind, text } of pieces) {
+        this._applyUpdate({ ...u, sessionUpdate: kind === 'thought' ? 'agent_thought_chunk' : 'agent_message_chunk', content: { ...u.content, text } }, sessionId);
+      }
+      return;
+    }
+    if (u?.sessionUpdate === 'tool_call' || (u?.sessionUpdate === 'agent_thought_chunk' && u.content?.text)) {
+      if (this.inlineThink.state === 'think') this.inlineThink.reset();
+      else this.settleText();
+    }
+    this._applyUpdate(u, sessionId);
+  }
+
+  settleText() {
+    const text = this.inlineThink.settle();
+    if (text.trim()) this._applyUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+  }
+
+  _applyUpdate(u, sessionId = null) {
     const meaningful = isMeaningfulActivity(u);
     this._noteSignal(u);
     const prevKind = this.lastKind;
@@ -372,6 +397,7 @@ export class RunTracker {
   }
 
   flushPieces(run, extra = {}) {
+    this.settleText();
     if (!run?.sessionId) return;
     const iso = (ms) => (ms ? new Date(ms).toISOString() : undefined);
     const thought = run.thought.slice(run.flushedThought).trim();
