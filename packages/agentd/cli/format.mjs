@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const AUTH_HINT_RE = /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
+const AUTH_HINT_RE = /\b(401|403|unauthorized|unauthenticated|not logged in|login required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|no api key found|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
 function canonDirPath(p) {
   const abs = resolve(String(p));

@@ -50,7 +50,7 @@ function specFor(driver) {
 export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getDriver(t))]));
 
 const AUTH_ERROR_RE =
-  /\b(401|403|unauthorized|unauthenticated|not logged in|login[_ ]required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
+  /\b(401|403|unauthorized|unauthenticated|not logged in|login[_ ]required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|no api key found|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
 
 function authHintFor(type) {
   return AGENTS[type]?.driver?.authHint ?? null;

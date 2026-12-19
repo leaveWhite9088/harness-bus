@@ -575,6 +575,7 @@ await withTmp('hbus-drift-', async (driftHome) => {
 
   const hint = authFixHint('codex', 'Error: Authentication required');
   check('authFixHint produces clear human-friendly guidance on auth failures', Boolean(hint?.includes('codex') && hint.includes('hbus ui')), String(hint));
+  check('authFixHint treats a missing API key as a login problem', Boolean(authFixHint('pi', 'No API key found for the selected model.')?.includes('hbus ui')));
   const qoderHint = authFixHint('qoder', 'Authentication required', { qoder: '运行 "qodercli login" 登录' });
   const qoderDup = authFixHint('qoder', 'Authentication required\n登录提示（qoder）：运行 "qodercli login" 登录');
   check(

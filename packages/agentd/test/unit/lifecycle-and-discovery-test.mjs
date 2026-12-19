@@ -217,6 +217,11 @@ await withTmp('hbus-live-discovery-', async (tmpRoot) => {
   check('formatAuthHint resolves grok-specific login command', Boolean(grokHint?.includes('grok login')), String(grokHint));
   const stepHint = formatAuthHint('stepcode', 'HTTP 401 Unauthorized');
   check('formatAuthHint resolves stepcode-specific login command', Boolean(stepHint?.includes('step login')), String(stepHint));
+  const noKeyErrs = [['stepcode', 'step login'], ['pi', '~/.pi/agent']].map(([type, login]) => [
+    enrichAuthError(type, new Error(`${type} prompt failed: No API key found for the selected model.`)).message,
+    login,
+  ]);
+  check('a missing API key on Pi-based CLIs is a login problem', noKeyErrs.every(([msg, login]) => msg.includes('登录提示（') && msg.includes(login)), JSON.stringify(noKeyErrs));
   const nonAuthErr = enrichAuthError('codex', new Error('ENOENT: file not found'));
   check('enrichAuthError leaves non-auth errors untouched', nonAuthErr.message === 'ENOENT: file not found', nonAuthErr.message);
 
