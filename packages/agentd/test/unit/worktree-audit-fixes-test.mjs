@@ -529,6 +529,65 @@ await withTmp('wt-audit-p19-', async (tmp) => {
   await removeThread(thExtra.key);
 });
 
+await withTmp('wt-scan-limit-', async (tmp) => {
+  const repo = join(tmp, 'repo');
+  initRepo(repo, { 'app/main.js': 'base\n' });
+  const th = await resolveThread({ cwd: join(repo, 'app'), topic: 'scan-limit', role: 'coder' });
+  const { cwd, isolation } = await prepareThreadExecution(th.key);
+  const extra = join(isolation.slotPath, 'generated');
+  for (let i = 0; i < 2000; i++) mkdirSync(join(extra, String(i)), { recursive: true });
+  writeFileSync(join(cwd, 'main.js'), 'edited\n');
+  writeFileSync(join(extra, '999', 'keep.txt'), 'keep\n');
+  const blocked = await rejectsMatch(() => absorbThreadWorktree(th.key), /扫描超过安全上限/);
+  check('Incomplete sparse scan blocks absorb before any main edits or room cleanup',
+    blocked && readNorm(join(repo, 'app/main.js')) === 'base\n' && existsSync(join(extra, '999', 'keep.txt')));
+  if (blocked) {
+    rmSync(join(extra, '0'), { recursive: true });
+    const result = await absorbThreadWorktree(th.key);
+    check('Absorb succeeds after reducing the scan to the limit',
+      result.absorbed && readNorm(join(repo, 'generated/999/keep.txt')) === 'keep\n');
+  }
+  await removeThread(th.key);
+});
+
+await withTmp('wt-index-adds-', async (tmp) => {
+  const repo = join(tmp, 'repo');
+  initRepo(repo, { '.gitignore': '*.generated\n', 'old.txt': 'original\n' });
+  const th = await resolveThread({ cwd: repo, topic: 'index-adds', role: 'coder' });
+  const { cwd } = await prepareThreadExecution(th.key);
+  writeFileSync(join(cwd, 'kept.generated'), 'committed\n');
+  git(cwd, ['add', '-f', 'kept.generated']);
+  git(cwd, ['commit', '-m', 'include generated fixture']);
+  git(cwd, ['mv', 'old.txt', 'new.generated']);
+  writeFileSync(join(cwd, 'other.generated'), 'ignored\n');
+  const diff = await diffThreadWorktree(th.key, { includePatch: false });
+  const result = await absorbThreadWorktree(th.key);
+  check('Snapshot keeps committed and staged rename targets under ignore rules but skips untracked outputs',
+    result.absorbed && diff.files.some((f) => f.path === 'new.generated' && f.oldPath === 'old.txt') &&
+      !existsSync(join(repo, 'old.txt')) && !existsSync(join(repo, 'other.generated')) &&
+      existsSync(join(repo, 'kept.generated')) && readNorm(join(repo, 'kept.generated')) === 'committed\n' &&
+      readNorm(join(repo, 'new.generated')) === 'original\n' && git(repo, ['diff', '--cached', '--name-only']) === '',
+    JSON.stringify(diff.files));
+  await removeThread(th.key);
+});
+
+if (process.platform !== 'win32') {
+  await withTmp('wt-literal-path-', async (tmp) => {
+    const repo = join(tmp, 'repo');
+    const removed = ['src\\test.js', ' notes /draft.txt'];
+    const kept = ['src/test.js', 'notes/draft.txt'];
+    initRepo(repo, Object.fromEntries([...removed, ...kept].map((p) => [p, p])));
+    const th = await resolveThread({ cwd: repo, topic: 'literal-path', role: 'coder' });
+    const { cwd } = await prepareThreadExecution(th.key);
+    for (const p of removed) unlinkSync(join(cwd, p));
+    await absorbThreadWorktree(th.key);
+    check('POSIX deletions use the literal Git path, including backslashes and directory whitespace',
+      removed.every((p) => !existsSync(join(repo, p))) && kept.every((p) => readNorm(join(repo, p)) === p),
+      git(repo, ['status', '--short']));
+    await removeThread(th.key);
+  });
+}
+
 await withTmp('wt-audit-p110-', async (tmp) => {
   const repo = join(tmp, 'repo');
   initRepo(repo, {

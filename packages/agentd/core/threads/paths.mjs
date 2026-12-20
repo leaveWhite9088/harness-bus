@@ -97,7 +97,7 @@ const WIN_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 export function resolveInside(root, target = '.') {
   const realRoot = realAnchor(root);
-  const raw = String(target ?? '.').trim() || '.';
+  const raw = String(target ?? '.') || '.';
   const candidate = isAbsolute(raw) ? resolve(raw) : resolve(realRoot, raw);
   const realTarget = realAnchor(candidate);
   const rel = relative(normCmp(realRoot), normCmp(realTarget));

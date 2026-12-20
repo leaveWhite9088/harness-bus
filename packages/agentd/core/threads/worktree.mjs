@@ -520,7 +520,6 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       for (const skipped of snap.skippedLargeFiles) {
         warnings.push(`起点快照跳过超大未忽略文件 ${skipped.path} (${Math.round(skipped.bytes / 1024)} KB)`);
       }
-      if (snap.warnings?.length) warnings.push(...snap.warnings);
     }
 
     const baseRefName = roomBaseRefName(ws.id, th.id);
@@ -807,7 +806,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
         depNotice,
       };
     }
-    const baseWarnings = Array.isArray(res.diff?.warnings) ? [...res.diff.warnings] : [];
+    const baseWarnings = [];
     if (skippedLargeFiles.length > 0) {
       let baseAdvanced = false;
       if (res.changed && res.diff?.roomCommit) {
@@ -872,12 +871,11 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       hookEnv,
       hookCwd: worktreeWorkCwd(iso, th.dir),
     });
-    const combinedWarnings = [...(merged.baseWarnings ?? []), ...cleanupWarnings];
     let tornDown = false;
-    let teardownWarnings = [...combinedWarnings];
+    let teardownWarnings = cleanupWarnings;
     try {
       const td = await withRepoLock(repoLockTarget(iso), () =>
-        teardownUnlocked(iso, { roomKey, extraWarnings: combinedWarnings }),
+        teardownUnlocked(iso, { roomKey, extraWarnings: cleanupWarnings }),
       );
       tornDown = td.tornDown;
       teardownWarnings = td.warnings;

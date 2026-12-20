@@ -590,7 +590,6 @@ export async function snapshotDirToCommit(
   const idxEnv = { ...realEnv, GIT_INDEX_FILE: tempIndex };
   const skippedLargeFiles = [];
   const skippedLargeKeys = new Set();
-  const warnings = [];
   const recordSkippedLarge = (relPath, bytes) => {
     const key = normConeKey(relPath);
     if (skippedLargeKeys.has(key)) return;
@@ -787,17 +786,13 @@ export async function snapshotDirToCommit(
       }
     }
 
-    const stagedAdded = await gitExec(['--no-optional-locks', 'diff', '--cached', '--name-only', '--diff-filter=A', '-z'], {
-      cwd: absDir,
-      env: extraEnv,
-      allowFail: true,
-      timeoutMs: HEAVY_GIT_TIMEOUT_MS,
-    });
-    if (stagedAdded.code === 0 && !isGitTransportFailure(stagedAdded)) {
-      for (const p of stagedAdded.stdout.split('\0').filter(Boolean)) {
-        if (!cone || includeOutOfScopeFiles || isPathInCone(p, cone.dirs) || extraPathKeys.has(normConeKey(p))) {
-          candidates.add(p);
-        }
+    const indexAdds = await gitExec(
+      ['--no-optional-locks', 'diff-index', '--cached', '--no-renames', '--name-only', '--diff-filter=A', '-z', parentCommit],
+      { cwd: absDir, env: realEnv, timeoutMs: HEAVY_GIT_TIMEOUT_MS },
+    );
+    for (const p of indexAdds.stdout.split('\0').filter(Boolean)) {
+      if (!cone || includeOutOfScopeFiles || isPathInCone(p, cone.dirs) || extraPathKeys.has(normConeKey(p))) {
+        candidates.add(p);
       }
     }
 
@@ -947,7 +942,9 @@ export async function snapshotDirToCommit(
           cone,
           maxFiles: maxExtraFiles,
         });
-        if (extraState.warning) warnings.push(extraState.warning);
+        if (extraState.truncated) {
+          throw new Error(`${extraState.warning}。无法确认全部改动，已保留隔离目录。请检查 ${absDir}，移走不需要合并的生成文件后重试。`);
+        }
       }
 
       if (outOfScopeRaw.length > 0) {
@@ -1084,7 +1081,6 @@ export async function snapshotDirToCommit(
       commitHash: commitOut.stdout.trim(),
       untrackedCount: toAdd.length,
       skippedLargeFiles,
-      warnings,
     };
   } finally {
     safeRmDir(tmp);
@@ -1131,7 +1127,6 @@ export async function computeNetDiff(
       roomCommit: snap.commitHash,
       roomTree: snap.treeHash,
       skippedLargeFiles: snap.skippedLargeFiles,
-      ...(snap.warnings.length ? { warnings: snap.warnings } : {}),
     };
   }
 
@@ -1199,6 +1194,5 @@ export async function computeNetDiff(
     roomCommit: snap.commitHash,
     roomTree: snap.treeHash,
     skippedLargeFiles: snap.skippedLargeFiles,
-    ...(snap.warnings.length ? { warnings: snap.warnings } : {}),
   };
 }

@@ -63,7 +63,8 @@ function parseMergeTreeOutput(raw, exitCode) {
 }
 
 function validateRelativePath(relPath) {
-  const clean = String(relPath ?? '').replace(/\\/g, '/');
+  const raw = String(relPath ?? '');
+  const clean = process.platform === 'win32' ? raw.replace(/\\/g, '/') : raw;
   if (!clean || clean.startsWith('/') || clean.split('/').some((seg) => seg === '..' || seg === '')) {
     throw new Error(`非法相对路径: "${relPath}"`);
   }
@@ -82,7 +83,7 @@ function isDeletedPath(relPath, deleteSet, deleteSetLower, caseInsensitive) {
 }
 
 function findDeletedAncestor(relPath, deleteSet, deleteSetLower, caseInsensitive) {
-  const parts = String(relPath ?? '').replace(/\\/g, '/').split('/');
+  const parts = relPath.split('/');
   for (let i = 1; i < parts.length; i += 1) {
     const ancRel = parts.slice(0, i).join('/');
     if (isDeletedPath(ancRel, deleteSet, deleteSetLower, caseInsensitive)) return ancRel;
