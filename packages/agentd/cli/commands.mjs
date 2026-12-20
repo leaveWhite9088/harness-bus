@@ -56,14 +56,15 @@ export async function runCli(
   argv = process.argv.slice(2),
   io = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) },
 ) {
-  const { positionals, flags, unknownShortFlags, invalidBoolFlags } = parseArgv(argv);
+  const parsed = parseArgv(argv);
+  const { positionals, flags } = parsed;
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
   let wroteOut = false;
   const trackedIo = { ...io, out: (s) => { wroteOut = true; io.out(s); } };
   let code;
   try {
-    code = await dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFlags, trackedIo);
+    code = await dispatchCli(parsed, trackedIo);
   } catch (err) {
     if (!asJson) throw err;
     if (!wroteOut) trackedIo.out(JSON.stringify({ ok: false, error: { message: err?.message ?? String(err) } }, null, 2));
@@ -86,6 +87,21 @@ function positionalHint(name) {
   return TOP_LEVEL_COMMANDS.has(name) ? `如需执行该命令请写成 "hbus ${name}"；` : '';
 }
 
+function targetFlagError(cmd, rest, flags, conflictingTarget) {
+  if (conflictingTarget) return `参数冲突：--${conflictingTarget} 只能指定一个值。`;
+  const thread = ['topic', 'thread'].filter((k) => flags[k] !== undefined);
+  const job = ['job', 'jobId'].filter((k) => flags[k] !== undefined);
+  const queue = cmd === 'thread' && rest[0] === 'queue';
+  if (queue && job.length && rest[1] !== 'promote') {
+    return rest[1] === 'clear'
+      ? `清空队列会移除全部排队任务，不支持 --${job[0]}。只取消一个任务请用 "hbus cancel <jobId>"。`
+      : `查看队列不支持 --${job[0]}。查看单个任务请用 "hbus tail <jobId>"。`;
+  }
+  const groups = queue ? [thread, job] : [[...thread, ...job]];
+  const conflict = groups.find((group) => group.length > 1);
+  return conflict ? `参数冲突：不能同时指定 ${conflict.map((k) => `--${k}`).join(' 和 ')}。` : null;
+}
+
 function showHelpTopic(topic, io) {
   const sub = topic ? subHelpText(topic) : null;
   if (topic && !sub) {
@@ -97,9 +113,8 @@ function showHelpTopic(topic, io) {
   return 0;
 }
 
-async function dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFlags, io) {
-  const asJson = Boolean(flags.json);
-  if (!asJson) return dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, { ...io, liveErr: io.err });
+async function dispatchCli(parsed, io) {
+  if (!parsed.flags.json) return dispatchCliInner(parsed, { ...io, liveErr: io.err });
   const errors = [];
   let wroteOut = false;
   const tracked = {
@@ -114,7 +129,7 @@ async function dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFla
     },
     liveErr: (s) => io.err(String(s)),
   };
-  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, tracked);
+  const code = await dispatchCliInner(parsed, tracked);
   if (code !== 0 && !wroteOut && errors.length) {
     io.out(JSON.stringify({ ok: false, error: { message: errors.join('\n') } }, null, 2));
   } else if (errors.length) {
@@ -123,7 +138,7 @@ async function dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFla
   return code;
 }
 
-async function dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, io) {
+async function dispatchCliInner({ positionals, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget }, io) {
   const cmd = positionals[0];
   const rest = positionals.slice(1);
   const asJson = Boolean(flags.json);
@@ -175,6 +190,12 @@ async function dispatchCliInner(positionals, flags, unknownShortFlags, invalidBo
   const missingFlag = findMissingValueFlag(flags);
   if (missingFlag) {
     io.err(`参数 --${missingFlag} 缺少取值。`);
+    return 2;
+  }
+
+  const targetError = targetFlagError(cmd, rest, flags, conflictingTarget);
+  if (targetError) {
+    io.err(targetError);
     return 2;
   }
 

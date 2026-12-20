@@ -233,18 +233,13 @@ async function runThreadCli({ rest, flags, io, print }) {
     const explicitTopic = strVal(flags.topic).trim();
     const explicitThread = strVal(flags.thread).trim();
     const positional = String(rest[1] ?? '').trim();
-    if (explicitJob && (explicitTopic || explicitThread)) {
-      return fail('参数冲突：--job 不能与 --topic 或 --thread 同时使用。');
-    }
     const label = positional || explicitJob || explicitTopic || explicitThread;
     if (!label) return fail('请指定要移除的会话主题名、thread key 或 jobId，例如: hbus thread remove api-fix');
     let removeSpec;
     if (explicitJob) {
       removeSpec = { jobId: explicitJob, cwd: resolveCwd(flags) };
-    } else if (explicitTopic && !positional && !explicitThread) {
-      removeSpec = { cwd: resolveCwd(flags), topic: explicitTopic };
-    } else if (explicitThread && !positional) {
-      removeSpec = targetSpecOf(explicitThread, flags);
+    } else if (explicitTopic || explicitThread) {
+      removeSpec = targetSpecOf(label, flags);
     } else {
       removeSpec = { target: positional, cwd: resolveCwd(flags) };
     }

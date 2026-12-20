@@ -290,10 +290,12 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
 
 const FLAG_TOKEN_RE = /^-(?:-|[A-Za-z])/;
 const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*(?:=.*)?$/;
+const TARGET_FLAGS = new Set(['cwd', 'topic', 'thread', 'job', 'jobId']);
 
 export function findMissingValueFlag(flags) {
   for (const [k, v] of Object.entries(flags ?? {})) {
     if (v === true && !BOOL_FLAGS.has(k)) return k;
+    if (TARGET_FLAGS.has(k) && !String(v).trim()) return k;
   }
   return null;
 }
@@ -321,8 +323,10 @@ export function parseArgv(argv) {
   const flags = {};
   const unknownShortFlags = [];
   const invalidBoolFlags = [];
+  let conflictingTarget = null;
   const assignFlag = (key, val) => {
     if (flags[key] === true && !BOOL_FLAGS.has(key)) return;
+    if (TARGET_FLAGS.has(key) && flags[key] !== undefined && flags[key] !== val) conflictingTarget ??= key;
     if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '') {
       if (typeof val === 'string' && val !== '') flags[key] = `${flags[key]},${val}`;
       return;
@@ -370,13 +374,13 @@ export function parseArgv(argv) {
     if (a === '-h') flags.help = true;
     else if (a === '-v') flags.version = true;
     else if (a === '-C') takeValue('cwd');
-    else if (a.startsWith('-C=')) flags.cwd = a.slice(3);
+    else if (a.startsWith('-C=')) assignFlag('cwd', a.slice(3));
     else if (a === '-n') takeValue('n');
     else if (a.startsWith('-n=')) assignFlag('n', a.slice(3));
     else if (SHORT_FLAG_RE.test(a)) unknownShortFlags.push(a.split('=')[0]);
     else positionals.push(a);
   }
-  return { positionals, flags, unknownShortFlags, invalidBoolFlags };
+  return { positionals, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget };
 }
 
 export function resolveCwd(flags, { fallbackNull = false } = {}) {

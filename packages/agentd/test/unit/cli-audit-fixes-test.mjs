@@ -716,6 +716,17 @@ await withTmp('hbus-live-ux-', async (tmp) => {
       JSON.stringify({ scopedTopics, allTopics }),
     );
 
+    const ambiguous = await captureCli(['thread', 'remove', '-C', wsA, '--topic', 'alpha-topic', '--thread', thB.key, '--force', '--json']);
+    const promote = await captureCli(['thread', 'queue', 'promote', '-C', wsA, '--topic', 'alpha-topic', '--jobId', 'not-waiting', '--json']);
+    const promoted = parseJson(promote.out);
+    check(
+      'conflicting session targets never remove either thread, but queue promotion accepts a topic and a job id',
+      ambiguous.code === 2 && parseJson(ambiguous.out)?.error?.message?.includes('参数冲突') &&
+        pool.has(thA.key) && pool.has(thB.key) &&
+        promote.code === 0 && promoted?.thread === thA.key && promoted?.jobId === 'not-waiting',
+      JSON.stringify({ ambiguous, promote }),
+    );
+
     const rmByJob = await captureCli(['thread', 'remove', 'job-rm-by-id-1', '--json']);
     const rmByJobJson = parseJson(rmByJob.out);
     const remainingTopics = listWorkspaces().flatMap((w) => w.threads.map((t) => t.topic));
