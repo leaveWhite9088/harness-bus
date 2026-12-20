@@ -116,6 +116,23 @@ export function deleteWorkspace(id) {
   }
 }
 
+export function resetIsolationToRemoved(iso, { warnings } = {}) {
+  if (!iso || typeof iso !== 'object') return iso;
+  iso.state = 'removed';
+  iso.baseCommit = null;
+  iso.baseRef = null;
+  iso.baseRefName = null;
+  iso.ports = null;
+  iso.linkedDirs = [];
+  iso.sparseDirs = null;
+  iso.trackedExtraPaths = [];
+  iso.lastDiff = null;
+  iso.conflicts = [];
+  if (warnings !== undefined) iso.warnings = warnings;
+  delete iso.idleNotice;
+  return iso;
+}
+
 export function loadWorkspacesFromDisk() {
   workspaces.clear();
   if (!existsSync(WORKSPACES_DIR)) return [];
@@ -128,6 +145,7 @@ export function loadWorkspacesFromDisk() {
       const raw = JSON.parse(readFileSync(file, 'utf8'));
       if (!raw || typeof raw !== 'object' || !raw.root) continue;
       let cleanedStaleIso = false;
+      const staleBaseRefs = [];
       const loaded = Array.isArray(raw.threads)
         ? raw.threads.map((t) => {
             const copy = { ...t, ephemeral: Boolean(t.ephemeral) };
@@ -143,19 +161,14 @@ export function loadWorkspacesFromDisk() {
                   copy.isolation.trackedExtraPaths?.length)
               ) {
                 cleanedStaleIso = true;
-                copy.isolation = {
-                  ...copy.isolation,
-                  state: 'removed',
-                  baseCommit: null,
-                  baseRef: null,
-                  baseRefName: null,
-                  ports: null,
-                  linkedDirs: [],
-                  sparseDirs: null,
-                  trackedExtraPaths: [],
-                  lastDiff: null,
-                  conflicts: [],
-                };
+                if (copy.isolation.repoRoot && copy.isolation.baseRefName) {
+                  staleBaseRefs.push({
+                    repoRoot: copy.isolation.repoRoot,
+                    commonDir: copy.isolation.commonDir || copy.isolation.repoRoot,
+                    refName: copy.isolation.baseRefName,
+                  });
+                }
+                copy.isolation = resetIsolationToRemoved({ ...copy.isolation });
               } else if (aliveOnDisk && copy.isolation.state === 'active') {
                 cleanedStaleIso = true;
                 copy.isolation = { ...copy.isolation, state: 'pending_review' };
@@ -177,6 +190,7 @@ export function loadWorkspacesFromDisk() {
         threads: pruneThreadList(loaded, { busyIds: protectedIds }),
       };
       if (cleanedStaleIso) ws._needsPersist = true;
+      if (staleBaseRefs.length > 0) ws._staleBaseRefs = staleBaseRefs;
       workspaces.set(ws.id, ws);
     } catch (err) {
       process.stderr.write(`[threads] 读取工作区 ${name} 失败: ${err?.message ?? err}\n`);

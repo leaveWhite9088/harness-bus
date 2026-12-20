@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { gitExec, isPathInCone, normalizeScopeDirs } from './git.mjs';
+import { gitExec, isExcludedPath, isPathInCone, normExcludePath, normalizeScopeDirs } from './git.mjs';
 import { relativeInside, resolveInside } from './paths.mjs';
 
 const DEFAULT_RULES = ['.env', '.env.*'];
@@ -121,9 +121,9 @@ function matchesIncludeRules(relPath, rules) {
   return matched;
 }
 
-function collectFilesInDir(repoRoot, relDir, out, deadline, budget, cleanScope = null) {
+function collectFilesInDir(repoRoot, relDir, out, deadline, budget, cleanScope = null, excludeSet = null) {
   if (Date.now() > deadline || budget.left <= 0) return;
-  if (hasBlacklistedSegment(relDir, cleanScope)) return;
+  if (hasBlacklistedSegment(relDir, cleanScope) || isExcludedPath(relDir, excludeSet)) return;
   let absDir;
   try {
     absDir = resolveInside(repoRoot, relDir);
@@ -140,9 +140,9 @@ function collectFilesInDir(repoRoot, relDir, out, deadline, budget, cleanScope =
     if (Date.now() > deadline || budget.left <= 0) return;
     budget.left -= 1;
     const childRel = relDir ? `${relDir}/${ent.name}` : ent.name;
-    if (hasBlacklistedSegment(childRel, cleanScope)) continue;
+    if (hasBlacklistedSegment(childRel, cleanScope) || isExcludedPath(childRel, excludeSet)) continue;
     if (ent.isDirectory()) {
-      collectFilesInDir(repoRoot, childRel, out, deadline, budget, cleanScope);
+      collectFilesInDir(repoRoot, childRel, out, deadline, budget, cleanScope, excludeSet);
     } else if (ent.isFile() || ent.isSymbolicLink()) {
       out.push(childRel);
     }
@@ -222,10 +222,15 @@ function collectConeScanPaths(repoRoot, cleanScope) {
   return scanPaths;
 }
 
-export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = COPY_TIMEOUT_MS, scopeDirs = null } = {}) {
+export async function copyIgnoredConfigs(
+  repoRoot,
+  worktreeRoot,
+  { timeoutMs = COPY_TIMEOUT_MS, scopeDirs = null, excludeDirs = [] } = {},
+) {
   const copied = [];
   const warnings = [];
   const deadline = Date.now() + timeoutMs;
+  const excludeSet = new Set((excludeDirs ?? []).map((p) => normExcludePath(p)).filter(Boolean));
 
   const includeFile = join(repoRoot, '.worktreeinclude');
   let ruleLines = DEFAULT_RULES;
@@ -289,13 +294,12 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
     if (isScoped && !isPathInCone(clean, cleanScope)) continue;
     if (clean.endsWith('/')) {
       const dirRel = clean.replace(/\/+$/, '');
-      if (!hasBlacklistedSegment(dirRel, cleanScope)) ignoredDirs.push(dirRel);
-    } else if (!hasBlacklistedSegment(clean, cleanScope)) {
+      if (!hasBlacklistedSegment(dirRel, cleanScope) && !isExcludedPath(dirRel, excludeSet)) ignoredDirs.push(dirRel);
+    } else if (!hasBlacklistedSegment(clean, cleanScope) && !isExcludedPath(clean, excludeSet)) {
       directFiles.push(clean);
     }
   }
 
-  // Process direct ignored files first (e.g. root .env*) so large ignored directories can never starve them.
   const candidateFiles = [...directFiles];
   for (const dirRel of ignoredDirs) {
     if (Date.now() > deadline) {
@@ -303,7 +307,7 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
       break;
     }
     const perDirDeadline = Math.min(deadline, Date.now() + 400);
-    collectFilesInDir(repoRoot, dirRel, candidateFiles, perDirDeadline, { left: 1000 }, cleanScope);
+    collectFilesInDir(repoRoot, dirRel, candidateFiles, perDirDeadline, { left: 1000 }, cleanScope, excludeSet);
   }
 
   for (const rel of candidateFiles) {
@@ -311,7 +315,7 @@ export async function copyIgnoredConfigs(repoRoot, worktreeRoot, { timeoutMs = C
       warnings.push('拷贝忽略配置文件超时，已跳过剩余项');
       break;
     }
-    if (hasBlacklistedSegment(rel, cleanScope)) continue;
+    if (hasBlacklistedSegment(rel, cleanScope) || isExcludedPath(rel, excludeSet)) continue;
     if (!matchesIncludeRules(rel, rules)) continue;
     try {
       const safeSrc = resolveInside(repoRoot, rel);

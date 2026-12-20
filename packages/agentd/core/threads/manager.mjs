@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { instanceIdOf, workspacePath } from '../base/index.mjs';
@@ -21,7 +21,7 @@ import {
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { channelsForCli, cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { appendAudit, forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
-import { deleteInternalRef, detectGitRepo } from './git.mjs';
+import { checkGitVersion, deleteInternalRef, detectGitRepo, resetGitVersionCache, withRepoLock } from './git.mjs';
 import { pruneOrphanWorktrees, scanOrphanWorktrees } from './orphans.mjs';
 import { canonicalDir, pathCompareKey, relativeInside, resolveInside, samePath, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import { releasePortBlock, resetPortBlocksForTest } from './ports.mjs';
@@ -83,6 +83,9 @@ function applyHooks(agent) {
 function touchThread(ws, th, now = new Date().toISOString()) {
   th.lastActiveAt = now;
   ws.updatedAt = now;
+  const a = pool.get(keyOf(ws.id, th.id));
+  const ts = Date.parse(now);
+  if (a && Number.isFinite(ts)) a.lastActive = ts;
   const idx = ws.threads.indexOf(th);
   if (idx > 0) {
     ws.threads.splice(idx, 1);
@@ -166,6 +169,12 @@ function withThreadIsoLock(key, fn) {
   );
   threadIsoLocks.set(k, tail);
   return next;
+}
+
+function withThreadIsoLocks(keys, fn) {
+  const sorted = [...new Set(keys.map(String))].sort();
+  const acquire = (idx) => (idx >= sorted.length ? fn() : withThreadIsoLock(sorted[idx], () => acquire(idx + 1)));
+  return acquire(0);
 }
 
 export function worktreeWorkspaceRoot(th) {
@@ -264,6 +273,10 @@ function registerThread(ws, th) {
       persistWorkspace(ws);
     },
   });
+  const persistedLast = Date.parse(th.lastActiveAt || th.createdAt || '');
+  if (Number.isFinite(persistedLast) && persistedLast > 0) {
+    agent.lastActive = persistedLast;
+  }
   applyHooks(agent);
   pool.set(key, agent);
   return agent;
@@ -272,11 +285,18 @@ function registerThread(ws, th) {
 export function initThreads() {
   const loaded = loadWorkspacesFromDisk();
   const mutated = new Set();
-  // Two-pass port hydration: first claim persisted port blocks so older rooms without ports cannot displace them.
   for (const ws of loaded) {
     if (ws._needsPersist) {
       delete ws._needsPersist;
       mutated.add(ws);
+    }
+    if (Array.isArray(ws._staleBaseRefs)) {
+      for (const { repoRoot, commonDir, refName } of ws._staleBaseRefs) {
+        if (repoRoot && refName && existsSync(repoRoot)) {
+          withRepoLock(commonDir || repoRoot, () => deleteInternalRef(repoRoot, refName)).catch(() => {});
+        }
+      }
+      delete ws._staleBaseRefs;
     }
     for (const th of ws.threads) {
       if (!AGENTS[th.type]) continue;
@@ -303,6 +323,7 @@ export function resetThreadsForTest() {
   resetPoolRegistryForTest();
   clearMemoryStore();
   resetPortBlocksForTest();
+  resetGitVersionCache();
   removingKeys.clear();
   removingPromises.clear();
   activeTeardownSlots.clear();
@@ -545,7 +566,7 @@ export async function resolveThread({
     } catch {
     }
   }
-  return withResolveLock(async () => {
+  const resolved = await withResolveLock(async () => {
     const root = canonicalDir(cwd);
     const relDir = relativeInside(root, dir);
     const targetCwd = resolveInside(root, relDir);
@@ -563,7 +584,7 @@ export async function resolveThread({
       if (existing) {
         assertIsolationImmutable(existing, { isolate, baseRef, label: cleanTopic });
         const key = keyOf(existingWs.id, existing.id);
-        const updated = await updateThreadUnlocked(key, {
+        const updateOpts = {
           ...(title !== undefined ? { title } : {}),
           ...(cli && cli !== existing.type ? { type: cli } : {}),
           ...(role !== null && role !== undefined ? { role } : {}),
@@ -573,8 +594,13 @@ export async function resolveThread({
           allowMutate: allowMutateExisting,
           mutateLabel: cleanTopic,
           touch: true,
-        });
-        return { key, created: false, thread: updated };
+        };
+        const plan = planThreadUpdate(key, updateOpts, { checkIsoLock: true });
+        if (!plan.anyChanged && !plan.titleChanged) {
+          const view = commitThreadUpdate(plan);
+          return { key, created: false, thread: view };
+        }
+        return { _deferUpdate: { key, updateOpts } };
       }
     }
 
@@ -643,26 +669,38 @@ export async function resolveThread({
     if (!cli && roleDef?.source === 'builtin' && roleDef.type && !roleCli && chosenCli !== roleDef.type) {
       view.cliFallbackNotice = `提示: 角色 "${roleDef.id}" 默认工具 ${roleDef.type} 未安装，已自动改用本机已安装的 ${chosenCli}。`;
     }
+    if (isoDecision.directWriteNotice) {
+      view.directWriteNotice = isoDecision.directWriteNotice;
+    }
     return { key, created: true, thread: view };
   });
+
+  if (resolved._deferUpdate) {
+    const { key, updateOpts } = resolved._deferUpdate;
+    const updated = await updateThread(key, updateOpts);
+    return { key, created: false, thread: updated };
+  }
+  return resolved;
 }
 
-async function updateThreadUnlocked(key, { title, type, role, model, effort, provider, native = false, allowMutate = true, mutateLabel = key, touch = undefined } = {}) {
+function planThreadUpdate(
+  key,
+  { title, type, role, model, effort, provider, native = false, allowMutate = true, mutateLabel = key, touch = undefined } = {},
+  { checkIsoLock = false } = {},
+) {
   const found = findThreadByKey(key);
   if (!found) throw new Error(`unknown thread "${key}"`);
   const { ws, th } = found;
-  let agent = found.agent ?? registerThread(ws, th);
+  const agent = found.agent ?? registerThread(ws, th);
   const typeChanged = type !== undefined && type !== th.type;
   const hasExplicitTitle = title !== undefined;
   const nextTitle = hasExplicitTitle ? cleanTitle(title) : (th.title ?? null);
   const titleChanged = hasExplicitTitle && nextTitle !== (th.title ?? null);
 
-  // Validate managed-agent mutation denial before CLI/role lookup so invalid mutation attempts still hit security audit.
   if (!allowMutate && (typeChanged || titleChanged || (role !== undefined && (role || null) !== (th.role ?? null)))) {
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
-  // Validate all inputs before any state mutation or process shutdown.
   if (typeChanged && !AGENTS[type]) {
     throw new Error(`unknown CLI "${type}"; available: ${Object.keys(AGENTS).join(', ')}`);
   }
@@ -703,9 +741,7 @@ async function updateThreadUnlocked(key, { title, type, role, model, effort, pro
     }
   }
 
-  // Mutual exclusion on disk: third-party provider owns its model, so native model is cleared.
   const nextModel = nextProvider ? null : hasExplicitModel ? explicitModel : typeChanged ? null : th.model;
-
   const roleChanged = nextRole !== (th.role ?? null);
   const modelChanged = nextModel !== (th.model ?? null);
   const effortChanged = nextEffort !== (th.effort ?? null);
@@ -718,59 +754,109 @@ async function updateThreadUnlocked(key, { title, type, role, model, effort, pro
     throw new Error(`managed child agent is not allowed to mutate existing thread "${mutateLabel}"`);
   }
 
-  if (anyChanged && (isAgentInUse(agent) || threadIsoLocks.has(key))) {
+  if (anyChanged && (isAgentInUse(agent) || (checkIsoLock && threadIsoLocks.has(key)))) {
     throw new Error(`thread "${key}" is busy; stop the current task or wait for it to finish before changing its configuration`);
   }
 
-  if (titleChanged) {
-    th.title = nextTitle;
-  }
+  const titleOnlyUpdate =
+    hasExplicitTitle &&
+    type === undefined &&
+    role === undefined &&
+    model === undefined &&
+    effort === undefined &&
+    provider === undefined &&
+    !native;
+  const shouldTouch = touch !== undefined ? Boolean(touch) : !titleOnlyUpdate;
+  const needsShutdown = Boolean(typeChanged || (anyChanged && agent.child));
 
-  if (typeChanged || anyChanged) {
+  return {
+    key,
+    ws,
+    th,
+    agent,
+    typeChanged,
+    roleChanged,
+    titleChanged,
+    detachedCleared,
+    anyChanged,
+    nextTitle,
+    nextType,
+    nextRole,
+    nextRoleDef,
+    nextModel,
+    nextEffort,
+    nextProvider,
+    shouldTouch,
+    needsShutdown,
+  };
+}
+
+function commitThreadUpdate(plan) {
+  const { key, ws, th } = plan;
+  let agent = plan.agent;
+  if (plan.titleChanged) {
+    th.title = plan.nextTitle;
+  }
+  if (plan.typeChanged || plan.anyChanged) {
     const prevType = th.type;
     const prevHadProvider = Boolean(th.provider);
-    if (typeChanged) {
+    if (plan.typeChanged) {
       pool.delete(key);
-      await agent.shutdown({ clearQueue: true, dispose: true });
       forgetTranscriptsForInstance(key);
       cleanupInstanceProvider(key);
       if (prevType) {
         try { rmSync(workspacePath(key, `${prevType}-sessions`, instanceIdOf(key)), { recursive: true, force: true }); } catch {}
       }
-      th.type = nextType;
+      th.type = plan.nextType;
       th.sessionId = null;
       delete th.providerDetached;
     }
-    th.role = nextRole;
-    th.model = nextModel;
-    th.effort = nextEffort;
-    th.provider = nextProvider;
-    if (typeChanged) {
+    th.role = plan.nextRole;
+    th.model = plan.nextModel;
+    th.effort = plan.nextEffort;
+    th.provider = plan.nextProvider;
+    if (plan.typeChanged) {
       agent = registerThread(ws, th);
     } else {
-      if (detachedCleared) delete th.providerDetached;
-      if (prevHadProvider && !nextProvider) cleanupInstanceProvider(key);
+      if (plan.detachedCleared) delete th.providerDetached;
+      if (prevHadProvider && !plan.nextProvider) cleanupInstanceProvider(key);
       agent.role = th.role;
       agent.preferModel = th.provider ? null : (th.model ?? defaultModelFor(th.type));
       agent.preferEffort = th.effort;
-      if (roleChanged) agent.resetRulesChannel?.();
-      if (agent.child) await agent.shutdown({ clearQueue: false });
+      if (plan.roleChanged) agent.resetRulesChannel?.();
     }
   }
-
-  const titleOnlyUpdate = hasExplicitTitle && type === undefined && role === undefined && model === undefined && effort === undefined && provider === undefined && !native;
-  const shouldTouch = touch !== undefined ? Boolean(touch) : !titleOnlyUpdate;
-  if (shouldTouch) touchThread(ws, th);
-  persistWorkspace(ws);
+  if (plan.shouldTouch) touchThread(ws, th);
+  persistWorkspace(ws, { protectId: th.id });
   const view = getThreadView(key);
-  if (roleChanged && !isWorktreeThread(th) && isWriteRole(nextRole, nextRoleDef)) {
-    view.directWriteNotice = `提示: 会话 "${th.topic || th.id}" 已绑定直通模式，切为写码角色 "${nextRole}" 后仍将直接修改主目录；如需工作树隔离请新建独立 --topic 会话。`;
+  if (plan.roleChanged && !isWorktreeThread(th) && isWriteRole(plan.nextRole, plan.nextRoleDef)) {
+    view.directWriteNotice = `提示: 会话 "${th.topic || th.id}" 已绑定直通模式，切为写码角色 "${plan.nextRole}" 后仍将直接修改主目录；如需工作树隔离请新建独立 --topic 会话。`;
   }
   return view;
 }
 
 export async function updateThread(key, opts = {}) {
-  return withResolveLock(() => updateThreadUnlocked(key, opts));
+  return withThreadIsoLock(key, async () => {
+    const initial = await withResolveLock(() => {
+      const plan = planThreadUpdate(key, opts);
+      if (!plan.needsShutdown) {
+        return { done: true, view: commitThreadUpdate(plan) };
+      }
+      return { done: false, plan };
+    });
+    if (initial.done) return initial.view;
+
+    const { plan } = initial;
+    if (plan.typeChanged) {
+      await plan.agent.shutdown({ clearQueue: true, dispose: true });
+    } else if (plan.agent.child) {
+      await plan.agent.shutdown({ clearQueue: false });
+    }
+    return withResolveLock(() => {
+      const freshPlan = planThreadUpdate(key, opts);
+      return commitThreadUpdate(freshPlan);
+    });
+  });
 }
 
 export function assertThreadConfigured(key) {
@@ -786,43 +872,90 @@ export function assertThreadConfigured(key) {
 
 export async function detachThreadsForProvider(providerId, { types = null, reason = 'provider_removed' } = {}) {
   const typeSet = Array.isArray(types) && types.length ? new Set(types) : null;
-  return withResolveLock(async () => {
-    const matches = [];
+  const findMatchKeys = () => {
+    const keys = [];
     for (const ws of allWorkspaces()) {
       for (const th of ws.threads) {
         if (th.provider?.id !== providerId) continue;
         if (typeSet && !typeSet.has(th.type)) continue;
-        const key = keyOf(ws.id, th.id);
-        const agent = pool.get(key) ?? null;
-        matches.push({ ws, th, key, agent });
+        keys.push(keyOf(ws.id, th.id));
       }
     }
-    const busy = matches.filter((m) => isAgentInUse(m.agent) || threadIsoLocks.has(m.key));
-    if (busy.length) {
-      throw new Error(
-        `provider "${providerId}" is currently running or queued on: ${busy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
-      );
+    return keys.sort();
+  };
+
+  let targetKeys = await withResolveLock(findMatchKeys);
+  while (true) {
+    if (targetKeys.length === 0) return { detached: [] };
+    let retryKeys = null;
+    const outcome = await withThreadIsoLocks(targetKeys, async () => {
+      const checked = await withResolveLock(() => {
+        const latestKeys = findMatchKeys();
+        const heldSet = new Set(targetKeys);
+        if (latestKeys.some((k) => !heldSet.has(k))) {
+          return { stale: true, latestKeys };
+        }
+        const matches = [];
+        for (const key of latestKeys) {
+          const found = findThreadByKey(key);
+          if (!found) continue;
+          const { ws, th, agent } = found;
+          if (th.provider?.id !== providerId) continue;
+          if (typeSet && !typeSet.has(th.type)) continue;
+          matches.push({ ws, th, key, agent });
+        }
+        const busy = matches.filter((m) => isAgentInUse(m.agent));
+        if (busy.length) {
+          throw new Error(
+            `provider "${providerId}" is currently running or queued on: ${busy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
+          );
+        }
+        return { stale: false, matches };
+      });
+      if (checked.stale) {
+        retryKeys = checked.latestKeys;
+        return null;
+      }
+      for (const { agent } of checked.matches) {
+        if (agent?.child) await agent.shutdown({ clearQueue: false });
+      }
+      return withResolveLock(() => {
+        const now = new Date().toISOString();
+        const touchedWorkspaces = new Set();
+        const detached = [];
+        for (const { key } of checked.matches) {
+          const found = findThreadByKey(key);
+          if (!found || found.th.provider?.id !== providerId) continue;
+          const { ws, th, agent } = found;
+          cleanupInstanceProvider(key);
+          const prev = th.provider;
+          th.provider = null;
+          th.model = null;
+          th.providerDetached = { providerId: prev.id, model: prev.model ?? null, reason, at: now };
+          if (agent) agent.preferModel = null;
+          touchedWorkspaces.add(ws);
+          detached.push({
+            key,
+            workspaceId: ws.id,
+            topic: th.topic ?? null,
+            type: th.type,
+            previousProvider: prev.id,
+            previousModel: prev.model ?? null,
+          });
+        }
+        for (const ws of touchedWorkspaces) {
+          ws.updatedAt = now;
+          persistWorkspace(ws);
+        }
+        return { detached };
+      });
+    });
+    if (retryKeys) {
+      targetKeys = retryKeys;
+      continue;
     }
-    const now = new Date().toISOString();
-    const touchedWorkspaces = new Set();
-    const detached = [];
-    for (const { ws, th, key, agent } of matches) {
-      if (agent?.child) await agent.shutdown({ clearQueue: false });
-      cleanupInstanceProvider(key);
-      const prev = th.provider;
-      th.provider = null;
-      th.model = null;
-      th.providerDetached = { providerId: prev.id, model: prev.model ?? null, reason, at: now };
-      if (agent) agent.preferModel = null;
-      touchedWorkspaces.add(ws);
-      detached.push({ key, workspaceId: ws.id, topic: th.topic ?? null, type: th.type, previousProvider: prev.id, previousModel: prev.model ?? null });
-    }
-    for (const ws of touchedWorkspaces) {
-      ws.updatedAt = now;
-      persistWorkspace(ws);
-    }
-    return { detached };
-  });
+    return outcome;
+  }
 }
 
 export function touchThreadByKey(key) {
@@ -1098,13 +1231,19 @@ export function removeThread(key, { guardUnabsorbed = false } = {}) {
       }
       return { ws, wsId: ws.id, th, type: th.type, agent };
     });
+    const warnings = [];
     try {
       if (removed.agent) {
         await removed.agent.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
         await new Promise((r) => setImmediate(r));
       }
       if (isWorktreeThread(removed.th)) {
-        await teardownRoom(removed.ws, removed.th, { removeMetadata: true, persist: () => {} }).catch(() => {});
+        try {
+          const td = await teardownRoom(removed.ws, removed.th, { removeMetadata: true, persist: () => {} });
+          if (Array.isArray(td?.warnings) && td.warnings.length > 0) warnings.push(...td.warnings);
+        } catch (err) {
+          warnings.push(`移除会话时隔离房间拆房告警: ${err?.message ?? String(err)}`);
+        }
       }
       releaseWorktreeResources(key, removed.th);
       await withResolveLock(async () => {
@@ -1116,7 +1255,7 @@ export function removeThread(key, { guardUnabsorbed = false } = {}) {
       removingKeys.delete(key);
       if (slotNorm) activeTeardownSlots.delete(slotNorm);
     }
-    return { removed: key };
+    return warnings.length > 0 ? { removed: key, warnings } : { removed: key };
   });
   removingPromises.set(key, run);
   const cleanupPromise = () => {
@@ -1193,10 +1332,17 @@ function isSlotCurrentlyRegistered(slotPath) {
 }
 
 export async function inspectOrphanWorktrees({ prune = false } = {}) {
-  if (!prune) {
-    return scanOrphanWorktrees({ isSlotRegistered: isSlotCurrentlyRegistered });
-  }
-  return pruneOrphanWorktrees({ isSlotRegistered: isSlotCurrentlyRegistered, dryRun: false });
+  const [gitInfo, report] = await Promise.all([
+    checkGitVersion(),
+    prune
+      ? pruneOrphanWorktrees({ isSlotRegistered: isSlotCurrentlyRegistered, dryRun: false })
+      : Promise.resolve(scanOrphanWorktrees({ isSlotRegistered: isSlotCurrentlyRegistered })),
+  ]);
+  return {
+    ...report,
+    gitVersion: gitInfo.version,
+    gitSupportsMergeTree: gitInfo.supportsMergeTree,
+  };
 }
 
 export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, now = Date.now() } = {}) {
@@ -1277,9 +1423,20 @@ export async function sweepIdle(idleMs, { ephemeralKeepMs = EPHEMERAL_KEEP_MS, n
           ? `超过保底期限 (${Math.round(ageMs / (24 * 3600 * 1000))} 天) 且净改动为空，自动清理空置隔离房间`
           : '超过冷却期且净改动为空，自动清理空置隔离房间';
         try {
-          await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
-          lastDriftProbeAt.delete(key);
-          appendAudit({ actor: 'daemon:sweep', project: ws.id, op, target: key, status: 'cleaned', detail });
+          const td = await teardownRoom(ws, th, { persist: () => persistWorkspace(ws) });
+          if (td.tornDown) {
+            lastDriftProbeAt.delete(key);
+            appendAudit({ actor: 'daemon:sweep', project: ws.id, op, target: key, status: 'cleaned', detail });
+          } else {
+            appendAudit({
+              actor: 'daemon:sweep',
+              project: ws.id,
+              op,
+              target: key,
+              status: 'partial',
+              detail: td.warnings?.join('; ') || `${detail}（隔离目录仍被占用，未能彻底移除）`,
+            });
+          }
           threadHooks?.onThreadsChanged?.({ workspaceId: ws.id, thread: key, reason: op });
         } catch {
         }

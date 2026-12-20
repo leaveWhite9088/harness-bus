@@ -1,17 +1,17 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { WORKSPACES_DIR } from '../base/index.mjs';
-import { deleteInternalRef, gitExec, safeRmDir, sanitizeRefSegment, withRepoLock } from './git.mjs';
+import {
+  HEAVY_GIT_TIMEOUT_MS,
+  deleteInternalRef,
+  gitExec,
+  lstatOrNull,
+  safeRmDir,
+  slotInternalRefNames,
+  withRepoLock,
+} from './git.mjs';
 import { pathCompareKey, realAnchor } from './paths.mjs';
 import { isolationConfigForRepo, unlinkSafeJunctions } from './worktree.mjs';
-
-function lstatOrNull(p) {
-  try {
-    return lstatSync(p);
-  } catch {
-    return null;
-  }
-}
 
 function canonOrResolved(p) {
   if (!p) return null;
@@ -106,21 +106,21 @@ export async function pruneOrphanWorktrees({ registeredSlotPaths = new Set(), is
       const runCleanup = async () => {
         if (isReg(item.slotPath)) return 'skipped';
         if (!lstatOrNull(item.slotPath)) return 'pruned';
-        // FATAL RED LINE: Unlink all junctions/symlinks strictly inside lock before touching worktree removal.
         unlinkSafeJunctions(item.slotPath, wsCfg.symlinkDirs, { scanNested: true });
         if (item.repoRoot && item.repoExists) {
           const rem = await gitExec(['worktree', 'remove', '--force', item.slotPath], {
             cwd: item.repoRoot,
             allowFail: true,
+            timeoutMs: HEAVY_GIT_TIMEOUT_MS,
           });
           if (rem.code !== 0 || lstatOrNull(item.slotPath)) {
             unlinkSafeJunctions(item.slotPath, wsCfg.symlinkDirs, { scanNested: true });
             safeRmDir(item.slotPath);
             await gitExec(['worktree', 'prune'], { cwd: item.repoRoot, allowFail: true });
           }
-          const refSeg = sanitizeRefSegment(`${item.workspaceId}-${item.dirName}`);
-          await deleteInternalRef(item.repoRoot, `refs/harness-bus/base/${refSeg}`);
-          await deleteInternalRef(item.repoRoot, `refs/harness-bus/rollback/${refSeg}`);
+          for (const refName of slotInternalRefNames(item.workspaceId, item.dirName)) {
+            await deleteInternalRef(item.repoRoot, refName);
+          }
         } else {
           safeRmDir(item.slotPath);
         }

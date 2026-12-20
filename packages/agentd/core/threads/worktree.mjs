@@ -1,9 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, rmdirSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { WORKSPACES_DIR } from '../base/index.mjs';
 import { isDefaultIsolateRole } from '../prompts/index.mjs';
 import { copyIgnoredConfigs } from './copy-ignored.mjs';
 import {
+  DEFAULT_MAX_DIFF_CHARS,
   HEAVY_GIT_TIMEOUT_MS,
   absorbWorktreeToMain,
   computeNetDiff,
@@ -11,29 +12,34 @@ import {
   detectGitRepo,
   gitExec,
   isPathInCone,
+  lstatOrNull,
+  normConeKey,
   normalizeScopeDirs,
   pinInternalRef,
   probeReadOnlyMergeConflict,
   resolveBaseRef,
+  roomBaseRefName,
+  roomKeyOf,
   safeRmDir,
-  sanitizeRefSegment,
   snapshotDirToCommit,
   withRepoLock,
+  worktreeSlotDirName,
 } from './git.mjs';
 import { runIsolationHook } from './hooks.mjs';
 import { canonicalDir, pathCompareKey, realAnchor, relativeInside, resolveInside, workspaceIdOf } from './paths.mjs';
 import { allocatePortBlock, releasePortBlock } from './ports.mjs';
-import { findWorkspaceByRoot } from './store.mjs';
+import { findWorkspaceByRoot, resetIsolationToRemoved } from './store.mjs';
 import { readWorkspaceIsolationConfig } from './workspace-config.mjs';
 
 const COMMON_DEP_DIRS = ['node_modules', '.venv'];
+const CASE_INSENSITIVE_PLATFORM = process.platform === 'win32' || process.platform === 'darwin';
 
 export function isWriteRole(role, roleDef = null) {
   return isDefaultIsolateRole(role, roleDef);
 }
 
 function worktreeSlotPath(wsId, threadId) {
-  return join(WORKSPACES_DIR, wsId, 'worktrees', threadId);
+  return join(WORKSPACES_DIR, wsId, 'worktrees', worktreeSlotDirName(threadId));
 }
 
 export function isWorktreeThread(th) {
@@ -44,18 +50,27 @@ export function hasActiveWorktree(th) {
   return Boolean(isWorktreeThread(th) && th.isolation.baseCommit && existsSync(th.isolation.slotPath));
 }
 
-export function worktreeWorkCwd(isolation, dir = '.') {
+export function worktreeWorkCwd(isolation, dir = '.', { caseInsensitive = CASE_INSENSITIVE_PLATFORM } = {}) {
   if (!isolation || isolation.mode !== 'worktree') return null;
   const anchor = isolation.repoAnchorDir && isolation.repoAnchorDir !== '.' ? isolation.repoAnchorDir : null;
   if (anchor) {
     const cleanDir = String(dir ?? '.').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') || '.';
+    const dirCmp = caseInsensitive ? cleanDir.toLowerCase() : cleanDir;
+    const ancCmp = caseInsensitive ? anchor.toLowerCase() : anchor;
     let inner = '.';
-    if (cleanDir === anchor) inner = '.';
-    else if (cleanDir.startsWith(`${anchor}/`)) inner = cleanDir.slice(anchor.length + 1);
+    if (dirCmp === ancCmp) inner = '.';
+    else if (dirCmp.startsWith(`${ancCmp}/`)) inner = cleanDir.slice(anchor.length + 1);
     return resolve(isolation.slotPath, inner);
   }
   const sub = isolation.repoSubDir && isolation.repoSubDir !== '.' ? isolation.repoSubDir : '.';
   return resolve(isolation.slotPath, sub, dir || '.');
+}
+
+function missingSubDirLabel(iso, th, cwd) {
+  const rel = relative(iso.slotPath, cwd).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (rel && rel !== '.' && !rel.startsWith('..')) return rel;
+  if (iso.repoSubDir && iso.repoSubDir !== '.') return iso.repoSubDir;
+  return th.dir || '.';
 }
 
 export function viewIsolation(isolation) {
@@ -133,7 +148,7 @@ export function isolationEnvFor(ws, th) {
 
 export function hydrateRoomPorts(ws, th) {
   if (!hasActiveWorktree(th)) return false;
-  const roomKey = `${ws.id}~${th.id}`;
+  const roomKey = roomKeyOf(ws.id, th.id);
   const prevStart = th.isolation.ports?.start ?? null;
   const block = allocatePortBlock(roomKey, prevStart);
   const changed = !th.isolation.ports || th.isolation.ports.start !== block.start || th.isolation.ports.end !== block.end;
@@ -165,6 +180,20 @@ export async function decideIsolationMode({ isolate = null, baseRef = null, role
       throw new Error('目标目录不是 Git 仓库，无法开启工作树隔离（绝不静默降级回主目录）');
     }
     return { mode: 'direct', repo: null, baseRef: null };
+  }
+  if (!repo.gitSupportsMergeTree) {
+    const verLabel = repo.gitVersion ? `当前 Git ${repo.gitVersion}` : '当前 Git 版本过旧';
+    if (explicitWorktree) {
+      throw new Error(
+        `${verLabel} 低于 2.40，不支持工作树三方无痕收编（git merge-tree --merge-base），请升级 Git 至 2.40 及以上版本或改用直通模式（--no-worktree）`,
+      );
+    }
+    return {
+      mode: 'direct',
+      repo: null,
+      baseRef: null,
+      directWriteNotice: `提示: ${verLabel} 低于 2.40，暂不支持自动工作树隔离与三方收编，已自动回退直通模式直接修改主目录；建议升级 Git 至 2.40 及以上版本。`,
+    };
   }
   if (!repo.hasHead) {
     if (explicitWorktree) {
@@ -226,14 +255,6 @@ function resolveSparseDirs(iso, dir) {
 
 function repoLockTarget(iso) {
   return iso.commonDir || iso.repoRoot;
-}
-
-function lstatOrNull(p) {
-  try {
-    return lstatSync(p);
-  } catch {
-    return null;
-  }
 }
 
 function removeSingleLinkNode(linkPath) {
@@ -381,6 +402,7 @@ async function teardownUnlocked(iso, { roomKey = null, removeMetadata = false, e
   const slotPath = iso.slotPath;
   const repoRoot = iso.repoRoot;
   const warnings = [...extraWarnings];
+  let tornDown = false;
 
   try {
     if (lstatOrNull(slotPath)) {
@@ -404,25 +426,18 @@ async function teardownUnlocked(iso, { roomKey = null, removeMetadata = false, e
       await gitExec(['worktree', 'prune'], { cwd: repoRoot, allowFail: true });
     }
   } finally {
+    tornDown = !existsSync(slotPath) && !lstatOrNull(slotPath);
     await deleteInternalRef(repoRoot, iso.baseRefName).catch(() => {});
-    if (roomKey) releasePortBlock(roomKey);
-    pruneEmptyWorktreesDir(slotPath);
+    if (tornDown && roomKey) releasePortBlock(roomKey);
+    if (tornDown) pruneEmptyWorktreesDir(slotPath);
   }
 
   if (!removeMetadata) {
-    iso.state = 'removed';
-    iso.baseCommit = null;
-    iso.baseRef = null;
-    iso.baseRefName = null;
-    iso.ports = null;
-    iso.linkedDirs = [];
-    iso.sparseDirs = null;
-    iso.trackedExtraPaths = [];
-    iso.lastDiff = null;
-    iso.conflicts = [];
-    iso.warnings = warnings;
+    const keptPorts = !tornDown ? iso.ports : null;
+    resetIsolationToRemoved(iso, { warnings });
+    if (keptPorts) iso.ports = keptPorts;
   }
-  return { warnings };
+  return { tornDown, warnings };
 }
 
 export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = async () => {}, persist = () => {} } = {}) {
@@ -430,10 +445,9 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
     return { rebuilt: false, created: false, cwd: resolve(ws.root, th.dir || '.'), isolation: null };
   }
   const iso = th.isolation;
-  const roomKey = `${ws.id}~${th.id}`;
+  const roomKey = roomKeyOf(ws.id, th.id);
   const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
 
-  // Handle active-on-disk reuse or clean baseRef switch (stopping idle agent + running cleanup outside repo lock).
   const activeOnDisk = Boolean(iso.baseCommit && existsSync(iso.slotPath));
   if (activeOnDisk) {
     if (cleanBase && cleanBase !== iso.baseRef) {
@@ -466,7 +480,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       const cwd = worktreeWorkCwd(iso, th.dir);
       resolveInside(iso.slotPath, cwd);
       if (!existsSync(cwd)) {
-        throw new Error(`工作树基线中不存在目标子目录 "${th.dir}"`);
+        throw new Error(`工作树基线中不存在目标子目录 "${missingSubDirLabel(iso, th, cwd)}"`);
       }
       if (!iso.ports) {
         const block = allocatePortBlock(roomKey);
@@ -489,7 +503,6 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
   const effectiveSymlinkDirs = wsCfg.symlinkDirs ?? [];
   const sparseDirs = resolveSparseDirs(iso, th.dir);
 
-  // Step A (repo-locked): snapshot base, pin internal ref, allocate ports, register worktree & sparse-checkout config.
   const built = await withRepoLock(repoLockTarget(iso), async () => {
     let baseCommit;
     const warnings = [];
@@ -499,7 +512,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       const headRes = await gitExec(['--no-optional-locks', 'rev-parse', 'HEAD'], { cwd: iso.repoRoot });
       const headCommit = headRes.stdout.trim();
       const snap = await snapshotDirToCommit(iso.repoRoot, headCommit, {
-        label: `harness-bus base ${ws.id}~${th.id}`,
+        label: `harness-bus base ${roomKey}`,
         excludePaths: effectiveSymlinkDirs,
         scopeDirs: sparseDirs,
       });
@@ -507,9 +520,10 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       for (const skipped of snap.skippedLargeFiles) {
         warnings.push(`起点快照跳过超大未忽略文件 ${skipped.path} (${Math.round(skipped.bytes / 1024)} KB)`);
       }
+      if (snap.warnings?.length) warnings.push(...snap.warnings);
     }
 
-    const baseRefName = `refs/harness-bus/base/${sanitizeRefSegment(`${ws.id}-${th.id}`)}`;
+    const baseRefName = roomBaseRefName(ws.id, th.id);
     const portBlock = allocatePortBlock(roomKey);
     const ports = { start: portBlock.start, end: portBlock.end };
 
@@ -549,7 +563,6 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
     }
   });
 
-  // Step B (outside repo lock so concurrent rooms check out, copy configs, mount junctions & run setup in parallel).
   let linkedDirs = [];
   let copiedConfigs = [];
   let cwd;
@@ -560,7 +573,10 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
       timeoutMs: HEAVY_GIT_TIMEOUT_MS,
     });
 
-    const copiedRes = await copyIgnoredConfigs(iso.repoRoot, iso.slotPath, { scopeDirs: sparseDirs });
+    const copiedRes = await copyIgnoredConfigs(iso.repoRoot, iso.slotPath, {
+      scopeDirs: sparseDirs,
+      excludeDirs: effectiveSymlinkDirs,
+    });
     copiedConfigs = copiedRes.copied;
     warnings.push(...copiedRes.warnings);
 
@@ -584,7 +600,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
     cwd = worktreeWorkCwd(iso, th.dir);
     resolveInside(iso.slotPath, cwd);
     if (!existsSync(cwd)) {
-      throw new Error(`工作树基线中不存在目标子目录 "${th.dir}"`);
+      throw new Error(`工作树基线中不存在目标子目录 "${missingSubDirLabel(iso, th, cwd)}"`);
     }
 
     if (wsCfg.setup) {
@@ -645,7 +661,7 @@ export async function ensureRoomReady(ws, th, { baseRef = null, stopAgent = asyn
   };
 }
 
-export async function diffRoom(ws, th, { maxDiffChars = 8_000, includePatch = true, persist = null } = {}) {
+export async function diffRoom(ws, th, { maxDiffChars = DEFAULT_MAX_DIFF_CHARS, includePatch = true, persist = null } = {}) {
   if (!isWorktreeThread(th)) {
     throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式`);
   }
@@ -719,7 +735,7 @@ export async function probeRoomDrift(ws, th) {
 export async function teardownRoom(ws, th, { stopAgent = async () => {}, persist = () => {}, removeMetadata = false } = {}) {
   if (!isWorktreeThread(th)) return { tornDown: false };
   const iso = th.isolation;
-  const roomKey = `${ws.id}~${th.id}`;
+  const roomKey = roomKeyOf(ws.id, th.id);
   const hookEnv = isolationEnvFor(ws, th);
   await stopAgent();
   const cleanupWarnings = await runCleanupHookIfConfigured(ws, iso, {
@@ -734,7 +750,7 @@ export async function teardownRoom(ws, th, { stopAgent = async () => {}, persist
     });
   });
   persist();
-  return { tornDown: true, slotPath: iso.slotPath, warnings: res.warnings };
+  return { tornDown: res.tornDown, slotPath: iso.slotPath, warnings: res.warnings };
 }
 
 export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist = () => {}, onTouch = null, beforeWriteHook = null } = {}) {
@@ -742,7 +758,7 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
     throw new Error(`会话 "${th.topic || th.id}" 不是隔离工作树模式，无需收编`);
   }
   const iso = th.isolation;
-  const roomKey = `${ws.id}~${th.id}`;
+  const roomKey = roomKeyOf(ws.id, th.id);
   const hookEnv = isolationEnvFor(ws, th);
 
   const merged = await withRepoLock(repoLockTarget(iso), async () => {
@@ -758,7 +774,8 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       repoRoot: iso.repoRoot,
       worktreeRoot: iso.slotPath,
       baseCommit: iso.baseCommit,
-      roomId: `${ws.id}-${th.id}`,
+      wsId: ws.id,
+      threadId: th.id,
       roomLabel: th.topic || th.id,
       excludePaths: iso.linkedDirs ?? [],
       scopeDirs: iso.sparseDirs ?? null,
@@ -790,27 +807,26 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
         depNotice,
       };
     }
-    const baseWarnings = [];
+    const baseWarnings = Array.isArray(res.diff?.warnings) ? [...res.diff.warnings] : [];
     if (skippedLargeFiles.length > 0) {
       let baseAdvanced = false;
       if (res.changed && res.diff?.roomCommit) {
-        const refName = iso.baseRefName || `refs/harness-bus/base/${sanitizeRefSegment(`${ws.id}-${th.id}`)}`;
+        const refName = iso.baseRefName || roomBaseRefName(ws.id, th.id);
         try {
           await pinInternalRef(iso.repoRoot, refName, res.diff.roomCommit);
           iso.baseCommit = res.diff.roomCommit;
           iso.baseRefName = refName;
           if (Array.isArray(iso.sparseDirs) && iso.sparseDirs.length > 0) {
-            const normKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
             const tracked = new Map();
             for (const p of iso.trackedExtraPaths ?? []) {
-              if (p && !isPathInCone(p, iso.sparseDirs)) tracked.set(normKey(p), p);
+              if (p && !isPathInCone(p, iso.sparseDirs)) tracked.set(normConeKey(p), p);
             }
             for (const f of res.diff.files ?? []) {
-              if (f.oldPath) tracked.delete(normKey(f.oldPath));
+              if (f.oldPath) tracked.delete(normConeKey(f.oldPath));
               if (f.status === 'D') {
-                if (f.path) tracked.delete(normKey(f.path));
+                if (f.path) tracked.delete(normConeKey(f.path));
               } else if (f.path && !isPathInCone(f.path, iso.sparseDirs)) {
-                tracked.set(normKey(f.path), f.path);
+                tracked.set(normConeKey(f.path), f.path);
               }
             }
             iso.trackedExtraPaths = [...tracked.values()];
@@ -856,27 +872,21 @@ export async function absorbRoom(ws, th, { stopAgent = async () => {}, persist =
       hookEnv,
       hookCwd: worktreeWorkCwd(iso, th.dir),
     });
-    let tornDown = true;
-    let teardownWarnings = [...cleanupWarnings];
+    const combinedWarnings = [...(merged.baseWarnings ?? []), ...cleanupWarnings];
+    let tornDown = false;
+    let teardownWarnings = [...combinedWarnings];
     try {
       const td = await withRepoLock(repoLockTarget(iso), () =>
-        teardownUnlocked(iso, { roomKey, extraWarnings: cleanupWarnings }),
+        teardownUnlocked(iso, { roomKey, extraWarnings: combinedWarnings }),
       );
+      tornDown = td.tornDown;
       teardownWarnings = td.warnings;
     } catch (err) {
       tornDown = false;
       teardownWarnings.push(`收编已写入主目录，但拆房未彻底完成: ${err?.message ?? String(err)}`);
-      iso.state = 'removed';
-      iso.baseCommit = null;
-      iso.baseRef = null;
-      iso.baseRefName = null;
-      iso.ports = null;
-      iso.linkedDirs = [];
-      iso.sparseDirs = null;
-      iso.trackedExtraPaths = [];
-      iso.lastDiff = null;
-      iso.conflicts = [];
-      iso.warnings = teardownWarnings;
+      const keptPorts = iso.ports;
+      resetIsolationToRemoved(iso, { warnings: teardownWarnings });
+      if (keptPorts) iso.ports = keptPorts;
     }
     persist();
     return {
