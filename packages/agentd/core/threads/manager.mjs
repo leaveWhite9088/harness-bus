@@ -802,6 +802,10 @@ function commitThreadUpdate(plan) {
     const prevHadProvider = Boolean(th.provider);
     if (plan.typeChanged) {
       pool.delete(key);
+      if (agent) {
+        agent._disposed = true;
+        agent._hardStopping = true;
+      }
       forgetTranscriptsForInstance(key);
       cleanupInstanceProvider(key);
       if (prevType) {
@@ -848,7 +852,7 @@ export async function updateThread(key, opts = {}) {
 
     const { plan } = initial;
     if (plan.typeChanged) {
-      await plan.agent.shutdown({ clearQueue: true, dispose: true });
+      await plan.agent.shutdown({ clearQueue: true, dispose: false });
     } else if (plan.agent.child) {
       await plan.agent.shutdown({ clearQueue: false });
     }
@@ -920,13 +924,35 @@ export async function detachThreadsForProvider(providerId, { types = null, reaso
         if (agent?.child) await agent.shutdown({ clearQueue: false });
       }
       return withResolveLock(() => {
+        const latestKeys = findMatchKeys();
+        const heldSet = new Set(targetKeys);
+        if (latestKeys.some((k) => !heldSet.has(k))) {
+          retryKeys = latestKeys;
+          return null;
+        }
+        const finalMatches = [];
+        for (const key of latestKeys) {
+          const found = findThreadByKey(key);
+          if (!found) continue;
+          const { ws, th, agent } = found;
+          if (th.provider?.id !== providerId) continue;
+          if (typeSet && !typeSet.has(th.type)) continue;
+          finalMatches.push({ ws, th, key, agent });
+        }
+        const finalBusy = finalMatches.filter((m) => isAgentInUse(m.agent));
+        if (finalBusy.length) {
+          throw new Error(
+            `provider "${providerId}" is currently running or queued on: ${finalBusy.map((m) => m.key).join(', ')}; wait for those tasks to finish or stop them first`,
+          );
+        }
+        if (finalMatches.some((m) => Boolean(m.agent?.child))) {
+          retryKeys = latestKeys;
+          return null;
+        }
         const now = new Date().toISOString();
         const touchedWorkspaces = new Set();
         const detached = [];
-        for (const { key } of checked.matches) {
-          const found = findThreadByKey(key);
-          if (!found || found.th.provider?.id !== providerId) continue;
-          const { ws, th, agent } = found;
+        for (const { ws, th, key, agent } of finalMatches) {
           cleanupInstanceProvider(key);
           const prev = th.provider;
           th.provider = null;

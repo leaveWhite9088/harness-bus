@@ -347,8 +347,97 @@ await withTmp('wt-audit-p18-', async (tmp) => {
     JSON.stringify({ timedOut: detachRace === 'TIMEOUT', statuses: Array.isArray(detachRace) ? detachRace.map((r) => r.status) : null }),
   );
 
+  saveProvider({
+    id: 'reval-prov',
+    name: 'Reval Prov',
+    endpoints: { anthropic: 'https://reval.example.test/anthropic' },
+    apiKey: 'sk-test-reval-12345678',
+    models: ['reval-m1'],
+    types: ['claude'],
+  });
+  const thReval = await resolveThread({ cwd: otherWs, topic: 'reval-dispose-guard', cli: 'codex' });
+  const revalAgent = pool.get(thReval.key);
+  const origRevalShutdown = revalAgent.shutdown.bind(revalAgent);
+  revalAgent.shutdown = async (opts) => {
+    revalAgent.shutdown = origRevalShutdown;
+    await origRevalShutdown(opts);
+    removeProvider('reval-prov');
+  };
+  const revalFailed = await rejectsMatch(
+    () => updateThread(thReval.key, { type: 'claude', provider: 'reval-prov', model: 'reval-m1' }),
+    /unknown provider|reval-prov/i,
+  );
+  const agentStillHealthy =
+    pool.get(thReval.key) === revalAgent &&
+    revalAgent._disposed === false &&
+    revalAgent._hardStopping === false;
+  const switchedAfterRevalFail = await updateThread(thReval.key, { type: 'claude' });
+  const replacedAgent = pool.get(thReval.key);
+  check(
+    'P1-8d: updateThread type-switch re-validation failure keeps existing agent undisposed until commitThreadUpdate replaces it',
+    revalFailed &&
+      agentStillHealthy &&
+      switchedAfterRevalFail.type === 'claude' &&
+      revalAgent._disposed === true &&
+      revalAgent._hardStopping === true &&
+      replacedAgent !== revalAgent &&
+      replacedAgent._disposed === false,
+    JSON.stringify({
+      revalFailed,
+      agentStillHealthy,
+      oldDisposed: revalAgent._disposed,
+      newType: switchedAfterRevalFail.type,
+      newDisposed: replacedAgent._disposed,
+    }),
+  );
+
+  saveProvider({
+    id: 'race-det-prov',
+    name: 'Race Detach Prov',
+    endpoints: { openai: 'https://race-det.example.test/v1' },
+    apiKey: 'sk-test-racedet-12345678',
+    models: ['r-m1'],
+    types: ['codex'],
+  });
+  const da = await resolveThread({ cwd: otherWs, topic: 'det-race-first', cli: 'codex', provider: 'race-det-prov', model: 'r-m1' });
+  const daAgent = pool.get(da.key);
+  const origDaShutdown = daAgent.shutdown.bind(daAgent);
+  let releaseDaShutdown;
+  const daShutdownEntered = new Promise((r) => {
+    Object.defineProperty(daAgent, 'child', { value: { pid: 99103 }, configurable: true });
+    daAgent.shutdown = async () => {
+      daAgent.shutdown = origDaShutdown;
+      r();
+      await new Promise((done) => (releaseDaShutdown = done));
+      delete daAgent.child;
+    };
+  });
+  const detachRaceLateP = detachThreadsForProvider('race-det-prov');
+  await daShutdownEntered;
+  const db = await resolveThread({ cwd: otherWs, topic: 'det-race-late', cli: 'codex', provider: 'race-det-prov', model: 'r-m1' });
+  const dbAgent = pool.get(db.key);
+  let dbShutdowns = 0;
+  Object.defineProperty(dbAgent, 'child', { value: { pid: 99104 }, configurable: true });
+  dbAgent.shutdown = async () => {
+    dbShutdowns += 1;
+    delete dbAgent.child;
+  };
+  releaseDaShutdown();
+  const lateDetachRes = await detachRaceLateP;
+  removeProvider('race-det-prov');
+  const detachedKeys = lateDetachRes.detached.map((d) => d.key).sort();
+  const expectedKeys = [da.key, db.key].sort();
+  check(
+    'P1-8e: detachThreadsForProvider re-checks newly bound threads after shutdown and retries cleanly to detach the complete set',
+    detachedKeys.join(',') === expectedKeys.join(',') &&
+      dbShutdowns === 1 &&
+      getThreadView(da.key).providerDetached?.providerId === 'race-det-prov' &&
+      getThreadView(db.key).providerDetached?.providerId === 'race-det-prov',
+    JSON.stringify({ detachedKeys, expectedKeys, dbShutdowns }),
+  );
+
   await discardThreadWorktree(thLock.key);
-  for (const k of [thLock.key, otherRes.key, d1.key, d2.key]) await removeThread(k);
+  for (const k of [thLock.key, otherRes.key, d1.key, d2.key, thReval.key, da.key, db.key]) await removeThread(k);
   resetThreadsForTest();
 });
 
