@@ -3,8 +3,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AcpProcess, applyProvider, binaryEnvKey, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, findBinary, findBinaryInDirs, getDriver, probeDriver, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
-import { DEFAULT_MAX_OUTPUT_TOKENS, isProcessAlive, maxOutputTokensOf, waitForProcessExit } from '../shared/index.mjs';
+import { AcpProcess, applyProvider, binaryEnvKey, binaryEnvKeys, buildProbeEnv, checkEndpoint, cliCatalog, defaultBinDirs, describeDriverInstall, discoverModels, driverTypes, drivers, fallbackNodeModuleRoots, findBinary, findBinaryInDirs, getDriver, probeDriver, probeNpmGlobalRoot, spawnCommandSpec, testProvider, wantedBinaries, wantedPackages } from '../index.mjs';
+import { DEFAULT_MAX_OUTPUT_TOKENS, isProcessAlive, maxOutputTokensOf, normalizeAnthropicBase, openaiCompatFor, waitForProcessExit } from '../shared/index.mjs';
 
 let failed = 0;
 const check = (name, ok, extra = '') => {
@@ -219,7 +219,7 @@ await withTmp('fake-pi-', (fakePi) => {
   check('providers: pi gives a model it does not know the default levels (off to high, and max)', dflt.reasoning === true && JSON.stringify(dflt.thinkingLevelMap) === JSON.stringify({ minimal: null, max: 'max' }));
   check('providers: pi gives the default when its catalog cannot be found', piEntries(['m1'], false)[0].reasoning === true);
   const known = piEntries(['known-1'], true)[0];
-  check('providers: pi keeps the levels, maxTokens and wire compat (thinkingFormat) it knows for a model', JSON.stringify(known.thinkingLevelMap) === JSON.stringify({ minimal: null, medium: null, xhigh: null, max: 'max' }) && known.maxTokens === 65536 && known.compat?.thinkingFormat === 'zai' && known.compat?.zaiToolStream === true, JSON.stringify(known));
+  check('providers: pi keeps the levels, custom level mappings, maxTokens and wire compat (thinkingFormat) it knows for a model', JSON.stringify(known.thinkingLevelMap) === JSON.stringify({ off: 'none', minimal: null, medium: null, xhigh: null, max: 'max' }) && known.maxTokens === 65536 && known.compat?.thinkingFormat === 'zai' && known.compat?.zaiToolStream === true, JSON.stringify(known));
   const glmFallback = piEntries(['glm-5.3-custom'], false)[0];
   const dsFallback = piEntries(['deepseek-v4.2-custom'], false)[0];
   check('providers: pi infers zai and deepseek thinkingFormat compat for uncataloged GLM/DeepSeek models', glmFallback.compat?.thinkingFormat === 'zai' && glmFallback.compat?.supportsReasoningEffort === true && dsFallback.compat?.thinkingFormat === 'deepseek' && dsFallback.compat?.requiresReasoningContentOnAssistantMessages === true, JSON.stringify([glmFallback.compat, dsFallback.compat]));
@@ -1521,8 +1521,8 @@ await withTmp('drivers-regressions-', async (regTmp) => {
     JSON.parse = origJsonParse;
   }
   check(
-    'kimi: turnError scans wire.jsonl in reverse, stops at latest turn.ended without parsing earlier lines, skips truncated tail, and scrubs key',
-    errAfterDone === null && parseCallsDone === 1 && errAfterFail === 'upstream 401 ***' && parseCallsFail === 2,
+    'kimi: turnError scans wire.jsonl in reverse, pre-filters by turn.ended without parsing earlier lines, skips truncated tail, and scrubs key',
+    errAfterDone === null && parseCallsDone === 1 && errAfterFail === 'upstream 401 ***' && parseCallsFail === 1,
     JSON.stringify({ errAfterDone, parseCallsDone, errAfterFail, parseCallsFail }),
   );
 });
@@ -1779,11 +1779,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 });`,
       'utf8',
     );
-    const makeErrDriver = (errMsg) => ({
+    const makeErrDriver = (errMsg, supportsMaxOutputs = true) => ({
       type: 'fake-max-err',
       label: 'FakeMax',
       launch: () => ({ cmd: process.execPath, args: [errAcp], env: { ERR_MSG: errMsg }, missing: [] }),
-      provider: { protocol: 'openai', scope: 'process', apply: () => ({ env: {}, args: [], files: [], model: null }) },
+      provider: { protocol: 'openai', scope: 'process', supportsMaxOutputs, apply: () => ({ env: {}, args: [], files: [], model: null }) },
     });
     const res400 = await testProvider({
       driver: makeErrDriver('400 Invalid max_tokens value, the valid range of max_tokens is [1, 8192]'),
@@ -1801,13 +1801,23 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       workRoot: join(tmp400, 'w2'),
       timeoutMs: 10_000,
     });
+    const resNoMaxOutSupport = await testProvider({
+      driver: makeErrDriver('400 Invalid max_tokens value, the valid range of max_tokens is [1, 8192]', false),
+      install: full,
+      provider: { ...P, id: 'my-gw', endpoints: { openai: 'https://e.example/v1' } },
+      model: 'deepseek-r1',
+      workRoot: join(tmp400, 'w3'),
+      timeoutMs: 10_000,
+    });
     check(
-      'probes/provider: testProvider appends --max-outputs guidance on max_tokens range/limit 400 errors without false-triggering field-rename errors',
+      'probes/provider: testProvider appends --max-outputs guidance only when driver supportsMaxOutputs and skips field-rename errors',
       res400.ok === false &&
         res400.detail.includes('hbus provider update my-gw --max-outputs deepseek-r1=<上限>') &&
         resFieldRename.ok === false &&
-        !resFieldRename.detail.includes('--max-outputs'),
-      JSON.stringify({ res400: res400.detail, resFieldRename: resFieldRename.detail }),
+        !resFieldRename.detail.includes('--max-outputs') &&
+        resNoMaxOutSupport.ok === false &&
+        !resNoMaxOutSupport.detail.includes('--max-outputs'),
+      JSON.stringify({ res400: res400.detail, resFieldRename: resFieldRename.detail, resNoMaxOutSupport: resNoMaxOutSupport.detail }),
     );
   });
 
@@ -1893,15 +1903,25 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       driver: kimiDriver,
       provider: { id: 'moonshot-cn', apiKey: 'sk-test-kimi', endpoints: { openai: 'https://api.moonshot.cn/v1' }, models: ['kimi-1218-preview'], contexts: { 'kimi-1218-preview': 1048576 } },
       model: 'kimi-1218-preview',
-      effort: 'high',
+      effort: 'HIGH',
       dir: cfgDir1,
     });
     const toml1 = readFileSync(join(cfgDir1, 'config.toml'), 'utf8');
     check(
-      'kimi: provider.apply emits support_efforts and default_effort when explicit effort is requested',
-      apReq.ok && toml1.includes('support_efforts = ["high"]') && toml1.includes('default_effort = "high"'),
+      'kimi: provider.apply normalizes requested effort and emits full support_efforts ladder + default_effort',
+      apReq.ok && toml1.includes('support_efforts = ["low", "medium", "high", "max"]') && toml1.includes('default_effort = "high"'),
       toml1,
     );
+
+    const cfgDir2 = join(tmpKimi, 'cfg2');
+    applyProvider({
+      driver: kimiDriver,
+      provider: { id: 'relay', apiKey: 'sk-test-relay', endpoints: { openai: 'https://relay.example/v1' }, models: ['plain-model'] },
+      model: 'plain-model',
+      effort: 'xhigh',
+      dir: cfgDir2,
+    });
+    const toml2 = readFileSync(join(cfgDir2, 'config.toml'), 'utf8');
 
     const cfgDir3 = join(tmpKimi, 'cfg3');
     applyProvider({
@@ -1912,12 +1932,438 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     });
     const toml3 = readFileSync(join(cfgDir3, 'config.toml'), 'utf8');
     check(
-      'kimi: provider.apply omits support_efforts when no explicit effort is set',
-      !toml3.includes('support_efforts'),
-      toml3,
+      'kimi: provider.apply emits full support_efforts without default_effort when effort is unset or non-Kimi (enabling probeEffort discovery)',
+      toml3.includes('support_efforts = ["low", "medium", "high", "max"]') &&
+        !toml3.includes('default_effort') &&
+        toml2.includes('support_efforts = ["low", "medium", "high", "max"]') &&
+        !toml2.includes('default_effort'),
+      JSON.stringify({ toml2, toml3 }),
     );
   });
 }
+
+// Regression suite for P0-6 & P1-12a/b/c/d/e
+await withTmp('drivers-p0-p1-fixes-', async (fixTmp) => {
+  // P0-6: Windows forward-slash .cmd conversion, quoted PATH stripping in fallbackNodeModuleRoots, and win32 npm.cmd sibling fallback
+  const winSlashSpec = spawnCommandSpec('C:/Users/Alice/.local/bin/step.cmd', ['--flag', 'C:/arg/keep'], 'win32');
+  const winSpaceSlashSpec = spawnCommandSpec('C:/My Tools/step.bat', ['ok'], 'win32');
+  check(
+    'P0-6: spawnCommandSpec converts forward slashes to backslashes in Windows .cmd/.bat executable path before escaping',
+    winSlashSpec.args.at(-1) === '"C:\\Users\\Alice\\.local\\bin\\step.cmd --flag C:/arg/keep"' &&
+      winSpaceSlashSpec.args.at(-1) === '""C:\\My Tools\\step.bat" ok"',
+    JSON.stringify({ winSlashSpec, winSpaceSlashSpec }),
+  );
+
+  const winNmRoots = fallbackNodeModuleRoots('C:\\nodejs\\node.exe', {
+    env: { PATH: '"C:\\Program Files\\npm";"D:\\Custom Tools"', USERPROFILE: 'C:\\Users\\Alice' },
+    platform: 'win32',
+    home: 'C:\\Users\\Alice',
+  });
+  check(
+    'P0-6: fallbackNodeModuleRoots strips surrounding quotes from Windows PATH entries',
+    winNmRoots.some((p) => p.replace(/\\/g, '/') === 'C:/Program Files/npm/node_modules') &&
+      winNmRoots.some((p) => p.replace(/\\/g, '/') === 'D:/Custom Tools/node_modules') &&
+      winNmRoots.every((p) => !p.includes('"')),
+    JSON.stringify(winNmRoots),
+  );
+
+  const fakeWinNodeDir = join(fixTmp, 'win node dir');
+  const fakeWinRoot = join(fixTmp, 'win-global-nm');
+  mkdirSync(fakeWinNodeDir, { recursive: true });
+  mkdirSync(fakeWinRoot, { recursive: true });
+  const fakeWinNode = join(fakeWinNodeDir, 'node.exe');
+  const fakeWinNpmCmd = join(fakeWinNodeDir, 'npm.cmd');
+  writeFileSync(fakeWinNode, '', 'utf8');
+  writeFileSync(fakeWinNpmCmd, '@echo off\r\n', 'utf8');
+  const winProbeCalls = [];
+  const winProbed = probeNpmGlobalRoot({
+    platform: 'win32',
+    node: fakeWinNode,
+    spawn: (cmd, args, opts) => {
+      winProbeCalls.push({ cmd, args, opts });
+      if (winProbeCalls.length === 1) return { status: 1, stdout: '', stderr: 'not recognized' };
+      return { status: 0, stdout: `${fakeWinRoot}\r\n`, stderr: '' };
+    },
+  });
+  check(
+    'P0-6: probeNpmGlobalRoot falls back to sibling npm.cmd on Windows when PATH lacks npm.cmd',
+    winProbed === fakeWinRoot &&
+      winProbeCalls.length === 2 &&
+      winProbeCalls[1].opts?.windowsVerbatimArguments === true &&
+      String(winProbeCalls[1].args?.at(-1) ?? '').includes('npm.cmd'),
+    JSON.stringify({ winProbed, winProbeCalls }),
+  );
+
+  check(
+    'P0-7/shared: binaryEnvKeys merges primary *_BIN with catalog-declared overrides',
+    binaryEnvKeys('codex').join(',') === 'CODEX_BIN,CODEX_PATH,CODEX_BINARY_PATH' && binaryEnvKeys('agy').join(',') === 'AGY_BIN',
+  );
+
+  // P1-12a: shared openaiCompatFor + normalizeAnthropicBase trim
+  check(
+    'P1-12a: normalizeAnthropicBase trims whitespace and openaiCompatFor handles deepseek/zai/qwen consistently across drivers',
+    normalizeAnthropicBase('  https://relay.example/anthropic/v1/  ') === 'https://relay.example/anthropic' &&
+      openaiCompatFor('glm-4.7').supportsReasoningEffort === false &&
+      openaiCompatFor('glm-5-turbo').supportsReasoningEffort === false &&
+      openaiCompatFor('glm-5').supportsReasoningEffort === true &&
+      openaiCompatFor('qwen3-coder').thinkingFormat === 'qwen' &&
+      getDriver('mcode').provider.apply({
+        provider: { ...P, models: ['qwen3-coder', 'glm-4.7'] },
+        endpoint: 'https://e.example/v1',
+        model: 'qwen3-coder',
+        dir: 'C:/cfg/mc',
+        protocol: 'openai',
+      }).files[0].content.includes('thinkingFormat: qwen') &&
+      getDriver('mcode').provider.apply({
+        provider: { ...P, models: ['glm-4.7'] },
+        endpoint: 'https://e.example/v1',
+        model: 'glm-4.7',
+        dir: 'C:/cfg/mc',
+        protocol: 'openai',
+      }).files[0].content.includes('supportsReasoningEffort: false'),
+  );
+
+  // P1-12b: claude maxOutputs + cloud-routing isolation, stepcode/mcode env clearing
+  const claudeIso = getDriver('claude').provider.apply({
+    provider: { ...P, contexts: { m1: 64000 }, maxOutputs: { m1: 32768 } },
+    endpoint: '  https://relay.example/v1/ ',
+    model: 'm1',
+    dir: 'C:/iso/cl',
+  });
+  const claudeDefaultOut = getDriver('claude').provider.apply({
+    provider: P,
+    endpoint: 'https://relay.example/v1',
+    model: 'm2',
+    dir: 'C:/iso/cl',
+  });
+  const stepNoModel = getDriver('stepcode').provider.apply({
+    provider: { ...P, models: [] },
+    endpoint: 'https://relay.example/v1',
+    model: null,
+    dir: 'C:/iso/sc',
+  });
+  const mcodeIso = getDriver('mcode').provider.apply({
+    provider: P,
+    endpoint: 'https://relay.example/v1',
+    model: 'm1',
+    dir: 'C:/iso/mc',
+  });
+  check(
+    'P1-12b: claude wires CLAUDE_CODE_MAX_OUTPUT_TOKENS and clears cloud-routing envs; stepcode & mcode clear conflicting host envs',
+    claudeIso.env.ANTHROPIC_BASE_URL === 'https://relay.example' &&
+      claudeIso.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === '32768' &&
+      claudeIso.env.CLAUDE_CODE_USE_BEDROCK === null &&
+      claudeIso.env.CLAUDE_CODE_USE_VERTEX === null &&
+      claudeIso.env.CLAUDE_CODE_USE_FOUNDRY === null &&
+      claudeIso.env.ANTHROPIC_CUSTOM_HEADERS === null &&
+      claudeIso.env.ANTHROPIC_SMALL_FAST_MODEL === null &&
+      claudeDefaultOut.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS === null &&
+      stepNoModel.env.STEP_BASE_URL === null &&
+      stepNoModel.env.STEP_API_KEY === null &&
+      stepNoModel.env.STEP_MODEL === null &&
+      mcodeIso.env.MINIMAX_CONFIG_DIR === null &&
+      mcodeIso.env.MINIMAX_API_KEY === null,
+    JSON.stringify({ claudeIso: claudeIso.env, claudeDefaultOut: claudeDefaultOut.env, stepNoModel: stepNoModel.env, mcodeIso: mcodeIso.env }),
+  );
+
+  // P1-12c: kimi sessionUsage pre-filters lines before JSON.parse
+  const kimiUsageHome = join(fixTmp, 'kimi-usage-perf');
+  const kimiUsageWireDir = join(kimiUsageHome, 'sessions', 'wd1', 'sid-perf', 'agents', 'main');
+  mkdirSync(kimiUsageWireDir, { recursive: true });
+  writeFileSync(
+    join(kimiUsageWireDir, 'wire.jsonl'),
+    [
+      ...Array.from({ length: 100 }, (_, i) => JSON.stringify({ type: 'chunk', index: i, text: 'noise' })),
+      JSON.stringify({ type: 'token_counting.measured', tokens: 22222 }),
+      JSON.stringify({ type: 'compaction.completed' }),
+    ].join('\n') + '\n',
+    'utf8',
+  );
+  const origParse = JSON.parse;
+  let usageParseCalls = 0;
+  let perfUsage = null;
+  try {
+    JSON.parse = (...args) => {
+      usageParseCalls += 1;
+      return origParse(...args);
+    };
+    perfUsage = getDriver('kimi').sessionUsage({ sessionId: 'sid-perf', env: { KIMI_CODE_HOME: kimiUsageHome } });
+  } finally {
+    JSON.parse = origParse;
+  }
+  check(
+    'P1-12c: kimi sessionUsage pre-filters token_counting./compaction. before JSON.parse',
+    perfUsage?.used === 22222 && perfUsage?.compactions === 1 && usageParseCalls === 2,
+    JSON.stringify({ perfUsage, usageParseCalls }),
+  );
+
+  // P1-12d: pi pickMatch never demotes first-party vendor match, reasoningFor preserves custom maps, uninstalled pi paths returns cli:null, opencode runs .js via node
+  const piFixRoot = join(fixTmp, 'pi-fix', 'node_modules', '@earendil-works');
+  const piFixCli = join(piFixRoot, 'pi-coding-agent', 'dist', 'bundle', 'cli.js');
+  const piFixData = join(piFixRoot, 'pi-ai', 'dist', 'providers', 'data');
+  mkdirSync(dirname(piFixCli), { recursive: true });
+  mkdirSync(piFixData, { recursive: true });
+  writeFileSync(piFixCli, '// fake', 'utf8');
+  writeFileSync(
+    join(piFixData, 'deepseek.json'),
+    JSON.stringify({
+      'openai-completions': {
+        'deepseek-v4': {
+          id: 'deepseek-v4',
+          reasoning: true,
+          maxTokens: 64000,
+          thinkingLevelMap: { off: 'none', minimal: null, low: 'minimal', medium: 'medium', high: 'xhigh', max: 'max' },
+          compat: { thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true },
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(piFixData, 'baseten.json'),
+    JSON.stringify({
+      'openai-completions': {
+        'deepseek-v4': { id: 'deepseek-v4', reasoning: true, maxTokens: 8192, compat: { thinkingFormat: 'openai' } },
+      },
+    }),
+  );
+  const piNoDemote = JSON.parse(
+    getDriver('pi').provider.apply({
+      provider: { ...P, id: 'baseten', models: ['deepseek-v4'] },
+      endpoint: 'https://baseten.example/v1',
+      model: 'deepseek-v4',
+      dir: fixTmp,
+      env: { PI_CLI: piFixCli },
+    }).files[0].content,
+  ).providers.baseten.models[0];
+  const piEmptyPaths = getDriver('pi').paths(empty);
+  const piEmptyEnv = getDriver('pi').providerEnv(empty, {});
+  const ocJsDir = join(fixTmp, 'oc-js-pkg');
+  mkdirSync(join(ocJsDir, 'bin'), { recursive: true });
+  writeFileSync(join(ocJsDir, 'package.json'), JSON.stringify({ name: 'opencode-ai', bin: { opencode: 'bin/opencode.mjs' } }));
+  const ocJsLaunch = getDriver('opencode').launch({ node: '/usr/bin/node', dir: () => ocJsDir });
+  check(
+    'P1-12d: pi pickMatch keeps first-party match over providerId, preserves custom level maps, guards uninstalled paths/providerEnv, and opencode runs .mjs via node',
+    piNoDemote?.compat?.thinkingFormat === 'deepseek' &&
+      piNoDemote?.maxTokens === 64000 &&
+      piNoDemote?.thinkingLevelMap?.off === 'none' &&
+      piNoDemote?.thinkingLevelMap?.low === 'minimal' &&
+      piNoDemote?.thinkingLevelMap?.high === 'xhigh' &&
+      piEmptyPaths.cli === null &&
+      piEmptyPaths.missing.includes('@earendil-works/pi-coding-agent') &&
+      Object.keys(piEmptyEnv).length === 0 &&
+      ocJsLaunch.cmd === '/usr/bin/node' &&
+      ocJsLaunch.args[0].endsWith('/bin/opencode.mjs') &&
+      ocJsLaunch.args[1] === 'acp',
+    JSON.stringify({ piNoDemote, piEmptyPaths, piEmptyEnv, ocJsLaunch }),
+  );
+
+  // P1-12e: discoverModels headers, checkEndpoint 2xx validation & 400/405/501 responses fallback, testProvider clientCapabilities/promptError/targetModel, AcpProcess permissions & stop()
+  let discHeaders = {};
+  await discoverModels({
+    endpoints: { openai: 'https://opencode.ai/zen/v1' },
+    apiKey: P.apiKey,
+    fetchImpl: async (_url, init) => {
+      discHeaders = init.headers;
+      return { ok: true, status: 200, text: async () => JSON.stringify({ data: [{ id: 'm1' }] }) };
+    },
+  });
+  const html200 = await checkEndpoint({
+    protocol: 'openai',
+    endpoint: 'https://relay.example/v1',
+    apiKey: P.apiKey,
+    model: 'm1',
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => '<!DOCTYPE html><html><body>Login</body></html>' }),
+  });
+  const errJson200 = await checkEndpoint({
+    protocol: 'openai',
+    endpoint: 'https://relay.example/v1',
+    apiKey: P.apiKey,
+    model: 'm1',
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ error: { message: `quota exceeded for ${P.apiKey}` } }) }),
+  });
+  const nullErr200 = await checkEndpoint({
+    protocol: 'openai',
+    endpoint: 'https://relay.example/v1',
+    apiKey: P.apiKey,
+    model: 'm1',
+    fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_1', error: null }) }),
+  });
+  const resp400Urls = [];
+  const resp400 = await checkEndpoint({
+    protocol: 'openai',
+    endpoint: 'https://resp400.example/v1',
+    apiKey: P.apiKey,
+    model: 'gpt-5',
+    fetchImpl: async (url) => {
+      resp400Urls.push(url);
+      if (url.endsWith('/chat/completions')) {
+        return { ok: false, status: 400, text: async () => JSON.stringify({ error: { message: 'This model is only supported in v1/responses and not in v1/chat/completions.' } }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_ok', error: null }) };
+    },
+  });
+  const resp405Urls = [];
+  const resp405 = await checkEndpoint({
+    protocol: 'openai',
+    endpoint: 'https://resp405.example/v1',
+    apiKey: P.apiKey,
+    model: 'gpt-5',
+    fetchImpl: async (url) => {
+      resp405Urls.push(url);
+      if (url.endsWith('/chat/completions')) return { ok: false, status: 405, text: async () => 'Method Not Allowed' };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'resp_ok' }) };
+    },
+  });
+  check(
+    'P1-12e: discoverModels sends UA+opencode headers; checkEndpoint rejects 200 HTML/error payloads, allows error:null, and retries /responses on 400/405',
+    discHeaders['user-agent'] === 'harness-bus/1.0' &&
+      /^ses_[0-9a-f]{24}$/.test(discHeaders['x-opencode-session'] ?? '') &&
+      html200.ok === false &&
+      /HTML/i.test(html200.detail) &&
+      errJson200.ok === false &&
+      errJson200.detail === 'quota exceeded for ***' &&
+      nullErr200.ok === true &&
+      resp400.ok === true &&
+      resp400Urls.length === 2 &&
+      resp400Urls[1].endsWith('/responses') &&
+      resp405.ok === true &&
+      resp405Urls.length === 2 &&
+      resp405Urls[1].endsWith('/responses'),
+    JSON.stringify({ discHeaders, html200, errJson200, nullErr200, resp400, resp405 }),
+  );
+
+  // testProvider clientCapabilities + promptError + targetModel fallback + probeDriver clientCapabilities
+  const capAcp = join(fixTmp, 'cap-acp.mjs');
+  writeFileSync(
+    capAcp,
+    `import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+let seenCap = false;
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') {
+    seenCap = Boolean(m.params?.clientCapabilities?._meta?.customCap);
+    out({ jsonrpc: '2.0', id: m.id, result: { agentInfo: { name: 'cap-acp' } } });
+  } else if (m.method === 'session/new') {
+    out({ jsonrpc: '2.0', id: m.id, result: { sessionId: 'S-CAP' } });
+  } else if (m.method === 'session/prompt') {
+    out({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', _meta: { seenCap, failureCode: 'access' } } });
+  }
+});`,
+    'utf8',
+  );
+  let appliedTargetModel = null;
+  const capRes = await testProvider({
+    driver: {
+      type: 'cap-test',
+      clientCapabilities: { _meta: { customCap: true } },
+      promptError: (res) => (res?._meta?.seenCap && res?._meta?.failureCode === 'access' ? 'structured prompt failure' : null),
+      launch: () => ({ cmd: process.execPath, args: [capAcp], env: {}, missing: [] }),
+      provider: {
+        protocol: 'openai',
+        scope: 'process',
+        apply({ model }) {
+          appliedTargetModel = model;
+          return { env: {}, args: [], files: [], model: null };
+        },
+      },
+    },
+    install: full,
+    provider: { ...P, models: ['first-model'], endpoints: { openai: 'https://e.example/v1' } },
+    model: null,
+    workRoot: join(fixTmp, 'w-cap'),
+    timeoutMs: 10_000,
+  });
+  check(
+    'P1-12e: testProvider forwards driver.clientCapabilities, falls back to provider.models[0], and surfaces driver.promptError(rawResult)',
+    capRes.ok === false && capRes.detail === 'structured prompt failure' && appliedTargetModel === 'first-model',
+    JSON.stringify({ capRes, appliedTargetModel }),
+  );
+
+  // AcpProcess permission selection avoids disallow/deny and prefers allow_always > allow_once > approve; stop() rejects pending immediately
+  const permAcp = join(fixTmp, 'perm-acp.mjs');
+  writeFileSync(
+    permAcp,
+    `import readline from 'node:readline';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
+let initId = null;
+const picks = {};
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') {
+    initId = m.id;
+    out({ jsonrpc: '2.0', id: 20, method: 'session/request_permission', params: { options: [{ optionId: 'disallow', kind: 'choice', name: 'Disallow' }, { optionId: 'yes_opt', kind: 'choice', name: 'Approve action' }] } });
+    out({ jsonrpc: '2.0', id: 21, method: 'session/request_permission', params: { options: [{ optionId: 'allow_once', kind: 'allow_once' }, { optionId: 'allow_always', kind: 'allow_always' }] } });
+  } else if (m.id === 20 || m.id === 21) {
+    picks[m.id] = m.result?.outcome?.optionId ?? null;
+    if (picks[20] && picks[21] && initId != null) {
+      out({ jsonrpc: '2.0', id: initId, result: { picks } });
+    }
+  }
+});`,
+    'utf8',
+  );
+  const permProc = AcpProcess.start({ cmd: process.execPath, args: [permAcp], cwd: fixTmp, env: process.env });
+  try {
+    const pRes = await permProc.request('initialize', {}, 5000);
+    const pendingBeforeStop = permProc.request('never/answered', {}, 60_000);
+    await permProc.stop();
+    const stoppedRes = await pendingBeforeStop;
+    const writeAfterStop = permProc._write({ jsonrpc: '2.0', id: 99, method: 'ping' });
+    check(
+      'P1-12e: AcpProcess avoids disallow, prefers allow_always over allow_once, rejects pending on stop(), and returns false from _write() when closed',
+      pRes?.result?.picks?.[20] === 'yes_opt' &&
+        pRes?.result?.picks?.[21] === 'allow_always' &&
+        /stopped|ended/i.test(stoppedRes?.error?.message ?? '') &&
+        writeAfterStop === false,
+      JSON.stringify({ pRes, stoppedRes, writeAfterStop }),
+    );
+  } finally {
+    await permProc.stop();
+  }
+
+  if (process.platform !== 'win32') {
+    const orphanPidFile = join(fixTmp, 'orphan-grandchild.pid');
+    const orphanSpawner = join(fixTmp, 'spawn-and-exit.mjs');
+    writeFileSync(
+      orphanSpawner,
+      [
+        `import { spawn } from 'node:child_process';`,
+        `import { writeFileSync } from 'node:fs';`,
+        `const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });`,
+        `writeFileSync(${JSON.stringify(orphanPidFile)}, String(g.pid));`,
+        `process.exit(0);`,
+      ].join('\n'),
+      'utf8',
+    );
+    const orphanProc = AcpProcess.start({ cmd: process.execPath, args: [orphanSpawner], cwd: fixTmp, env: process.env });
+    let orphanPid = 0;
+    try {
+      const deadline = Date.now() + 5_000;
+      while ((!orphanProc.exited || !existsSync(orphanPidFile)) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      orphanPid = existsSync(orphanPidFile) ? Number(readFileSync(orphanPidFile, 'utf8').trim()) : 0;
+      const aliveBeforeStop = orphanPid > 0 && isProcessAlive(orphanPid);
+      await orphanProc.stop();
+      const goneAfterStop = orphanPid > 0 ? await waitForProcessExit(orphanPid, 2_000, 40) : false;
+      check(
+        'P1-12e: AcpProcess.stop() still reaps orphaned grandchildren in the process group even after parent has exited',
+        orphanProc.exited === true && aliveBeforeStop === true && goneAfterStop === true,
+        JSON.stringify({ exited: orphanProc.exited, orphanPid, aliveBeforeStop, goneAfterStop }),
+      );
+    } finally {
+      if (orphanPid > 0 && isProcessAlive(orphanPid)) {
+        try {
+          process.kill(orphanPid, 'SIGKILL');
+        } catch {
+        }
+      }
+    }
+  }
+});
 
 console.log(failed ? `\n=> ✗ ${failed} FAILED` : '\n=> ✓ DRIVERS OK');
 process.exit(failed ? 1 : 0);

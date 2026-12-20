@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  binaryEnvKey,
+  binaryEnvKeys,
   defaultBinDirs,
   fallbackNodeModuleRoots,
   findBinaries,
@@ -41,7 +41,7 @@ export function globalRoot(
     const parts = splitNodeModulesEnv(env.AGENTD_NODE_MODULES, platform);
     return parts.find((p) => existsSync(p)) ?? parts[0] ?? null;
   }
-  const probed = probeNpmGlobalRoot({ env, platform, timeout: 20_000, spawn });
+  const probed = probeNpmGlobalRoot({ env, platform, timeout: 20_000, spawn, node });
   if (probed) return probed;
   return fallbackNodeModuleRoots(node, { env, platform, home }).find((c) => existsSync(c)) ?? null;
 }
@@ -146,8 +146,12 @@ export function detectBinaries(wanted, dirs, { env = process.env, readVersion = 
       if (probed && typeof probed === 'object' && probed.rejected) return;
       found.push({ dir: file, version: typeof probed === 'string' ? probed : null, source, ...(explicit ? { explicit: true } : {}) });
     };
-    const envKey = binaryEnvKey(w.name);
-    if (env[envKey] && isFileSafe(env[envKey])) push(env[envKey], envKey, { explicit: true });
+    for (const envKey of binaryEnvKeys(w.name)) {
+      if (env[envKey] && isFileSafe(env[envKey])) {
+        push(env[envKey], envKey, { explicit: true });
+        if (found.length) break;
+      }
+    }
     if (!found.length) {
       for (const d of prioritizeBinDirs(dirs, match?.preferDirs, platform)) {
         for (const file of findBinaries(d.path, w.name, platform)) push(file, d.label);

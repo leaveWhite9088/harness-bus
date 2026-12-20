@@ -181,7 +181,8 @@
           "anthropic"
         ],
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "shortFamily": "MiniMax",
@@ -249,7 +250,8 @@
       "provider": {
         "protocol": "openai",
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "shortFamily": "DeepSeek",
@@ -356,7 +358,8 @@
       "provider": {
         "protocol": "openai",
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "genericFallback": true
@@ -448,7 +451,8 @@
       },
       "provider": {
         "protocol": "anthropic",
-        "scope": "process"
+        "scope": "process",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "shortFamily": "Claude",
@@ -488,6 +492,7 @@
       "platformDepsBypass": [
         {
           "pkg": "@openai/codex",
+          "bin": "codex",
           "envKeys": [
             "CODEX_PATH",
             "CODEX_BINARY_PATH"
@@ -560,7 +565,8 @@
       "provider": {
         "protocol": "openai",
         "scope": "process",
-        "wireApi": "responses"
+        "wireApi": "responses",
+        "supportsMaxOutputs": false
       },
       "routing": {
         "shortFamily": "GPT/Codex",
@@ -646,7 +652,8 @@
       "provider": {
         "protocol": "openai",
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "genericFallback": true
@@ -704,6 +711,9 @@
             "provider",
             "list"
           ],
+          "env": {
+            "KIMI_CODE_NO_AUTO_UPDATE": "1"
+          },
           "parse": "kimi",
           "envFallback": true,
           "timeoutMs": 10000
@@ -748,7 +758,8 @@
       "provider": {
         "protocol": "openai",
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": false
       },
       "routing": {
         "shortFamily": "Kimi",
@@ -986,6 +997,10 @@
           "args": [
             "models"
           ],
+          "env": {
+            "GROK_DISABLE_AUTOUPDATER": "1",
+            "GROK_TELEMETRY_ENABLED": "0"
+          },
           "parse": "grok",
           "timeoutMs": 8000
         },
@@ -1027,7 +1042,8 @@
           "anthropic"
         ],
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": false
       },
       "routing": {
         "shortFamily": "Grok",
@@ -1108,6 +1124,10 @@
             "status",
             "--json"
           ],
+          "env": {
+            "STEPCODE_DISABLE_UPDATE_CHECK": "1",
+            "STEPCODE_DISABLE_TELEMETRY": "1"
+          },
           "parse": "json",
           "timeoutMs": 10000
         },
@@ -1139,7 +1159,8 @@
           "anthropic"
         ],
         "scope": "process",
-        "wireApi": "chat-completions"
+        "wireApi": "chat-completions",
+        "supportsMaxOutputs": true
       },
       "routing": {
         "shortFamily": "Step",

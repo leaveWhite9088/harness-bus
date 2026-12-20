@@ -75,7 +75,7 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
       });
       const init = await proc.request(
         'initialize',
-        { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+        { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...driver.clientCapabilities } },
         timeoutMs,
       );
       const ms = Date.now() - t0;

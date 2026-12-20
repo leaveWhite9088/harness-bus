@@ -9,7 +9,7 @@
     ".": "./src/index.mjs"
   },
   "bin": {
-    "speclock-preflight": "bin/preflight.mjs"
+    "harness-bus-preflight": "bin/preflight.mjs"
   },
   "scripts": {
     "start": "node bin/preflight.mjs",

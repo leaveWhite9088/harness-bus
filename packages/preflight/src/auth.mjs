@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolveDirSpec } from '@harness-bus/catalog';
-import { defaultBinDirs, describeDriverInstall, findBinaryInDirs, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
+import { binaryEnvKeys, defaultBinDirs, describeDriverInstall, findBinaryInDirs, isFileSafe, killProcessTree, packageBin, spawnCommandSpec } from '@harness-bus/drivers';
 
 // What "logged in" means here: some credential exists that a dispatch from hbus could use.
 // hbus only looks; it never logs a CLI in for you, because every one of these logins needs a terminal.
@@ -182,6 +182,14 @@ export function evidenceOf(file, fs = nodeFs) {
   return { state: 'credentials' };
 }
 
+function resolveOptionalBin(name, install, env) {
+  for (const key of binaryEnvKeys(name)) {
+    const override = env?.[key];
+    if (override && isFileSafe(override)) return override;
+  }
+  return install.bin?.(name) ?? findBinaryInDirs(name, defaultBinDirs(env));
+}
+
 function resolveStatusCommand(driver, status, install, env = process.env) {
   if (!status || !install) return null;
   if (status.pkg) {
@@ -196,7 +204,7 @@ function resolveStatusCommand(driver, status, install, env = process.env) {
       }
     }
     if (status.optionalBin) {
-      const bin = install.bin?.(status.optionalBin) ?? findBinaryInDirs(status.optionalBin, defaultBinDirs(env));
+      const bin = resolveOptionalBin(status.optionalBin, install, env);
       return bin ? { cmd: bin, args: [...(status.args ?? [])] } : null;
     }
     return null;
@@ -210,7 +218,7 @@ function resolveStatusCommand(driver, status, install, env = process.env) {
     return cli ? { cmd: install.node, args: [cli, ...(status.args ?? [])] } : null;
   }
   if (status.optionalBin) {
-    const bin = install.bin?.(status.optionalBin) ?? findBinaryInDirs(status.optionalBin, defaultBinDirs(env));
+    const bin = resolveOptionalBin(status.optionalBin, install, env);
     return bin ? { cmd: bin, args: [...(status.args ?? [])] } : null;
   }
   return null;
@@ -362,17 +370,20 @@ function finalizeProbe(driver, spec, { env, home, installed, fs, status, checkFi
         : '该 CLI 没有已知的凭证环境变量',
   });
 
+  const shouldCheckFiles =
+    checkFiles === true ||
+    (checkFiles === 'no-status-only' && (!status || status.skipped || !status.command));
   const dir = authDirOf(spec, env, home);
   const credHits = [];
   const credNotes = [];
-  for (const entry of checkFiles ? spec.credentials ?? [] : []) {
+  for (const entry of shouldCheckFiles ? spec.credentials ?? [] : []) {
     for (const candidate of expandEntryPaths(dir, entry, home, fs)) {
       const ev = evidenceOf(candidate.file, fs);
       if (ev.state === 'credentials') credHits.push(candidate.label);
       else if (ev.state === 'empty' || ev.state === 'unreadable') credNotes.push(`${candidate.label}: ${ev.detail ?? '没有凭证'}`);
     }
   }
-  if (checkFiles) checks.push({
+  if (shouldCheckFiles) checks.push({
     id: 'file',
     ok: credHits.length > 0,
     files: credHits,
@@ -458,11 +469,11 @@ function initProbe(driver, installed) {
  * Looks for a credential this CLI could be dispatched with, and says how sure it is.
  * state: 'authenticated' | 'unauthenticated' | 'unknown' | 'not-installed'
  */
-export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync } = {}) {
+export function probeAuth(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, run = spawnSync, checkFiles = true } = {}) {
   const { spec, done } = initProbe(driver, installed);
   if (done) return done;
   const status = spec.status ? runStatusCommand(driver, spec, { install, env, run }) : null;
-  return finalizeProbe(driver, spec, { env, home, installed, fs, status });
+  return finalizeProbe(driver, spec, { env, home, installed, fs, status, checkFiles });
 }
 
 export async function probeAuthAsync(driver, { env = process.env, home = homedir(), install = null, installed = true, fs = nodeFs, checkFiles = true } = {}) {

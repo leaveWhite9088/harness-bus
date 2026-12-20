@@ -9,11 +9,44 @@ const clip = (s, n = 240) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0
 const extractErrorMessage = (text) => {
   try {
     const j = JSON.parse(text);
+    if (typeof j?.error === 'string' && j.error.trim()) return j.error;
     return j?.error?.message ?? j?.message ?? text;
   } catch {
     return text;
   }
 };
+
+const hasJsonError = (obj) => {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  const err = obj.error;
+  if (!err) return false;
+  if (typeof err === 'string') return err.trim().length > 0;
+  if (typeof err === 'object') return Object.keys(err).length > 0;
+  return true;
+};
+
+const RESPONSES_ONLY_RE =
+  /\/responses\b|\bresponses\s+api\b|chat[/_]completions|use\s+(?:the\s+)?['"`]?\/?responses['"`]?|only\s+supported\s+in\s+(?:the\s+)?['"`]?(?:v1\/)?responses/i;
+
+function validateEndpointResponse(res, rawText, apiKey, okDetail = 'answered') {
+  const message = extractErrorMessage(rawText);
+  if (!res.ok) {
+    return { ok: false, status: res.status, detail: scrub(clip(message), [apiKey]), rawMessage: message };
+  }
+  const trimmed = String(rawText ?? '').trim();
+  const contentType = typeof res.headers?.get === 'function' ? String(res.headers.get('content-type') ?? '') : '';
+  if (/^<(?:!doctype|html)\b/i.test(trimmed) || /\btext\/html\b/i.test(contentType)) {
+    return { ok: false, status: res.status, detail: 'unexpected HTML response (check endpoint URL)', rawMessage: trimmed };
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (hasJsonError(parsed)) {
+      return { ok: false, status: res.status, detail: scrub(clip(message), [apiKey]), rawMessage: message };
+    }
+  } catch {
+  }
+  return { ok: true, status: res.status, detail: okDetail, rawMessage: message };
+}
 
 export function buildProbeEnv(driver, launch, workRoot, cwd, idPrefix, { includeDriverEnv = false } = {}) {
   return {
@@ -45,13 +78,19 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
       signal: AbortSignal.timeout(timeoutMs),
     });
     let res = await request({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
-    let message = extractErrorMessage(await res.text());
-    if (!anthropic && res.status === 400 && /max_completion_tokens/i.test(message)) {
+    let checked = validateEndpointResponse(res, await res.text(), apiKey);
+    if (!anthropic && res.status === 400 && /max_completion_tokens/i.test(checked.rawMessage)) {
       res = await request({ model, max_completion_tokens: 16, messages: [{ role: 'user', content: 'Reply with the word OK.' }] });
-      message = extractErrorMessage(await res.text());
-      return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
+      checked = validateEndpointResponse(res, await res.text(), apiKey);
+      return { ok: checked.ok, status: checked.status, detail: checked.detail, ms: Date.now() - t0 };
     }
-    if (!anthropic && res.status === 404) {
+    const shouldTryResponses =
+      !anthropic &&
+      (res.status === 404 ||
+        (res.status === 400 && RESPONSES_ONLY_RE.test(checked.rawMessage)) ||
+        ((res.status === 405 || res.status === 501) &&
+          (RESPONSES_ONLY_RE.test(checked.rawMessage) || /\b(?:not\s+implemented|method\s+not\s+allowed|unsupported)\b/i.test(checked.rawMessage))));
+    if (shouldTryResponses) {
       try {
         const respRes = await fetchImpl(`${base}/responses`, {
           method: 'POST',
@@ -59,14 +98,14 @@ export async function checkEndpoint({ protocol, endpoint, apiKey, model, timeout
           body: JSON.stringify({ model, input: 'Reply with the word OK.', max_output_tokens: 16 }),
           signal: AbortSignal.timeout(timeoutMs),
         });
-        const respMsg = extractErrorMessage(await respRes.text());
-        if (respRes.ok) return { ok: true, status: respRes.status, detail: 'answered (responses)', ms: Date.now() - t0 };
-        if (respRes.status !== 404) {
-          return { ok: false, status: respRes.status, detail: scrub(clip(respMsg), [apiKey]), ms: Date.now() - t0 };
+        const respChecked = validateEndpointResponse(respRes, await respRes.text(), apiKey, 'answered (responses)');
+        if (respChecked.ok) return { ok: true, status: respChecked.status, detail: respChecked.detail, ms: Date.now() - t0 };
+        if (![404, 405, 501].includes(respRes.status)) {
+          return { ok: false, status: respChecked.status, detail: respChecked.detail, ms: Date.now() - t0 };
         }
       } catch {}
     }
-    return { ok: res.ok, status: res.status, detail: res.ok ? 'answered' : scrub(clip(message), [apiKey]), ms: Date.now() - t0 };
+    return { ok: checked.ok, status: checked.status, detail: checked.detail, ms: Date.now() - t0 };
   } catch (e) {
     const why = e.name === 'TimeoutError' ? `no answer within ${Math.round(timeoutMs / 1000)}s` : e.message;
     return { ok: false, status: null, detail: scrub(`${why}${e.cause?.code ? ` (${e.cause.code})` : ''}`, [apiKey]), ms: Date.now() - t0 };
@@ -113,7 +152,10 @@ export async function discoverModels({ endpoints, apiKey, timeoutMs = 20_000, fe
         const base = String(endpoint).replace(/\/+$/, '');
         const anthropic = protocol === 'anthropic';
         const url = anthropic ? `${normalizeAnthropicBase(base)}/v1/models?limit=1000` : `${base}/models`;
-        const headers = anthropic ? { 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${apiKey}` };
+        const extra = openCodeHeaders(endpoint, `discover:${protocol}`);
+        const headers = anthropic
+          ? { 'user-agent': 'harness-bus/1.0', 'x-api-key': apiKey, authorization: `Bearer ${apiKey}`, 'anthropic-version': '2023-06-01', ...extra }
+          : { 'user-agent': 'harness-bus/1.0', authorization: `Bearer ${apiKey}`, ...extra };
         try {
           const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
           const text = await res.text();
@@ -182,6 +224,7 @@ const MAX_TOKENS_EXCEED_RE =
 export async function testProvider({ driver, install, piAdapterPath, provider, model, workRoot, timeoutMs = 90_000 }) {
   const type = driver.type;
   const t0 = Date.now();
+  const targetModel = model || provider.models?.[0] || null;
   const out = (ok, detail, extra = {}) => {
     let text = scrub(detail, [provider.apiKey]);
     if (!ok && !extra.skipped && driver.provider?.wireApi === 'responses' && /\b404\b|not found|\/responses|unsupported|wire_api/i.test(text)) {
@@ -191,12 +234,12 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     if (
       !ok &&
       !extra.skipped &&
+      driver.provider?.supportsMaxOutputs === true &&
       MAX_TOKENS_PARAM_RE.test(text) &&
       MAX_TOKENS_EXCEED_RE.test(text) &&
       !/use\s+['"]?max_completion_tokens['"]?\s+instead/i.test(text)
     ) {
-      const targetModel = model || provider.models?.[0] || '<model>';
-      text = `${text}（提示：该接口拒绝了当前输出词元上限，可运行 "hbus provider update ${provider.id} --max-outputs ${targetModel}=<上限>" 调小该模型的单次输出上限，例如 16K 或 32K）`;
+      text = `${text}（提示：该接口拒绝了当前输出词元上限，可运行 "hbus provider update ${provider.id} --max-outputs ${targetModel || '<model>'}=<上限>" 调小该模型的单次输出上限，例如 16K 或 32K）`;
     }
     return { type, ok, detail: text, ms: Date.now() - t0, ...extra };
   };
@@ -210,7 +253,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
   const base = buildProbeEnv(driver, launch, workRoot, cwd, 'provider-test');
   let ap;
   try {
-    ap = applyProvider({ driver, provider, model, dir: join(workRoot, 'config'), env: base });
+    ap = applyProvider({ driver, provider, model: targetModel, dir: join(workRoot, 'config'), env: base });
   } catch (err) {
     return out(false, err?.message ?? String(err));
   }
@@ -226,7 +269,7 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     proc = AcpProcess.start({ cmd: launch.cmd, args: [...launch.args, ...ap.args], env, cwd });
     const init = await proc.request(
       'initialize',
-      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...driver.clientCapabilities } },
       90_000,
     );
     if (init.error) return out(false, `did not start: ${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}`);
@@ -241,6 +284,8 @@ export async function testProvider({ driver, install, piAdapterPath, provider, m
     }
     const r = await proc.prompt(sid, 'Reply with exactly the word PONG and nothing else.', timeoutMs);
     if (r.error) return out(false, r.error);
+    const promptErr = driver.promptError?.(r.rawResult);
+    if (promptErr) return out(false, promptErr);
     if (!/PONG/i.test(r.text)) {
       const cliErr = !r.text ? driver.turnError?.({ sessionId: sid, env }) : null;
       if (cliErr) return out(false, cliErr);

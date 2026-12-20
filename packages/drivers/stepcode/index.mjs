@@ -1,22 +1,14 @@
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, detectModelFamily, maxOutputTokensOf, normalizeAnthropicBase, openCodeHeaders, parseToml, providerModels, readJsonSafe } from '../shared/index.mjs';
+import { join } from 'node:path';
+import { RULES_IN_PROMPT, binaryPath, contextWindowOf, defineDriver, maxOutputTokensOf, normalizeAnthropicBase, openaiCompatFor, openCodeHeaders, parseToml, providerModels, readJsonSafe, resolveDirSpec } from '../shared/index.mjs';
 
 const BIN = 'step';
 const OFFICIAL_STEP_RE = /^https?:\/\/api\.stepfun\.(?:com|ai)(?:\/|$)/i;
 
-function stepConfigRoot(env = process.env) {
-  const override = String(env?.STEP_CODING_AGENT_DIR ?? '').trim();
-  if (!override) return join(homedir(), '.stepcode');
-  const agentDir = resolve(override);
-  const parent = dirname(agentDir);
-  return parent === agentDir ? agentDir : parent;
-}
-
 function readStepEndpointInfo(opts = {}) {
   const env = opts.env ?? process.env;
   const envBase = String(env.STEP_BASE_URL ?? '').trim();
-  const root = opts.root || stepConfigRoot(env);
+  const root = opts.root || resolveDirSpec(driver.auth.dir, env, homedir());
   const cfgFile = opts.file || join(root, 'config.toml');
   const modelsFile = opts.modelsFile || join(root, 'models.json');
 
@@ -47,22 +39,7 @@ function readStepEndpointInfo(opts = {}) {
   };
 }
 
-function stepCompatFor(modelId) {
-  const family = detectModelFamily(modelId);
-  if (family === 'deepseek') {
-    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
-  }
-  if (family === 'zai') {
-    const noEffort = /(?:^|[/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[/_:-])/i.test(String(modelId ?? ''));
-    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: !noEffort };
-  }
-  if (family === 'qwen') {
-    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
-  }
-  return { supportsStore: false, supportsDeveloperRole: false };
-}
-
-export default defineDriver('stepcode', {
+const driver = defineDriver('stepcode', {
   launch(install, ctx) {
     const missing = [];
     const bin = binaryPath(install, BIN, missing);
@@ -115,7 +92,7 @@ export default defineDriver('stepcode', {
       const models = modelIds.map((id) => {
         const contextWindow = contextWindowOf(provider, id, 200000);
         const maxTokens = maxOutputTokensOf(provider, id, { contextWindow });
-        const compat = isAnthropic ? null : stepCompatFor(id);
+        const compat = isAnthropic ? null : openaiCompatFor(id, { supportsStore: false });
         return {
           id,
           reasoning: true,
@@ -153,8 +130,10 @@ export default defineDriver('stepcode', {
           STEP_CODING_AGENT_DIR: `${dir}/agent`,
           STEPCODE_LEGACY_AUTH_PATH: `${dir}/auth.json`,
           SCAFFOLD_PROVIDER_KEY: provider.apiKey,
+          STEP_BASE_URL: null,
+          STEP_API_KEY: null,
           STEP_PROVIDER: provider.id,
-          ...(chosen ? { STEP_MODEL: `${provider.id}/${chosen}` } : {}),
+          STEP_MODEL: chosen ? `${provider.id}/${chosen}` : null,
         },
         args: [],
         files: [
@@ -171,3 +150,5 @@ export default defineDriver('stepcode', {
     return RULES_IN_PROMPT;
   },
 });
+
+export default driver;

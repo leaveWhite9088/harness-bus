@@ -7,7 +7,7 @@ import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, globalRoot, readBinaryVersion, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
-import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth } from '../src/auth.mjs';
+import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth, probeAuthAsync } from '../src/auth.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
 import { describeBehaviour, formatReport, hintsFor, summarize, worst } from '../src/report.mjs';
 import { compareVersions } from '../src/version.mjs';
@@ -848,6 +848,174 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       'preflight install without --yes stays read-only and never writes clis.json even when nothing is queued for npm install',
       ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')),
       JSON.stringify({ status: ro.status, manifestExists: existsSync(join(isoData, 'global', 'clis.json')), stderr: ro.stderr }),
+    );
+  }
+
+  // P0-7: no-status-only falls back to credential files when status command is skipped/unknown, while explicit CLI verdict wins
+  {
+    const codexHome = join(base, 'codex-adapter-only');
+    const codexAuthFile = join(codexHome, 'auth.json');
+    const emptyInstall = { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
+    const codexNoBin = await probeAuthAsync(drivers.codex, {
+      env: { CODEX_HOME: codexHome, AGENTD_BIN_PATH: join(base, 'empty') },
+      home: base,
+      install: emptyInstall,
+      fs: fakeFs({ [codexAuthFile]: '{"tokens":{"access_token":"tok-123"}}' }),
+      checkFiles: 'no-status-only',
+    });
+    const stepMissingCmdFallback = probeAuth(drivers.stepcode, {
+      env: {},
+      home: base,
+      install: emptyInstall,
+      fs: fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' }, { [stepHome]: [] }),
+      checkFiles: 'no-status-only',
+    });
+    const stepRanUnknown = probeAuth(drivers.stepcode, {
+      env: {},
+      home: base,
+      install,
+      fs: fakeFs({ [stepAuth]: '{"step":{"apiKey":"k"}}' }, { [stepHome]: [] }),
+      run: () => ({ status: 1, stdout: 'garbled', stderr: '' }),
+      checkFiles: 'no-status-only',
+    });
+    let readCalledOnDefinitive = false;
+    const trackingFs = {
+      stat: () => {
+        readCalledOnDefinitive = true;
+        return { isDirectory: () => false };
+      },
+      read: () => {
+        readCalledOnDefinitive = true;
+        return '{"step":{"apiKey":"k"}}';
+      },
+      readdir: () => [],
+    };
+    const stepDefinitive = probeAuth(drivers.stepcode, {
+      env: {},
+      home: base,
+      install,
+      fs: trackingFs,
+      run: stepRun('{"loggedIn":false,"validity":"missing"}'),
+      checkFiles: 'no-status-only',
+    });
+    check(
+      'probeAuth(no-status-only) falls back to credential files when status command is skipped/unavailable, and leaves file-only credentials unverified once a status command ran',
+      codexNoBin.state === 'authenticated' &&
+        codexNoBin.source === 'file' &&
+        stepMissingCmdFallback.state === 'authenticated' &&
+        stepMissingCmdFallback.source === 'file' &&
+        stepRanUnknown.state === 'unknown' &&
+        !stepRanUnknown.checks.some((c) => c.id === 'file') &&
+        stepDefinitive.state === 'unauthenticated' &&
+        stepDefinitive.source === 'cli' &&
+        readCalledOnDefinitive === false,
+      JSON.stringify({ codexNoBin, stepMissingCmdFallback, stepRanUnknown, stepDefinitive, readCalledOnDefinitive }),
+    );
+
+    // End-to-end preflight check --json --with-auth with adapter-only codex + CODEX_HOME/auth.json
+    const e2eNm = join(base, 'e2e-codex-nm');
+    put(e2eNm, '@agentclientprotocol/codex-acp', want('@agentclientprotocol/codex-acp'));
+    const e2eCodexHome = join(base, 'e2e-codex-home');
+    mkdirSync(e2eCodexHome, { recursive: true });
+    writeFileSync(join(e2eCodexHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'tok-e2e' } }), 'utf8');
+    const preflightBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
+    const e2eRes = spawnSync(process.execPath, [preflightBin, 'check', '--type=codex', '--json', '--with-auth'], {
+      env: {
+        ...process.env,
+        AGENTD_DATA_DIR: join(base, 'e2e-codex-data'),
+        AGENTD_NODE_MODULES: e2eNm,
+        AGENTD_BIN_PATH: join(base, 'empty'),
+        CODEX_HOME: e2eCodexHome,
+        CODEX_BIN: '',
+        CODEX_PATH: '',
+        CODEX_BINARY_PATH: '',
+        OPENAI_API_KEY: '',
+        CODEX_API_KEY: '',
+      },
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const e2eAuth = e2eRes.status === 0 ? JSON.parse(e2eRes.stdout)?.auth?.results?.find((r) => r.type === 'codex') : null;
+    check(
+      'preflight check --json --with-auth reports adapter-only codex with CODEX_HOME/auth.json as authenticated',
+      e2eRes.status === 0 && e2eAuth?.installed === true && e2eAuth?.state === 'authenticated' && e2eAuth?.source === 'file',
+      JSON.stringify({ status: e2eRes.status, e2eAuth, stderr: e2eRes.stderr }),
+    );
+  }
+
+  // P0-7: detectBinaries and probeAuth honor CODEX_PATH / CODEX_BINARY_PATH via catalog metadata
+  {
+    const customCodex1 = join(base, 'custom-codex-1');
+    const customCodex2 = join(base, 'custom-codex-2');
+    writeFileSync(customCodex1, '#!/bin/sh\n', 'utf8');
+    writeFileSync(customCodex2, '#!/bin/sh\n', 'utf8');
+    const codexOpt = [{ name: 'codex', types: ['codex'] }];
+    const detPrimary = detectBinaries(codexOpt, [], { env: { CODEX_PATH: customCodex1, CODEX_BINARY_PATH: customCodex2 }, readVersion: () => null });
+    const detFallback = detectBinaries(codexOpt, [], { env: { CODEX_BINARY_PATH: customCodex2 }, readVersion: () => null });
+    const emptyInstall = { node: process.execPath, dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
+    let seenCodexCmd1 = null;
+    let seenCodexCmd2 = null;
+    const authPrimary = probeAuth(drivers.codex, {
+      env: { CODEX_PATH: customCodex1, CODEX_BINARY_PATH: customCodex2 },
+      home: base,
+      install: emptyInstall,
+      fs: noFiles,
+      run: (cmd) => {
+        seenCodexCmd1 = cmd;
+        return { status: 0, stdout: 'Logged in using ChatGPT\n', stderr: '' };
+      },
+    });
+    const authFallback = probeAuth(drivers.codex, {
+      env: { CODEX_BINARY_PATH: customCodex2 },
+      home: base,
+      install: emptyInstall,
+      fs: noFiles,
+      run: (cmd) => {
+        seenCodexCmd2 = cmd;
+        return { status: 0, stdout: 'Logged in using ChatGPT\n', stderr: '' };
+      },
+    });
+    check(
+      'detectBinaries and probeAuth honor CODEX_PATH (primary) and CODEX_BINARY_PATH (fallback) from catalog metadata',
+      detPrimary.codex?.dir === customCodex1 &&
+        detPrimary.codex?.source === 'CODEX_PATH' &&
+        detFallback.codex?.dir === customCodex2 &&
+        detFallback.codex?.source === 'CODEX_BINARY_PATH' &&
+        authPrimary.state === 'authenticated' &&
+        seenCodexCmd1 === customCodex1 &&
+        authFallback.state === 'authenticated' &&
+        seenCodexCmd2 === customCodex2,
+      JSON.stringify({ detPrimary: detPrimary.codex, detFallback: detFallback.codex, seenCodexCmd1, seenCodexCmd2 }),
+    );
+  }
+
+  // P1-12e: auth.status passes update-check/telemetry suppression env vars for kimi, grok, and stepcode
+  {
+    const seenEnvs = {};
+    for (const [type, stdout] of [
+      ['kimi', 'managed:kimi-code  type=kimi  models=6  source=oauth\n'],
+      ['grok', 'You are using XAI_API_KEY.\n'],
+      ['stepcode', '{"loggedIn":true,"validity":"valid"}\n'],
+    ]) {
+      probeAuth(drivers[type], {
+        env: {},
+        home: base,
+        install,
+        fs: noFiles,
+        run: (_c, _a, opts) => {
+          seenEnvs[type] = opts?.env ?? {};
+          return { status: 0, stdout, stderr: '' };
+        },
+      });
+    }
+    check(
+      'probeAuth injects update-check and telemetry suppression env vars for kimi, grok, and stepcode status probes',
+      seenEnvs.kimi?.KIMI_CODE_NO_AUTO_UPDATE === '1' &&
+        seenEnvs.grok?.GROK_DISABLE_AUTOUPDATER === '1' &&
+        seenEnvs.grok?.GROK_TELEMETRY_ENABLED === '0' &&
+        seenEnvs.stepcode?.STEPCODE_DISABLE_UPDATE_CHECK === '1' &&
+        seenEnvs.stepcode?.STEPCODE_DISABLE_TELEMETRY === '1',
+      JSON.stringify(seenEnvs),
     );
   }
 }

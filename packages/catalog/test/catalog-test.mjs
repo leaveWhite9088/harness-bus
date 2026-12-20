@@ -5,6 +5,7 @@ import {
   DEFAULT_CLI_ORDER,
   PLATFORM_DEPS_BYPASS_ENV_KEYS,
   SHOWCASE_ORDER,
+  binaryEnvOverridesFor,
   buildSkillTargetSpecs,
   cliBinaryDirs,
   cliCapabilityGroups,
@@ -62,12 +63,25 @@ check(
 );
 
 check(
-  'platformDepsBypassEnvFor exposes Codex bypass keys and aggregates them',
+  'platformDepsBypassEnvFor and binaryEnvOverridesFor expose Codex bypass keys cleanly',
   platformDepsBypassEnvFor('@openai/codex').join(',') === 'CODEX_PATH,CODEX_BINARY_PATH' &&
     platformDepsBypassEnvFor('unknown-pkg').length === 0 &&
+    binaryEnvOverridesFor('codex').join(',') === 'CODEX_PATH,CODEX_BINARY_PATH' &&
+    binaryEnvOverridesFor('agy').length === 0 &&
     PLATFORM_DEPS_BYPASS_ENV_KEYS.includes('CODEX_PATH') &&
     PLATFORM_DEPS_BYPASS_ENV_KEYS.includes('CODEX_BINARY_PATH'),
   JSON.stringify(PLATFORM_DEPS_BYPASS_ENV_KEYS),
+);
+
+check(
+  'catalog declares supportsMaxOutputs accurately and read-only status env flags for kimi/grok/stepcode',
+  ['mcode', 'dsh', 'opencode', 'claude', 'pi', 'stepcode'].every((t) => getCliSpec(t).provider?.supportsMaxOutputs === true) &&
+    ['codex', 'kimi', 'grok'].every((t) => getCliSpec(t).provider?.supportsMaxOutputs === false) &&
+    getCliSpec('kimi').auth.status.env?.KIMI_CODE_NO_AUTO_UPDATE === '1' &&
+    getCliSpec('grok').auth.status.env?.GROK_DISABLE_AUTOUPDATER === '1' &&
+    getCliSpec('grok').auth.status.env?.GROK_TELEMETRY_ENABLED === '0' &&
+    getCliSpec('stepcode').auth.status.env?.STEPCODE_DISABLE_UPDATE_CHECK === '1' &&
+    getCliSpec('stepcode').auth.status.env?.STEPCODE_DISABLE_TELEMETRY === '1',
 );
 
 check(

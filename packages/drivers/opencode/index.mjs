@@ -29,7 +29,11 @@ export default defineDriver('opencode', {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    return { cmd: packageBin(dir, 'opencode', 'bin/opencode.exe'), args: ['acp'], env: {}, missing };
+    const target = packageBin(dir, 'opencode', 'bin/opencode.exe');
+    if (/\.(?:m?js|cjs)$/i.test(target)) {
+      return { cmd: install.node, args: [target, 'acp'], env: {}, missing };
+    }
+    return { cmd: target, args: ['acp'], env: {}, missing };
   },
 
   provider: {

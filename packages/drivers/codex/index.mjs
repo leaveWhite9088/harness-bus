@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { NO_RULES, contextWindowOf, defineDriver, packageDir, parseToml, unquoteToml } from '../shared/index.mjs';
+import { NO_RULES, contextWindowOf, defineDriver, packageDir, parseToml, resolveDirSpec, unquoteToml } from '../shared/index.mjs';
 
 const PKG = '@agentclientprotocol/codex-acp';
 const FULL_ACCESS_MODE = 'agent-full-access';
 const OFFICIAL_OPENAI_RE = /^https?:\/\/api\.openai\.com(?:\/|$)/i;
 
 function readCodexEndpointInfo(opts = {}) {
-  const file = opts.file || join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
+  const file = opts.file || join(resolveDirSpec(driver.auth.dir, opts.env ?? process.env, homedir()), 'config.toml');
   const parsed = parseToml(file);
   if (!parsed) return { mode: 'official' };
   const providerUrls = {};
@@ -86,7 +86,7 @@ function parseCodexSessionWarning(meta) {
   return { message: (raw || 'upstream reconnecting').slice(0, 240), willRetry: true };
 }
 
-export default defineDriver('codex', {
+const driver = defineDriver('codex', {
   clientCapabilities: { _meta: { jetbrains: { air: { version: 1, capabilities: ['sessionFailure'] } } } },
 
   promptError(result) {
@@ -157,3 +157,5 @@ export default defineDriver('codex', {
     return { ...NO_RULES, meta: { jetbrains: { air: { customInstructions: text } } } };
   },
 });
+
+export default driver;

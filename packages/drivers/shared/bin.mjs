@@ -2,9 +2,15 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { cliBinaryDirs, cliNodeModuleDirs } from '@harness-bus/catalog';
+import { binaryEnvOverridesFor, cliBinaryDirs, cliNodeModuleDirs } from '@harness-bus/catalog';
 
 export const binaryEnvKey = (name) => `${String(name).toUpperCase().replace(/[^A-Z0-9]/g, '_')}_BIN`;
+
+export function binaryEnvKeys(name) {
+  const primary = binaryEnvKey(name);
+  const extras = binaryEnvOverridesFor(name);
+  return extras.length ? [...new Set([primary, ...extras])] : [primary];
+}
 
 function escapeCmdExe(cmd) {
   const s = String(cmd ?? '');
@@ -33,7 +39,8 @@ export function spawnCommandSpec(cmd, args = [], platform = process.platform) {
   const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
   if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
     const cmdExe = process.env.ComSpec || 'cmd.exe';
-    const cmdLine = [escapeCmdExe(cmd), ...list.map(quoteCmdArg)].join(' ');
+    const winCmd = String(cmd).replace(/\//g, '\\');
+    const cmdLine = [escapeCmdExe(winCmd), ...list.map(quoteCmdArg)].join(' ');
     return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
   }
   return { cmd, args: list, windowsVerbatimArguments: false };
@@ -148,17 +155,15 @@ export function fallbackNodeModuleRoots(node = process.execPath, { env = process
     out.push('/usr/local/lib/node_modules', '/usr/lib/node_modules', join(unixHome, '.npm-global', 'lib', 'node_modules'));
     for (const dir of cliNodeModuleDirs(env, unixHome, platform)) out.push(dir);
   }
-  // 从 PATH 里的 bin 目录推导 node_modules 根：自定义 npm 前缀（如 npm i -g --prefix <dir>）装出的
-  // 原生 CLI 也能被 preflight 与 agentd 同时探测到，避免 doctor 能扫到而 list/run 扫不到。
   for (const dir of String(env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':')) {
-    const clean = String(dir ?? '').trim();
+    const clean = cleanPathEntry(dir, platform);
     if (!clean) continue;
     out.push(platform === 'win32' ? join(clean, 'node_modules') : join(resolve(clean, '..'), 'lib', 'node_modules'));
   }
   return out;
 }
 
-export function probeNpmGlobalRoot({ env = process.env, platform = process.platform, timeout = 20_000, spawn = spawnSync } = {}) {
+export function probeNpmGlobalRoot({ env = process.env, platform = process.platform, timeout = 20_000, spawn = spawnSync, node = process.execPath } = {}) {
   const parse = (r) => {
     const out = String(r?.stdout ?? '').trim().split(/\r?\n/).pop();
     return r?.status === 0 && out && existsSync(out) ? out : null;
@@ -170,9 +175,16 @@ export function probeNpmGlobalRoot({ env = process.env, platform = process.platf
         : spawn('npm', ['root', '-g'], { encoding: 'utf8', timeout, windowsHide: true, env });
     const found = parse(r);
     if (found) return found;
-    if (platform !== 'win32' && r?.error?.code === 'ENOENT') {
+    if (platform === 'win32') {
+      const sibling = node ? join(dirname(node), 'npm.cmd') : null;
+      if (sibling && existsSync(sibling)) {
+        const spec = spawnCommandSpec(sibling, ['root', '-g'], 'win32');
+        const alt = parse(spawn(spec.cmd, spec.args, { encoding: 'utf8', timeout, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments, env }));
+        if (alt) return alt;
+      }
+    } else if (r?.error?.code === 'ENOENT') {
       const candidates = [
-        ...(platform === process.platform && process.execPath ? [join(dirname(process.execPath), 'npm')] : []),
+        ...(platform === process.platform && node ? [join(dirname(node), 'npm')] : []),
         ...(platform === 'darwin' ? ['/opt/homebrew/bin/npm', '/usr/local/bin/npm'] : ['/usr/local/bin/npm', '/usr/bin/npm']),
       ];
       for (const bin of new Set(candidates)) {

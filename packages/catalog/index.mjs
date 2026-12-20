@@ -4,6 +4,7 @@ export {
   DEFAULT_CLI_ORDER,
   PLATFORM_DEPS_BYPASS_ENV_KEYS,
   SHOWCASE_ORDER,
+  binaryEnvOverridesFor,
   buildSkillTargetSpecs,
   cliBinaryDirs,
   cliCapabilityGroups,

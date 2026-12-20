@@ -44,7 +44,7 @@ export default defineDriver('pi', {
   paths(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
-    return { cli: `${dir}/dist/bundle/cli.js`, missing };
+    return { cli: missing.length ? null : `${dir}/dist/bundle/cli.js`, missing };
   },
 
   auditEntries(install) {
@@ -53,7 +53,9 @@ export default defineDriver('pi', {
   },
 
   providerEnv(install, env = {}) {
-    return env?.PI_CLI ? {} : { PI_CLI: this.paths(install).cli };
+    if (env?.PI_CLI) return {};
+    const cli = this.paths(install).cli;
+    return cli ? { PI_CLI: cli } : {};
   },
 
   instanceEnv({ sessionsDir }) {

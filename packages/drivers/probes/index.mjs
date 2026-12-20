@@ -57,7 +57,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     proc = start();
     const init = await proc.request(
       'initialize',
-      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...driver.clientCapabilities } },
       120_000,
     );
     add('start', !init.error, init.error ? `${init.error.message}${proc.stderr.length ? ` | ${proc.stderr.slice(-2).join(' | ')}` : ''}` : `${init.result?.agentInfo?.name ?? '?'} ${init.result?.agentInfo?.version ?? ''}`.trim());
@@ -78,7 +78,7 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     proc = start();
     const init2 = await proc.request(
       'initialize',
-      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } },
+      { protocolVersion: 1, clientInfo: { name: 'harness-bus', version: '1.0.0' }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, ...driver.clientCapabilities } },
       120_000,
     );
     if (init2.error) {

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { detectModelFamily, getCliSpec } from '@harness-bus/catalog';
+import { detectModelFamily, getCliSpec, resolveDirSpec } from '@harness-bus/catalog';
 
-export { detectModelFamily };
+export { detectModelFamily, resolveDirSpec };
 
 export function defineDriver(type, hooks = {}) {
   const spec = getCliSpec(type);
@@ -70,7 +70,37 @@ export function packageBin(dir, binName, fallbackRel = null, platform = process.
   return slash(join(root, defaultRel));
 }
 
-export const normalizeAnthropicBase = (base) => String(base ?? '').replace(/\/+$/, '').replace(/\/v1$/i, '');
+export const normalizeAnthropicBase = (base) => String(base ?? '').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
+
+const ZAI_NO_EFFORT_RE = /(?:^|[/_:-])(?:glm-4(?:\.\d+)?|glm-5-turbo)(?:$|[/_:-])/i;
+
+export function openaiCompatFor(modelId, { supportsStore = null, defaultMaxTokensField = null, zaiToolStream = false } = {}) {
+  const base = {
+    ...(supportsStore === false ? { supportsStore: false } : {}),
+    supportsDeveloperRole: false,
+  };
+  const family = detectModelFamily(modelId);
+  if (family === 'deepseek') {
+    return { ...base, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
+  }
+  if (family === 'zai') {
+    const noEffort = ZAI_NO_EFFORT_RE.test(String(modelId ?? ''));
+    return {
+      ...base,
+      maxTokensField: 'max_tokens',
+      thinkingFormat: 'zai',
+      supportsReasoningEffort: !noEffort,
+      ...(zaiToolStream ? { zaiToolStream: true } : {}),
+    };
+  }
+  if (family === 'qwen') {
+    return { ...base, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
+  }
+  return {
+    ...base,
+    ...(defaultMaxTokensField ? { maxTokensField: defaultMaxTokensField } : {}),
+  };
+}
 
 export const NO_RULES = Object.freeze({ args: [], env: {}, meta: null, prefix: false });
 

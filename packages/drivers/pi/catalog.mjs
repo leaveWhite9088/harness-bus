@@ -1,15 +1,18 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { detectModelFamily } from '../shared/index.mjs';
+import { detectModelFamily, openaiCompatFor } from '../shared/index.mjs';
 
 const LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const DEFAULT_REASONING = { reasoning: true, thinkingLevelMap: { minimal: null, max: 'max' } };
 const catalogs = new Map();
 
-const PREFERRED_PROVIDERS = [
-  [/deepseek/i, ['deepseek']],
-  [/(?:^|[/_:-])glm[-_.\d]|zai|zhipu/i, ['zai', 'zhipu']],
-  [/qwen|qwq/i, ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba']],
+const FAMILY_PROVIDERS = {
+  deepseek: ['deepseek'],
+  zai: ['zai', 'zhipu'],
+  qwen: ['qwen-token-plan', 'qwen-token-plan-cn', 'qwen', 'dashscope', 'alibaba'],
+};
+
+const EXTRA_PREFERRED_PROVIDERS = [
   [/claude/i, ['anthropic']],
   [/gemini/i, ['google', 'google-gemini-cli']],
   [(s) => /^gpt-|^o[134](?:[-.]|$)|codex/i.test(s.split('/').pop() ?? s), ['openai']],
@@ -21,7 +24,9 @@ const PREFERRED_PROVIDERS = [
 
 function preferredProvidersFor(id) {
   const s = String(id ?? '');
-  return PREFERRED_PROVIDERS.find(([match]) => (typeof match === 'function' ? match(s) : match.test(s)))?.[1] ?? [];
+  const family = detectModelFamily(s);
+  if (family && FAMILY_PROVIDERS[family]) return FAMILY_PROVIDERS[family];
+  return EXTRA_PREFERRED_PROVIDERS.find(([match]) => (typeof match === 'function' ? match(s) : match.test(s)))?.[1] ?? [];
 }
 
 export function findPiAiCatalogDir(cli) {
@@ -87,27 +92,29 @@ function catalogOf(cli) {
 
 const levelsOf = ({ reasoning, map }) => (reasoning ? LEVELS.filter((l) => map?.[l] !== null && (l === 'xhigh' || l === 'max' ? map?.[l] !== undefined : true)) : []);
 
-function matches(list, id) {
+function rankOf(m, preferred) {
+  const provScore = preferred.includes(m.provider) ? 0 : 1;
+  const apiScore = m.api === 'openai-completions' ? 0 : 1;
+  return provScore * 2 + apiScore;
+}
+
+function matches(list, id, preferred) {
   const lower = String(id).toLowerCase();
   const tail = lower.split('/').pop();
-  const preferred = preferredProvidersFor(id);
-  const rank = (m) => {
-    const provScore = preferred.includes(m.provider) ? 0 : 1;
-    const apiScore = m.api === 'openai-completions' ? 0 : 1;
-    return provScore * 2 + apiScore;
-  };
   for (const same of [(m) => m.id === id, (m) => m.id.toLowerCase() === lower, (m) => m.id.toLowerCase().split('/').pop() === tail]) {
     const hit = list.filter(same);
-    if (hit.length) return [...hit].sort((a, b) => rank(a) - rank(b));
+    if (hit.length) return [...hit].sort((a, b) => rankOf(a, preferred) - rankOf(b, preferred));
   }
   return [];
 }
 
 function pickMatch(list, id, providerId) {
-  const found = list ? matches(list, id) : [];
+  const preferred = preferredProvidersFor(id);
+  const found = list ? matches(list, id, preferred) : [];
   if (!found.length) return null;
   if (providerId) {
-    const byProvider = found.find((m) => m.provider === providerId);
+    const topRank = rankOf(found[0], preferred);
+    const byProvider = found.find((m) => m.provider === providerId && rankOf(m, preferred) === topRank);
     if (byProvider) return byProvider;
   }
   return found[0];
@@ -124,29 +131,16 @@ function reasoningFor(id, cli, providerId) {
   for (const l of LEVELS) {
     if (!levels.includes(l)) map[l] = null;
     else if (l === 'xhigh' || l === 'max') map[l] = hit.map?.[l] ?? l;
+    else if (hit.map?.[l] !== undefined && hit.map[l] !== l) map[l] = hit.map[l];
   }
   return { reasoning: true, thinkingLevelMap: map };
-}
-
-function inferPiCompat(id) {
-  const family = detectModelFamily(id);
-  if (family === 'zai') {
-    return { supportsStore: false, supportsDeveloperRole: false, supportsReasoningEffort: true, maxTokensField: 'max_tokens', thinkingFormat: 'zai', zaiToolStream: true };
-  }
-  if (family === 'deepseek') {
-    return { supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens', requiresReasoningContentOnAssistantMessages: true, thinkingFormat: 'deepseek' };
-  }
-  if (family === 'qwen') {
-    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'qwen' };
-  }
-  return { supportsDeveloperRole: false };
 }
 
 export function modelProfileFor(id, cli, providerId) {
   const reasoning = reasoningFor(id, cli, providerId);
   const list = catalogOf(cli);
   const hit = pickMatch(list, id, providerId);
-  const inferred = inferPiCompat(id);
+  const inferred = openaiCompatFor(id, { supportsStore: false, zaiToolStream: true });
   const isCompletionsHit = !hit?.api || hit.api === 'openai-completions';
   const catalogCompat = isCompletionsHit && hit?.compat ? hit.compat : {};
   const isFirstPartyHit = Boolean(hit && preferredProvidersFor(id).includes(hit.provider));

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, detectModelFamily, maxOutputTokensOf, normalizeAnthropicBase, packageDir, providerModels } from '../shared/index.mjs';
+import { NO_RULES, RULES_IN_PROMPT, contextWindowOf, defineDriver, maxOutputTokensOf, normalizeAnthropicBase, openaiCompatFor, packageDir, providerModels, resolveDirSpec } from '../shared/index.mjs';
 
 const PKG = '@minimax-ai/code';
 const OFFICIAL_MINIMAX_RE = /^https?:\/\/api\.minimax(?:i)?\.(?:chat|com|io)(?:\/|$)/i;
@@ -55,18 +55,7 @@ function safeDecode(s) {
 }
 
 function mcodeConfigFile(opts = {}) {
-  return opts.file || join(process.env.MINIMAX_DATA_DIR || process.env.MINIMAX_CONFIG_DIR || join(homedir(), '.minimax'), 'config.yaml');
-}
-
-function mcodeCompatFor(model) {
-  const family = detectModelFamily(model);
-  if (family === 'deepseek') {
-    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'deepseek', requiresReasoningContentOnAssistantMessages: true };
-  }
-  if (family === 'zai') {
-    return { supportsDeveloperRole: false, maxTokensField: 'max_tokens', thinkingFormat: 'zai', supportsReasoningEffort: true };
-  }
-  return { supportsDeveloperRole: false, maxTokensField: 'max_tokens' };
+  return opts.file || join(resolveDirSpec(driver.auth.dir, opts.env ?? process.env, homedir()), 'config.yaml');
 }
 
 function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, contexts, maxOutputs }) {
@@ -92,7 +81,7 @@ function buildMcodeConfigYaml({ id, endpoint, apiFormat, models, chosen, context
     if (apiFormat === 'openai-completions') {
       lines.push(
         '        compat:',
-        ...Object.entries(mcodeCompatFor(m)).map(([k, v]) => `          ${k}: ${v}`),
+        ...Object.entries(openaiCompatFor(m, { defaultMaxTokensField: 'max_tokens' })).map(([k, v]) => `          ${k}: ${v}`),
       );
     }
     lines.push('        reasoning: true', '        thinking_config:', '          mode: switchable', '          default_value: "true"');
@@ -207,7 +196,7 @@ function readMcodeEndpointInfo(opts = {}) {
   }
 }
 
-export default defineDriver('mcode', {
+const driver = defineDriver('mcode', {
   launch(install) {
     const missing = [];
     const dir = packageDir(install, PKG, missing);
@@ -231,7 +220,7 @@ export default defineDriver('mcode', {
         maxOutputs: provider.maxOutputs ?? {},
       });
       return {
-        env: { MINIMAX_DATA_DIR: dir, SCAFFOLD_PROVIDER_KEY: provider.apiKey },
+        env: { MINIMAX_DATA_DIR: dir, MINIMAX_CONFIG_DIR: null, MINIMAX_API_KEY: null, SCAFFOLD_PROVIDER_KEY: provider.apiKey },
         args: [],
         files: [{ name: 'config.yaml', content }],
         model: chosen ? `custom_provider:${provider.id}/${chosen}` : null,
@@ -243,3 +232,5 @@ export default defineDriver('mcode', {
     return file ? { ...NO_RULES, args: ['--append-system-prompt-file', file] } : RULES_IN_PROMPT;
   },
 });
+
+export default driver;

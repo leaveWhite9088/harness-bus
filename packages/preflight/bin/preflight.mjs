@@ -150,8 +150,7 @@ async function authResults(rows, checkFiles) {
   return Promise.all(
     chosenDrivers.map(async (d) => {
       const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
-      const wantFiles = checkFiles === true || (checkFiles === 'no-status-only' && !d.auth?.status);
-      const probe = await probeAuthAsync(d, { install, installed, checkFiles: wantFiles });
+      const probe = await probeAuthAsync(d, { install, installed, checkFiles });
       return { ...probe, guidance: authGuidance(d, probe) };
     }),
   );

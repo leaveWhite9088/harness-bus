@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { NO_RULES, defineDriver, normalizeAnthropicBase, packageBin, packageDir, slash } from '../shared/index.mjs';
+import { NO_RULES, contextWindowOf, defineDriver, maxOutputTokensOf, normalizeAnthropicBase, packageBin, packageDir, resolveDirSpec, slash } from '../shared/index.mjs';
 
 const ADAPTER = '@agentclientprotocol/claude-agent-acp';
 const CLI = '@anthropic-ai/claude-code';
 
 function settingsEnv() {
   try {
-    const file = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
+    const file = join(resolveDirSpec(driver.auth.dir, process.env, homedir()), 'settings.json');
     const env = JSON.parse(readFileSync(file, 'utf8'))?.env;
     if (!env || typeof env !== 'object' || Array.isArray(env)) return {};
     return Object.fromEntries(Object.entries(env).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)]));
@@ -36,7 +36,7 @@ function readEndpointInfo() {
   return { mode: 'custom', ...(baseUrl ? { baseUrl } : {}), ...(hasModels ? { models } : {}) };
 }
 
-export default defineDriver('claude', {
+const driver = defineDriver('claude', {
   launch(install) {
     const missing = [];
     const adapter = packageDir(install, ADAPTER, missing);
@@ -61,12 +61,23 @@ export default defineDriver('claude', {
 
   provider: {
     apply({ provider, endpoint, model, dir }) {
+      const explicitOut = model && provider?.maxOutputs?.[model] != null ? Number(provider.maxOutputs[model]) : NaN;
+      const maxOutput =
+        Number.isFinite(explicitOut) && explicitOut >= 256
+          ? maxOutputTokensOf(provider, model, { contextWindow: contextWindowOf(provider, model, null) })
+          : null;
       const env = {
         ...(dir ? { CLAUDE_CONFIG_DIR: dir } : {}),
         ANTHROPIC_BASE_URL: normalizeAnthropicBase(endpoint),
         ANTHROPIC_AUTH_TOKEN: provider.apiKey,
         ANTHROPIC_API_KEY: null,
         CLAUDE_CODE_OAUTH_TOKEN: null,
+        CLAUDE_CODE_USE_BEDROCK: null,
+        CLAUDE_CODE_USE_VERTEX: null,
+        CLAUDE_CODE_USE_FOUNDRY: null,
+        ANTHROPIC_CUSTOM_HEADERS: null,
+        ANTHROPIC_SMALL_FAST_MODEL: null,
+        CLAUDE_CODE_MAX_OUTPUT_TOKENS: maxOutput ? String(maxOutput) : null,
         ANTHROPIC_MODEL: model || null,
         ANTHROPIC_DEFAULT_HAIKU_MODEL: model || null,
         ANTHROPIC_DEFAULT_SONNET_MODEL: model || null,
@@ -80,3 +91,5 @@ export default defineDriver('claude', {
     return { ...NO_RULES, meta: { systemPrompt: { append: text } } };
   },
 });
+
+export default driver;

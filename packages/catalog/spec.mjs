@@ -41,12 +41,17 @@ const MODEL_FAMILY_RULES = deepFreeze(
 );
 
 const BYPASS_BY_PKG = new Map();
+const BINARY_ENV_OVERRIDES = new Map();
 const ALL_BYPASS_ENV_KEYS = [];
 for (const c of CLI_SPECS) {
   for (const item of c.platformDepsBypass ?? []) {
     const prev = BYPASS_BY_PKG.get(item.pkg) ?? [];
     const merged = [...new Set([...prev, ...(item.envKeys ?? [])])];
     BYPASS_BY_PKG.set(item.pkg, Object.freeze(merged));
+    if (item.bin && item.envKeys?.length) {
+      const prevBin = BINARY_ENV_OVERRIDES.get(item.bin) ?? [];
+      BINARY_ENV_OVERRIDES.set(item.bin, Object.freeze([...new Set([...prevBin, ...item.envKeys])]));
+    }
     for (const k of item.envKeys ?? []) {
       if (!ALL_BYPASS_ENV_KEYS.includes(k)) ALL_BYPASS_ENV_KEYS.push(k);
     }
@@ -57,6 +62,10 @@ export const PLATFORM_DEPS_BYPASS_ENV_KEYS = Object.freeze(ALL_BYPASS_ENV_KEYS);
 
 export function platformDepsBypassEnvFor(pkgName) {
   return BYPASS_BY_PKG.get(pkgName) ?? [];
+}
+
+export function binaryEnvOverridesFor(binName) {
+  return BINARY_ENV_OVERRIDES.get(binName) ?? [];
 }
 
 export function getCliSpec(type) {
