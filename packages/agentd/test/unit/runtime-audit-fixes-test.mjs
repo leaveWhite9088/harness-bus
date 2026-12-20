@@ -1,6 +1,6 @@
 import '../lib/isolate.mjs';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -379,9 +379,10 @@ await withTmp('audit-wt-sandbox-', async (wtRepo) => {
     } catch (e) {
       ghostErr = e.message.replace('no-such-room', '<X>');
     }
+    const realPathOf = (p) => (typeof realpathSync.native === 'function' ? realpathSync.native(p) : realpathSync(p));
     check(
       'P0-1 & P1-2 (worktree sandbox): role.list "." pins to worktree slot; wait allows self-topic and denies sibling/ghost with identical error',
-      wtRoleScoped.cwd === prep1.cwd && selfWait.reason === 'idle' && sibErr !== '' && sibErr === ghostErr,
+      realPathOf(wtRoleScoped.cwd) === realPathOf(prep1.cwd) && selfWait.reason === 'idle' && sibErr !== '' && sibErr === ghostErr,
       JSON.stringify({ wtRoleCwd: wtRoleScoped.cwd, slotCwd: prep1.cwd, selfWait, sibErr, ghostErr }),
     );
   } finally {
