@@ -1,9 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { api } from '../src/lib/api.ts';
-import { DEFAULT_VISIBLE_BLOCKS, createDebouncedTask, formatEndpointHint, groupBlocks, settleOrphanedTools, sliceVisibleBlocks } from '../src/lib/conversation.ts';
-import { emitLive, onLive } from '../src/lib/events.ts';
-import { buildDailyTrendChart, buildMonotoneAreaPath, buildMonotoneLinePath, compactNumber, comparisonPeers, effortOptions, filterWorkspaceGroups, formatFileBytes, formatIsolationBadge, formatModelWithEffort, formatPercent, isFinishedEphemeral, middleEllipsis, modelLabel, modelName, niceChartScale, parseSize, resolveWorkspaceExpandedMap, sameRoom, sizeText, slug, splitMiddleText, threadDisplayName, threadEffort, threadHasCustomTitle, threadIdLabel, threadLlm, took } from '../src/lib/format.ts';
+import {
+  DEFAULT_VISIBLE_BLOCKS,
+  applyTranscriptEntries,
+  createDebouncedTask,
+  dropTransientErrors,
+  formatEndpointHint,
+  groupBlocks,
+  reconcileJobDone,
+  settleOrphanedTools,
+  sliceVisibleBlocks,
+  type TranscriptState,
+} from '../src/lib/conversation.ts';
+import { LIVE_NAMES, emitLive, onLive } from '../src/lib/events.ts';
+import {
+  buildDailyTrendChart,
+  buildMonotoneAreaPath,
+  buildMonotoneLinePath,
+  mergeStatsWorkspaceOptions,
+  niceChartScale,
+  shouldShowDailyLabel,
+} from '../src/lib/chart.ts';
+import {
+  buildSelectedModelLimits,
+  compactNumber,
+  effortOptions,
+  formatFileBytes,
+  formatModelWithEffort,
+  formatPercent,
+  middleEllipsis,
+  modelLabel,
+  modelName,
+  parseModelIds,
+  parseSize,
+  shortAgo,
+  sizeText,
+  slug,
+  splitMiddleText,
+  threadDisplayName,
+  threadEffort,
+  threadHasCustomTitle,
+  threadIdLabel,
+  threadLlm,
+  took,
+  validateModelContext,
+  validateModelMaxOutput,
+} from '../src/lib/format.ts';
+import {
+  filterWorkspaceGroups,
+  isFinishedEphemeral,
+  resolveWorkspaceExpandedMap,
+} from '../src/lib/sidebar-tree.ts';
+import {
+  comparisonPeers,
+  formatIsolationBadge,
+  sameRoom,
+} from '../src/lib/worktree-ui.ts';
 import { classifyMarkdownHref, transformMarkdownUrl } from '../src/lib/links.ts';
 import { WS_EXPANDED_KEY, readStorage, readWorkspaceExpanded, removeStorage, writeStorage, writeWorkspaceExpanded, type StorageLike } from '../src/lib/storage.ts';
 import { nextToggledTheme, parseThemeMode, resolveTheme, type ThemeMode } from '../src/lib/theme.ts';
@@ -126,6 +179,7 @@ test('groupBlocks coalesces adjacent tool calls and sliceVisibleBlocks windows l
   const settled = settleOrphanedTools(items);
   assert.equal(settled.changed, true);
   assert.equal(settled.items[3].kind === 'tool' && settled.items[3].state, 'done');
+  assert.equal(settled.items[3].kind === 'tool' && settled.items[3].result, true);
   assert.equal(settleOrphanedTools(settled.items).changed, false);
 });
 
@@ -1006,4 +1060,186 @@ test('thread display title helpers and sidebar search support both human title a
   assert.deepEqual(filterWorkspaceGroups(groups, '死循环')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
   assert.deepEqual(filterWorkspaceGroups(groups, 'auth-fix')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
   assert.deepEqual(filterWorkspaceGroups(groups, '1b9527')[0]?.threads.map((t) => t.key), ['ws~run-pi-1b9527']);
+});
+
+test('P0-4: reconcileJobDone cleans stranded optimistic user bubble on pre-session failure, mid-session resume failure, and pre-start cancel', () => {
+  const mkState = (): TranscriptState => ({
+    items: [],
+    lastSeq: 0,
+    echoed: [],
+    pendingOptimistic: [],
+    starts: new Map(),
+    toolIndex: new Map(),
+    toolKeys: new Map(),
+  });
+  let seq = 0;
+  const nextId = () => `t${++seq}`;
+
+  // 1. Pre-session failure (list becomes empty so EmptyState can show thread.lastError / turnError)
+  const pre = mkState();
+  pre.items.push({ id: 'opt1', kind: 'user', text: 'start task', ack: true });
+  pre.echoed.push('start task');
+  pre.pendingOptimistic.push({ id: 'opt1', text: 'start task', trimmed: 'start task', jobId: 'j1', seqAtSend: 0 });
+  const preOut = reconcileJobDone(pre, { jobId: 'j1', error: 'API key rejected' }, { pulledNew: false, pulledError: false }, nextId);
+  assert.equal(preOut.changed, true);
+  assert.equal(preOut.turnError, 'API key rejected');
+  assert.equal(preOut.shouldRefreshThreads, true);
+  assert.deepEqual(pre.items, []);
+  assert.deepEqual(pre.echoed, []);
+  assert.deepEqual(pre.pendingOptimistic, []);
+
+  // 2. Mid-session resume failure (history exists -> rolls back stranded bubble and appends inline error with retryPrompt)
+  const mid = mkState();
+  mid.lastSeq = 2;
+  mid.items.push(
+    { id: 'u1', kind: 'user', text: 'first prompt' },
+    { id: 'a1', kind: 'assistant', text: 'first reply', who: 'codex' },
+    { id: 'opt2', kind: 'user', text: 'resume prompt', ack: true },
+  );
+  mid.echoed.push('resume prompt');
+  mid.pendingOptimistic.push({ id: 'opt2', text: 'resume prompt', trimmed: 'resume prompt', jobId: 'j2', seqAtSend: 2 });
+  const midOut = reconcileJobDone(mid, { jobId: 'j2', error: 'session/resume failed' }, { pulledNew: false, pulledError: false }, nextId);
+  assert.equal(midOut.changed, true);
+  assert.equal(midOut.turnError, null);
+  assert.equal(midOut.shouldRefreshThreads, true);
+  assert.equal(mid.items.length, 3);
+  assert.equal(mid.items[2].kind, 'error');
+  if (mid.items[2].kind === 'error') {
+    assert.equal(mid.items[2].text, 'session/resume failed');
+    assert.equal(mid.items[2].transient, true);
+    assert.equal(mid.items[2].retryPrompt, 'resume prompt');
+  }
+  assert.deepEqual(mid.echoed, []);
+  assert.equal(dropTransientErrors(mid), true);
+  assert.equal(mid.items.length, 2);
+
+  // 3. Pre-start cancellation (cleans stranded bubble without adding an error item, even before POST /run returned jobId)
+  const can = mkState();
+  can.items.push({ id: 'opt3', kind: 'user', text: 'cancel me' });
+  can.echoed.push('cancel me');
+  can.pendingOptimistic.push({ id: 'opt3', text: 'cancel me', trimmed: 'cancel me', jobId: null, seqAtSend: 0 });
+  const canOut = reconcileJobDone(
+    can,
+    { jobId: 'j3', error: 'cancelled before it started', metrics: { outcome: 'cancelled' } },
+    { pulledNew: false, pulledError: false },
+    nextId,
+  );
+  assert.equal(canOut.changed, true);
+  assert.equal(canOut.turnError, null);
+  assert.deepEqual(can.items, []);
+  assert.deepEqual(can.echoed, []);
+  assert.deepEqual(can.pendingOptimistic, []);
+});
+
+test('P2: applyTranscriptEntries sets tool result status, settles orphaned tools on job.done, and bounds empty assistant duration to current turn', () => {
+  const state: TranscriptState = {
+    items: [],
+    lastSeq: 0,
+    echoed: [],
+    pendingOptimistic: [],
+    starts: new Map(),
+    toolIndex: new Map(),
+    toolKeys: new Map(),
+  };
+  let seq = 0;
+  const nextId = () => `e${++seq}`;
+
+  applyTranscriptEntries(
+    state,
+    [
+      { seq: 1, role: 'user', jobId: 'j1', ts: '2026-12-19T00:00:00.000Z', text: 'turn 1' },
+      { seq: 2, role: 'tool', jobId: 'j1', toolCallId: 'tc1', title: 'read', status: 'running', input: '{"path":"a.ts"}', ts: '2026-12-19T00:00:01.000Z' },
+      { seq: 3, role: 'tool', jobId: 'j1', toolCallId: 'tc1', title: 'read', status: 'completed', output: 'ok', ts: '2026-12-19T00:00:02.000Z' },
+      { seq: 4, role: 'tool', jobId: 'j1', toolCallId: 'tc2', title: 'bash', status: 'failed', output: 'err', ts: '2026-12-19T00:00:03.000Z' },
+      { seq: 5, role: 'tool', jobId: 'j1', toolCallId: 'tc3', title: 'orphan', status: 'running', ts: '2026-12-19T00:00:04.000Z' },
+      { seq: 6, role: 'assistant', jobId: 'j1', text: 'reply 1', piece: true, ts: '2026-12-19T00:00:05.000Z' },
+      { seq: 7, role: 'assistant', jobId: 'j1', text: '', durationMs: 4200, ts: '2026-12-19T00:00:06.000Z' },
+    ],
+    'codex',
+    nextId,
+  );
+
+  const tc1 = state.items.find((i) => i.kind === 'tool' && i.toolCallId === 'tc1');
+  const tc2 = state.items.find((i) => i.kind === 'tool' && i.toolCallId === 'tc2');
+  const tc3 = state.items.find((i) => i.kind === 'tool' && i.toolCallId === 'tc3');
+  const a1 = state.items.find((i) => i.kind === 'assistant');
+  assert.equal(tc1?.kind === 'tool' && tc1.state === 'done' && tc1.result, true);
+  assert.equal(tc2?.kind === 'tool' && tc2.state === 'fail' && tc2.result, false);
+  assert.equal(tc3?.kind === 'tool' && tc3.state === 'run' && tc3.result, false);
+  assert.equal(a1?.kind === 'assistant' && a1.tookMs, 4200);
+
+  // Settling on job.done closes orphaned tool even when another job stays queued (busy=true)
+  const doneRes = reconcileJobDone(state, { jobId: 'j1' }, { pulledNew: true, pulledError: false }, nextId);
+  assert.equal(doneRes.changed, true);
+  const tc3After = state.items.find((i) => i.kind === 'tool' && i.toolCallId === 'tc3');
+  assert.equal(tc3After?.kind === 'tool' && tc3After.state === 'done' && tc3After.result, true);
+
+  // Turn 2: empty-text assistant entry must NOT walk backwards across turn 2's user bubble onto turn 1's assistant
+  applyTranscriptEntries(
+    state,
+    [
+      { seq: 8, role: 'user', jobId: 'j2', ts: '2026-12-19T00:01:00.000Z', text: 'turn 2' },
+      { seq: 9, role: 'assistant', jobId: 'j2', text: '', durationMs: 1800, ts: '2026-12-19T00:01:02.000Z' },
+    ],
+    'codex',
+    nextId,
+  );
+  const assistants = state.items.filter((i) => i.kind === 'assistant');
+  assert.equal(assistants.length, 2);
+  assert.equal(assistants[0].kind === 'assistant' && assistants[0].tookMs, 4200);
+  assert.equal(assistants[1].kind === 'assistant' && assistants[1].tookMs, 1800);
+});
+
+test('P1-5: buildSelectedModelLimits filters strictly to selected models and validates backend ranges', () => {
+  assert.deepEqual(parseModelIds('m1, m2\nm1'), ['m1', 'm2']);
+  assert.equal(validateModelContext(''), null);
+  assert.equal(validateModelContext('200K'), null);
+  assert.ok(validateModelContext('500'));
+  assert.ok(validateModelContext('abc'));
+  assert.equal(validateModelMaxOutput(''), null);
+  assert.equal(validateModelMaxOutput('64K'), null);
+  assert.ok(validateModelMaxOutput('128'));
+  assert.ok(validateModelMaxOutput('20M'));
+
+  const res = buildSelectedModelLimits(
+    'gpt-5, claude-4',
+    { 'gpt-5': '200K', 'claude-4': '500', 'unchecked-1': '1M', 'unchecked-2': 'invalid' },
+    { 'gpt-5': '64K', 'claude-4': '100', 'unchecked-1': '32K' },
+  );
+  assert.deepEqual(res.contexts, { 'gpt-5': 200_000 });
+  assert.deepEqual(res.maxOutputs, { 'gpt-5': 64_000 });
+  assert.ok(res.errors['claude-4']?.context);
+  assert.ok(res.errors['claude-4']?.maxOutput);
+  assert.equal(res.errors['unchecked-1'], undefined);
+  assert.equal(res.errors['unchecked-2'], undefined);
+});
+
+test('P1-3, P1-6 & P2: daemon.connected live event, ticking shortAgo, non-colliding chart labels, and historical workspace options', () => {
+  assert.equal(LIVE_NAMES.includes('daemon.connected'), true);
+
+  const t0 = Date.parse('2026-12-19T10:00:00.000Z');
+  assert.equal(shortAgo('2026-12-19T10:00:00.000Z', false, t0 + 20_000), '刚刚');
+  assert.equal(shortAgo('2026-12-19T10:00:00.000Z', false, t0 + 180_000), '3m');
+  assert.equal(shortAgo('2026-12-19T10:00:00.000Z', true, t0 + 180_000), 'now');
+
+  for (const n of [15, 16, 18, 20, 25, 30]) {
+    assert.equal(shouldShowDailyLabel(0, n), true);
+    assert.equal(shouldShowDailyLabel(n - 1, n), true);
+    assert.equal(shouldShowDailyLabel(n - 2, n), false, `n=${n} should skip n-2 to avoid colliding with n-1`);
+  }
+  assert.equal(shouldShowDailyLabel(12, 14), true);
+
+  const opts = mergeStatsWorkspaceOptions(
+    [{ id: 'ws-live', label: 'Live Repo' }],
+    [{ workspaceId: 'ws-old', label: 'Archived Repo' }, { workspaceId: 'ws-live', label: 'Old Name' }],
+    [{ workspaceId: 'ws-extra', label: 'Filtered Repo' }],
+    'ws-selected',
+  );
+  assert.deepEqual(opts, [
+    { value: '', label: '全部工作区' },
+    { value: 'ws-live', label: 'Live Repo' },
+    { value: 'ws-old', label: 'Archived Repo' },
+    { value: 'ws-extra', label: 'Filtered Repo' },
+    { value: 'ws-selected', label: 'ws-selected' },
+  ]);
 });

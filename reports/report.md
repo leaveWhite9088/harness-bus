@@ -3,9 +3,9 @@
 - **项目**：Harness Bus——本地原生 AI 编程 Harness 运行时与协议协作总线
 - **仓库地址**：`https://github.com/leaveWhite9088/harness-bus.git`
 - **接入与使用的 Harness（11 款）**：MiniMax Code（`mcode`）、DeepSeek Harness（`dsh`）、OpenCode（`opencode`）、Claude Code（`claude`）、OpenAI Codex（`codex`）、Pi（`pi`）、Kimi Code（`kimi`）、Google Antigravity（`agy`）、Qoder（`qoder`）、Grok Build（`grok`）、Step Code（`stepcode`）——其中 8 款经 npm 分发、3 款为独立二进制（`agy`、`grok`、`stepcode`）；9 款支持进程级隔离的第三方兼容渠道（`claude` 走 Anthropic，`codex`/`dsh`/`kimi`/`opencode`/`pi` 走 OpenAI，`mcode`/`grok`/`stepcode` 支持双协议），`agy` 与 `qoder` 走原生自带登录
-- **更新日期**：2026-12-07
+- **快照日期**：2026-12-07
 
-> 本文档为全仓质量、评审、安全与交付总报告，已同步至 Harness Bus 最新代码与门禁实测状态（全部计数均核对自当前源码与实测结果）。
+> 本文档为 2026-12-07 阶段的全仓质量、评审、安全与交付历史快照报告，保留当时的门禁与实测基线记录；最新架构红线与当前源码状态请以根目录 [AGENTS.md](../AGENTS.md) 为准。
 
 ---
 
@@ -19,7 +19,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 
 除业务代码外，工程治理与自动化验证体系如下：
 
-- **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](../ARCHITECTURE.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
+- **规则与架构手册**：根目录 [AGENTS.md](../AGENTS.md)、[README.md](../README.md) 与 [SETUP_FOR_AI.md](../SETUP_FOR_AI.md)。
 - **自动化测试与安全反例套件**：
   - `packages/agentd/test/unit/`（**44 套**自动发现单元与契约测试，由 `scripts/run-unit.mjs` 全量执行）：含 `layers-test.mjs`（严格单向分层、`cli/` 零 `core/`、`daemon/` 零业务 `fs`、全图零静态循环）、`ops-test.mjs`（**40 项**守护进程操作表 + **30 条**后端 `/api` 路由与 **26 处**前端调用全自动双向扫描）、`boot-purity-test.mjs`（零导入期副作用守卫）、`threads-test.mjs`（命名与临时工作线、并发锁、1:1 会话、唯一改配通路、`providerDetached` 解绑重选、队列与防套娃/防成环回归）、`cli-test.mjs` / `cli-arg-guard-test.mjs` / `auth-probe-test.mjs` / `open-browser-test.mjs`（`hbus` 全子命令、按命令参数守卫与防漂移校验、11 端登录状态探测与守护进程环境变量缺口提示、无浏览器打开器与命令行子进程异常事件容错、离线 `logs`、角色 `.md` 导入、12 端分层技能分发与自定义主目录环境变量、每日缓存升级回归）、`security-audit-test.mjs`（**32 项**越权、令牌鉴权、跨源密钥隔离、跨工作区拦截、符号链接防逃逸与审计告警反例）、`hardening-p0-test.mjs` / `hardening-batch2-test.mjs` / `hardening-batch3-test.mjs`（崩溃快速失败、停机防孤儿进程、断管与异常 JSON 防护、排空停机时序、空闲停机竞态、冷启动可取消、子目录锚定续聊、工具轨迹防误报卡死、事件环重置信号、运行期残缺依赖实时拦截、断连定时器回收、命令行参数/管道与退出码一致性回归）、`stepcode-adapter-test.mjs`（Step Code 独立二进制 RPC 适配、无头权限弹窗自动应答、`agent_settled.failure` 失败上报与流式增量回归）、`run-tracker-test.mjs` & `nudge-test.mjs`（上游重连可见性、`AGENTD_MAX_UPSTREAM_RETRIES` 熔断与静默卡死自愈）、`data-layout-test.mjs`（两棵顶层目录与 `agentd.log` 5 MB 轮转 / 512 KB 有界尾读）、`release-script-test.mjs`（版本同步与驱动 npm 最新版巡检）、`unix-socket-path-test.mjs` / `apfs-case-path-test.mjs` / `upgrade-prefix-test.mjs`（macOS / POSIX / Windows 安全启动跨平台兼容回归）、`interrupted-recovery-test.mjs`、`atomic-fs-test.mjs`、`stuck-tool-test.mjs`、`forced-stop-test.mjs`、`stop-guard-test.mjs`、`queue-test.mjs` 等。
   - `packages/drivers/test/drivers-test.mjs`（11 端驱动契约、子目录单入口守卫、探活双向编号防碰撞与渠道协议回归）。
@@ -38,7 +38,7 @@ Harness Bus 将 11 款异构原生编码 CLI 统一收编至同一个本地常�
 | 核查类 | 具体核查问题 | 检查手段 | 可观测判据 |
 | --- | --- | --- | --- |
 | **1. 接口入口** | 参数必填项与类型是否校验？是否拦截非本地 `Host`、跨站 `Sec-Fetch-Site` 与缺少 `X-Harness-Bus: 1` 的写请求？受管子代理是否经一次性令牌核验、`MANAGED_AGENT_ALLOWED` fail-closed 白名单与工作区绑定？返回体是否剔除明文凭证？ | `packages/backend/test/api-test.mjs`、`ops-test.mjs`、`security-audit-test.mjs`、`cli-test.mjs`、`cli-arg-guard-test.mjs` | 缺必填参数返回 `400`；未知路由 `404`；非本地 `Host` / 跨站写请求 / 缺自定义头 `403`；非 JSON 写请求 `415`；**30 条**后端 `/api` 路由、**26 处**前端调用与 **40 项**守护进程操作 100% 对齐；越权、跨工作区、超深度与自环委托一律拒绝并记入 `audit.jsonl` |
-| **2. 业务逻辑** | 按需命名工作线（1:1 会话 + `updateThread` 唯一空闲改配通路）、多路并行扇出、软等待平滑转异步、`providerDetached` 安全解绑重选、单向核心依赖与零导入副作用是否完整？ | 对照 `ARCHITECTURE.md` + `layers-test.mjs`、`boot-purity-test.mjs`、`threads-test.mjs`、`cli-test.mjs` | `layers-test.mjs` 越界与静态循环均为 `0`；导入期零隐式读盘/填池；忙碌或排队态改配/重置/删渠道一律拒绝，空闲态解绑后强制重选再启用 |
+| **2. 业务逻辑** | 按需命名工作线（1:1 会话 + `updateThread` 唯一空闲改配通路）、多路并行扇出、软等待平滑转异步、`providerDetached` 安全解绑重选、单向核心依赖与零导入副作用是否完整？ | 对照 `AGENTS.md` + `layers-test.mjs`、`boot-purity-test.mjs`、`threads-test.mjs`、`cli-test.mjs` | `layers-test.mjs` 越界与静态循环均为 `0`；导入期零隐式读盘/填池；忙碌或排队态改配/重置/删渠道一律拒绝，空闲态解绑后强制重选再启用 |
 | **3. 数据与持久化** | 落盘是否统一复用 `core/base/fs.mjs` 原子写盘或预写日志（`journal.mjs`）对账？`daemon/` 是否零业务磁盘读写？`agentd.log` 是否有界轮转与截尾？用户 `custom.md` 是否升级/默认卸载均保留？ | `atomic-fs-test.mjs`、`data-layout-test.mjs`、`interrupted-recovery-test.mjs`、`cli-test.mjs` | 原子落盘零残余临时文件；`agentd.log` 超过 5 MB 自动轮转单份 `.1` 备份，线上/离线读取统一限制 512 KB 尾窗；`SKILL.md` / `routing.md` / `playbooks.md` 随升级刷新而 `custom.md` 永不覆盖；崩溃重启仅记 `interrupted` |
 | **4. 公共函数** | 进程树销毁（`killTree`）、共享客户端工具箱（`client/`）、跨平台二进制探测（`drivers/shared/`）、跨平台 IPC 管道隔离、僵尸感知存活探针与模型目录推导是否收敛且未吞异常？ | `packages/agentd/test/unit/`、`drivers-test.mjs`、`preflight-test.mjs` | `cli/` 仅经 `client/index.mjs` 通信；Windows 隔离数据目录自动哈希命名管道；Linux 容器 `init: true` 配合僵尸感知探针避免误判存活；边界值与空输入单测全绿 |
 | **5. 错误处理** | CLI 启动重试、上游闪断退避续跑、上游重连告警透传与 `AGENTD_MAX_UPSTREAM_RETRIES` 熔断自愈、僵尸会话锁重启重挂、双向审批防碰撞、工具卡死强停与在途停机保护是否闭环？ | `forced-stop-test.mjs`、`stuck-tool-test.mjs`、`nudge-test.mjs`、`run-tracker-test.mjs`、`start-retry-test.mjs`、`drivers-test.mjs` | `session_info_update` 重连告警实时呈现在 `ps`/`tail`/Web UI；连续重连达阈值（默认 3 次）或中途静默卡死触发有界重启续接；卡死触发强停与整树回收；双向帧严格 `method` 优先分流 |

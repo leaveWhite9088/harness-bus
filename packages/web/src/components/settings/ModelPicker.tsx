@@ -1,8 +1,9 @@
 import { Plus, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Checkbox, Field, IconButton, Input, Spinner } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
-import { sizeText } from '@/lib/format';
+import { parseModelIds, sizeText, validateModelContext, validateModelMaxOutput } from '@/lib/format';
+import { cn } from '@/lib/utils';
 
 interface Props {
   id?: string;
@@ -17,16 +18,21 @@ interface Props {
   onMaxOutputs: (maxOutputs: Record<string, string>) => void;
 }
 
-const ids = (text: string) => [...new Set(text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean))];
+function preventEnterSubmit(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+    e.preventDefault();
+  }
+}
 
 export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, contexts, onContexts, maxOutputs, onMaxOutputs }: Props) {
+  const errPrefix = useId();
   const [found, setFound] = useState<string[] | null>(null);
   const [findingKey, setFindingKey] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [customModel, setCustomModel] = useState('');
-  const [usePicker, setUsePicker] = useState(() => Boolean(id && ids(value).length));
-  const chosen = ids(value);
+  const [usePicker, setUsePicker] = useState(() => Boolean(id && parseModelIds(value).length));
+  const chosen = parseModelIds(value);
   const chosenRef = useRef(chosen);
   const contextsRef = useRef(contexts);
   const maxOutputsRef = useRef(maxOutputs);
@@ -96,7 +102,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   const shown = list.filter((m) => m.toLowerCase().includes(filter.trim().toLowerCase()));
   const toggle = (m: string, on: boolean) => onChange((on ? [...chosen, m] : chosen.filter((x) => x !== m)).join(', '));
   const addCustom = () => {
-    const added = ids(customModel);
+    const added = parseModelIds(customModel);
     if (!added.length) return;
     onChange([...new Set([...chosen, ...added])].join(', '));
     setCustomModel('');
@@ -124,7 +130,13 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
     <Field label="模型" className="items-start">
       <div className="grid gap-1.5">
         <div className="flex items-center gap-2">
-          <Input className="min-w-0 flex-1" placeholder={`搜索 ${list.length} 个，已选 ${chosen.length}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          <Input
+            className="min-w-0 flex-1"
+            placeholder={`搜索 ${list.length} 个，已选 ${chosen.length}`}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={preventEnterSubmit}
+          />
           {isFinding ? (
             <Spinner />
           ) : ready ? (
@@ -134,19 +146,58 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
           ) : null}
         </div>
         <div className="grid max-h-44 gap-1.5 overflow-y-auto rounded-md border border-line-2 bg-raised px-2.5 py-2">
-          {shown.map((m) => (
-            <div key={m} className="flex min-w-0 items-center gap-2">
-              <Checkbox className="min-w-0 flex-1" checked={chosen.includes(m)} onChange={(on) => toggle(m, on)}>
-                <span className="truncate">{m}</span>
-              </Checkbox>
-              {chosen.includes(m) ? (
-                <>
-                  <Input className="h-6 w-20 shrink-0 px-2 text-[12px]" placeholder="上下文" aria-label={`${m} 的上下文长度`} title="上下文长度，如 1M、200K；不填则 CLI 按它自己的默认值（pi 是 128K）" value={contexts[m] ?? ''} onChange={(e) => onContexts({ ...contexts, [m]: e.target.value })} />
-                  <Input className="h-6 w-[4.5rem] shrink-0 px-2 text-[12px]" placeholder="输出" aria-label={`${m} 的最大输出词元数`} title="单次最大输出词元数，如 64K、32K；不填默认按上下文一半封顶 64K" value={maxOutputs[m] ?? ''} onChange={(e) => onMaxOutputs({ ...maxOutputs, [m]: e.target.value })} />
-                </>
-              ) : null}
-            </div>
-          ))}
+          {shown.map((m, idx) => {
+            const selected = chosen.includes(m);
+            const ctxErr = selected ? validateModelContext(contexts[m] ?? '') : null;
+            const outErr = selected ? validateModelMaxOutput(maxOutputs[m] ?? '') : null;
+            const rowErrId = `${errPrefix}-err-${idx}`;
+            return (
+              <div key={m} className="grid gap-0.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Checkbox className="min-w-0 flex-1" checked={selected} onChange={(on) => toggle(m, on)}>
+                    <span className="truncate">{m}</span>
+                  </Checkbox>
+                  {selected ? (
+                    <>
+                      <Input
+                        className={cn(
+                          'h-6 w-20 shrink-0 px-2 text-[12px]',
+                          ctxErr && 'border-danger focus-visible:border-danger focus-visible:ring-danger/20',
+                        )}
+                        placeholder="上下文"
+                        aria-label={`${m} 的上下文长度`}
+                        aria-invalid={ctxErr ? 'true' : 'false'}
+                        aria-describedby={ctxErr ? rowErrId : undefined}
+                        title={ctxErr || '上下文长度，如 1M、200K；不填则 CLI 按它自己的默认值（pi 是 128K）'}
+                        value={contexts[m] ?? ''}
+                        onChange={(e) => onContexts({ ...contexts, [m]: e.target.value })}
+                        onKeyDown={preventEnterSubmit}
+                      />
+                      <Input
+                        className={cn(
+                          'h-6 w-[4.5rem] shrink-0 px-2 text-[12px]',
+                          outErr && 'border-danger focus-visible:border-danger focus-visible:ring-danger/20',
+                        )}
+                        placeholder="输出"
+                        aria-label={`${m} 的最大输出词元数`}
+                        aria-invalid={outErr ? 'true' : 'false'}
+                        aria-describedby={outErr ? rowErrId : undefined}
+                        title={outErr || '单次最大输出词元数，如 64K、32K；不填默认按上下文一半封顶 64K'}
+                        value={maxOutputs[m] ?? ''}
+                        onChange={(e) => onMaxOutputs({ ...maxOutputs, [m]: e.target.value })}
+                        onKeyDown={preventEnterSubmit}
+                      />
+                    </>
+                  ) : null}
+                </div>
+                {ctxErr || outErr ? (
+                  <div id={rowErrId} className="pl-5 text-[11.5px] text-danger">
+                    {[ctxErr, outErr].filter(Boolean).join('；')}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
           {!shown.length ? <span className="text-[12.5px] text-muted">没有匹配的</span> : null}
         </div>
         <div className="flex items-center gap-1.5">

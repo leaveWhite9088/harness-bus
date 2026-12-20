@@ -84,7 +84,7 @@ const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|网络闪断自动�
 export function Chat() {
   const { thread } = useSelectedThread();
   const threadsQuery = useThreadsQuery();
-  const { items, loading, loadError, retry, send, turn } = useConversation(thread);
+  const { items, loading, loadError, turnError, retry, send, turn } = useConversation(thread);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -216,16 +216,18 @@ export function Chat() {
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const lastBlock = list.at(-1);
   const lastErrorId = !isBusy && !creating && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
-  const lastUserItem = lastErrorId
-    ? [...items].reverse().find((i) => i.kind === 'user' && !SYNTHETIC_NOTICE_RE.test(i.text.trim()))
-    : undefined;
+  const lastUserItem =
+    lastErrorId || (!isBusy && !creating && thread?.lastError)
+      ? [...items].reverse().find((i) => i.kind === 'user' && !SYNTHETIC_NOTICE_RE.test(i.text.trim()))
+      : undefined;
   const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
-  const retryFailedTurn = async (isInterrupted: boolean) => {
+  const retryFailedTurn = async (isInterrupted: boolean, explicitPrompt?: string) => {
     if (retrying) return;
     const originKey = threadKey;
-    const prompt = isInterrupted || !lastUserBeforeError
+    const fallbackPrompt = explicitPrompt?.trim() || lastUserBeforeError;
+    const prompt = isInterrupted || !fallbackPrompt
       ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
-      : lastUserBeforeError;
+      : fallbackPrompt;
     patchView({ retrying: true });
     try {
       await send(prompt);
@@ -280,7 +282,6 @@ export function Chat() {
           onWheel={clearJump}
           onTouchStart={clearJump}
           tabIndex={-1}
-          aria-live="polite"
           className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto pt-1"
         >
           <div ref={content}>
@@ -295,7 +296,7 @@ export function Chat() {
               loading ? null : loadError ? (
                 <NoticeCard title="加载对话记录失败" detail={loadError} actionLabel="重新加载" onAction={() => void retry()} />
               ) : (
-                <EmptyState hasThread={Boolean(thread)} startError={thread && !thread.busy ? (thread.lastError ?? null) : null} />
+                <EmptyState hasThread={Boolean(thread)} startError={thread && !thread.busy ? (thread.lastError ?? turnError ?? null) : null} />
               )
             ) : (
               <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-3.5 px-6 pt-1.5 pb-3 *:min-w-0">
@@ -315,7 +316,7 @@ export function Chat() {
                       retrying={retrying}
                       onRetry={
                         b.item.id === lastErrorId
-                          ? () => void retryFailedTurn(b.item.who === '被中断')
+                          ? () => void retryFailedTurn(b.item.who === '被中断', b.item.retryPrompt)
                           : undefined
                       }
                     />
@@ -325,6 +326,13 @@ export function Chat() {
                     <ToolGroup key={b.id} tools={b.tools} />
                   ),
                 )}
+                {!isBusy && !creating && !lastErrorId && thread?.lastError ? (
+                  <Message
+                    item={{ id: 'thread-last-error', kind: 'error', text: thread.lastError, who: '出错' }}
+                    retrying={retrying}
+                    onRetry={() => void retryFailedTurn(false)}
+                  />
+                ) : null}
               </div>
             )}
             {waitingJobs.length && thread ? (

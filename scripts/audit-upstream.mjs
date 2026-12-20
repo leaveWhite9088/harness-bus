@@ -493,12 +493,12 @@ export function formatAuditReport(report) {
   return lines.join('\n');
 }
 
-function parseAuditArgs(argv) {
+export function parseAuditArgs(argv) {
   let help = false;
   let online = true;
   let runHandshake = true;
   let asJson = false;
-  let cliArg = null;
+  const cliArgs = [];
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i];
     if (tok === '-h' || tok === '--help') {
@@ -513,13 +513,15 @@ function parseAuditArgs(argv) {
       const flag = tok.startsWith('--type') ? '--type' : '--cli';
       const val = tok.includes('=') ? tok.slice(tok.indexOf('=') + 1) : argv[++i];
       if (!val || val.startsWith('--')) throw new Error(`${flag} requires a comma-separated list of CLI types`);
-      cliArg = val;
+      cliArgs.push(val);
     } else {
       throw new Error(`unknown option: ${tok}`);
     }
   }
-  const types = cliArg ? cliArg.split(',').map((s) => s.trim()).filter(Boolean) : null;
-  if (cliArg && (!types || types.length === 0)) throw new Error('--cli requires at least one CLI type');
+  const types = cliArgs.length
+    ? [...new Set(cliArgs.flatMap((v) => v.split(',').map((s) => s.trim()).filter(Boolean)))]
+    : null;
+  if (cliArgs.length > 0 && (!types || types.length === 0)) throw new Error('--cli requires at least one CLI type');
   return { help, online, runHandshake, asJson, types };
 }
 

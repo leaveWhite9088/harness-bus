@@ -1,22 +1,23 @@
-import { ChevronDown, ChevronRight, ChevronUp, Folder, Search } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, ChevronUp, Folder, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Dot, Empty, MiddleTruncate, type DotState } from '@/components/ui/primitives';
 import { Logo } from '@/components/ui/logo';
 import { useThreadsQuery } from '@/hooks/queries';
 import {
-  ISOLATION_TONE_CLASSES,
-  filterWorkspaceGroups,
-  formatIsolationBadge,
   formatModelWithEffort,
-  isFinishedEphemeral,
-  resolveWorkspaceExpandedMap,
   shortAgo,
   threadDisplayName,
   threadEffort,
   threadHasCustomTitle,
   threadIdLabel,
-  type WorkspaceFilterMode,
 } from '@/lib/format';
+import {
+  filterWorkspaceGroups,
+  isFinishedEphemeral,
+  resolveWorkspaceExpandedMap,
+  type WorkspaceFilterMode,
+} from '@/lib/sidebar-tree';
+import { ISOLATION_TONE_CLASSES, formatIsolationBadge } from '@/lib/worktree-ui';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -39,6 +40,12 @@ export function WorkspaceTree() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<WorkspaceFilterMode>('all');
   const [showFinishedEphemeral, setShowFinishedEphemeral] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const workspaces = data?.workspaces;
   const threads = data?.threads;
@@ -100,9 +107,27 @@ export function WorkspaceTree() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && query && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+                e.preventDefault();
+                setQuery('');
+              }
+            }}
+            aria-label="搜索目录、会话、渠道或 CLI"
             placeholder="搜索目录、会话、渠道或 CLI…"
-            className="field h-7.5 w-full pr-2 pl-7.5 text-[12px] text-ink"
+            className={cn('field h-7.5 w-full pl-7.5 text-[12px] text-ink', query ? 'pr-7' : 'pr-2')}
           />
+          {query ? (
+            <button
+              type="button"
+              aria-label="清空搜索"
+              title="清空搜索（Esc）"
+              onClick={() => setQuery('')}
+              className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted hover:bg-hover hover:text-ink"
+            >
+              <X className="size-3.5" />
+            </button>
+          ) : null}
         </div>
         <div className="mt-2 grid grid-cols-2 gap-1" role="tablist" aria-label="会话筛选">
           {(
@@ -178,9 +203,13 @@ export function WorkspaceTree() {
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
+                    disabled={forceExpandAll}
                     onClick={() => toggleWs(ws.id, !isCollapsed)}
                     title={ws.root}
-                    className="group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink"
+                    className={cn(
+                      'group flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] font-medium text-ink-2',
+                      forceExpandAll ? 'cursor-default' : 'hover:bg-hover hover:text-ink',
+                    )}
                   >
                     {isCollapsed ? (
                       <ChevronRight className="size-3.5 shrink-0 text-muted" />
@@ -257,7 +286,7 @@ export function WorkspaceTree() {
                                   <span className="shrink-0 whitespace-nowrap rounded border border-line-2/90 bg-bg/80 px-1 text-[10px] text-muted">临时</span>
                                 ) : null}
                                 <span className="shrink-0 whitespace-nowrap text-[10.5px] tabular-nums text-muted">
-                                  {shortAgo(t.lastActiveAt, t.busy)}
+                                  {shortAgo(t.lastActiveAt, t.busy, now)}
                                 </span>
                               </div>
                               {hasCustomTitle ? (

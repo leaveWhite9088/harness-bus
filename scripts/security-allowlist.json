@@ -3,6 +3,7 @@
     {
       "package": "picomatch",
       "advisory": "GHSA-fc5q-39xc-vjpf",
+      "advisoryUrl": "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
       "cwe": "CWE-1333",
       "severity": "high",
       "affectedChains": ["picomatch", "fdir", "tinyglobby", "vite", "@vitejs/plugin-react", "@tailwindcss/vite"],

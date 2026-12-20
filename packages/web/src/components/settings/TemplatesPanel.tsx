@@ -136,7 +136,7 @@ export function TemplatesPanel() {
                     {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}
                     {r.source && r.source !== 'builtin' ? (
                       <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">
-                        {isWorkspace ? '项目级只读' : r.source}
+                        {isWorkspace ? '项目级只读' : r.source === 'user' ? '自定义' : r.source}
                       </span>
                     ) : null}
                   </div>

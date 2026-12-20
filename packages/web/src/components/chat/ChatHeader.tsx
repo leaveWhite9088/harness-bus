@@ -9,10 +9,6 @@ import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries'
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
 import {
-  ISOLATION_TONE_CLASSES,
-  comparisonPeers,
-  formatIsolationBadge,
-  sameRoom,
   threadDisplayName,
   threadEffort,
   threadHasCustomTitle,
@@ -20,6 +16,12 @@ import {
   threadLlm,
   took,
 } from '@/lib/format';
+import {
+  ISOLATION_TONE_CLASSES,
+  comparisonPeers,
+  formatIsolationBadge,
+  sameRoom,
+} from '@/lib/worktree-ui';
 import type { ThreadAbsorbResponse, ThreadDiscardResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
@@ -35,6 +37,7 @@ export function ChatHeader() {
   const setDrawer = useUi((s) => s.setDrawer);
   const [startingKey, setStartingKey] = useState<string | null>(null);
   const [clearingKey, setClearingKey] = useState<string | null>(null);
+  const [recoveringKey, setRecoveringKey] = useState<string | null>(null);
   const [isoActs, setIsoActs] = useState<Record<string, 'absorb' | 'discard'>>({});
   const isoInFlight = useRef<Set<string>>(new Set());
   const [diffDialog, setDiffDialog] = useState<{ current: ThreadItem; peer?: ThreadItem } | null>(null);
@@ -58,12 +61,20 @@ export function ChatHeader() {
 
   const starting = startingKey === thread.key;
   const clearingQueue = clearingKey === thread.key;
+  const recovering = recoveringKey === thread.key;
 
   const llm = threadLlm(thread, catalog, providerName);
   const effort = threadEffort(thread);
   const waitingCount = thread.waiting ?? 0;
 
   const retryInfo = thread.busy ? (live?.upstreamRetry ?? thread.activity?.upstreamRetry ?? null) : null;
+  const stateTone = creating
+    ? 'text-muted'
+    : thread.providerDetached || thread.unstable || (thread.busy && retryInfo)
+      ? 'text-warn'
+      : !thread.busy && !thread.interrupted && thread.lastError
+        ? 'text-danger'
+        : 'text-muted';
   const state = creating
     ? '正在重置上下文…'
     : thread.providerDetached
@@ -100,7 +111,7 @@ export function ChatHeader() {
 
   const clearQueue = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/queue/clear`).then(() => undefined), setClearingKey, '已清空排队任务');
   const retry = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/start`).then(() => undefined), setStartingKey);
-  const recover = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/recover`).then(() => undefined));
+  const recover = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/recover`).then(() => undefined), setRecoveringKey);
 
   const isoBadge = formatIsolationBadge(thread.isolation);
   const isoActing = isoActs[thread.key] ?? null;
@@ -174,7 +185,12 @@ export function ChatHeader() {
         tornDown = Boolean(res.tornDown);
         const suffix = [res.dependencyNotice, res.warnings?.[0]].filter(Boolean).join('；');
         if (tornDown) {
-          setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
+          setDiffDialog((cur) => {
+            if (!cur) return null;
+            if (cur.current.key === key) return null;
+            if (cur.peer?.key === key) return { current: cur.current };
+            return cur;
+          });
           if (!res.changed) toast(suffix ? `隔离房间无净改动，已自动拆房（${suffix}）` : '隔离房间无净改动，已自动拆除房间');
           else toast(suffix ? `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房（${suffix}）` : `已收编 ${res.diff?.changedFiles ?? 0} 个文件回主目录并拆房`);
         } else {
@@ -228,7 +244,12 @@ export function ChatHeader() {
     try {
       const res = await api<ThreadDiscardResponse>('POST', `/api/threads/${enc(key)}/discard`, {});
       done = true;
-      setDiffDialog((cur) => (cur?.current.key === key || cur?.peer?.key === key ? null : cur));
+      setDiffDialog((cur) => {
+        if (!cur) return null;
+        if (cur.current.key === key) return null;
+        if (cur.peer?.key === key) return { current: cur.current };
+        return cur;
+      });
       toast(res.warnings?.length ? `已放弃并拆除隔离房间（${res.warnings[0]}）` : '已放弃并拆除隔离房间');
       return true;
     } catch (e) {
@@ -271,20 +292,21 @@ export function ChatHeader() {
   const saveRename = async (e?: FormEvent) => {
     e?.preventDefault();
     if (renaming) return;
+    const targetKey = thread.key;
     const trimmed = titleDraft.trim().slice(0, 80);
     const current = (thread.title ?? '').trim();
     if (trimmed === current) {
-      setEditingKey(null);
+      setEditingKey((cur) => (cur === targetKey ? null : cur));
       return;
     }
     setRenaming(true);
     try {
-      await api('PATCH', `/api/threads/${enc(thread.key)}`, { title: trimmed || null });
+      await api('PATCH', `/api/threads/${enc(targetKey)}`, { title: trimmed || null });
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['threads'] }),
         qc.invalidateQueries({ queryKey: ['stats'] }),
       ]);
-      setEditingKey(null);
+      setEditingKey((cur) => (cur === targetKey ? null : cur));
       toast(trimmed ? '已更新会话标题' : '已恢复显示程序标识');
     } catch (err) {
       toast((err as Error).message);
@@ -310,6 +332,10 @@ export function ChatHeader() {
                 disabled={renaming}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                    if (e.key === 'Enter') e.preventDefault();
+                    return;
+                  }
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     cancelRename();
@@ -393,7 +419,7 @@ export function ChatHeader() {
         <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
           <ContextRing c={thread.context} />
           <span
-            className={`inline-flex max-w-[340px] min-w-0 items-center max-[620px]:max-w-[220px] gap-1.5 text-[12.5px] ${thread.providerDetached || retryInfo ? 'text-warn' : 'text-muted'}`}
+            className={cn('inline-flex max-w-[340px] min-w-0 items-center max-[620px]:max-w-[220px] gap-1.5 text-[12.5px]', stateTone)}
             title={retryInfo?.message ?? thread.lastError ?? state}
           >
             {creating || starting ? <Spinner /> : null}
@@ -409,7 +435,12 @@ export function ChatHeader() {
               清空排队（{waitingCount}）
             </Button>
           ) : null}
-          {thread.unstable ? <Button onClick={() => void recover()}>恢复</Button> : null}
+          {thread.unstable ? (
+            <Button size="sm" disabled={recovering} onClick={() => void recover()}>
+              {recovering ? <Spinner /> : null}
+              {recovering ? '恢复中…' : '恢复'}
+            </Button>
+          ) : null}
           {!thread.busy && thread.lastError ? (
             <Button size="sm" disabled={starting} onClick={() => void retry()}>
               重试启动

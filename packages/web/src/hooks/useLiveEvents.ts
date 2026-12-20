@@ -16,7 +16,7 @@ export function useLiveEvents() {
 
   useEffect(() => {
     let disposed = false;
-    let openedOnce = false;
+    let connectedOnce = false;
     let backoffMs = 1000;
     let es: EventSource | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -37,6 +37,20 @@ export function useLiveEvents() {
       }, wait);
     };
 
+    const markDaemonConnected = (payload: Omit<LiveEvent, 'name'>, forceReconnectNotice: boolean) => {
+      backoffMs = 1000;
+      const wasConnectedBefore = connectedOnce;
+      connectedOnce = true;
+      setConn('on');
+      if (forceReconnectNotice || wasConnectedBefore) {
+        clearActivity();
+        refreshAll();
+        emitLive({ name: 'reconnected', ...payload });
+      } else if (qc.getQueryState(['threads'])?.status === 'error') {
+        refreshThreads();
+      }
+    };
+
     const connect = () => {
       if (disposed) return;
       es?.close();
@@ -46,16 +60,6 @@ export function useLiveEvents() {
       source.onopen = () => {
         if (disposed || es !== source) return;
         backoffMs = 1000;
-        setConn('on');
-        const threadsErrored = qc.getQueryState(['threads'])?.status === 'error';
-        if (openedOnce) {
-          clearActivity();
-          refreshAll();
-          emitLive({ name: 'reconnected' });
-        } else if (threadsErrored) {
-          refreshThreads();
-        }
-        openedOnce = true;
       };
 
       source.onerror = () => {
@@ -83,12 +87,17 @@ export function useLiveEvents() {
             clearActivity();
             return;
           }
-          if (name === 'reconnected') {
-            setConn('on');
-            clearActivity();
-            refreshAll();
-            emitLive({ name: 'reconnected', ...payload });
+          if (name === 'daemon.connected') {
+            markDaemonConnected(payload, false);
             return;
+          }
+          if (name === 'reconnected') {
+            markDaemonConnected(payload, true);
+            return;
+          }
+          if (useUi.getState().conn !== 'on') {
+            connectedOnce = true;
+            setConn('on');
           }
           const key = payload.thread ?? payload.agent;
           if (ACTIVITY_EVENTS.has(name)) {
@@ -97,7 +106,7 @@ export function useLiveEvents() {
               if (STOP_EVENTS.has(name)) setActivity(key, null);
               else if (name === 'job.running') setActivity(key, { startedAt: Date.now(), upstreamRetry: null });
               else if (name === 'job.started' && payload.queued) {
-                // Queued jobs do not start active timing until job.running arrives.
+                // Queued jobs wait for job.running before starting active timing.
               } else if (name === 'progress') {
                 const startedAt = cur?.startedAt ?? Date.now() - (payload.elapsedMs ?? 0);
                 const nextRetry = payload.upstreamRetry ?? null;

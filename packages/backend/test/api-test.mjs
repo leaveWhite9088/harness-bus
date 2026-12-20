@@ -1,9 +1,11 @@
 import http from 'node:http';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { evaluateAuditVulnerabilities, redactSecret, scanTextForSecrets } from '../../../scripts/check-security.mjs';
+import { parseAuditArgs } from '../../../scripts/audit-upstream.mjs';
 
 const SERVER_BIN = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
 const HBUS_BIN = fileURLToPath(new URL('../../agentd/cli/hbus.mjs', import.meta.url));
@@ -85,7 +87,13 @@ try {
     check('Host: gateway:8787 is rejected by default (403)', gatewayHost === 403, String(gatewayHost));
 
     const badOrigin = await api('POST', '/api/threads', { cwd: wsRoot, topic: 'csrf' }, { origin: 'https://evil.example.com' });
-    check('cross-site POST is refused', badOrigin.status === 403);
+    const badGetOrigin = await fetch(BASE + '/api/health', { headers: { origin: 'https://evil.example.com' } });
+    const badHeadOrigin = await fetch(BASE + '/api/health', { method: 'HEAD', headers: { origin: 'https://evil.example.com' } });
+    check(
+      'cross-site Origin is refused on both POST and GET/HEAD /api/* routes (403)',
+      badOrigin.status === 403 && badGetOrigin.status === 403 && badHeadOrigin.status === 403,
+      `${badOrigin.status}/${badGetOrigin.status}/${badHeadOrigin.status}`,
+    );
 
     const guardCases = [
       ['POST without X-Harness-Bus: 1 is refused (403)', '/api/threads', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cwd: wsRoot, topic: 'no-header' }) }, 403],
@@ -296,8 +304,39 @@ try {
 
     const ac = new AbortController();
     const sse = await fetch(BASE + '/api/events', { signal: ac.signal });
-    check('GET /api/events opens an SSE event stream', sse.status === 200 && /event-stream/.test(sse.headers.get('content-type')));
+    const sseReader = sse.body?.getReader();
+    const sseDec = new TextDecoder();
+    let sseUpChunk = '';
+    const deadlineUp = Date.now() + 4000;
+    while (sseReader && !sseUpChunk.includes('event: daemon.connected') && Date.now() < deadlineUp) {
+      const next = await Promise.race([
+        sseReader.read(),
+        new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), Math.max(50, deadlineUp - Date.now()))),
+      ]);
+      if (next.timeout || next.done) break;
+      sseUpChunk += sseDec.decode(next.value, { stream: true });
+    }
+    check(
+      'GET /api/events opens SSE with x-accel-buffering: no and emits daemon.connected when daemon is up',
+      sse.status === 200 &&
+        /event-stream/.test(sse.headers.get('content-type') ?? '') &&
+        sse.headers.get('x-accel-buffering') === 'no' &&
+        sseUpChunk.includes('event: daemon.connected'),
+      `${sse.status} ${sse.headers.get('x-accel-buffering')} ${sseUpChunk.slice(0, 80).replace(/\n/g, '\\n')}`,
+    );
     ac.abort();
+
+    if (process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0) {
+      const unreadableAsset = join(fakeDist, 'assets', 'unreadable.js');
+      writeFileSync(unreadableAsset, 'console.log(1);\n', 'utf8');
+      chmodSync(unreadableAsset, 0o000);
+      try {
+        const res500 = await fetch(BASE + '/assets/unreadable.js');
+        check('unexpected static-file read failure returns 500 instead of 400', res500.status === 500, String(res500.status));
+      } finally {
+        chmodSync(unreadableAsset, 0o644);
+      }
+    }
 
     const rolesRes = await api('GET', '/api/roles');
     check('GET /api/roles returns built-in roles', rolesRes.status === 200 && rolesRes.body.roles.some((r) => r.id === 'reviewer'));
@@ -606,6 +645,81 @@ try {
       });
     }
   }, 'inherit');
+
+  // Security allowlist advisory matching, redacted secret reporting, and repeated --cli audit flags
+  const allowlist = [
+    {
+      package: 'picomatch',
+      advisory: 'GHSA-fc5q-39xc-vjpf',
+      affectedChains: ['picomatch', 'fdir', 'tinyglobby', 'vite', '@tailwindcss/vite'],
+      reviewBy: '2027-03-01',
+    },
+  ];
+  const onlyAllowlisted = evaluateAuditVulnerabilities(
+    {
+      picomatch: { name: 'picomatch', severity: 'high', via: [{ name: 'picomatch', severity: 'high', url: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf' }] },
+      tinyglobby: { name: 'tinyglobby', severity: 'high', via: ['picomatch'] },
+      vite: { name: 'vite', severity: 'high', via: ['tinyglobby'] },
+    },
+    allowlist,
+    '2026-12-20',
+  );
+  const newViteCve = evaluateAuditVulnerabilities(
+    {
+      picomatch: { name: 'picomatch', severity: 'high', via: [{ name: 'picomatch', severity: 'high', url: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf' }] },
+      tinyglobby: { name: 'tinyglobby', severity: 'high', via: ['picomatch'] },
+      vite: {
+        name: 'vite',
+        severity: 'high',
+        via: ['tinyglobby', { name: 'vite', severity: 'high', url: 'https://github.com/advisories/GHSA-9999-aaaa-bbbb' }],
+      },
+    },
+    allowlist,
+    '2026-12-20',
+  );
+  const expiredAllowlist = evaluateAuditVulnerabilities(
+    {
+      picomatch: { name: 'picomatch', severity: 'high', via: [{ name: 'picomatch', severity: 'high', url: 'https://github.com/advisories/GHSA-fc5q-39xc-vjpf' }] },
+    },
+    allowlist,
+    '2027-04-01',
+  );
+  const noViaVuln = evaluateAuditVulnerabilities(
+    { vite: { name: 'vite', severity: 'high', via: [] } },
+    allowlist,
+    '2026-12-20',
+  );
+  check(
+    'SEC-06 allowlist matches exact advisories/chains and rejects new CVEs on allowlisted packages, expired entries, and missing via',
+    onlyAllowlisted.unhandled.length === 0 &&
+      onlyAllowlisted.covered.length === 3 &&
+      newViteCve.unhandled.length === 1 &&
+      newViteCve.unhandled[0].name === 'vite' &&
+      newViteCve.unhandled[0].reasons.some((r) => r.includes('GHSA-9999-AAAA-BBBB')) &&
+      expiredAllowlist.unhandled.length === 1 &&
+      noViaVuln.unhandled.length === 1,
+    JSON.stringify({ onlyAllowlisted: onlyAllowlisted.unhandled, newViteCve: newViteCve.unhandled, expired: expiredAllowlist.unhandled.length }),
+  );
+
+  const syntheticLeak = ['sk', 'live', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('-');
+  const leakHits = scanTextForSecrets(`const k = "${syntheticLeak}";\n`, { scope: 'workspace', file: 'demo.js' });
+  check(
+    'SEC-05 secret scanner pinpoints scope/rule/file/line and redacts the secret value',
+    leakHits.length === 1 &&
+      leakHits[0].scope === 'workspace' &&
+      leakHits[0].file === 'demo.js' &&
+      leakHits[0].line === 1 &&
+      !leakHits[0].redacted.includes('ABCDEFGHIJKLMNOPQRSTUVWXYZ') &&
+      redactSecret(syntheticLeak) === 'sk-***[REDACTED]',
+    JSON.stringify(leakHits),
+  );
+
+  const parsedAudit = parseAuditArgs(['--cli', 'codex', '--cli', 'claude,pi', '--type=dsh', '--offline']);
+  check(
+    'audit-upstream parseAuditArgs accumulates repeated --cli/--type flags instead of overwriting',
+    parsedAudit.online === false && JSON.stringify(parsedAudit.types) === JSON.stringify(['codex', 'claude', 'pi', 'dsh']),
+    JSON.stringify(parsedAudit),
+  );
 } finally {
   rmSync(wsRoot, { recursive: true, force: true });
   rmSync(fakeDist, { recursive: true, force: true });

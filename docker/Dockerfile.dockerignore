@@ -2,9 +2,14 @@
 .github
 node_modules
 packages/*/node_modules
+packages/*/test
 packages/web/dist
 packages/agentd/data
+dist-pkg
+site
+*.tgz
 logs
+report.md
 reports
 .env
 .env.*

@@ -63,13 +63,14 @@ async function readBody(req) {
 function guard(req, res, pathname) {
   if (!LOCAL_HOST.test(req.headers.host ?? '')) throw new HttpError(403, 'host not allowed');
   const origin = req.headers.origin;
+  const isApiPath = pathname === '/api' || pathname.startsWith('/api/');
   const isAllowedOrigin = Boolean(origin && ALLOWED_ORIGIN && origin === ALLOWED_ORIGIN);
   if (isAllowedOrigin) {
     res.setHeader('access-control-allow-origin', ALLOWED_ORIGIN);
     res.setHeader('access-control-allow-methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('access-control-allow-headers', 'content-type, x-harness-bus');
     res.setHeader('vary', 'Origin');
-  } else if (origin && req.method !== 'GET' && req.method !== 'HEAD') {
+  } else if (origin && (isApiPath || (req.method !== 'GET' && req.method !== 'HEAD'))) {
     let o;
     try {
       o = new URL(origin);
@@ -80,7 +81,7 @@ function guard(req, res, pathname) {
   }
 
   const secFetchSite = String(req.headers['sec-fetch-site'] ?? '').trim().toLowerCase();
-  if ((pathname === '/api' || pathname.startsWith('/api/')) && secFetchSite === 'cross-site' && !isAllowedOrigin) {
+  if (isApiPath && secFetchSite === 'cross-site' && !isAllowedOrigin) {
     throw new HttpError(403, 'cross-site API request blocked');
   }
 
@@ -191,7 +192,7 @@ function writeSse(entry, frame) {
 
 onLive((name, payload) => {
   if (!sseClients.size) return;
-  const frame = `event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`;
+  const frame = `event: ${name}\ndata: ${JSON.stringify(payload ?? {})}\n\n`;
   for (const entry of [...sseClients]) writeSse(entry, frame);
 });
 
@@ -201,6 +202,7 @@ async function events(req, res) {
     'content-type': 'text/event-stream',
     'cache-control': 'no-store',
     connection: 'keep-alive',
+    'x-accel-buffering': 'no',
   });
   let cleaned = false;
   let ping = null;
@@ -222,6 +224,9 @@ async function events(req, res) {
   writeSse(entry, 'retry: 2000\n\n');
   try {
     await call('hello');
+    if (!cleaned) {
+      writeSse(entry, `event: daemon.connected\ndata: ${JSON.stringify({ ts: new Date().toISOString() })}\n\n`);
+    }
   } catch {
     if (!cleaned) {
       writeSse(entry, `event: daemon.disconnected\ndata: ${JSON.stringify({ ts: new Date().toISOString() })}\n\n`);
@@ -303,7 +308,7 @@ function tryServeStatic(pathname, res, headOnly = false) {
     content = readFileSync(target);
   } catch (err) {
     if (err?.code === 'ENOENT') return sendNotFound(res, headOnly);
-    throw err;
+    throw new HttpError(500, 'failed to read static asset');
   }
   res.writeHead(200, {
     'content-type': MIME[extname(target).toLowerCase()] || 'application/octet-stream',

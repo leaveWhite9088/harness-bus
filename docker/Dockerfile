@@ -40,13 +40,14 @@ COPY packages/backend/ packages/backend/
 COPY --from=web-builder /build/packages/web/dist/ packages/web/dist/
 
 # Wire workspace symlinks (runtime packages have zero external npm dependencies) and prepare data dir
-RUN mkdir -p /app/node_modules/@harness-bus /data /run/speclock && \
+RUN apk add --no-cache git && \
+    mkdir -p /app/node_modules/@harness-bus /data /run/harness-bus && \
     ln -s /app/packages/catalog /app/node_modules/@harness-bus/catalog && \
     ln -s /app/packages/drivers /app/node_modules/@harness-bus/drivers && \
     ln -s /app/packages/preflight /app/node_modules/@harness-bus/preflight && \
     ln -s /app/packages/agentd /app/node_modules/@harness-bus/agentd && \
     ln -s /app/packages/backend /app/node_modules/@harness-bus/backend && \
-    chown -R node:node /app /data /run/speclock
+    chown -R node:node /app /data /run/harness-bus
 
 USER node
 EXPOSE 8787

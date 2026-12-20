@@ -3,11 +3,13 @@ import { useClock } from '@/hooks/useClock';
 import { useUi } from '@/store';
 
 export function useActivity(key: string | undefined) {
+  const conn = useUi((s) => s.conn);
   const stored = useUi((s) => (key ? s.activity[key] : undefined));
   const { data } = useThreadsQuery();
-  const row = key ? data?.threads.find((t) => t.key === key)?.activity : null;
-  const startedAt = stored?.startedAt ?? row?.startedAt;
-  const quietSince = row?.quietSince ?? null;
+  const offline = conn === 'off';
+  const row = offline ? null : (key ? data?.threads.find((t) => t.key === key)?.activity : null);
+  const startedAt = offline ? null : (stored?.startedAt ?? row?.startedAt);
+  const quietSince = offline ? null : (row?.quietSince ?? null);
   const on = startedAt != null;
   const now = useClock(on);
   if (startedAt == null) return null;

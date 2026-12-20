@@ -49,7 +49,7 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="relative flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-side max-[620px]:max-h-[34vh]">
+    <aside className="relative flex min-h-0 min-w-0 flex-col overflow-hidden border-r border-line bg-side max-[620px]:max-h-[34dvh] max-[620px]:border-r-0 max-[620px]:border-b">
       <Resizer
         edge="right"
         label="调整左侧栏宽度"

@@ -12,6 +12,7 @@ export const LIVE_NAMES = [
   'agent.recovered',
   'agent.compacted',
   'progress',
+  'daemon.connected',
   'daemon.disconnected',
   'reconnected',
 ] as const;
@@ -32,9 +33,9 @@ export interface LiveEvent {
   queued?: boolean;
   ahead?: number;
   jobId?: string;
-  result?: { text?: string; metrics?: { outcome?: string; durationMs?: number } };
+  result?: { text?: string; stopReason?: string; metrics?: { outcome?: string; durationMs?: number; stopReason?: string } };
   error?: string;
-  metrics?: { outcome?: string; durationMs?: number };
+  metrics?: { outcome?: string; durationMs?: number; stopReason?: string };
 }
 
 type Handler = (e: LiveEvent) => void;

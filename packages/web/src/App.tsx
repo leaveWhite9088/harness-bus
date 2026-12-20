@@ -12,7 +12,7 @@ export default function App() {
   return (
     <div
       style={{ '--side-w': `${side}px` } as React.CSSProperties}
-      className="grid h-screen grid-cols-[var(--side-w)_minmax(0,1fr)_auto] overflow-hidden max-[900px]:grid-cols-[220px_minmax(0,1fr)] max-[620px]:grid-cols-1 max-[620px]:grid-rows-[auto_minmax(0,1fr)]"
+      className="grid h-dvh grid-cols-[var(--side-w)_minmax(0,1fr)_auto] overflow-hidden max-[900px]:grid-cols-[220px_minmax(0,1fr)] max-[620px]:grid-cols-1 max-[620px]:grid-rows-[auto_minmax(0,1fr)]"
     >
       <Sidebar />
       <main className="bg-graph-paper relative flex min-h-0 min-w-0 flex-col">

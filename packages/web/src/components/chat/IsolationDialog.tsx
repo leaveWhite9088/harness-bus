@@ -5,7 +5,8 @@ import { Button, Empty, IconButton, MiddleTruncate, RetryNotice, Spinner } from 
 import { Select } from '@/components/ui/select';
 import { useUi } from '@/store';
 import { useThreadDiff } from '@/hooks/queries';
-import { ISOLATION_TONE_CLASSES, formatFileBytes, formatIsolationBadge, middleEllipsis, threadDisplayName, threadHasCustomTitle, threadIdLabel } from '@/lib/format';
+import { formatFileBytes, middleEllipsis, threadDisplayName, threadHasCustomTitle, threadIdLabel } from '@/lib/format';
+import { ISOLATION_TONE_CLASSES, formatIsolationBadge } from '@/lib/worktree-ui';
 import type { ThreadItem } from '@/lib/types';
 import { cn } from '@/lib/utils';
 

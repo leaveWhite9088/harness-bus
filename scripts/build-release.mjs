@@ -25,9 +25,18 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(join(OUT, 'bin'), { recursive: true });
 mkdirSync(join(OUT, 'packages'), { recursive: true });
 
-const SKIP = new Set(['node_modules', 'test', 'data', '.DS_Store']);
-const filterCopy = (src) => !SKIP.has(basename(src));
-for (const pkg of ['catalog', 'drivers', 'preflight', 'agentd', 'backend']) {
+const SKIP = new Set(['node_modules', 'test', 'data', '.DS_Store', '.gitignore']);
+const SKIP_REL = new Set([
+  'packages/agentd/scripts/run-isolated.mjs',
+  'packages/agentd/scripts/run-unit.mjs',
+]);
+const filterCopy = (src) => {
+  if (SKIP.has(basename(src))) return false;
+  const rel = relative(ROOT, src).replace(/\\/g, '/');
+  return !SKIP_REL.has(rel);
+};
+const BUNDLED_PKGS = ['catalog', 'drivers', 'preflight', 'agentd', 'backend'];
+for (const pkg of BUNDLED_PKGS) {
   cpSync(join(ROOT, 'packages', pkg), join(OUT, 'packages', pkg), { recursive: true, filter: filterCopy });
 }
 cpSync(webDist, join(OUT, 'packages', 'web', 'dist'), { recursive: true, filter: filterCopy });
@@ -85,12 +94,18 @@ for (const file of walkMjs(join(OUT, 'packages'))) {
   }
 }
 
-const bundledAgentdPkgPath = join(OUT, 'packages', 'agentd', 'package.json');
-if (existsSync(bundledAgentdPkgPath)) {
-  const apkg = JSON.parse(readFileSync(bundledAgentdPkgPath, 'utf8'));
-  apkg.version = version;
-  delete apkg.dependencies;
-  writeFileSync(bundledAgentdPkgPath, `${JSON.stringify(apkg, null, 2)}\n`, 'utf8');
+for (const pkg of BUNDLED_PKGS) {
+  const pkgPath = join(OUT, 'packages', pkg, 'package.json');
+  if (!existsSync(pkgPath)) continue;
+  const sub = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  sub.version = version;
+  if (sub.dependencies && typeof sub.dependencies === 'object') {
+    for (const dep of Object.keys(sub.dependencies)) {
+      if (dep.startsWith('@harness-bus/')) delete sub.dependencies[dep];
+    }
+    if (Object.keys(sub.dependencies).length === 0) delete sub.dependencies;
+  }
+  writeFileSync(pkgPath, `${JSON.stringify(sub, null, 2)}\n`, 'utf8');
 }
 
 const binEntry = join(OUT, 'bin', 'hbus.mjs');

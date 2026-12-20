@@ -37,6 +37,19 @@ const BUNDLE_REQUIRED_FILES = [
   'SETUP_FOR_AI.md',
   'LICENSE',
 ];
+const BUNDLE_RUNTIME_FILES = [
+  'packages/backend/src/server.mjs',
+  'packages/backend/src/daemon.mjs',
+  'packages/drivers/index.mjs',
+  'packages/preflight/src/index.mjs',
+  'packages/agentd/pi-adapter/acp-adapter.mjs',
+  'packages/agentd/scripts/restart-daemon.mjs',
+];
+const BUNDLE_FORBIDDEN_FILES = [
+  'packages/agentd/scripts/run-isolated.mjs',
+  'packages/agentd/scripts/run-unit.mjs',
+  'packages/agentd/.gitignore',
+];
 
 export function listWorkspaceDirs(root = DEFAULT_ROOT) {
   const pkgsDir = join(root, 'packages');
@@ -170,12 +183,21 @@ export function syncVersions(root = DEFAULT_ROOT, nextVersion, { dryRun = false 
   return { fromVersion, toVersion: nextVersion, changedFiles, dryRun };
 }
 
-export function verifyReleaseBundle(root = DEFAULT_ROOT, expectedVersion) {
+export function verifyReleaseBundle(root = DEFAULT_ROOT, expectedVersion, { requireRuntime = false } = {}) {
   const distDir = join(root, 'dist-pkg');
   const errors = [];
-  for (const rel of BUNDLE_REQUIRED_FILES) {
+  const required = [
+    ...BUNDLE_REQUIRED_FILES,
+    ...BUNDLE_RUNTIME_FILES.filter((rel) => requireRuntime || existsSync(join(root, rel))),
+  ];
+  for (const rel of required) {
     if (!existsSync(join(distDir, rel))) {
       errors.push(`Missing bundle file: dist-pkg/${rel}`);
+    }
+  }
+  for (const rel of BUNDLE_FORBIDDEN_FILES) {
+    if (existsSync(join(distDir, rel))) {
+      errors.push(`Unexpected dev-only file in bundle: dist-pkg/${rel}`);
     }
   }
   if (errors.length === 0) {
@@ -186,12 +208,43 @@ export function verifyReleaseBundle(root = DEFAULT_ROOT, expectedVersion) {
     if (pkg.version !== expectedVersion) {
       errors.push(`dist-pkg/package.json version mismatch: expected "${expectedVersion}", got "${pkg.version}"`);
     }
-    const agentdPkg = JSON.parse(readFileSync(join(distDir, 'packages', 'agentd', 'package.json'), 'utf8'));
-    if (agentdPkg.version !== expectedVersion) {
-      errors.push(`dist-pkg/packages/agentd/package.json version mismatch: expected "${expectedVersion}", got "${agentdPkg.version}"`);
+    for (const sub of ['catalog', 'drivers', 'preflight', 'agentd', 'backend']) {
+      const subPkgPath = join(distDir, 'packages', sub, 'package.json');
+      if (!existsSync(subPkgPath)) continue;
+      const subPkg = JSON.parse(readFileSync(subPkgPath, 'utf8'));
+      if (subPkg.version !== expectedVersion) {
+        errors.push(`dist-pkg/packages/${sub}/package.json version mismatch: expected "${expectedVersion}", got "${subPkg.version}"`);
+      }
+      const leftover = Object.keys(subPkg.dependencies ?? {}).filter((dep) => dep.startsWith('@harness-bus/'));
+      if (leftover.length > 0) {
+        errors.push(`dist-pkg/packages/${sub}/package.json still lists workspace dependencies: ${leftover.join(', ')}`);
+      }
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+function assertBundleAndSmoke(root, expectedVersion) {
+  const bundle = verifyReleaseBundle(root, expectedVersion, { requireRuntime: true });
+  if (!bundle.ok) {
+    console.error('✗ 发版产物校验失败：');
+    for (const err of bundle.errors) console.error(`  - ${err}`);
+    process.exit(1);
+  }
+  const cliEntry = join(root, 'dist-pkg', 'bin', 'hbus.mjs');
+  if (process.platform !== 'win32') {
+    try {
+      accessSync(cliEntry, constants.X_OK);
+    } catch {
+      console.error(`✗ dist-pkg/bin/hbus.mjs 缺少可执行权限: ${cliEntry}`);
+      process.exit(1);
+    }
+  }
+  const smoke = spawnSync(process.execPath, [cliEntry, '--version'], { cwd: root, encoding: 'utf8' });
+  if (smoke.status !== 0 || !String(smoke.stdout ?? '').includes(expectedVersion)) {
+    console.error(`✗ dist-pkg CLI 冒烟校验失败 (exit=${smoke.status ?? 1}): ${(smoke.stderr || smoke.stdout || '').trim()}`);
+    process.exit(1);
+  }
 }
 
 export function buildTagNotesTemplate(version, commits = [], { cliSummary = null } = {}) {
@@ -321,26 +374,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
   if (cmd === 'verify-bundle') {
     const expectedVersion = positionals[1] || JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
-    const bundle = verifyReleaseBundle(root, expectedVersion);
-    if (!bundle.ok) {
-      console.error('✗ 发版产物校验失败：');
-      for (const err of bundle.errors) console.error(`  - ${err}`);
-      process.exit(1);
-    }
-    const cliEntry = join(root, 'dist-pkg', 'bin', 'hbus.mjs');
-    if (process.platform !== 'win32') {
-      try {
-        accessSync(cliEntry, constants.X_OK);
-      } catch {
-        console.error(`✗ dist-pkg/bin/hbus.mjs 缺少可执行权限: ${cliEntry}`);
-        process.exit(1);
-      }
-    }
-    const smoke = spawnSync(process.execPath, [cliEntry, '--version'], { cwd: root, encoding: 'utf8' });
-    if (smoke.status !== 0 || !String(smoke.stdout ?? '').includes(expectedVersion)) {
-      console.error(`✗ dist-pkg CLI 冒烟校验失败 (exit=${smoke.status ?? 1}): ${(smoke.stderr || smoke.stdout || '').trim()}`);
-      process.exit(1);
-    }
+    assertBundleAndSmoke(root, expectedVersion);
     console.log(`✓ dist-pkg 产物与 CLI 冒烟校验通过 (${PACKAGE_NAME}@${expectedVersion})`);
     return;
   }
@@ -467,23 +501,17 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
 
     if (!flags['skip-gates']) {
       const gates = [
-        ['[1/5] 本地安全扫描与核心单测 (npm run check)', ['run', 'check']],
-        ['[2/5] 前端类型检查', ['run', 'typecheck', '-w', '@harness-bus/web']],
-        ['[3/5] 前端核心单元测试', ['test', '-w', '@harness-bus/web']],
-        ['[4/5] 后端接口测试', ['test', '-w', '@harness-bus/backend']],
-        ['[5/5] 独立发版包构建与产物校验', ['run', 'release:build']],
+        ['[1/4] 本地安全扫描、核心单测与前端类型检查 (npm run check)', ['run', 'check']],
+        ['[2/4] 前端核心单元测试', ['test', '-w', '@harness-bus/web']],
+        ['[3/4] 后端接口测试', ['test', '-w', '@harness-bus/backend']],
+        ['[4/4] 独立发版包构建与产物校验', ['run', 'release:build']],
       ];
       for (const [label, args] of gates) {
         console.log(`\n=== ${label} ===`);
         runNpm(root, args);
       }
-      const bundle = verifyReleaseBundle(root, targetVersion);
-      if (!bundle.ok) {
-        console.error('✗ 发版产物校验失败：');
-        for (const err of bundle.errors) console.error(`  - ${err}`);
-        process.exit(1);
-      }
-      console.log(`✓ dist-pkg 产物校验通过 (${PACKAGE_NAME}@${targetVersion})`);
+      assertBundleAndSmoke(root, targetVersion);
+      console.log(`✓ dist-pkg 产物与 CLI 冒烟校验通过 (${PACKAGE_NAME}@${targetVersion})`);
     }
 
     if (wantCommit) {

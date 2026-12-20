@@ -29,6 +29,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const providers = useProviders().data?.providers ?? [];
 
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [titleDraft, setTitleDraft] = useState<{ base: string; value: string } | null>(null);
   const [savingTitle, setSavingTitle] = useState(false);
   const busy = Boolean(t.busy || (t.waiting ?? 0) > 0);
@@ -172,6 +173,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   };
 
   const remove = async () => {
+    if (deleting) return;
     const activeIso = Boolean(t.isolation?.mode === 'worktree' && t.isolation.state !== 'removed');
     const changedFiles = t.isolation?.lastDiff?.changedFiles ?? 0;
     const skippedLarge = t.isolation?.lastDiff?.skippedLargeFiles?.length ?? 0;
@@ -197,6 +199,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     ) {
       return;
     }
+    setDeleting(true);
     try {
       await api('DELETE', `/api/threads/${enc(t.key)}${hasUnabsorbed ? '?force=1' : ''}`);
       draft.clear();
@@ -229,6 +232,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
         return;
       }
       toast(msg);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -243,6 +248,16 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
               maxLength={80}
               disabled={savingTitle}
               onChange={(e) => setTitleDraft({ base: savedTitle, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+                  if (e.key === 'Enter') e.preventDefault();
+                  return;
+                }
+                if (e.key === 'Escape' && titleDirty) {
+                  e.preventDefault();
+                  setTitleDraft(null);
+                }
+              }}
               placeholder={`留空则显示 ${idLabel}`}
               className="field h-8 min-w-0 flex-1 px-2.5 text-[12.5px] text-ink"
             />
@@ -309,7 +324,6 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
           effort={{
             value: v.effort,
             onChange: (x) => draft.set({ effort: x }),
-            disabled: lazy && modelEffort.isFetching,
             loading: lazy && modelEffort.isFetching,
             onOpen: lazy
               ? () => {
@@ -353,8 +367,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             {resetting ? <Spinner /> : null}
             {resetting ? '重置中…' : '重置上下文'}
           </Button>
-          <Button variant="linkDanger" className="ml-auto" onClick={() => void remove()}>
-            删除会话
+          <Button variant="linkDanger" className="ml-auto" disabled={deleting} onClick={() => void remove()}>
+            {deleting ? '删除中…' : '删除会话'}
           </Button>
         </div>
         <p className="m-0 text-[11.5px] leading-relaxed text-muted">

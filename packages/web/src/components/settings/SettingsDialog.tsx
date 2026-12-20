@@ -35,25 +35,27 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
         <RD.Overlay className="fixed inset-0 z-50 bg-backdrop" />
-        <RD.Content className="fixed top-1/2 left-1/2 z-50 grid h-[min(740px,92vh)] w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 grid-cols-[190px_minmax(0,1fr)] overflow-hidden surface p-0 max-[620px]:grid-cols-[120px_minmax(0,1fr)]">
-          <nav className="flex min-h-0 flex-col gap-0.5 border-r border-line bg-side p-3">
-            <RD.Title className="m-0 mb-2 px-2 text-[15px] font-semibold">设置</RD.Title>
-            {SECTIONS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setId(s.id)}
-                className={cn(
-                  'flex items-center gap-2 px-2.5 py-1.5 text-left text-[13px]',
-                  s.id === id ? 'nav-active font-medium' : 'nav-item',
-                )}
-              >
-                <span className="grid shrink-0 place-items-center">{s.icon}</span>
-                {s.label}
-              </button>
-            ))}
-            <div className="mt-auto border-t border-line pt-3">
-              <div className="mb-1.5 px-1 text-[11px] font-medium text-muted">界面外观</div>
+        <RD.Content className="fixed top-1/2 left-1/2 z-50 grid h-[min(740px,92dvh)] w-[min(960px,94vw)] -translate-x-1/2 -translate-y-1/2 grid-cols-[190px_minmax(0,1fr)] overflow-hidden surface p-0 max-[620px]:grid-cols-1 max-[620px]:grid-rows-[auto_minmax(0,1fr)]">
+          <nav className="flex min-h-0 flex-col gap-0.5 border-r border-line bg-side p-3 max-[620px]:flex-row max-[620px]:flex-wrap max-[620px]:items-center max-[620px]:gap-2 max-[620px]:border-r-0 max-[620px]:border-b max-[620px]:px-3.5 max-[620px]:py-2.5">
+            <RD.Title className="m-0 mb-2 px-2 text-[15px] font-semibold max-[620px]:mb-0 max-[620px]:px-0">设置</RD.Title>
+            <div className="flex flex-col gap-0.5 max-[620px]:flex-row max-[620px]:items-center max-[620px]:gap-1">
+              {SECTIONS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setId(s.id)}
+                  className={cn(
+                    'flex items-center gap-2 px-2.5 py-1.5 text-left text-[13px] max-[620px]:px-2 max-[620px]:py-1 max-[620px]:text-[12.5px]',
+                    s.id === id ? 'nav-active font-medium' : 'nav-item',
+                  )}
+                >
+                  <span className="grid shrink-0 place-items-center">{s.icon}</span>
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <div className="mt-auto border-t border-line pt-3 max-[620px]:mt-0 max-[620px]:ml-auto max-[620px]:border-t-0 max-[620px]:pt-0">
+              <div className="mb-1.5 px-1 text-[11px] font-medium text-muted max-[620px]:sr-only">界面外观</div>
               <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="界面外观">
                 {THEME_OPTIONS.map((opt) => {
                   const active = theme === opt.value;
@@ -65,7 +67,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       aria-checked={active}
                       onClick={() => setTheme(opt.value)}
                       className={cn(
-                        'flex flex-col items-center justify-center gap-1 py-1.5 text-[11px]',
+                        'flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] max-[620px]:flex-row max-[620px]:px-2 max-[620px]:py-1',
                         active ? 'nav-active font-medium' : 'nav-item',
                       )}
                     >

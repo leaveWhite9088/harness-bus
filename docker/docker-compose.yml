@@ -2,22 +2,22 @@ name: harness-bus
 
 services:
   agentd:
-    # tini as PID 1 reaps orphaned children; without it killed process trees linger as zombies
     init: true
+    image: harness-bus:${GIT_SHA:-local}
     build:
       context: ..
       dockerfile: docker/Dockerfile
       args:
         GIT_SHA: ${GIT_SHA:-local}
-    command: ["sh", "-c", "rm -f /run/speclock/agentd.sock && exec node packages/agentd/daemon/agentd.mjs"]
+    command: ["sh", "-c", "rm -f /run/harness-bus/agentd.sock && exec node packages/agentd/daemon/agentd.mjs"]
     environment:
       AGENTD_DATA_DIR: /data
       AGENTD_PORT: ""
-      AGENTD_PIPE: /run/speclock/agentd.sock
+      AGENTD_PIPE: /run/harness-bus/agentd.sock
       AGENTD_IDLE_MIN: "1440"
     volumes:
-      - speclock-data:/data
-      - speclock-sock:/run/speclock
+      - harness-bus-data:/data
+      - harness-bus-sock:/run/harness-bus
     healthcheck:
       test:
         [
@@ -34,6 +34,7 @@ services:
 
   gateway:
     init: true
+    image: harness-bus:${GIT_SHA:-local}
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -44,15 +45,15 @@ services:
       APP_GIT_SHA: ${GIT_SHA:-local}
       AGENTD_DATA_DIR: /data
       AGENTD_PORT: ""
-      AGENTD_PIPE: /run/speclock/agentd.sock
+      AGENTD_PIPE: /run/harness-bus/agentd.sock
       BACKEND_HOST: 0.0.0.0
       BACKEND_PORT: "8787"
       BACKEND_SPAWN_DAEMON: "0"
       BACKEND_ALLOW_GATEWAY_HOST: "1"
       SERVE_WEB_DIST: "1"
     volumes:
-      - speclock-data:/data
-      - speclock-sock:/run/speclock
+      - harness-bus-data:/data
+      - harness-bus-sock:/run/harness-bus
     depends_on:
       agentd:
         condition: service_healthy
@@ -74,7 +75,7 @@ services:
     init: true
     image: nginxinc/nginx-unprivileged:alpine
     ports:
-      - "127.0.0.1:${SPECLOCK_PORT:-8080}:8080"
+      - "127.0.0.1:${HARNESS_BUS_PORT:-8080}:8080"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
@@ -88,5 +89,5 @@ services:
     restart: unless-stopped
 
 volumes:
-  speclock-data:
-  speclock-sock:
+  harness-bus-data:
+  harness-bus-sock:
