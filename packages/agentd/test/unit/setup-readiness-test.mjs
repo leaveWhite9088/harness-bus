@@ -290,7 +290,7 @@ const srv = net.createServer((sock) => {
       } else if (req.op === 'provider.list') {
         reply({ ok: true, result: { providers: [] } });
       } else if (req.op === 'auth.login.status') {
-        reply({ ok: true, result: { attempts: cfg.loginWaiting ? [{ cli: 'codex', status: 'waiting' }] : [] } });
+        reply({ ok: true, result: { attempts: cfg.loginWaiting ? [{ cli: 'codex', state: 'waiting' }] : [] } });
       } else if (req.op === 'thread.orphans') {
         if (cfg.failOrphans) reply({ ok: false, error: 'unknown op: thread.orphans' });
         else reply({ ok: true, result: { orphans: [], pruned: [], errors: [] } });

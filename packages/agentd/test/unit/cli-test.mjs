@@ -170,8 +170,8 @@ console.log('\n=== hbus CLI & skill distributor ===\n');
   );
 
   // Batch 1 #9 & Batch 3 #6: upgrade restarts daemon before running new init and only falls back to installSkills on spawn error
-  const lifecycleSrc = readFileSync(join(ROOT, 'cli', 'lifecycle.mjs'), 'utf8');
-  const upgBlock = lifecycleSrc.slice(lifecycleSrc.indexOf("if (cmd === 'upgrade'"), lifecycleSrc.indexOf("if (cmd === 'uninstall')"));
+  const upgradeSrc = readFileSync(join(ROOT, 'cli', 'upgrade.mjs'), 'utf8');
+  const upgBlock = upgradeSrc.slice(upgradeSrc.indexOf('export async function runUpgradeCli'), upgradeSrc.indexOf('export async function runUninstallCli'));
   const restartIdx = upgBlock.indexOf("winCmdSpec(hbusBin, [...hbusEntryArgs, 'restart'])");
   const initIdx = upgBlock.indexOf('winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs])');
   check(

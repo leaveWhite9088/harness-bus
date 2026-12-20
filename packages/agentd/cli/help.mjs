@@ -90,7 +90,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
   hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
   hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间
-  hbus thread remove <topic|key> [-C <dir>] [--force] [--json]   移除会话（有未收编隔离改动需加 --force）
+  hbus thread remove <topic|key|jobId> [-C <dir>] [--force] [--json]   移除会话（支持传 jobId，有未收编隔离改动需加 --force）
   hbus thread isolation [show|set|reset] [-C <dir>] [选项] [--json]
       查看或配置当前工作区私有隔离选项（存于本机数据目录，绝不写入代码仓库）：
       --symlink-dirs <a,b> | --clear-symlink-dirs  配置共享依赖快捷链接白名单（相对仓库根，如 node_modules；多目录可用引号包裹或重复传参）
@@ -318,7 +318,7 @@ const SUB_HELP = Object.assign(Object.create(null), {
   doctor: `hbus doctor — 本机体检（只读，不派活）
 
 用法:
-  hbus doctor [--json]                  体检守护进程状态、原生 CLI 探测、孤儿工作树与技能安装状态
+  hbus doctor [--cli <cli>] [--json]    体检守护进程、Git 隔离支持、原生 CLI 探测、孤儿工作树与技能状态
   hbus doctor --probe [cli] [--json]    额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）
   hbus doctor --prune-worktrees [--json]  安全清理异常宕机遗留的未登记孤儿隔离工作树（先解绑共享依赖链接，绝不误伤主仓）
 

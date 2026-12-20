@@ -45,7 +45,9 @@ export function readOfflineProviders() {
   }
 }
 
-const log = (...a) => process.stderr.write(`[agentd-client] ${a.join(' ')}\n`);
+const log = (...a) => {
+  if (process.env.AGENTD_DEBUG === '1') process.stderr.write(`[agentd-client] ${a.join(' ')}\n`);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const noop = () => {};
 
@@ -229,7 +231,7 @@ function tryConnect(timeoutMs = 800, endpoint = resolveEndpoint()) {
   });
 }
 
-function spawnDaemon() {
+function spawnDaemon(daemonScript = DAEMON) {
   try { mkdirSync(dirname(LOG), { recursive: true }); } catch {}
   let out = 'ignore';
   try {
@@ -242,7 +244,7 @@ function spawnDaemon() {
   delete env.HARNESS_BUS_MANAGED_TOKEN;
   delete env.HARNESS_BUS_MAX_DEPTH;
   try {
-    const child = spawn(NODE_BIN, [DAEMON], {
+    const child = spawn(NODE_BIN, [daemonScript], {
       detached: true,
       stdio: ['ignore', out, out],
       windowsHide: true,
@@ -256,14 +258,38 @@ function spawnDaemon() {
   }
 }
 
-export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150, endpoint, allowProtocolMismatch = false } = {}) {
+export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 150, endpoint, allowProtocolMismatch = false, daemonPath = DAEMON } = {}) {
   const target = endpoint ?? resolveEndpoint();
   let sock = await tryConnect(800, target);
   if (!sock && spawnOnDemand) {
-    spawnDaemon();
-    for (let i = 0; i < attempts && !sock; i++) {
-      await sleep(delayMs);
-      sock = await tryConnect(800, endpoint ?? resolveEndpoint());
+    let spawnFailure = null;
+    const child = spawnDaemon(daemonPath);
+    const onError = (err) => {
+      spawnFailure = `启动后台守护进程失败 (${err?.message ?? String(err)})`;
+    };
+    const onExit = (code, signal) => {
+      if (code && code !== 0) {
+        spawnFailure = `后台守护进程启动后立即退出 (code ${code})`;
+      } else if (signal) {
+        spawnFailure = `后台守护进程启动后被信号终止 (${signal})`;
+      }
+    };
+    child.once('error', onError);
+    child.once('exit', onExit);
+    try {
+      for (let i = 0; i < attempts && !sock; i++) {
+        await sleep(delayMs);
+        sock = await tryConnect(800, endpoint ?? resolveEndpoint());
+        if (sock) break;
+        if (spawnFailure) {
+          sock = await tryConnect(300, endpoint ?? resolveEndpoint());
+          if (sock) break;
+          throw new Error(`${spawnFailure}；请运行 "hbus logs" 查看后台日志。`);
+        }
+      }
+    } finally {
+      child.off('error', onError);
+      child.off('exit', onExit);
     }
   }
   if (!sock) throw new Error('could not connect to agentd');
@@ -286,10 +312,16 @@ export async function connect({ spawnOnDemand = true, attempts = 40, delayMs = 1
       client.close();
     } catch {
     }
-    throw new Error(
+    const err = new Error(
       `agentd protocol mismatch: daemon=${hello.protocol} client=${PROTOCOL}. ` +
         'Stop the daemon (or let it idle out) and retry.',
     );
+    err.code = 'PROTOCOL_MISMATCH';
+    err.daemonProtocol = hello.protocol;
+    err.clientProtocol = PROTOCOL;
+    err.daemonVersion = hello.version ?? null;
+    err.daemonPid = hello.pid ?? null;
+    throw err;
   }
   return client;
 }

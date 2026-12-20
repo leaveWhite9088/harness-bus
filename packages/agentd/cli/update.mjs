@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atomicWriteText, isManagedCliEnv } from './common.mjs';
+import { atomicWriteText, isManagedCliEnv, winCmdSpec } from './common.mjs';
 
 export const PACKAGE_NAME = '@leavewhite9088/harness-bus';
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -134,10 +134,11 @@ function getCachedUpdateNotice({ currentVersion, dataDir, now = Date.now(), inte
 function fetchViaNpmView(timeoutMs) {
   try {
     const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const r = spawnSync(npmBin, ['view', PACKAGE_NAME, 'version'], {
+    const spec = winCmdSpec(npmBin, ['view', PACKAGE_NAME, 'version']);
+    const r = spawnSync(spec.cmd, spec.args, {
       encoding: 'utf8',
       timeout: Math.max(2000, timeoutMs),
-      shell: process.platform === 'win32',
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
       windowsHide: true,
     });
     if (r.status === 0) {

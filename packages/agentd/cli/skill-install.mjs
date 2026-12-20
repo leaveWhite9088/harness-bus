@@ -96,7 +96,7 @@ function isDetected(t) {
 // drop the hbus-owned files, and remove the directory only when nothing else is left in it.
 function migrateLegacySkill(t, starterNorm, { migrateCustom }) {
   const legacyDir = t.legacy?.skillDir;
-  if (!legacyDir || legacyDir === t.skillDir || !existsSync(legacyDir)) return null;
+  if (!legacyDir || !existsSync(legacyDir) || canonicalSkillPath(legacyDir) === canonicalSkillPath(t.skillDir)) return null;
   const legacyCustom = join(legacyDir, 'references', 'custom.md');
   const legacyCustomText = readTextSafe(legacyCustom);
   const newCustomText = readTextSafe(t.customFile);
@@ -194,7 +194,7 @@ export function installSkills({ homeDir = homedir(), env, onlyTargets = null, al
     rows.push({
       id: t.id,
       label: t.label,
-      present: true,
+      present,
       installed: true,
       action,
       playbooksAction,

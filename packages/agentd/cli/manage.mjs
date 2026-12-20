@@ -1,10 +1,53 @@
 import { existsSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
-import { callerMeta, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
+import { COMMAND_SPECS, callerMeta, findDisallowedSubFlags, parseNumberFlag, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
 import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'cautions', 'dir', 'type', 'cli', 'model', 'isolate']);
+
+const ISOLATION_SET_FLAGS = [
+  'symlink-dirs',
+  'clear-symlink-dirs',
+  'setup',
+  'clear-setup',
+  'cleanup',
+  'clear-cleanup',
+  'hook-timeout',
+  'cooldown-hours',
+  'ttl-days',
+];
+const ISOLATION_WRITE_FLAGS = ['reset', ...ISOLATION_SET_FLAGS];
+
+const THREAD_SUB_FLAGS = {
+  show: new Set(['cwd', 'thread', 'topic']),
+  get: new Set(['cwd', 'thread', 'topic']),
+  update: new Set(['cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort']),
+  edit: new Set(['cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort']),
+  set: new Set(['cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort']),
+  reset: new Set(['cwd', 'thread', 'topic']),
+  new: new Set(['cwd', 'thread', 'topic']),
+  probe: new Set(['cwd', 'thread', 'topic', 'timeout']),
+  recover: new Set(['cwd', 'thread', 'topic']),
+  diff: new Set(['cwd', 'thread', 'topic', 'full']),
+  absorb: new Set(['cwd', 'thread', 'topic']),
+  discard: new Set(['cwd', 'thread', 'topic', 'force']),
+  remove: new Set(['cwd', 'thread', 'topic', 'job', 'jobId', 'force']),
+  isolation: new Set(['cwd', ...ISOLATION_WRITE_FLAGS]),
+  transcript: new Set(['cwd', 'thread', 'topic', 'all', 'limit', 'n', 'tail', 'after']),
+  queue: new Set(['cwd', 'thread', 'topic', 'job', 'jobId']),
+};
+
+const ROLE_SUB_FLAGS = {
+  list: new Set(['cwd']),
+  show: new Set(['cwd', 'id']),
+  get: new Set(['cwd', 'id']),
+  remove: new Set(['cwd', 'id']),
+  rm: new Set(['cwd', 'id']),
+  add: new Set(['cwd', 'id', 'name', 'role', 'cautions', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin']),
+  save: new Set(['cwd', 'id', 'name', 'role', 'cautions', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin']),
+  edit: new Set(['cwd', 'id', 'name', 'role', 'cautions', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin']),
+};
 
 function unquoteScalar(raw) {
   const s = String(raw ?? '').trim();
@@ -69,8 +112,15 @@ async function runThreadCli({ rest, flags, io, print }) {
     return 2;
   };
   if (!sub) {
-    io.out(subHelpText('thread'));
+    const text = subHelpText('thread');
+    print({ ok: true, command: 'thread', subcommands: Object.keys(COMMAND_SPECS.thread.subcommands), help: text }, text);
     return 0;
+  }
+  if (Object.hasOwn(THREAD_SUB_FLAGS, sub)) {
+    const bad = findDisallowedSubFlags(flags, THREAD_SUB_FLAGS[sub]);
+    if (bad.length) {
+      return fail(`子命令 "hbus thread ${sub}" 不支持参数: ${bad.map((k) => `--${k}`).join(', ')}。运行 "hbus thread --help" 查看用法。`);
+    }
   }
   if (sub === 'show' || sub === 'get') {
     if (!target) return fail('请指定要查看的会话主题名或 thread key，例如: hbus thread show api-fix');
@@ -80,6 +130,16 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'update' || sub === 'edit' || sub === 'set') {
     if (!target) return fail('请指定要修改的会话主题名或 thread key，例如: hbus thread update api-fix --native');
+    const conflicts = [
+      [strVal(flags.provider) && (flags.native || flags['clear-provider']), `--provider 与 ${flags.native ? '--native' : '--clear-provider'}`],
+      [flags.title !== undefined && flags['clear-title'], '--title 与 --clear-title'],
+      [flags.role !== undefined && flags['clear-role'], '--role 与 --clear-role'],
+      [flags.model !== undefined && flags['clear-model'], '--model 与 --clear-model'],
+      [flags.effort !== undefined && flags['clear-effort'], '--effort 与 --clear-effort'],
+    ];
+    for (const [hit, pair] of conflicts) {
+      if (hit) return fail(`参数冲突：不能同时指定 ${pair}。`);
+    }
     const patch = { ...targetSpecOf(target, flags), ...callerMeta() };
     let touched = false;
     const setField = (key, clear, val) => {
@@ -121,8 +181,10 @@ async function runThreadCli({ rest, flags, io, print }) {
   }
   if (sub === 'probe') {
     if (!target) return fail('请指定要探活的会话主题名或 thread key。');
-    const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
-    const rpcTimeoutMs = Math.max(900_000, (Number.isFinite(timeoutMs) ? timeoutMs : 0) + 30_000);
+    const parsedTimeout = parseNumberFlag(flags.timeout, '--timeout');
+    if (!parsedTimeout.ok) return fail(parsedTimeout.error);
+    const timeoutMs = parsedTimeout.value !== undefined ? parsedTimeout.value * 1000 : undefined;
+    const rpcTimeoutMs = Math.max(900_000, (timeoutMs ?? 0) + 30_000);
     const res = await withDaemon((c) =>
       c.call('thread.probe', { ...targetSpecOf(target, flags), ...(timeoutMs ? { timeoutMs } : {}), ...callerMeta() }, { timeoutMs: rpcTimeoutMs }),
     );
@@ -167,11 +229,29 @@ async function runThreadCli({ rest, flags, io, print }) {
     return 0;
   }
   if (sub === 'remove') {
-    if (!target) return fail('请指定要移除的会话主题名或 thread key，例如: hbus thread remove api-fix');
+    const explicitJob = strVal(flags.job || flags.jobId).trim();
+    const explicitTopic = strVal(flags.topic).trim();
+    const explicitThread = strVal(flags.thread).trim();
+    const positional = String(rest[1] ?? '').trim();
+    if (explicitJob && (explicitTopic || explicitThread)) {
+      return fail('参数冲突：--job 不能与 --topic 或 --thread 同时使用。');
+    }
+    const label = positional || explicitJob || explicitTopic || explicitThread;
+    if (!label) return fail('请指定要移除的会话主题名、thread key 或 jobId，例如: hbus thread remove api-fix');
+    let removeSpec;
+    if (explicitJob) {
+      removeSpec = { jobId: explicitJob, cwd: resolveCwd(flags) };
+    } else if (explicitTopic && !positional && !explicitThread) {
+      removeSpec = { cwd: resolveCwd(flags), topic: explicitTopic };
+    } else if (explicitThread && !positional) {
+      removeSpec = targetSpecOf(explicitThread, flags);
+    } else {
+      removeSpec = { target: positional, cwd: resolveCwd(flags) };
+    }
     const res = await withDaemon((c) =>
-      c.call('thread.remove', { ...targetSpecOf(target, flags), ...(flags.force ? { force: true } : {}), ...callerMeta() }),
+      c.call('thread.remove', { ...removeSpec, ...(flags.force ? { force: true } : {}), ...callerMeta() }),
     );
-    print(res, `已移除会话: ${res?.removed || target}`);
+    print(res, `已移除会话: ${res?.removed || label}`);
     return 0;
   }
   if (sub === 'isolation') {
@@ -180,10 +260,36 @@ async function runThreadCli({ rest, flags, io, print }) {
       return fail(`未知 thread isolation 操作: ${action}（支持 show / set / reset）`);
     }
     const cwd = resolveCwd(flags);
-    if (action === 'reset' || flags.reset) {
+    if (action === 'show' || action === 'get') {
+      const writePassed = ISOLATION_WRITE_FLAGS.filter((k) => flags[k] !== undefined);
+      if (writePassed.length) {
+        return fail(
+          `子命令 "hbus thread isolation ${action}" 仅用于只读查看，不支持修改参数: ${writePassed.map((k) => `--${k}`).join(', ')}；如需修改请用 "hbus thread isolation set ..." 或重置请用 "hbus thread isolation reset"。`,
+        );
+      }
+      const res = await withDaemon((c) => c.call('thread.isolation', { cwd, ...callerMeta() }));
+      print(res, formatIsolationConfig(res));
+      return 0;
+    }
+    if (action === 'reset') {
+      const setPassed = ISOLATION_SET_FLAGS.filter((k) => flags[k] !== undefined);
+      if (setPassed.length) {
+        return fail(`子命令 "hbus thread isolation reset" 不支持同时传入修改参数: ${setPassed.map((k) => `--${k}`).join(', ')}。`);
+      }
       const res = await withDaemon((c) => c.call('thread.isolation', { cwd, reset: true, ...callerMeta() }));
       print(res, `已重置当前工作区私有隔离配置:\n${formatIsolationConfig(res)}`);
       return 0;
+    }
+    if (flags.reset) {
+      return fail('参数冲突："hbus thread isolation set" 不支持 --reset，重置请运行 "hbus thread isolation reset"。');
+    }
+    const isoConflicts = [
+      [flags['symlink-dirs'] !== undefined && flags['clear-symlink-dirs'], '--symlink-dirs 与 --clear-symlink-dirs'],
+      [flags.setup !== undefined && flags['clear-setup'], '--setup 与 --clear-setup'],
+      [flags.cleanup !== undefined && flags['clear-cleanup'], '--cleanup 与 --clear-cleanup'],
+    ];
+    for (const [hit, pair] of isoConflicts) {
+      if (hit) return fail(`参数冲突：不能同时指定 ${pair}。`);
     }
     const patch = { cwd, ...callerMeta() };
     let hasPatch = false;
@@ -215,45 +321,37 @@ async function runThreadCli({ rest, flags, io, print }) {
       patch.cleanup = String(flags.cleanup);
       hasPatch = true;
     }
-    const parseStrictInt = (raw, flag) => {
-      const text = String(raw ?? '').trim();
-      const val = Number(text);
-      if (!/^\d+$/.test(text) || !Number.isSafeInteger(val) || val <= 0) {
-        return { ok: false, error: `参数 ${flag} 必须为正整数（收到 "${raw}"）` };
-      }
-      return { ok: true, value: val };
-    };
     if (flags['hook-timeout'] !== undefined) {
-      const p = parseStrictInt(flags['hook-timeout'], '--hook-timeout');
+      const p = parseNumberFlag(flags['hook-timeout'], '--hook-timeout', { integer: true });
       if (!p.ok) return fail(p.error);
       patch.hookTimeoutSec = p.value;
       hasPatch = true;
     }
     if (flags['cooldown-hours'] !== undefined) {
-      const p = parseStrictInt(flags['cooldown-hours'], '--cooldown-hours');
+      const p = parseNumberFlag(flags['cooldown-hours'], '--cooldown-hours', { integer: true });
       if (!p.ok) return fail(p.error);
       patch.cooldownHours = p.value;
       hasPatch = true;
     }
     if (flags['ttl-days'] !== undefined) {
-      const p = parseStrictInt(flags['ttl-days'], '--ttl-days');
+      const p = parseNumberFlag(flags['ttl-days'], '--ttl-days', { integer: true });
       if (!p.ok) return fail(p.error);
       patch.ttlDays = p.value;
       hasPatch = true;
     }
-    if (action === 'set' && !hasPatch) {
+    if (!hasPatch) {
       return fail('未指定任何隔离配置项。可用 --symlink-dirs / --setup / --cleanup / --hook-timeout / --cooldown-hours / --ttl-days 或对应 --clear-* 选项。');
     }
-    if (hasPatch) patch.set = true;
+    patch.set = true;
     const res = await withDaemon((c) => c.call('thread.isolation', patch));
     const missingLinks =
-      hasPatch && res?.workspaceRoot && Array.isArray(res?.config?.symlinkDirs)
+      res?.workspaceRoot && Array.isArray(res?.config?.symlinkDirs)
         ? res.config.symlinkDirs.filter((d) => !existsSync(resolve(res.workspaceRoot, d)))
         : [];
     const missingNote = missingLinks.length
       ? `\n提示: 以下快捷链接目录当前在主目录中尚未存在（建房时将自动跳过）: ${missingLinks.join(', ')}`
       : '';
-    print(res, `${hasPatch ? `已保存当前工作区私有隔离配置:\n${formatIsolationConfig(res)}` : formatIsolationConfig(res)}${missingNote}`);
+    print(res, `已保存当前工作区私有隔离配置:\n${formatIsolationConfig(res)}${missingNote}`);
     return 0;
   }
   if (sub === 'transcript') {
@@ -261,14 +359,20 @@ async function runThreadCli({ rest, flags, io, print }) {
     if (flags.all && flags.tail) {
       return fail('参数冲突：--all 不能与 --tail 同时使用。');
     }
-    const afterSeq = flags.after !== undefined ? Number(flags.after) : undefined;
+    const parsedAfter = parseNumberFlag(flags.after, '--after', { integer: true, allowZero: true });
+    if (!parsedAfter.ok) return fail(parsedAfter.error);
+    const parsedLimit = parseNumberFlag(flags.limit, '--limit', { integer: true });
+    if (!parsedLimit.ok) return fail(parsedLimit.error);
+    const parsedN = parseNumberFlag(flags.n, '-n', { integer: true });
+    if (!parsedN.ok) return fail(parsedN.error);
+    const afterSeq = parsedAfter.value;
     const baseSpec = { ...targetSpecOf(target, flags), ...callerMeta() };
     let res;
     if (flags.all) {
       res = await withDaemon(async (c) => {
         const PAGE_LIMIT = 1000;
         const MAX_PAGES = 200;
-        let cursor = Number.isFinite(afterSeq) && afterSeq > 0 ? afterSeq : 0;
+        let cursor = afterSeq !== undefined && afterSeq > 0 ? afterSeq : 0;
         const entries = [];
         let lastPage = null;
         for (let pageNo = 0; pageNo < MAX_PAGES; pageNo += 1) {
@@ -291,13 +395,13 @@ async function runThreadCli({ rest, flags, io, print }) {
         };
       });
     } else {
-      const limit = flags.limit || flags.n ? Number(flags.limit || flags.n) : 50;
+      const limit = parsedLimit.value ?? parsedN.value ?? 50;
       res = await withDaemon((c) =>
         c.call('thread.transcript', {
           ...baseSpec,
-          ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+          limit,
           ...(flags.tail ? { tail: true } : {}),
-          ...(Number.isFinite(afterSeq) ? { afterSeq } : {}),
+          ...(afterSeq !== undefined ? { afterSeq } : {}),
         }),
       );
     }
@@ -347,6 +451,13 @@ async function runRoleCli({ rest, flags, io, print }) {
     io.err(msg);
     return 2;
   };
+  if (Object.hasOwn(ROLE_SUB_FLAGS, sub)) {
+    const bad = findDisallowedSubFlags(flags, ROLE_SUB_FLAGS[sub]);
+    if (bad.length) {
+      const hint = sub === 'list' ? '；如需新增或导入角色请使用 "hbus role add ..."' : '';
+      return fail(`子命令 "hbus role ${sub}" 不支持参数: ${bad.map((k) => `--${k}`).join(', ')}${hint}。运行 "hbus role --help" 查看用法。`);
+    }
+  }
   if (sub === 'list') {
     const res = await withDaemon((c) => c.call('role.list', { cwd, ...callerMeta() }));
     const lines = res.roles.flatMap((r) => {
@@ -371,10 +482,15 @@ async function runRoleCli({ rest, flags, io, print }) {
     const explicitId = flagId || String(rest[1] ?? '').trim();
     const promptPositionals = flagId ? rest.slice(1) : rest.slice(2);
     let rawPrompt = strVal(flags.prompt);
+    if (flags.prompt !== undefined && (strVal(flags.file) || flags.stdin || promptPositionals.length > 0)) {
+      return fail('参数冲突：--prompt 不能与 --file、--stdin 或位置提示词同时使用。');
+    }
     const hasPipedStdin = !rawPrompt && !flags.file && !flags.stdin && promptPositionals.length === 0 && !process.stdin.isTTY;
     const fromDoc = !rawPrompt && Boolean(flags.file || flags.stdin || hasPipedStdin);
     if (!rawPrompt && (flags.file || flags.stdin || promptPositionals.length > 0 || hasPipedStdin)) {
-      rawPrompt = await resolvePromptText(promptPositionals, flags);
+      const promptRes = await resolvePromptText(promptPositionals, flags);
+      if (!promptRes.ok) return fail(promptRes.error);
+      rawPrompt = promptRes.text;
     }
     const parsed = fromDoc
       ? parseRoleMarkdown(rawPrompt, { filePath: strVal(flags.file) || null })

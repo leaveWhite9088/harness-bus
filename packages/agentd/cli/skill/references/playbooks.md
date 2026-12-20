@@ -143,7 +143,7 @@ hbus fanout --spec-file tasks.json
    hbus provider test my-relay --types codex,dsh                               # 针对指定工具实测连通性
    ```
 4. **派活选用与解绑恢复**：`hbus run --cli codex --provider my-relay --model <id> "任务内容"`（详细参数随时运行 `hbus provider --help` 查询）。删除渠道或移出某 CLI 支持时，若存在忙碌/排队中的绑定会话会被安全拒绝；空闲绑定会话则自动解绑并标记 `reconfig`，下次启用前通过 `hbus thread update <topic|key> --provider <新渠道> --model <模型>` 或 `--native` 重选即可。
-5. **自定义角色由代理一键代配（免人工开网页）**：当用户写好一份角色 `.md` 文件（支持标准 YAML frontmatter 写 `name` / `role` / `cli` / `model` / `dir`，或普通 Markdown 带首行 `# 标题`）时，直接运行 `hbus role add --file <路径.md>`（自动按文件名或 frontmatter 提取角色 ID 并剥离 frontmatter 避免重复包装，也可用 `--name` / `--cli` / `--model` 覆盖），即可立即在 `hbus run --role <id>` 中使用。
+5. **自定义角色由代理一键代配（免人工开网页）**：当用户写好一份角色 `.md` 文件（支持标准 YAML frontmatter 写 `name` / `role` / `cautions` / `cli` / `model` / `dir` / `isolate`，或普通 Markdown 带首行 `# 标题`）时，直接运行 `hbus role add --file <路径.md>`（自动按文件名或 frontmatter 提取角色 ID 并剥离 frontmatter 避免重复包装，也可用 `--name` / `--cautions` / `--cli` / `--model` 覆盖），即可立即在 `hbus run --role <id>` 中使用。
 
 ---
 

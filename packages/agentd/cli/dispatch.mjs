@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { isRunning } from '../client/index.mjs';
-import { callerMeta, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
+import { callerMeta, parseNumberFlag, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
 import { authFixHint, formatCliStatusLines, formatDuration, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
@@ -17,18 +17,30 @@ function partitionCliStatus(cliStatus, fallbackTypes = []) {
 }
 
 function parseRunTiming(flags, defaultSec) {
-  const rawWait = flags['sync-wait'] !== undefined ? flags['sync-wait'] : flags.wait;
-  const waitSec = rawWait !== undefined ? Number(rawWait) : defaultSec;
-  const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && Number.isFinite(waitSec) && waitSec <= 0);
-  const waitMs = effectiveAsync ? undefined : (Number.isFinite(waitSec) && waitSec > 0 ? waitSec * 1000 : defaultSec * 1000);
-  const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
-  return { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs: Math.max(900_000, (waitMs ?? 0) + 30_000) };
+  const syncWait = parseNumberFlag(flags['sync-wait'], '--sync-wait', { allowZero: true });
+  if (!syncWait.ok) return syncWait;
+  const wait = parseNumberFlag(flags.wait, '--wait', { allowZero: true });
+  if (!wait.ok) return wait;
+  const timeout = parseNumberFlag(flags.timeout, '--timeout');
+  if (!timeout.ok) return timeout;
+  const rawWait = syncWait.value !== undefined ? syncWait.value : wait.value;
+  const effectiveAsync = Boolean(flags.async) || (rawWait !== undefined && rawWait <= 0);
+  const waitMs = effectiveAsync ? undefined : (rawWait !== undefined ? rawWait : defaultSec) * 1000;
+  const timeoutMs = timeout.value !== undefined ? timeout.value * 1000 : undefined;
+  return { ok: true, effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs: Math.max(900_000, (waitMs ?? 0) + 30_000) };
 }
 
 const CANCEL_REASON_TEXT = {
   no_active_run: '当前会话空闲，没有正在运行的任务',
   not_running: '该任务已结束或不在运行/排队中',
 };
+
+function checkProviderConflict(flags) {
+  if (strVal(flags.provider) && (flags.native || flags['clear-provider'])) {
+    return `参数冲突：不能同时指定 --provider 与 ${flags.native ? '--native' : '--clear-provider'}。`;
+  }
+  return null;
+}
 
 function providerPatchOf(flags) {
   if (flags.native || flags['clear-provider'] || flags.provider === '') return { provider: null };
@@ -106,8 +118,13 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'ps') {
-    const cwd = resolveCwd(flags, { fallbackNull: true });
-    const psOpts = { all: Boolean(flags.all), active: Boolean(flags.active), full: Boolean(flags.full) };
+    const intervalParsed = parseNumberFlag(flags.interval, '--interval');
+    if (!intervalParsed.ok) {
+      io.err(intervalParsed.error);
+      return 2;
+    }
+    const cwd = strVal(flags.cwd) ? resolve(String(flags.cwd)) : flags.all ? null : resolveCwd(flags, { fallbackNull: true });
+    const psOpts = { all: Boolean(flags.all), active: Boolean(flags.active), full: Boolean(flags.full), ...(cwd ? { cwd } : {}) };
     const renderOnce = async () => {
       const running = await isRunning();
       const data = running
@@ -126,7 +143,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       print(data, formatPs(data, psOpts));
       return 0;
     }
-    const interval = Math.max(500, Number(flags.interval) || 1500);
+    const interval = Math.max(500, intervalParsed.value ?? 1500);
+    const watchErr = io.liveErr ?? io.err;
     await new Promise((resolveDone) => {
       let stopped = false;
       let busy = false;
@@ -143,7 +161,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
             io.out(`${formatPs(data, psOpts)}\n\n(每 ${interval / 1000}s 刷新，按 Ctrl+C 退出)`);
           }
         } catch (e) {
-          if (!stopped) io.err(`ps refresh error: ${e.message}`);
+          if (!stopped) watchErr(`ps refresh error: ${e.message}`);
         } finally {
           busy = false;
         }
@@ -169,13 +187,28 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
       return 2;
     }
-    const prompt = await resolvePromptText(rest, flags);
+    const provConflict = checkProviderConflict(flags);
+    if (provConflict) {
+      io.err(provConflict);
+      return 2;
+    }
+    const timing = parseRunTiming(flags, 90);
+    if (!timing.ok) {
+      io.err(timing.error);
+      return 2;
+    }
+    const promptRes = await resolvePromptText(rest, flags);
+    if (!promptRes.ok) {
+      io.err(promptRes.error);
+      return 2;
+    }
+    const prompt = promptRes.text;
     if (!prompt.trim()) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
     }
     const cwdPatch = cwdFor(strVal(flags.thread));
-    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 90);
+    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = timing;
     const provPatch = providerPatchOf(flags);
     const isolate = flags.worktree ? true : flags['no-worktree'] ? false : undefined;
     const baseRef = strVal(flags.base) || undefined;
@@ -221,8 +254,18 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       io.err('参数冲突：不能同时指定 --worktree 与 --no-worktree。');
       return 2;
     }
+    const provConflict = checkProviderConflict(flags);
+    if (provConflict) {
+      io.err(provConflict);
+      return 2;
+    }
     if (strVal(flags['spec-file']) && strVal(flags.targets)) {
       io.err('参数冲突：--spec-file 与 --targets 不能同时使用。');
+      return 2;
+    }
+    const timing = parseRunTiming(flags, 180);
+    if (!timing.ok) {
+      io.err(timing.error);
       return 2;
     }
     const cwd = resolveCwd(flags);
@@ -250,15 +293,28 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         io.err('任务清单文件 (--spec-file) 必须为 JSON 数组。');
         return 2;
       }
-      targets = parsed.map((item) => {
-        if (typeof item === 'string') return { cli: item, ...shared };
-        if (!item || typeof item !== 'object') return item;
+      targets = [];
+      for (let i = 0; i < parsed.length; i += 1) {
+        const item = parsed[i];
+        if (typeof item === 'string') {
+          const cliName = item.trim();
+          if (!cliName) {
+            io.err(`任务清单文件 (--spec-file) 第 ${i + 1} 项不能为空字符串。`);
+            return 2;
+          }
+          targets.push({ cli: cliName, ...shared });
+          continue;
+        }
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          io.err(`任务清单文件 (--spec-file) 第 ${i + 1} 项必须为非空对象或 CLI 名称字符串。`);
+          return 2;
+        }
         const merged = { ...item };
         for (const [k, v] of Object.entries(shared)) {
           if (merged[k] === undefined) merged[k] = v;
         }
-        return merged;
-      });
+        targets.push(merged);
+      }
     } else if (strVal(flags.targets)) {
       targets = splitListArg(flags.targets).map((cli) => ({ cli, ...shared }));
     }
@@ -268,12 +324,20 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     }
     const missingOwnPrompt = targets.some((t) => !t || typeof t !== 'object' || typeof t.prompt !== 'string' || !t.prompt.trim());
     const needsPrompt = Boolean(flags.file || flags.stdin || rest.length > 0 || missingOwnPrompt);
-    const prompt = needsPrompt ? await resolvePromptText(rest, flags) : '';
+    let prompt = '';
+    if (needsPrompt) {
+      const promptRes = await resolvePromptText(rest, flags);
+      if (!promptRes.ok) {
+        io.err(promptRes.error);
+        return 2;
+      }
+      prompt = promptRes.text;
+    }
     if (missingOwnPrompt && !prompt.trim()) {
       io.err('缺少任务内容：存在未自带 prompt 的目标项，请提供公共提示词或使用 --stdin / --file <路径>。');
       return 2;
     }
-    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = parseRunTiming(flags, 180);
+    const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = timing;
     const res = await withDaemon((c) =>
       c.call(
         'fanout',
@@ -319,6 +383,16 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
   }
 
   if (cmd === 'wait') {
+    const parsedTimeout = parseNumberFlag(flags.timeout, '--timeout', { allowZero: true });
+    if (!parsedTimeout.ok) {
+      io.err(parsedTimeout.error);
+      return 2;
+    }
+    const parsedStall = parseNumberFlag(flags['stall-warn'], '--stall-warn', { allowZero: true });
+    if (!parsedStall.ok) {
+      io.err(parsedStall.error);
+      return 2;
+    }
     const jobIds = rest.length ? rest : null;
     if (!(await isRunning())) {
       if (jobIds?.length) {
@@ -329,9 +403,8 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       print({ reason: 'empty', jobIds: [] }, '当前没有在运行的目标任务。');
       return 0;
     }
-    const rawTimeoutSec = flags.timeout !== undefined ? Number(flags.timeout) : 60;
-    const timeoutMs = Number.isFinite(rawTimeoutSec) && rawTimeoutSec >= 0 ? rawTimeoutSec * 1000 : 60_000;
-    const stallWarnMs = flags['stall-warn'] !== undefined ? Number(flags['stall-warn']) * 1000 : 120_000;
+    const timeoutMs = (parsedTimeout.value ?? 60) * 1000;
+    const stallWarnMs = (parsedStall.value ?? 120) * 1000;
     const rpcTimeoutMs = Math.max(900_000, timeoutMs + 30_000);
     const cwd = resolveCwd(flags);
     const res = await withDaemon((c) => c.call('wait', { jobIds, cwd, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });

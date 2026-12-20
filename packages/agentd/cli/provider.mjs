@@ -1,4 +1,4 @@
-import { callerMeta, readStdinText, splitListArg, strVal, withDaemon } from './common.mjs';
+import { callerMeta, findDisallowedSubFlags, readStdinText, splitListArg, strVal, withDaemon } from './common.mjs';
 import {
   formatEndpointSummary,
   formatModelWithCtx,
@@ -9,6 +9,39 @@ import {
 } from './format.mjs';
 
 const VALID_PROTOCOLS = new Set(['openai', 'anthropic']);
+
+const PROVIDER_WRITE_FLAGS = [
+  'id', 'name', 'base-url', 'url', 'openai', 'anthropic', 'protocol',
+  'api-key', 'api-key-env', 'api-key-stdin', 'models', 'contexts', 'context',
+  'max-outputs', 'max-output', 'types', 'discover', 'test', 'model',
+];
+const PROVIDER_UPDATE_FLAGS = [
+  ...PROVIDER_WRITE_FLAGS,
+  'add-models', 'remove-models', 'add-types', 'remove-types', 'clear-openai', 'clear-anthropic',
+];
+const PROVIDER_SUB_FLAGS = {
+  help: new Set(),
+  list: new Set(),
+  ls: new Set(),
+  show: new Set(['id']),
+  get: new Set(['id']),
+  remove: new Set(['id']),
+  rm: new Set(['id']),
+  test: new Set(['id', 'model', 'types']),
+  discover: new Set(['id', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin']),
+  probe: new Set(['id', 'base-url', 'url', 'openai', 'anthropic', 'protocol', 'api-key', 'api-key-env', 'api-key-stdin']),
+  add: new Set(PROVIDER_WRITE_FLAGS),
+  save: new Set(PROVIDER_WRITE_FLAGS),
+  update: new Set(PROVIDER_UPDATE_FLAGS),
+  set: new Set(PROVIDER_UPDATE_FLAGS),
+  edit: new Set(PROVIDER_UPDATE_FLAGS),
+};
+
+function usageError(message) {
+  const err = new Error(message);
+  err.exitCode = 2;
+  return err;
+}
 
 const splitList = (raw) => splitListArg(raw, { unique: true });
 
@@ -102,13 +135,19 @@ function resolveEndpoints(flags) {
   const baseUrlRaw = flags['base-url'] !== undefined ? String(flags['base-url']).trim() : flags.url !== undefined ? String(flags.url).trim() : '';
   const explicitProto = flags.protocol !== undefined ? String(flags.protocol).trim().toLowerCase() : null;
   if (explicitProto !== null && !VALID_PROTOCOLS.has(explicitProto)) {
-    throw new Error(`--protocol 仅支持 openai 或 anthropic，收到: "${flags.protocol}"`);
+    throw usageError(`--protocol 仅支持 openai 或 anthropic，收到: "${flags.protocol}"`);
+  }
+  if (explicitProto !== null && !baseUrlRaw) {
+    const otherProto = explicitProto === 'openai' ? 'anthropic' : 'openai';
+    if (endpoints[otherProto] && !endpoints[explicitProto]) {
+      throw usageError(`参数冲突：--protocol ${explicitProto} 与 --${otherProto} 协议不一致（--protocol 仅配合 --base-url 使用）。`);
+    }
   }
 
   let inferredProtocol = null;
   if (baseUrlRaw) {
     const proto = explicitProto || (/\/anthropic(?:\/|$)/i.test(baseUrlRaw) ? 'anthropic' : 'openai');
-    if (endpoints[proto]) throw new Error(`--base-url 与 --${proto} 不能同时指定`);
+    if (endpoints[proto]) throw usageError(`参数冲突：--base-url 与 --${proto} 不能同时指定`);
     endpoints[proto] = baseUrlRaw;
     inferredProtocol = proto;
   }
@@ -285,8 +324,24 @@ export async function runProviderCli({
 
   try {
     if (sub === 'help' || sub === '--help' || sub === '-h') {
-      io.out(providerHelpText());
+      const text = providerHelpText();
+      print(
+        { ok: true, command: 'provider', subcommands: ['list', 'show', 'discover', 'add', 'update', 'test', 'remove', 'help'], help: text },
+        text,
+      );
       return 0;
+    }
+
+    if (Object.hasOwn(PROVIDER_SUB_FLAGS, sub)) {
+      const bad = findDisallowedSubFlags(flags, PROVIDER_SUB_FLAGS[sub]);
+      if (bad.length) {
+        const hint =
+          sub === 'list' || sub === 'ls'
+            ? '；如需新增渠道请使用 "hbus provider add ..."，探测模型请使用 "hbus provider discover ..."'
+            : '';
+        io.err(`子命令 "hbus provider ${sub}" 不支持参数: ${bad.map((k) => `--${k}`).join(', ')}${hint}。运行 "hbus provider --help" 查看用法。`);
+        return 2;
+      }
     }
 
     if (sub === 'list' || sub === 'ls') {
@@ -407,6 +462,15 @@ export async function runProviderCli({
         io.err('用法: hbus provider update <id> [--name <名称>] [--openai <url>] [--anthropic <url>] [--api-key <key>] [--models ...|--add-models ...|--remove-models ...] [--contexts m=200k] [--max-outputs m=64k] [--types ...|--add-types ...|--remove-types ...] [--test]');
         return 2;
       }
+      const { endpoints: deltaEndpoints } = resolveEndpoints(flags);
+      if ((flags.openai !== undefined || deltaEndpoints.openai !== undefined) && flags['clear-openai']) {
+        io.err('参数冲突：不能同时指定 OpenAI 端点与 --clear-openai。');
+        return 2;
+      }
+      if ((flags.anthropic !== undefined || deltaEndpoints.anthropic !== undefined) && flags['clear-anthropic']) {
+        io.err('参数冲突：不能同时指定 Anthropic 端点与 --clear-anthropic。');
+        return 2;
+      }
 
       const listed = await runDaemon((c) => c.call('provider.list', { ...getMeta() }));
       const existing = (listed.providers ?? []).find((p) => p.id === id);
@@ -415,7 +479,6 @@ export async function runProviderCli({
         return 1;
       }
 
-      const { endpoints: deltaEndpoints } = resolveEndpoints(flags);
       const { apiKey, source: keySource } = await resolveApiKey(flags, readStdin);
       if (apiKey) secrets.push(apiKey);
 
@@ -535,6 +598,6 @@ export async function runProviderCli({
     return 2;
   } catch (err) {
     io.err(scrubSecret(err?.message ?? String(err), secrets));
-    return 1;
+    return err?.exitCode === 2 ? 2 : 1;
   }
 }

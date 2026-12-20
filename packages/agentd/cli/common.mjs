@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { connect } from '../client/index.mjs';
+import { connect, isRunning, waitForProcessExit } from '../client/index.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const AGENTD_ROOT = dirname(HERE);
@@ -183,17 +183,18 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
   const spec = COMMAND_SPECS[cmd];
   if (!spec) return undefined;
   const hasThreadFlag = Boolean((flags?.thread && flags.thread !== true) || (flags?.topic && flags.topic !== true));
+  const hasJobFlag = Boolean((flags?.job && flags.job !== true) || (flags?.jobId && flags.jobId !== true));
   if (cmd === 'thread' && rest[0] === 'queue') {
     const qSub = rest[1];
     if (qSub === 'promote') {
-      const hasJobFlag = Boolean((flags?.job && flags.job !== true) || (flags?.jobId && flags.jobId !== true));
       return 4 - (hasThreadFlag ? 1 : 0) - (hasJobFlag ? 1 : 0);
     }
-    return (qSub in QUEUE_SUBCOMMAND_LIMITS ? QUEUE_SUBCOMMAND_LIMITS[qSub] : spec.subcommands.queue) - (hasThreadFlag ? 1 : 0);
+    return (Object.hasOwn(QUEUE_SUBCOMMAND_LIMITS, qSub) ? QUEUE_SUBCOMMAND_LIMITS[qSub] : spec.subcommands.queue) - (hasThreadFlag ? 1 : 0);
   }
   if (spec.subcommands) {
-    const base = spec.subcommands[rest[0]];
+    const base = Object.hasOwn(spec.subcommands, rest[0]) ? spec.subcommands[rest[0]] : undefined;
     if (base === undefined) return undefined;
+    if (cmd === 'thread' && rest[0] === 'remove' && (hasThreadFlag || hasJobFlag) && base >= 2) return base - 1;
     if (cmd === 'thread' && hasThreadFlag && base >= 2) return base - 1;
     if ((cmd === 'role' || cmd === 'provider') && flags?.id && flags.id !== true && base >= 2) return base - 1;
     return base;
@@ -206,11 +207,45 @@ const MANAGED_BLOCKED_COMMANDS = new Set([
   'ui', 'init', 'upgrade', 'update', 'uninstall', 'restart', 'stop', 'logs', 'doctor', 'auth', '__bg-update-check',
 ]);
 
+let atomicTmpSeq = 0;
+
 export function atomicWriteText(file, content) {
   mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.hbus-tmp-${process.pid}`;
-  writeFileSync(tmp, content, 'utf8');
-  renameSync(tmp, file);
+  atomicTmpSeq += 1;
+  const tmp = `${file}.hbus-tmp-${process.pid}-${atomicTmpSeq}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    writeFileSync(tmp, content, 'utf8');
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+    }
+    throw err;
+  }
+}
+
+export function findDisallowedSubFlags(flags, allowed) {
+  return Object.keys(flags ?? {}).filter((k) => k !== 'json' && k !== 'help' && k !== 'version' && !allowed.has(k));
+}
+
+export function parseNumberFlag(raw, flagName, { integer = false, allowZero = false, min = null } = {}) {
+  if (raw === undefined) return { ok: true, value: undefined };
+  const text = String(raw ?? '').trim();
+  const pattern = integer ? /^-?\d+$/ : /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
+  const kindLabel = integer ? (allowZero ? '非负整数' : '正整数') : (allowZero ? '非负数' : '正数');
+  if (!text || !pattern.test(text)) {
+    return { ok: false, error: `参数 ${flagName} 必须为${kindLabel}（收到 "${raw}"），无需带单位后缀。` };
+  }
+  const val = Number(text);
+  if (!Number.isFinite(val) || (integer && !Number.isSafeInteger(val))) {
+    return { ok: false, error: `参数 ${flagName} 必须为${kindLabel}（收到 "${raw}"）。` };
+  }
+  const floor = min !== null ? min : allowZero ? 0 : null;
+  if (floor !== null ? val < floor : val <= 0) {
+    return { ok: false, error: `参数 ${flagName} 必须为${kindLabel}（收到 "${raw}"）。` };
+  }
+  return { ok: true, value: val };
 }
 
 export const strVal = (v) => (v && v !== true ? String(v) : '');
@@ -278,10 +313,14 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'max-output',
 ]);
 
+const BOOL_TRUE_VALUES = new Set(['true', '1', 'yes', 'on']);
+const BOOL_FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
+
 export function parseArgv(argv) {
   const positionals = [];
   const flags = {};
   const unknownShortFlags = [];
+  const invalidBoolFlags = [];
   const assignFlag = (key, val) => {
     if (flags[key] === true && !BOOL_FLAGS.has(key)) return;
     if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '') {
@@ -310,8 +349,17 @@ export function parseArgv(argv) {
       if (eq > 2) {
         const key = a.slice(2, eq);
         const rawVal = a.slice(eq + 1);
-        if (BOOL_FLAGS.has(key)) flags[key] = !['false', '0'].includes(rawVal.trim().toLowerCase());
-        else assignFlag(key, rawVal);
+        if (BOOL_FLAGS.has(key)) {
+          const norm = rawVal.trim().toLowerCase();
+          if (BOOL_TRUE_VALUES.has(norm)) flags[key] = true;
+          else if (BOOL_FALSE_VALUES.has(norm)) flags[key] = false;
+          else {
+            flags[key] = false;
+            invalidBoolFlags.push({ key, value: rawVal });
+          }
+        } else {
+          assignFlag(key, rawVal);
+        }
       } else {
         const key = a.slice(2);
         if (BOOL_FLAGS.has(key)) flags[key] = true;
@@ -328,7 +376,7 @@ export function parseArgv(argv) {
     else if (SHORT_FLAG_RE.test(a)) unknownShortFlags.push(a.split('=')[0]);
     else positionals.push(a);
   }
-  return { positionals, flags, unknownShortFlags };
+  return { positionals, flags, unknownShortFlags, invalidBoolFlags };
 }
 
 export function resolveCwd(flags, { fallbackNull = false } = {}) {
@@ -344,19 +392,45 @@ export async function readStdinText() {
 }
 
 export async function resolvePromptText(positionals, flags) {
-  if (flags.file) {
-    return readFileSync(resolve(String(flags.file)), 'utf8');
-  }
-  if (flags.stdin) {
-    return readStdinText();
-  }
+  const hasFile = Boolean(strVal(flags.file));
+  const hasStdin = Boolean(flags.stdin);
   const inline = positionals.join(' ').trim();
-  if (inline) return inline;
+  const hasInline = Boolean(inline);
+  if (hasFile && hasStdin) {
+    return { ok: false, error: '参数冲突：--file 与 --stdin 不能同时使用。' };
+  }
+  if (hasFile && hasInline) {
+    return {
+      ok: false,
+      error: '参数冲突：--file 用于从文件读取提示词正文（不是附加代码文件），不能与位置提示词同时传入；如需让子代理查看源码文件，请去掉 --file 并在提示词中直接写明文件路径。',
+    };
+  }
+  if (hasStdin && hasInline) {
+    return { ok: false, error: '参数冲突：--stdin 不能与位置提示词同时传入，请只保留一种提示词输入方式。' };
+  }
+  if (hasFile) {
+    const filePath = resolve(String(flags.file));
+    try {
+      return { ok: true, text: readFileSync(filePath, 'utf8') };
+    } catch (err) {
+      const reason =
+        err?.code === 'ENOENT'
+          ? '文件不存在'
+          : err?.code === 'EISDIR'
+            ? '路径是目录而非文件'
+            : (err?.message ?? String(err));
+      return { ok: false, error: `无法读取 --file 指定的文件 "${flags.file}"（${reason}）。` };
+    }
+  }
+  if (hasStdin) {
+    return { ok: true, text: await readStdinText() };
+  }
+  if (hasInline) return { ok: true, text: inline };
   if (!process.stdin.isTTY) {
     const piped = (await readStdinText()).trim();
-    if (piped) return piped;
+    if (piped) return { ok: true, text: piped };
   }
-  return '';
+  return { ok: true, text: '' };
 }
 
 export function callerMeta() {
@@ -377,6 +451,15 @@ export async function withDaemon(fn, { start = true, allowProtocolMismatch = fal
   } finally {
     client.close();
   }
+}
+
+export async function stopRunningDaemon() {
+  const res = await withDaemon((c) => c.call('daemon.shutdown', { ...callerMeta() }), {
+    start: false,
+    allowProtocolMismatch: true,
+  });
+  const exited = res?.pid ? await waitForProcessExit(res.pid, 15_000, 100) : !(await isRunning());
+  return { ...res, exited };
 }
 
 export function runPreflightAsync(subArgs) {
@@ -464,7 +547,8 @@ export function winCmdSpec(cmd, args = [], platform = process.platform) {
   const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
   if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
     const cmdExe = process.env.ComSpec || 'cmd.exe';
-    const cmdLine = [escapeWinCmdExe(cmd), ...list.map(quoteWinCmdArg)].join(' ');
+    const winCmd = String(cmd).replaceAll('/', '\\');
+    const cmdLine = [escapeWinCmdExe(winCmd), ...list.map(quoteWinCmdArg)].join(' ');
     return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
   }
   return { cmd, args: list, windowsVerbatimArguments: false };

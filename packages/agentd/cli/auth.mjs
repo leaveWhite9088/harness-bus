@@ -1,6 +1,11 @@
+import { CLI_TYPES, cliCapabilityGroups } from '@harness-bus/catalog';
 import { isRunning, readOfflineProviders } from '../client/index.mjs';
 import { callerMeta, parseJsonOr, runPreflightAsync, withDaemon } from './common.mjs';
 import { formatLocalTime } from './format.mjs';
+
+const KNOWN_CLI_SET = new Set(CLI_TYPES);
+const DEVICE_LOGIN_CLI_SET = new Set(cliCapabilityGroups().deviceLoginTypes);
+const NON_INSTALL_LOGIN_ERR_RE = /暂不支持无头设备码登录|已有进行中的设备码登录|不支持 --|仅支持:|格式无效/;
 
 const READY_MARK = { authenticated: '✓', 'channel-ready': '✓', unconfigured: '✗', unknown: '?', 'not-installed': '·' };
 const READY_WORD = { authenticated: '已登录', 'channel-ready': '渠道可用', unconfigured: '未就绪', unknown: '无法判断', 'not-installed': '未安装' };
@@ -214,8 +219,11 @@ function checkSubFlags(sub, flags, io) {
 
 function parseTimeoutSec(raw, fallback = null) {
   if (raw == null || raw === '') return { ok: true, value: fallback };
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 ? { ok: true, value: n } : { ok: false, error: `参数 --timeout 必须为正整数秒数，收到: "${raw}"` };
+  const text = String(raw).trim();
+  const n = Number(text);
+  return /^\d+$/.test(text) && Number.isSafeInteger(n) && n >= 1
+    ? { ok: true, value: n }
+    : { ok: false, error: `参数 --timeout 必须为正整数秒数，收到: "${raw}"` };
 }
 
 export function formatDeviceLoginAttempt(a, heading = null, { winSpawnedDaemon = false } = {}) {
@@ -334,8 +342,12 @@ export async function runAuthCli({ cmd, rest, flags, io, print }) {
       print(res, res?.cancelled ? `已取消 ${cli} 的设备码登录并清理后台进程。` : `${cli} 当前没有进行中的设备码登录。`);
       return 0;
     } catch (err) {
-      io.err(`设备码登录操作失败: ${err.message}`);
-      io.err('下一步: 运行 "hbus doctor --json" 查看该工具的安装与登录状态（含精确安装命令 repairCommand）。');
+      const msg = err?.message ?? String(err);
+      io.err(`设备码登录操作失败: ${msg}`);
+      const unsupportedDeviceLogin = sub === 'login' && KNOWN_CLI_SET.has(cli) && !DEVICE_LOGIN_CLI_SET.has(cli);
+      if (!unsupportedDeviceLogin && !NON_INSTALL_LOGIN_ERR_RE.test(msg)) {
+        io.err('下一步: 运行 "hbus doctor --json" 查看该工具的安装与登录状态（含精确安装命令 repairCommand）。');
+      }
       return 1;
     }
   }

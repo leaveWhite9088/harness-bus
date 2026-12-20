@@ -34,18 +34,36 @@ function readCurrentVersion() {
 
 const NON_TTY_UPDATE_NOTICE_COMMANDS = new Set(['list', 'doctor', 'init', 'ps', 'stats', 'auth']);
 
+const COMMAND_SUGGESTIONS = Object.assign(Object.create(null), {
+  worktree: 'hbus thread diff / absorb / discard / isolation',
+  diff: 'hbus thread diff <topic|key>',
+  absorb: 'hbus thread absorb <topic|key>',
+  discard: 'hbus thread discard <topic|key>',
+  isolation: 'hbus thread isolation [show|set|reset]',
+  queue: 'hbus thread queue [list|clear|promote] <topic|key>',
+  transcript: 'hbus thread transcript <topic|key>',
+  recover: 'hbus thread recover <topic|key>',
+  status: 'hbus ps（查看会话状态）或 hbus auth（查看登录状态）',
+  login: 'hbus auth login <cli>',
+  threads: 'hbus ps（查看会话列表）或 hbus thread --help',
+  providers: 'hbus provider list',
+  roles: 'hbus role list',
+  model: 'hbus models [cli]',
+  log: 'hbus logs',
+});
+
 export async function runCli(
   argv = process.argv.slice(2),
   io = { out: (s) => process.stdout.write(`${s}\n`), err: (s) => process.stderr.write(`${s}\n`) },
 ) {
-  const { positionals, flags, unknownShortFlags } = parseArgv(argv);
+  const { positionals, flags, unknownShortFlags, invalidBoolFlags } = parseArgv(argv);
   const cmd = positionals[0];
   const asJson = Boolean(flags.json);
   let wroteOut = false;
   const trackedIo = { ...io, out: (s) => { wroteOut = true; io.out(s); } };
   let code;
   try {
-    code = await dispatchCli(positionals, flags, unknownShortFlags, trackedIo);
+    code = await dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFlags, trackedIo);
   } catch (err) {
     if (!asJson) throw err;
     if (!wroteOut) trackedIo.out(JSON.stringify({ ok: false, error: { message: err?.message ?? String(err) } }, null, 2));
@@ -79,9 +97,9 @@ function showHelpTopic(topic, io) {
   return 0;
 }
 
-async function dispatchCli(positionals, flags, unknownShortFlags, io) {
+async function dispatchCli(positionals, flags, unknownShortFlags, invalidBoolFlags, io) {
   const asJson = Boolean(flags.json);
-  if (!asJson) return dispatchCliInner(positionals, flags, unknownShortFlags, io);
+  if (!asJson) return dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, { ...io, liveErr: io.err });
   const errors = [];
   let wroteOut = false;
   const tracked = {
@@ -90,9 +108,13 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
       wroteOut = true;
       io.out(s);
     },
-    err: (s) => errors.push(String(s)),
+    err: (s) => {
+      if (wroteOut) io.err(String(s));
+      else errors.push(String(s));
+    },
+    liveErr: (s) => io.err(String(s)),
   };
-  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, tracked);
+  const code = await dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, tracked);
   if (code !== 0 && !wroteOut && errors.length) {
     io.out(JSON.stringify({ ok: false, error: { message: errors.join('\n') } }, null, 2));
   } else if (errors.length) {
@@ -101,7 +123,7 @@ async function dispatchCli(positionals, flags, unknownShortFlags, io) {
   return code;
 }
 
-async function dispatchCliInner(positionals, flags, unknownShortFlags, io) {
+async function dispatchCliInner(positionals, flags, unknownShortFlags, invalidBoolFlags, io) {
   const cmd = positionals[0];
   const rest = positionals.slice(1);
   const asJson = Boolean(flags.json);
@@ -134,6 +156,12 @@ async function dispatchCliInner(positionals, flags, unknownShortFlags, io) {
         return 2;
       }
     }
+  }
+
+  if (invalidBoolFlags?.length) {
+    const first = invalidBoolFlags[0];
+    io.err(`布尔参数 --${first.key} 取值无效: "${first.value}"（仅支持 true/false/1/0/yes/no/on/off）。`);
+    return 2;
   }
 
   if (cmd === 'help') {
@@ -194,6 +222,11 @@ async function dispatchCliInner(positionals, flags, unknownShortFlags, io) {
     if (result !== null) return result;
   }
 
-  io.err(`未知子命令: "${cmd}"。运行 "hbus --help" 查看可用命令。`);
+  const suggestion = COMMAND_SUGGESTIONS[cmd];
+  io.err(
+    suggestion
+      ? `未知子命令: "${cmd}"。你是想运行 "${suggestion}" 吗？（运行 "hbus --help" 查看全部命令）`
+      : `未知子命令: "${cmd}"。运行 "hbus --help" 查看可用命令。`,
+  );
   return 2;
 }
