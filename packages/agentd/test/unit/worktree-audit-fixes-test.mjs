@@ -5,6 +5,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -619,11 +620,14 @@ await withTmp('wt-audit-p111-', async (tmp) => {
   const toTree = git(repoCase, ['write-tree']);
   git(repoCase, ['reset', '--hard', fromCommit]);
   await applyTreeDelta(repoCase, fromCommit, toTree, { caseInsensitive: true });
+  const caseEntries = readdirSync(repoCase);
   check(
     'P1-11c: case-only File->Dir replacement (D foo, A Foo/a.txt) succeeds with caseInsensitive ancestor check',
-    !existsSync(join(repoCase, 'foo')) &&
+    caseEntries.includes('Foo') &&
+      !caseEntries.includes('foo') &&
       lstatSync(join(repoCase, 'Foo')).isDirectory() &&
       readNorm(join(repoCase, 'Foo', 'a.txt')) === 'nested-file\n',
+    JSON.stringify({ caseEntries }),
   );
 
   let rollbackRefPreservedOk = true;
