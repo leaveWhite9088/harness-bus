@@ -43,7 +43,10 @@ else if (cmd === 'auth status') {
   try {
     const doctor = hbus('doctor');
     const partial = hbus('init', '--targets', 'shared');
+    const auth = hbus('auth', 'codex');
     const codex = addAdapter('codex');
+    check('auth distinguishes a missing adapter from a missing native command',
+      auth.includes('原生命令已安装，缺少 ACP 适配器') && auth.includes('npm install -g ' + codex) && !auth.includes('未安装'), auth);
     const claude = addAdapter('claude');
     for (const out of [doctor, partial]) {
       check('native commands only need their missing adapters',

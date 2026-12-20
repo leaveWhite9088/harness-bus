@@ -840,14 +840,54 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   {
     const isoData = join(base, 'readonly-install-data');
     const preflightBin = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'preflight.mjs');
-    const ro = spawnSync(process.execPath, [preflightBin, 'install', '--type', 'agy'], {
-      env: { ...process.env, AGENTD_DATA_DIR: isoData },
+    const selectionBin = join(base, 'selection-bin');
+    mkdirSync(selectionBin);
+    const run = (...args) => spawnSync(process.execPath, [preflightBin, ...args], {
+      env: { HOME: base, USERPROFILE: base, PATH: selectionBin, AGENTD_DATA_DIR: isoData, AGENTD_BIN_PATH: selectionBin, AGENTD_NODE_MODULES: selectionBin },
       encoding: 'utf8',
+      windowsHide: true,
     });
+    const ro = run('install', '--type', 'agy');
     check(
       'preflight install without --yes stays read-only and never writes clis.json even when nothing is queued for npm install',
       ro.status === 0 && !existsSync(join(isoData, 'global', 'clis.json')),
       JSON.stringify({ status: ro.status, manifestExists: existsSync(join(isoData, 'global', 'clis.json')), stderr: ro.stderr }),
+    );
+    const preview = run('--type=codex', 'install', '--type', 'pi, codex', '--json');
+    const plan = preview.status === 0 ? JSON.parse(preview.stdout) : null;
+    check(
+      'install previews exactly the union of repeated and comma-separated --type values',
+      plan?.dryRun && plan.plan.packages.map((p) => p.name).sort().join(',') === '@agentclientprotocol/codex-acp,@earendil-works/pi-coding-agent',
+      preview.stderr,
+    );
+    for (const args of [
+      ['--types', 'codex'], ['codex'], ['--type', 'codex', 'pi'], ['--type', ', '],
+      ['--type=pi', '--type='], ['--type', 'codex', '--type', 'unknown'], ['--type', 'constructor'],
+      ['--type', 'agy', '--yes', '--typo'],
+    ]) {
+      const res = run('install', ...args, '--json');
+      check(
+        `install rejects invalid selection before planning or writing: ${args.join(' ')}`,
+        res.status === 2 && !res.stdout && Boolean(res.stderr) && !existsSync(isoData),
+        JSON.stringify({ status: res.status, stderr: res.stderr }),
+      );
+    }
+    const scoped = run('check', '--type', 'codex,pi');
+    check(
+      'a scoped check preserves the selection in its suggested install command',
+      scoped.status === 0 && scoped.stdout.includes('preflight install --type codex --type pi --yes'),
+      scoped.stderr,
+    );
+    const nativeBin = join(selectionBin, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+    writeFileSync(nativeBin, '', { mode: 0o755 });
+    const auth = run('auth', '--type', 'codex', '--json');
+    const result = auth.status === 0 ? JSON.parse(auth.stdout).results[0] : null;
+    check(
+      'auth keeps native installation and adapter repair details when dispatch is unavailable',
+      result?.installed === false && result.native?.installed === true &&
+        result.adapter === '@agentclientprotocol/codex-acp' && result.adapterStatus === 'missing' &&
+        result.repairCommand?.includes(result.adapter) && !result.packages,
+      JSON.stringify({ result, stderr: auth.stderr }),
     );
   }
 

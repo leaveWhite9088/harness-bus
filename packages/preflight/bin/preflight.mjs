@@ -41,43 +41,52 @@ function exitClean(code) {
 }
 
 const args = process.argv.slice(2);
-const flag = (n) => args.includes(`--${n}`);
-const optOf = (n) => {
-  const prefix = `--${n}=`;
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i];
-    if (a === `--${n}`) {
-      const next = args[i + 1];
-      return next && !next.startsWith('-') ? { value: next, valueIdx: i + 1, missing: false } : { value: null, valueIdx: -1, missing: true };
-    }
-    if (a.startsWith(prefix)) {
-      const v = a.slice(prefix.length).trim();
-      return v ? { value: v, valueIdx: -1, missing: false } : { value: null, valueIdx: -1, missing: true };
-    }
-  }
-  return { value: null, valueIdx: -1, missing: false };
-};
-const typeOpt = optOf('type');
-const command = args.find((a, idx) => !a.startsWith('-') && idx !== typeOpt.valueIdx) ?? 'check';
-const wantsHelp = flag('help') || flag('h') || args.includes('-h');
-
-if (wantsHelp || !['check', 'write', 'install', 'probe', 'health', 'auth'].includes(command)) {
+if (args.some((arg) => ['--help', '--h', '-h'].includes(arg))) {
   console.log(readHelp());
-  exitClean(wantsHelp ? 0 : 2);
-} else if (typeOpt.missing) {
-  console.error('missing value for --type');
-  exitClean(2);
-} else {
-  const types = typeOpt.value ? typeOpt.value.split(',').map((s) => s.trim()).filter(Boolean) : null;
-  const badType = (types ?? []).find((t) => !drivers[t]);
-  if (badType) {
-    console.error(`unknown CLI "${badType}"; known: ${Object.keys(drivers).join(', ')}`);
-    exitClean(2);
-  }
+  exitClean(0);
+  await new Promise(() => {});
 }
 
-const types = typeOpt.value ? typeOpt.value.split(',').map((s) => s.trim()).filter(Boolean) : null;
-if (process.exitCode !== undefined || wantsHelp) await new Promise(() => {});
+function parseOptions(argv) {
+  const flags = new Set();
+  const selected = new Set();
+  let command;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--type' || arg.startsWith('--type=')) {
+      const raw = arg === '--type' ? argv[++i] : arg.slice('--type='.length);
+      if (!raw || raw.startsWith('-')) throw new Error('missing value for --type');
+      for (const value of raw.split(',')) {
+        const type = value.trim();
+        if (!type) throw new Error('missing value for --type');
+        if (!Object.hasOwn(drivers, type)) throw new Error(`unknown CLI "${type}". Known CLIs: ${Object.keys(drivers).join(', ')}`);
+        selected.add(type);
+      }
+    } else if (['--yes', '--pin', '--json', '--strict', '--with-auth'].includes(arg)) {
+      flags.add(arg);
+    } else if (arg.startsWith('-')) {
+      throw new Error(`unknown option "${arg}"`);
+    } else if (command) {
+      throw new Error(`unexpected argument "${arg}"`);
+    } else if (!['check', 'write', 'install', 'probe', 'health', 'auth'].includes(arg)) {
+      throw new Error(`unknown command "${arg}"`);
+    } else {
+      command = arg;
+    }
+  }
+  return { command: command ?? 'check', types: selected.size ? [...selected] : null, flag: (name) => flags.has(`--${name}`) };
+}
+
+let options;
+try {
+  options = parseOptions(args);
+} catch (err) {
+  console.error(err.message);
+  console.error(readHelp());
+  exitClean(2);
+  await new Promise(() => {});
+}
+const { command, types, flag } = options;
 
 const node = process.env.MCODE_NODE_BIN || process.execPath;
 
@@ -146,12 +155,17 @@ if (command === 'health') {
 
 async function authResults(rows, checkFiles) {
   const install = installFrom(detected, node, binaries);
-  const statusOf = Object.fromEntries(rows.map((r) => [r.type, r.status]));
+  const rowOf = Object.fromEntries(rows.map((r) => [r.type, r]));
   return Promise.all(
     chosenDrivers.map(async (d) => {
-      const installed = statusOf[d.type] !== 'missing' && statusOf[d.type] !== 'broken';
+      const { status, native, adapter, packages, repairCommand } = rowOf[d.type];
+      const installed = status !== 'missing' && status !== 'broken';
       const probe = await probeAuthAsync(d, { install, installed, checkFiles });
-      return { ...probe, guidance: authGuidance(d, probe) };
+      return {
+        ...probe,
+        ...(!installed && adapter ? { native, adapter, adapterStatus: packages.find((p) => p.name === adapter).status, repairCommand } : {}),
+        guidance: authGuidance(d, probe),
+      };
     }),
   );
 }
@@ -189,7 +203,8 @@ if (flag('json')) {
 } else {
   console.log((command === 'check' ? '' : '\n') + formatReport({ node, roots, rows }));
   if (rows.some((r) => r.status === 'missing' || r.status === 'broken') && command === 'check') {
-    console.log('\nmissing/broken CLIs can be installed at their verified versions: preflight install --yes   (only into ~/.harness-bus/global/tools, not globally)');
+    const selection = (types ?? []).map((type) => ` --type ${type}`).join('');
+    console.log(`\nmissing/broken CLIs can be installed at their verified versions: preflight install${selection} --yes   (only into ~/.harness-bus/global/tools, not globally)`);
   }
 }
 
@@ -197,7 +212,8 @@ exitClean(flag('strict') && rows.some((r) => r.status === 'missing' || r.status 
 
 function readHelp() {
   return [
-    'preflight [check|write|health|auth|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict]',
+    'preflight [check|write|health|auth|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict] [--with-auth]',
+    '  --type   select CLIs by name, e.g. --type codex --type claude or --type "codex,claude"',
     '  check    report only (default)',
     '  write    report, and write the manifest the daemon reads',
     '  health   start each installed adapter and verify ACP initialize handshake (zero model cost)',

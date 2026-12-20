@@ -124,7 +124,13 @@ export function formatAuthReport(report) {
   const lines = ['=== Harness Bus 可用与登录状态 ==='];
   for (const r of report.results ?? []) {
     const ready = effectiveReadiness(r);
-    let detail = r.detail ?? '';
+    if (ready === 'not-installed' && r.native?.installed && r.adapter) {
+      const reason = r.adapterStatus === 'broken' ? 'ACP 适配器不完整' : '缺少 ACP 适配器';
+      lines.push(`${rowHead(r, 'unconfigured')} 原生命令已安装，${reason} ${r.adapter}`);
+      if (r.repairCommand) lines.push(`      安装/修复: ${r.repairCommand}`);
+      continue;
+    }
+    let detail = r.detail === READY_WORD[ready] ? '' : r.detail ?? '';
     if (ready === 'authenticated' && r.channels?.length) detail = `${detail}${detail ? '；' : ''}另配渠道: ${r.channels.join(', ')}`;
     else if (ready === 'channel-ready') detail = `已绑定渠道: ${r.channels.join(', ')}（${nativeNoteOf(r)}）`;
     lines.push(`${rowHead(r, ready)} ${detail}`.trimEnd());
