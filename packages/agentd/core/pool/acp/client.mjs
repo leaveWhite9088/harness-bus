@@ -309,5 +309,7 @@ export class AcpClient {
   }
 
   get busy() { return Boolean(this.run); }
-  get inUse() { return this.busy || this.waitingJobs().length > 0 || Boolean(this.line?.running) || Boolean(this._initializing); }
+  get inUse() {
+    return this.busy || this.waitingJobs().length > 0 || (this.line?.items?.length ?? 0) > 0 || Boolean(this.line?.running) || Boolean(this._initializing);
+  }
 }

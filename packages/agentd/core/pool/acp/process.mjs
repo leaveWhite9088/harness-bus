@@ -64,8 +64,8 @@ export async function initProcess(client) {
   if (client.initPromise) return client.initPromise;
   const gen = client._shutdownGen ?? 0;
   const aborted = () => Boolean(client._disposed || (client._shutdownGen ?? 0) !== gen || client.run?.cancelRequested);
-  // Serialize starts per CLI type to prevent concurrent startup races (observed in mcode).
-  client.initPromise = client.withStartLock(client.type, async () => {
+  let p;
+  p = client.withStartLock(client.type, async () => {
     if (aborted()) throw stoppedError(client.name);
     client._initializing = true;
     try {
@@ -122,11 +122,16 @@ export async function initProcess(client) {
       client._initializing = false;
     }
   }).catch((err) => {
-    client.initPromise = null;
-    client.lastError = err.message;
+    if (client.initPromise === p) {
+      client.initPromise = null;
+      if (!aborted() && !err?.stopped && err?.kind !== 'cancelled') {
+        client.lastError = err.message;
+      }
+    }
     throw err;
   });
-  return client.initPromise;
+  client.initPromise = p;
+  return p;
 }
 
 export function handleProcessClose(client, { code, replaced }) {

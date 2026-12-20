@@ -117,8 +117,8 @@ class AdapterPi extends PiRpc {
     if (this.running) {
       if (cwd && cwd !== this.cwd) {
         throw new Error(
-          `${ADAPTER_NAME} adapter is pinned to cwd ${this.cwd}; asked for ${cwd}. ` +
-            'Restart agentd with a different AGENTD_BASE_CWD to change it.',
+          `${ADAPTER_NAME} adapter session is pinned to ${this.cwd}; asked for ${cwd}. ` +
+            'Use a new --topic or reset this thread while idle to change working directory.',
         );
       }
       return;

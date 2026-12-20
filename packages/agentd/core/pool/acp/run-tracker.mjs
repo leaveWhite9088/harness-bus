@@ -85,6 +85,7 @@ export class RunTracker {
     this.lastProgressAt = 0;
     this.streamedText = '';
     this.inlineThink = new InlineThinkSplitter();
+    this._inlineBlock = null;
     this.lastKind = null;
     this.textMark = 0;
     this.lastUsage = null;
@@ -96,6 +97,7 @@ export class RunTracker {
     this.lastSignal = Date.now();
     this.hasSignal = false;
     this.inlineThink.reset();
+    this._inlineBlock = null;
     this.openTools.clear();
     const run = this.getRun();
     if (run) run.openToolCount = 0;
@@ -143,8 +145,8 @@ export class RunTracker {
     }
   }
 
-  unfinished() {
-    this.settleText();
+  unfinished({ allowUnclosedThink = true } = {}) {
+    this.settleText({ allowUnclosedThink });
     if (this.lastKind === 'text') {
       const prose = stripClosedCodeSpans(this.streamedText.slice(this.textMark));
       return TOOL_CALL_AS_TEXT.test(prose.slice(-600)) ? 'tool_as_text' : null;
@@ -156,20 +158,60 @@ export class RunTracker {
     if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.text) {
       const pieces = this.inlineThink.push(u.content.text);
       if (!pieces.length) this._noteSignal(u);
-      for (const { kind, text } of pieces) {
+      const run = this.getRun();
+      for (const { kind, text, blockId } of pieces) {
+        if (kind === 'thought' && blockId != null && this._inlineBlock?.id !== blockId) {
+          this._inlineBlock = {
+            id: blockId,
+            thoughtLen: run ? run.thought.length : 0,
+            thoughtChars: run ? run.thoughtChars : 0,
+            thoughtAt: run ? run.thoughtAt : null,
+            lastThoughtAt: run ? run.lastThoughtAt : null,
+            thoughtTailBuf: run ? (run.thoughtTailBuf ?? '') : '',
+          };
+        } else if (kind !== 'thought') {
+          this._inlineBlock = null;
+        }
         this._applyUpdate({ ...u, sessionUpdate: kind === 'thought' ? 'agent_thought_chunk' : 'agent_message_chunk', content: { ...u.content, text } }, sessionId);
       }
+      if (this.inlineThink.state !== 'think') this._inlineBlock = null;
       return;
     }
     if (u?.sessionUpdate === 'tool_call' || (u?.sessionUpdate === 'agent_thought_chunk' && u.content?.text)) {
-      if (this.inlineThink.state === 'think') this.inlineThink.reset();
-      else this.settleText();
+      this.settleText({ allowUnclosedThink: false });
     }
     this._applyUpdate(u, sessionId);
   }
 
-  settleText() {
-    const text = this.inlineThink.settle();
+  _rollbackInlineThought(blockId, rollbackChars) {
+    const mark = this._inlineBlock;
+    this._inlineBlock = null;
+    const run = this.getRun();
+    if (!run || !mark || mark.id !== blockId) return;
+    const cutAt = Math.max(run.flushedThought ?? 0, mark.thoughtLen);
+    run.thought = run.thought.slice(0, cutAt);
+    run.thoughtChars = Math.max(0, mark.thoughtChars);
+    if (run.thought.length <= (run.flushedThought ?? 0)) run.thoughtAt = mark.thoughtAt;
+    run.lastThoughtAt = mark.lastThoughtAt;
+    run.thoughtTailBuf = mark.thoughtTailBuf;
+    let rem = rollbackChars;
+    while (rem > 0 && run.thoughtEvents?.length > 0) {
+      const last = run.thoughtEvents[run.thoughtEvents.length - 1];
+      if (last.chars <= rem) {
+        rem -= last.chars;
+        run.thoughtEvents.pop();
+      } else {
+        last.chars -= rem;
+        rem = 0;
+      }
+    }
+  }
+
+  settleText({ allowUnclosedThink = false } = {}) {
+    const { text, thought, rollbackBlockId, rollbackChars } = this.inlineThink.settle({ allowUnclosedAsText: allowUnclosedThink });
+    if (rollbackBlockId != null) this._rollbackInlineThought(rollbackBlockId, rollbackChars);
+    else this._inlineBlock = null;
+    if (thought) this._applyUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: thought } });
     if (text.trim()) this._applyUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
   }
 
@@ -397,7 +439,7 @@ export class RunTracker {
   }
 
   flushPieces(run, extra = {}) {
-    this.settleText();
+    this.settleText({ allowUnclosedThink: false });
     if (!run?.sessionId) return;
     const iso = (ms) => (ms ? new Date(ms).toISOString() : undefined);
     const thought = run.thought.slice(run.flushedThought).trim();

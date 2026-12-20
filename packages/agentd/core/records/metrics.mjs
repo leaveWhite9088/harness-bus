@@ -22,7 +22,7 @@ export function computeMetrics({ windowSec, queues = [] } = {}) {
     const ts = Date.parse(r.ts || '');
     if (ts >= cutoff) {
       recentRuns++;
-      if (status === 'failed') recentFailed++;
+      if (status === 'failed' || status === 'timeout') recentFailed++;
     }
   }
   durations.sort((a, b) => a - b);

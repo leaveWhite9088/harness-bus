@@ -56,8 +56,17 @@ check('the session is remembered, and the daemon told once', s.preferSession ===
 const before = calls.length;
 await s.ensureReady();
 check('the same directory reuses the session', calls.length === before && s.sessionId === 'S1');
+const cwdSwitchErr = await catchAsync(() => s.ensureReady('C:/work/b'));
+check(
+  'another directory while a session is active is refused without overwriting the 1:1 session',
+  Boolean(cwdSwitchErr && /bound to cwd|cannot switch/i.test(cwdSwitchErr.message)) && s.sessionId === 'S1' && s.cwd === 'C:/work/a' && calls.length === before,
+  JSON.stringify({ err: cwdSwitchErr?.message, sid: s.sessionId, cwd: s.cwd }),
+);
+
+s.forgetProcess();
+s.preferSession = null;
 await s.ensureReady('C:/work/b');
-check('another directory starts a new one', s.sessionId === 'S2' && s.cwd === 'C:/work/b');
+check('after forgetting process and clearing preferSession, a new session opens in the new directory', s.sessionId === 'S2' && s.cwd === 'C:/work/b');
 
 s.forgetProcess();
 check('when the process goes away active session and currentModel clear while preferSession is remembered', s.sessionId === null && s.currentModel() === null && s.preferSession === 'S2');

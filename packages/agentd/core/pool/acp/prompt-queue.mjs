@@ -19,24 +19,21 @@ export class PromptQueue {
     this.running = true;
     this.activeJobId = item.jobId ?? null;
     if (item.jobId) this.queuedJobs.delete(item.jobId);
+    const finish = (ok, out) => {
+      this.running = false;
+      this.activeJobId = null;
+      item.onSettle?.();
+      this.touch();
+      if (ok) item.resolve(out);
+      else item.reject(out);
+      if (this.items.length) Promise.resolve().then(() => this._pump());
+    };
     Promise.resolve()
       .then(item.run)
       .then(
-        (val) => {
-          this.activeJobId = null;
-          item.resolve(val);
-        },
-        (err) => {
-          this.activeJobId = null;
-          item.reject(err);
-        },
-      )
-      .finally(() => {
-        this.running = false;
-        this.activeJobId = null;
-        this.touch();
-        this._pump();
-      });
+        (val) => finish(true, val),
+        (err) => finish(false, err),
+      );
   }
 
   _add(item) {
@@ -58,11 +55,13 @@ export class PromptQueue {
     const ahead = this.inflight;
     this.inflight += 1;
     this.queuedJobs.set(jobId, { text: String(label).slice(0, 300), at: Date.now() });
-    const done = this._add({ jobId, priority: false, cancelled, run: task });
-    const leave = () => {
+    let settled = false;
+    const onSettle = () => {
+      if (settled) return;
+      settled = true;
       this.inflight -= 1;
     };
-    done.then(leave, leave);
+    const done = this._add({ jobId, priority: false, cancelled, run: task, onSettle });
     return { done, ahead };
   }
 
@@ -71,6 +70,7 @@ export class PromptQueue {
     if (i < 0) return false;
     const [item] = this.items.splice(i, 1);
     this.queuedJobs.delete(jobId);
+    item.onSettle?.();
     item.reject(item.cancelled());
     return true;
   }
@@ -84,11 +84,13 @@ export class PromptQueue {
         this.queuedJobs.delete(item.jobId);
         dropped += 1;
         onDrop?.(item.jobId);
+        item.onSettle?.();
         item.reject(item.cancelled());
       } else {
         const err = new Error('cancelled before it started');
         err.kind = 'cancelled';
         err.neverStarted = true;
+        item.onSettle?.();
         item.reject(err);
       }
     }

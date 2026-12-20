@@ -34,7 +34,7 @@ await withTmp('agentd-transport-', async (dir) => {
   check("an error answer is passed on as it came, marked as the CLI's", !f.ok && f.e.message === 'quota exceeded' && f.e.source === 'cli' && f.e.code === -32000, f.e?.message);
 
   const realWrite = t.write.bind(t);
-  t.write = (o) => { events.writes.push(o); realWrite(o); };
+  t.write = (o) => { events.writes.push(o); return realWrite(o); };
   await t.request('announce', {}, { timeoutMs: 5000 });
   check('what the agent announces goes to onNotification', events.notes.length === 1 && events.notes[0].params.update.content.text === 'hi');
   const perm = events.writes.find((w) => w.id === 900);

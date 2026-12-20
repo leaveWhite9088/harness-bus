@@ -48,6 +48,7 @@ export class Sessions {
     this.configOptions = [];
     this.loadingSession = false;
     this.startError = null;
+    this._sessionFinalizedId = null;
   }
 
   _resumeMethod() {
@@ -72,6 +73,7 @@ export class Sessions {
 
   forgetProcess() {
     this.sessionId = null;
+    this._sessionFinalizedId = null;
   }
 
   captureConfig(result) {
@@ -121,10 +123,8 @@ export class Sessions {
   async _setModelWithRetry(want, { reason = 'apply', force = false, refreshOnRetry = true } = {}) {
     if (!want || !this.sessionId) return false;
     const opt = this.configOptions?.find((o) => o.id === 'model');
-    if (!force) {
-      if (!opt) return false;
-      if (opt.currentValue === want) return false;
-    }
+    if (!opt) return false;
+    if (!force && opt.currentValue === want) return false;
 
     const delays = this.modelRetryDelaysMs;
     const totalAttempts = 1 + delays.length;
@@ -222,11 +222,24 @@ export class Sessions {
     }
   }
 
+  async _finalizeSession() {
+    if (!this.sessionId || this._sessionFinalizedId === this.sessionId) return;
+    await this.applyPreferredEffort();
+    this.noteActive();
+    this._sessionFinalizedId = this.sessionId;
+  }
+
   async _openSession(cwd, { skipModel = false } = {}) {
     await this.init();
-    const wantCwd = cwd || this.agent.spec.defaultCwd || this.cwd;
-    if (this.sessionId && wantCwd === this.cwd) {
+    const wantCwd = cwd || (this.sessionId ? this.cwd : this.agent.spec.defaultCwd) || this.cwd;
+    if (this.sessionId) {
+      if (wantCwd !== this.cwd) {
+        throw new Error(
+          `[${this.agent.name}] active session ${this.sessionId} is bound to cwd "${this.cwd}" and cannot switch to "${wantCwd}" mid-session; use a new --topic or reset the thread while idle`,
+        );
+      }
       if (!skipModel) await this.applyPreferredModel();
+      await this._finalizeSession();
       return this.sessionId;
     }
 
@@ -244,21 +257,20 @@ export class Sessions {
     const t0 = Date.now();
     const sess = await this.request('session/new', { cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
     this.sessionId = sess?.sessionId;
+    this._sessionFinalizedId = null;
     this.cwd = wantCwd;
     this.captureConfig(sess);
     noteSession(this.agent.name, this.sessionId, { cwd: wantCwd, updatedAt: new Date().toISOString() });
     log(`[${this.agent.name}] new session ${this.sessionId} in ${Date.now() - t0}ms`);
     if (!skipModel) await this.applyPreferredModel();
-    await this.applyPreferredEffort();
-    this.noteActive();
+    await this._finalizeSession();
     return this.sessionId;
   }
 
   async attach(sessionId, cwd, { skipModel = false } = {}) {
     const res = await this.attachRaw(sessionId, cwd);
     if (!skipModel) await this.applyPreferredModel();
-    await this.applyPreferredEffort();
-    this.noteActive();
+    await this._finalizeSession();
     return res;
   }
 
@@ -275,6 +287,7 @@ export class Sessions {
     try {
       const res = await this._requestResume({ sessionId, cwd: wantCwd, mcpServers: [], ...this.rulesMeta() });
       this.sessionId = res?.sessionId ?? sessionId;
+      this._sessionFinalizedId = null;
       this.cwd = wantCwd;
       this.models = res?.models ?? this.models;
       this.captureConfig(res);
@@ -284,6 +297,7 @@ export class Sessions {
       if (!/already active/i.test(err.message)) throw err;
       resumed = false;
       this.sessionId = sessionId;
+      this._sessionFinalizedId = null;
       this.cwd = wantCwd;
     }
     return { sessionId: this.sessionId, cwd: wantCwd, resumed, live: true };

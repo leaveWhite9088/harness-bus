@@ -7,18 +7,22 @@ export class StopHealth {
     this.stops = [];
   }
 
+  _prune(now = Date.now()) {
+    this.stops = this.stops.filter((t) => now - t < this.windowMs);
+    return this.stops;
+  }
+
   note(now = Date.now()) {
     this.stops = [...this.stops.filter((t) => now - t < this.windowMs), now];
     return this.stops.length;
   }
 
   get count() {
-    return this.stops.length;
+    return this._prune().length;
   }
 
   get unstable() {
-    const now = Date.now();
-    return this.stops.filter((t) => now - t < this.windowMs).length >= this.limit;
+    return this._prune().length >= this.limit;
   }
 
   recover() {

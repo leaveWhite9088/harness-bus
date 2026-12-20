@@ -18,6 +18,14 @@ const NUDGE = {
 
 const isMaxTokensStop = (res) => res?.stopReason === 'max_tokens' || res?.stopReason === 'length';
 
+const canSettleUnclosedThink = (res, run) =>
+  !run?.cancelRequested &&
+  !isMaxTokensStop(res) &&
+  res?.stopReason !== 'cancelled' &&
+  res?.stopReason !== 'refusal' &&
+  res?.stopReason !== 'max_turn_requests' &&
+  (!res?.stopReason || res.stopReason === 'end_turn');
+
 function recordMaxTokensHit(run, res) {
   if (!isMaxTokensStop(res)) return;
   run.maxTokensHits = (run.maxTokensHits ?? 0) + 1;
@@ -29,7 +37,7 @@ function recordMaxTokensHit(run, res) {
 }
 
 function classifyUnfinished(client, res) {
-  const raw = client.tracker.unfinished();
+  const raw = client.tracker.unfinished({ allowUnclosedThink: canSettleUnclosedThink(res, client.run) });
   return raw === 'no_final' && isMaxTokensStop(res) ? 'max_tokens' : raw;
 }
 const NET_CONTINUE =
@@ -271,7 +279,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
   let res = await promptWithRecovery(client, run, text, { timeoutMs, toolLimitMs, hardCapMs, meta });
   recordMaxTokensHit(run, res);
   if (!res?.stopReason) await waitUntilQuiet(client, run, timeoutMs, { toolLimitMs, hardCapMs });
-  client.tracker.settleText();
+  client.tracker.settleText({ allowUnclosedThink: canSettleUnclosedThink(res, run) });
   if (!client.tracker.streamedText.trim() && client.spec.driver?.turnError) {
     const cliErr = client.spec.driver.turnError({ sessionId: client.sessionId, env: client.spawnedEnv, sinceMs: run.startedAt });
     if (cliErr) {
@@ -372,6 +380,7 @@ function completeTurn(client, run, text, res, meta) {
   const normalizedStop = res?.stopReason === 'length' ? 'max_tokens' : (res?.stopReason ?? null);
   run.stopReason = run.cancelRequested ? 'cancelled' : normalizedStop;
   noteSession(client.name, client.sessionId, { updatedAt: new Date().toISOString() });
+  client.tracker.settleText({ allowUnclosedThink: canSettleUnclosedThink(res, run) });
   const restThought = run.thought.slice(run.flushedThought).trim();
   if (restThought) {
     appendEntry(client.name, client.sessionId, {
@@ -383,7 +392,6 @@ function completeTurn(client, run, text, res, meta) {
       startedAt: run.thoughtAt ? new Date(run.thoughtAt).toISOString() : undefined,
     });
   }
-  client.tracker.settleText();
   appendEntry(client.name, client.sessionId, {
     role: 'assistant',
     jobId,

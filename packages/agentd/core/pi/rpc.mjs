@@ -25,11 +25,12 @@ function quoteCmdArg(arg) {
   return s;
 }
 
-function spawnSpecFor(cmd, args = []) {
+export function spawnSpecFor(cmd, args = [], platform = process.platform) {
   const list = Array.isArray(args) ? args.map((a) => String(a)) : [];
-  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
+  if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(String(cmd ?? ''))) {
     const cmdExe = process.env.ComSpec || 'cmd.exe';
-    const cmdLine = [escapeCmdExe(cmd), ...list.map(quoteCmdArg)].join(' ');
+    const winCmd = String(cmd).replace(/\//g, '\\');
+    const cmdLine = [escapeCmdExe(winCmd), ...list.map(quoteCmdArg)].join(' ');
     return { cmd: cmdExe, args: ['/d', '/s', '/c', `"${cmdLine}"`], windowsVerbatimArguments: true };
   }
   return { cmd, args: list, windowsVerbatimArguments: false };

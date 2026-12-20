@@ -134,6 +134,7 @@ export function reconcileJournal() {
       retryOf: r.retryOf ?? null,
       ...(r.cli ? { cli: r.cli } : {}),
       ...(r.topic ? { topic: r.topic } : {}),
+      ...(r.title ? { title: r.title } : {}),
       ...(r.model ? { model: r.model } : {}),
       ...(r.providerId ? { providerId: r.providerId } : {}),
     }));

@@ -146,7 +146,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
   };
 
-  const normalizeCwdAndDir = (cwdVal, dirVal, labelPrefix = '') => {
+  const normalizeCwdAndDir = (cwdVal, dirVal, labelPrefix = '', { preserveExistingThreadDir = false } = {}) => {
     const safeCwd = cwdVal ? checkDirInsideCaller(cwdVal, `${labelPrefix}cwd`) : null;
     if (dirVal !== undefined && dirVal !== null && String(dirVal).trim() !== '') {
       const ws = requireCallerWs(String(dirVal));
@@ -164,6 +164,9 @@ function checkManagedCaller(op, args, rawCallerToken) {
     }
     if (safeCwd) {
       const ws = requireCallerWs(String(cwdVal));
+      if (preserveExistingThreadDir) {
+        return { cwd: ws.root, dir: undefined };
+      }
       const rootBound = effectivePathRoot(ws);
       const relCwd = threads.relativeInside(rootBound, safeCwd);
       if (relCwd !== '.') {
@@ -195,9 +198,10 @@ function checkManagedCaller(op, args, rawCallerToken) {
       }
       deny(actor, ws.id, op, raw, `isolated managed child agent "${actor}" cannot access sibling room or other thread "${raw}"`);
     }
-    const resolved = raw.includes(threads.SEP)
-      ? raw
-      : (threads.findThread({ cwd: ws.root, topic: raw })?.key ?? null);
+    const resolved =
+      threads.findThreadByKey(raw)?.key ??
+      threads.findThread({ cwd: ws.root, topic: raw })?.key ??
+      (raw.includes(threads.SEP) ? raw : null);
     const targetWsId = resolved ? workspaceIdFromKey(resolved) : null;
     if (!targetWsId || targetWsId !== ws.id) {
       deny(actor, ws.id, op, raw, `managed child agent "${actor}" cannot access thread outside its workspace`);
@@ -272,7 +276,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return allow();
   }
   if (op === 'role.list' || op === 'role.get') {
-    if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
+    if (args?.cwd) overrides.cwd = checkDirInsideCaller(args.cwd, 'cwd');
     return allow();
   }
   if (!WORKSPACE_SCOPED_OPS.has(op)) return allow();
@@ -304,7 +308,31 @@ function checkManagedCaller(op, args, rawCallerToken) {
     return allow(ws);
   }
   if (op === 'wait') {
-    if (Array.isArray(args?.jobIds)) for (const jid of args.jobIds) checkJobBelongsToCaller(jid);
+    if (args?.cwd) checkDirInsideCaller(args.cwd, 'cwd');
+    overrides.cwd = ws.root;
+    if (Array.isArray(args?.jobIds)) {
+      for (const jid of args.jobIds) {
+        const raw = String(jid ?? '').trim();
+        if (!raw || raw === '*' || lookupJobOwner(raw)) {
+          checkJobBelongsToCaller(jid);
+          continue;
+        }
+        if (callerSandboxRoot && isCallerSelfRef(raw)) {
+          continue;
+        }
+        if (!callerSandboxRoot) {
+          const resolvedThread =
+            threads.findThreadByKey(raw)?.key ??
+            threads.findThread({ cwd: ws.root, topic: raw })?.key ??
+            null;
+          if (resolvedThread) {
+            checkThreadBelongsToCaller(raw);
+            continue;
+          }
+        }
+        checkJobBelongsToCaller(jid);
+      }
+    }
     if (callerSandboxRoot) overrides._scopedThreadKey = callerAgent;
     return allow(ws);
   }
@@ -313,8 +341,21 @@ function checkManagedCaller(op, args, rawCallerToken) {
     deny(actor, ws.id, op, String(args?.thread ?? args?.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
   }
 
+  const isExistingTarget = (spec) =>
+    Boolean(
+      spec?.thread ||
+        (spec?.topic !== undefined &&
+          spec?.topic !== null &&
+          String(spec.topic).trim() !== '' &&
+          threads.findThread({ cwd: ws.root, topic: String(spec.topic).trim() })),
+    );
+  const hasExplicitTopDir = args?.dir !== undefined && args?.dir !== null && String(args.dir).trim() !== '';
+  const preserveTopDir =
+    op === 'run'
+      ? isExistingTarget(args)
+      : op === 'fanout' && !hasExplicitTopDir && Array.isArray(args?.targets) && args.targets.some((item) => item && typeof item === 'object' && isExistingTarget(item));
   const isPathNormOp = op === 'run' || op === 'fanout';
-  const topNorm = normalizeCwdAndDir(args?.cwd, args?.dir);
+  const topNorm = normalizeCwdAndDir(args?.cwd, args?.dir, '', { preserveExistingThreadDir: preserveTopDir });
   if (isPathNormOp) {
     Object.assign(overrides, enforceIsolatedDispatch(args, String(args?.thread ?? args?.topic ?? 'run')));
     if (topNorm.cwd !== undefined) overrides.cwd = topNorm.cwd;
@@ -366,8 +407,12 @@ function checkManagedCaller(op, args, rawCallerToken) {
     let targetsChanged = false;
     for (const item of args.targets) {
       if (!item || typeof item !== 'object') {
-        if (callerSandboxRoot) {
-          normalizedTargets.push({ cli: String(item), isolate: true });
+        const strNorm = preserveTopDir && safeTopCwd ? normalizeCwdAndDir(safeTopCwd, undefined, 'fanout target ') : { cwd: undefined, dir: undefined };
+        if (callerSandboxRoot || strNorm.cwd !== undefined || strNorm.dir !== undefined) {
+          const nextItem = { cli: String(item), ...(callerSandboxRoot ? { isolate: true } : {}) };
+          if (strNorm.cwd !== undefined) nextItem.cwd = strNorm.cwd;
+          if (strNorm.dir !== undefined) nextItem.dir = strNorm.dir;
+          normalizedTargets.push(nextItem);
           targetsChanged = true;
         } else {
           normalizedTargets.push(item);
@@ -379,7 +424,7 @@ function checkManagedCaller(op, args, rawCallerToken) {
       }
       const isoPatch = enforceIsolatedDispatch(item, String(item.thread ?? item.topic ?? 'fanout'));
       const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
-      const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ');
+      const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ', { preserveExistingThreadDir: isExistingTarget(item) });
       const resolvedItemThread = item.thread ? checkThreadBelongsToCaller(item.thread) : null;
       if (!item.thread && item.topic) checkIsolatedTopic(item.topic, { existingOnly: true });
       const threadChanged = Boolean(resolvedItemThread && resolvedItemThread !== item.thread);

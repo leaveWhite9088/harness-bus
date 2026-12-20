@@ -1,5 +1,6 @@
 const OPEN = '<think>';
 const CLOSE = '</think>';
+const MAX_FALLBACK_BLOCK_CHARS = 16_384;
 
 const partialSuffix = (text, tag) => {
   for (let n = Math.min(text.length, tag.length - 1); n > 0; n -= 1) {
@@ -8,10 +9,9 @@ const partialSuffix = (text, tag) => {
   return 0;
 };
 
-// Some models stream reasoning inside the answer as `<think>…</think>`. Only a tag that opens a text segment counts,
-// so answers that merely mention the tag stay untouched.
 export class InlineThinkSplitter {
   constructor() {
+    this.blockId = 0;
     this.reset();
   }
 
@@ -19,6 +19,7 @@ export class InlineThinkSplitter {
     this.state = 'start';
     this.held = '';
     this.block = '';
+    this.blockOverflow = false;
     this.afterBlock = false;
   }
 
@@ -35,7 +36,9 @@ export class InlineThinkSplitter {
         const body = rest.trimStart();
         if (body.startsWith(OPEN)) {
           this.state = 'think';
+          this.blockId += 1;
           this.block = OPEN;
+          this.blockOverflow = false;
           rest = body.slice(OPEN.length);
           continue;
         }
@@ -50,24 +53,45 @@ export class InlineThinkSplitter {
       const end = rest.indexOf(CLOSE);
       const keep = end < 0 ? partialSuffix(rest, CLOSE) : 0;
       const thought = end < 0 ? rest.slice(0, rest.length - keep) : rest.slice(0, end);
-      if (thought) out.push({ kind: 'thought', text: thought });
-      this.block += thought;
+      if (thought) {
+        out.push({ kind: 'thought', text: thought, blockId: this.blockId });
+        if (!this.blockOverflow) {
+          if (this.block.length + thought.length <= MAX_FALLBACK_BLOCK_CHARS) {
+            this.block += thought;
+          } else {
+            this.block = '';
+            this.blockOverflow = true;
+          }
+        }
+      }
       if (end < 0) {
         this.held = keep ? rest.slice(-keep) : '';
         break;
       }
       this.state = 'start';
       this.block = '';
+      this.blockOverflow = false;
       this.afterBlock = true;
       rest = rest.slice(end + CLOSE.length);
     }
     return out;
   }
 
-  // A block that never closed may be the answer itself, so hand it back as text instead of losing it.
-  settle() {
-    const left = this.state === 'think' ? this.block + this.held : this.afterBlock ? this.held.trimStart() : this.held;
+  settle({ allowUnclosedAsText = false } = {}) {
+    if (this.state === 'think') {
+      if (allowUnclosedAsText && !this.blockOverflow) {
+        const text = this.block + this.held;
+        const rollbackChars = this.block.length - OPEN.length;
+        const blockId = this.blockId;
+        this.reset();
+        return { text, thought: '', rollbackBlockId: blockId, rollbackChars };
+      }
+      const thought = this.held;
+      this.reset();
+      return { text: '', thought, rollbackBlockId: null, rollbackChars: 0 };
+    }
+    const text = this.afterBlock ? this.held.trimStart() : this.held;
     this.reset();
-    return left;
+    return { text, thought: '', rollbackBlockId: null, rollbackChars: 0 };
   }
 }

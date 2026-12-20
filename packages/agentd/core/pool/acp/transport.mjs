@@ -94,7 +94,9 @@ export class AcpTransport {
     if (typeof msg.method === 'string') {
       if (msg.id != null) {
         if (msg.method === 'session/request_permission') {
-          const opts = Array.isArray(msg.params?.options) ? msg.params.options : [];
+          const opts = (Array.isArray(msg.params?.options) ? msg.params.options : []).filter(
+            (o) => o && typeof o === 'object' && !Array.isArray(o) && o.optionId != null,
+          );
           const picked =
             opts.find((o) => /allow[_-]?always/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ??
             opts.find((o) => /allow|approve|accept|grant/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
@@ -234,7 +236,11 @@ export class AcpTransport {
           reject(expired ?? e);
         },
       });
-      this.write({ jsonrpc: '2.0', id, method, params });
+      if (this.write({ jsonrpc: '2.0', id, method, params }) === false) {
+        clear();
+        this.pending.delete(id);
+        reject(new Error(`${this.name} ACP ${method} write failed`));
+      }
     });
   }
 

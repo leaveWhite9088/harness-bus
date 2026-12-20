@@ -119,7 +119,7 @@ function deriveAttention(agent, run, m) {
   const add = (code, severity, text) => out.push({ code, severity, source: 'system', text });
 
   if (run.error) {
-    if (/timed out|did not finish within/i.test(run.error)) {
+    if (run.errorKind === 'timeout' || /timed out|did not finish within/i.test(run.error)) {
       add('timeout', 'error', `run did not finish in time: ${run.error}`);
     } else {
       add('run_failed', 'error', run.error);

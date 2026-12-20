@@ -666,7 +666,7 @@ export function runOps(_ctx) {
             watchSet.add(raw);
             continue;
           }
-          const matched = !isManaged ? (threads.findThreadByKey(raw) ?? (cwd ? threads.findThread({ cwd, topic: raw }) : null)) : null;
+          const matched = threads.findThreadByKey(raw) ?? (cwd ? threads.findThread({ cwd, topic: raw }) : null);
           if (matched && inScope(matched.key)) {
             const agent = pool.get(matched.key);
             const activeIds = [
@@ -678,7 +678,12 @@ export function runOps(_ctx) {
             if (activeIds.length) {
               for (const jid of activeIds) watchSet.add(jid);
             } else {
-              resolvedIdleThreads.push({ thread: matched.key, topic: matched.th?.topic ?? raw });
+              const latestJob = agent?.jobs?.size ? [...agent.jobs.values()].at(-1) : null;
+              if (latestJob?.jobId) {
+                watchSet.add(latestJob.jobId);
+              } else {
+                resolvedIdleThreads.push({ thread: matched.key, topic: matched.th?.topic ?? raw });
+              }
             }
           } else {
             watchSet.add(raw);
@@ -718,7 +723,7 @@ export function runOps(_ctx) {
             if (snap && !snap.running) {
               const outcome = snap.metrics?.outcome ?? null;
               const errMsg = snap.metrics?.error ?? null;
-              const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error';
+              const failed = Boolean(errMsg) || outcome === 'failed' || outcome === 'cancelled' || outcome === 'error' || outcome === 'timeout';
               const waitProv = snap.providerId ?? null;
               const authHint = failed && !hasAuthHint(errMsg) ? formatAuthHint(owner.type, errMsg, authHintOpts(owner.type, waitProv)) : null;
               const ownerView = threads.findThreadByKey(owner.name) ? threads.getThreadView(owner.name) : null;
