@@ -214,10 +214,11 @@ export function Chat() {
   const waitingJobs = thread?.waitingJobs ?? [];
   const isBusy = Boolean(thread?.busy);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
+  const idle = !isBusy && !creating && !turn && !retrying;
   const lastBlock = list.at(-1);
-  const lastErrorId = !isBusy && !creating && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
+  const lastErrorId = idle && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
   const lastUserItem =
-    lastErrorId || (!isBusy && !creating && thread?.lastError)
+    lastErrorId || (idle && thread?.lastError)
       ? [...items].reverse().find((i) => i.kind === 'user' && !SYNTHETIC_NOTICE_RE.test(i.text.trim()))
       : undefined;
   const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
@@ -296,7 +297,7 @@ export function Chat() {
               loading ? null : loadError ? (
                 <NoticeCard title="加载对话记录失败" detail={loadError} actionLabel="重新加载" onAction={() => void retry()} />
               ) : (
-                <EmptyState hasThread={Boolean(thread)} startError={thread && !thread.busy ? (thread.lastError ?? turnError ?? null) : null} />
+                <EmptyState hasThread={Boolean(thread)} startError={thread && idle ? (thread.lastError ?? turnError ?? null) : null} />
               )
             ) : (
               <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-3.5 px-6 pt-1.5 pb-3 *:min-w-0">
@@ -326,7 +327,7 @@ export function Chat() {
                     <ToolGroup key={b.id} tools={b.tools} />
                   ),
                 )}
-                {!isBusy && !creating && !lastErrorId && thread?.lastError ? (
+                {idle && !lastErrorId && thread?.lastError ? (
                   <Message
                     item={{ id: 'thread-last-error', kind: 'error', text: thread.lastError, who: '出错' }}
                     retrying={retrying}

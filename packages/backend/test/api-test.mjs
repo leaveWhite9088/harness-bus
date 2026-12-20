@@ -689,16 +689,66 @@ try {
     allowlist,
     '2026-12-20',
   );
+  const multiAdvAllowlist = [
+    { package: 'dep', advisory: 'GHSA-1111-2222-3333', affectedChains: ['dep', 'mid', 'app'], reviewBy: '2027-03-01' },
+    { package: 'dep', advisory: 'GHSA-4444-5555-6666', affectedChains: ['dep', 'mid'], reviewBy: '2027-03-01' },
+  ];
+  const multiAdvBypassBlocked = evaluateAuditVulnerabilities(
+    {
+      dep: {
+        name: 'dep',
+        severity: 'high',
+        via: [
+          { name: 'dep', severity: 'high', url: 'https://github.com/advisories/GHSA-1111-2222-3333' },
+          { name: 'dep', severity: 'high', url: 'https://github.com/advisories/GHSA-4444-5555-6666' },
+        ],
+      },
+      mid: { name: 'mid', severity: 'high', via: ['dep'] },
+      app: { name: 'app', severity: 'high', via: ['mid'] },
+    },
+    multiAdvAllowlist,
+    '2026-12-20',
+  );
+  const multiAdvBothCovered = evaluateAuditVulnerabilities(
+    {
+      dep: {
+        name: 'dep',
+        severity: 'high',
+        via: [
+          { name: 'dep', severity: 'high', url: 'https://github.com/advisories/GHSA-1111-2222-3333' },
+          { name: 'dep', severity: 'high', url: 'https://github.com/advisories/GHSA-4444-5555-6666' },
+        ],
+      },
+      mid: { name: 'mid', severity: 'high', via: ['dep'] },
+      app: { name: 'app', severity: 'high', via: ['mid'] },
+    },
+    [
+      multiAdvAllowlist[0],
+      { package: 'dep', advisory: 'GHSA-4444-5555-6666', affectedChains: ['dep', 'mid', 'app'], reviewBy: '2027-03-01' },
+    ],
+    '2026-12-20',
+  );
   check(
-    'SEC-06 allowlist matches exact advisories/chains and rejects new CVEs on allowlisted packages, expired entries, and missing via',
+    'SEC-06 allowlist matches exact advisories/chains, rejects new CVEs/expired/missing via, and enforces per-advisory affectedChains across multi-advisory transitive deps',
     onlyAllowlisted.unhandled.length === 0 &&
       onlyAllowlisted.covered.length === 3 &&
       newViteCve.unhandled.length === 1 &&
       newViteCve.unhandled[0].name === 'vite' &&
       newViteCve.unhandled[0].reasons.some((r) => r.includes('GHSA-9999-AAAA-BBBB')) &&
       expiredAllowlist.unhandled.length === 1 &&
-      noViaVuln.unhandled.length === 1,
-    JSON.stringify({ onlyAllowlisted: onlyAllowlisted.unhandled, newViteCve: newViteCve.unhandled, expired: expiredAllowlist.unhandled.length }),
+      noViaVuln.unhandled.length === 1 &&
+      multiAdvBypassBlocked.covered.map((v) => v.name).sort().join(',') === 'dep,mid' &&
+      multiAdvBypassBlocked.unhandled.length === 1 &&
+      multiAdvBypassBlocked.unhandled[0].name === 'app' &&
+      multiAdvBypassBlocked.unhandled[0].reasons.some((r) => r.includes('GHSA-4444-5555-6666')) &&
+      multiAdvBothCovered.unhandled.length === 0 &&
+      multiAdvBothCovered.covered.length === 3,
+    JSON.stringify({
+      onlyAllowlisted: onlyAllowlisted.unhandled,
+      newViteCve: newViteCve.unhandled,
+      expired: expiredAllowlist.unhandled.length,
+      multiAdvBypassBlocked: multiAdvBypassBlocked.unhandled,
+    }),
   );
 
   const syntheticLeak = ['sk', 'live', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ123456'].join('-');

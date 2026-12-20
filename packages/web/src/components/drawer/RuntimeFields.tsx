@@ -40,7 +40,7 @@ export function RuntimeFields({ type, providerId, providerModel, endpoint, disab
   return (
     <>
       <Field label="供应商">
-        <div className="grid gap-1">
+        <div className="grid min-w-0 grid-cols-1 gap-1">
           <Select
             value={providerId}
             disabled={disabled}

@@ -5,6 +5,7 @@ import {
   DEFAULT_VISIBLE_BLOCKS,
   applyTranscriptEntries,
   createDebouncedTask,
+  createSingleFlightDrain,
   dropTransientErrors,
   formatEndpointHint,
   groupBlocks,
@@ -1066,6 +1067,7 @@ test('P0-4: reconcileJobDone cleans stranded optimistic user bubble on pre-sessi
   const mkState = (): TranscriptState => ({
     items: [],
     lastSeq: 0,
+    lastErrorSeq: 0,
     echoed: [],
     pendingOptimistic: [],
     starts: new Map(),
@@ -1135,6 +1137,7 @@ test('P2: applyTranscriptEntries sets tool result status, settles orphaned tools
   const state: TranscriptState = {
     items: [],
     lastSeq: 0,
+    lastErrorSeq: 0,
     echoed: [],
     pendingOptimistic: [],
     starts: new Map(),
@@ -1242,4 +1245,65 @@ test('P1-3, P1-6 & P2: daemon.connected live event, ticking shortAgo, non-collid
     { value: 'ws-extra', label: 'Filtered Repo' },
     { value: 'ws-selected', label: 'ws-selected' },
   ]);
+});
+
+test('createSingleFlightDrain makes overlapping job.done callers await the full queued drain pass and tracks lastErrorSeq', async () => {
+  let pass = 0;
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+  const completedPasses: number[] = [];
+
+  const drain = createSingleFlightDrain(async () => {
+    pass += 1;
+    const cur = pass;
+    if (cur === 1) await firstGate;
+    completedPasses.push(cur);
+    return false;
+  });
+
+  const p1 = drain.run();
+  let secondSettled = false;
+  const p2 = drain.run().then(() => {
+    secondSettled = true;
+  });
+
+  await Promise.resolve();
+  assert.equal(secondSettled, false);
+  releaseFirst();
+  await Promise.all([p1, p2]);
+  assert.equal(secondSettled, true);
+  assert.deepEqual(completedPasses, [1, 2]);
+
+  const state: TranscriptState = {
+    items: [],
+    lastSeq: 0,
+    lastErrorSeq: 0,
+    echoed: [],
+    pendingOptimistic: [],
+    starts: new Map(),
+    toolIndex: new Map(),
+    toolKeys: new Map(),
+  };
+  let seq = 0;
+  const nextId = () => `s${++seq}`;
+  applyTranscriptEntries(
+    state,
+    [
+      { seq: 1, role: 'user', jobId: 'j1', text: 'first' },
+      { seq: 2, role: 'error', jobId: 'j1', error: 'boom' },
+    ],
+    'codex',
+    nextId,
+  );
+  assert.equal(state.lastErrorSeq, 2);
+  const seqBeforeSecondTurn = state.lastSeq;
+  assert.equal(state.lastErrorSeq > seqBeforeSecondTurn, false);
+  applyTranscriptEntries(
+    state,
+    [{ seq: 3, role: 'error', jobId: 'j2', error: 'boom2' }],
+    'codex',
+    nextId,
+  );
+  assert.equal(state.lastErrorSeq, 3);
+  assert.equal(state.lastErrorSeq > seqBeforeSecondTurn, true);
 });

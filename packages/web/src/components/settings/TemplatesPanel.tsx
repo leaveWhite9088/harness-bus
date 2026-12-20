@@ -71,7 +71,7 @@ export function TemplatesPanel() {
       cliOptions.push({ value: edit.r.type, label: edit.r.type });
     }
     return (
-      <form onSubmit={(e) => void submit(e)} className="grid gap-2.5">
+      <form onSubmit={(e) => void submit(e)} className="grid grid-cols-1 gap-2.5">
         {edit.isNew ? (
           <Field label="标识 ID">
             <Input placeholder="留空自动生成，如 security-audit" value={edit.r.id} onChange={(e) => set({ id: e.target.value })} />
@@ -107,9 +107,9 @@ export function TemplatesPanel() {
   }
 
   return (
-    <div className="grid gap-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="m-0 text-[12.5px] text-muted">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <p className="m-0 min-w-0 flex-1 text-[12.5px] text-muted">
           支持在项目 <code className="font-mono">.harness-bus/roles/</code> 或此处自定义覆写；派活时传 <code className="font-mono">--role</code> 由后台自动注入执行者。
         </p>
         <Button size="sm" variant="primary" className="shrink-0" onClick={() => setEdit({ r: { ...EMPTY }, isNew: true })}>
@@ -124,13 +124,13 @@ export function TemplatesPanel() {
       ) : roles.length === 0 ? (
         <Empty>暂无角色模板</Empty>
       ) : (
-        <ul className="m-0 grid list-none gap-2 p-0">
+        <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-2 p-0">
           {roles.map((r) => {
             const isWorkspace = r.source === 'workspace';
             return (
-              <li key={r.id} className="card flex items-center gap-3 px-3 py-2.5">
+              <li key={r.id} className="card flex min-w-0 items-center gap-2 px-3 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="text-[13px] font-semibold text-ink">{r.name}</span>
                     <span className="rounded border border-line-2 bg-side px-1.5 py-0.5 font-mono text-[11px] text-muted">{r.id}</span>
                     {r.type ? <span className="text-[11px] text-muted">默认 {r.type}</span> : null}

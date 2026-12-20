@@ -108,18 +108,18 @@ export function evaluateAuditVulnerabilities(vulns, allowEntries = [], nowIso = 
 
   function analyzePackage(pkgName, visiting = new Set()) {
     const v = map[pkgName];
-    if (!v) return { covered: false, matchedAllows: [], reasons: [`missing vulnerability metadata for ${pkgName}`] };
-    if (!HIGH_SEVERITIES.has(v.severity)) return { covered: true, matchedAllows: [], reasons: [] };
-    if (visiting.has(pkgName)) return { covered: true, matchedAllows: [], reasons: [] };
+    if (!v) return { covered: false, advisoryGroups: [], reasons: [`missing vulnerability metadata for ${pkgName}`] };
+    if (!HIGH_SEVERITIES.has(v.severity)) return { covered: true, advisoryGroups: [], reasons: [] };
+    if (visiting.has(pkgName)) return { covered: true, advisoryGroups: [], reasons: [] };
 
     const viaList = Array.isArray(v.via) ? v.via : [];
     if (viaList.length === 0) {
-      return { covered: false, matchedAllows: [], reasons: [`${pkgName}(${v.severity}: no advisory metadata)`] };
+      return { covered: false, advisoryGroups: [], reasons: [`${pkgName}(${v.severity}: no advisory metadata)`] };
     }
 
     const nextVisiting = new Set(visiting);
     nextVisiting.add(pkgName);
-    const matchedAllows = [];
+    const advisoryGroups = [];
     const reasons = [];
 
     for (const via of viaList) {
@@ -129,22 +129,23 @@ export function evaluateAuditVulnerabilities(vulns, allowEntries = [], nowIso = 
           reasons.push(...depRes.reasons);
           continue;
         }
-        if (depRes.matchedAllows.length > 0) {
-          const chainAllowed = depRes.matchedAllows.filter((entry) => entry.packages.has(pkgName));
+        for (const group of depRes.advisoryGroups) {
+          const chainAllowed = group.entries.filter((entry) => entry.packages.has(pkgName));
           if (chainAllowed.length === 0) {
-            reasons.push(`${pkgName}(${v.severity}: transitive via ${via} not in allowlist affectedChains)`);
+            reasons.push(`${pkgName}(${v.severity}: ${group.label} via ${via} not in allowlist affectedChains)`);
           } else {
-            for (const entry of chainAllowed) matchedAllows.push(entry);
+            advisoryGroups.push({ label: group.label, entries: chainAllowed });
           }
         }
       } else if (via && typeof via === 'object') {
         const viaSeverity = via.severity ?? v.severity;
         if (!HIGH_SEVERITIES.has(viaSeverity)) continue;
+        const label = formatViaLabel(via);
         const hits = matchingAllowEntriesForAdvisory(pkgName, via);
         if (hits.length === 0) {
-          reasons.push(`${pkgName}(${viaSeverity}: ${formatViaLabel(via)})`);
+          reasons.push(`${pkgName}(${viaSeverity}: ${label})`);
         } else {
-          for (const entry of hits) matchedAllows.push(entry);
+          advisoryGroups.push({ label, entries: hits });
         }
       } else {
         reasons.push(`${pkgName}(${v.severity}: malformed via entry)`);
@@ -152,8 +153,8 @@ export function evaluateAuditVulnerabilities(vulns, allowEntries = [], nowIso = 
     }
 
     return {
-      covered: reasons.length === 0 && matchedAllows.length > 0,
-      matchedAllows,
+      covered: reasons.length === 0 && advisoryGroups.length > 0,
+      advisoryGroups,
       reasons: [...new Set(reasons)],
     };
   }

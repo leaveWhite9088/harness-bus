@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, enc } from '@/lib/api';
 import {
   applyTranscriptEntries,
+  createSingleFlightDrain,
   dropTransientErrors,
   rebuildToolIndex,
   reconcileJobDone,
@@ -21,13 +22,14 @@ export function useConversation(thread: ThreadItem | undefined) {
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [turnError, setTurnError] = useState<string | null>(null);
+  const [turnError, setTurnError] = useState<{ key: string; message: string; sid: string | null } | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
   const st = useRef({
     items: [] as Item[],
     gen: 0,
     counter: 0,
     lastSeq: 0,
+    lastErrorSeq: 0,
     sessionId: null as string | null,
     echoed: [] as string[],
     pendingOptimistic: [] as PendingOptimistic[],
@@ -35,12 +37,9 @@ export function useConversation(thread: ThreadItem | undefined) {
     toolIndex: new Map<string, number>(),
     toolKeys: new Map<string, string>(),
     liveAt: null as number | null,
-    pullInflight: false,
-    pullQueued: false,
     liveInflight: false,
     doneEpoch: 0,
     turn: null as Turn | null,
-    sawErrorInPull: false,
   });
   const threadRef = useRef(thread);
   useLayoutEffect(() => {
@@ -126,8 +125,7 @@ export function useConversation(thread: ThreadItem | undefined) {
       ? dropLive()
       : false;
 
-    const { addedOrUpdated, sawError } = applyTranscriptEntries(s, entries, threadDisplayName(cur), next);
-    if (sawError) s.sawErrorInPull = true;
+    const { addedOrUpdated } = applyTranscriptEntries(s, entries, threadDisplayName(cur), next);
     if (addedOrUpdated) setTurnError(null);
 
     let settledChanged = false;
@@ -143,41 +141,30 @@ export function useConversation(thread: ThreadItem | undefined) {
     return Boolean(r.hasMore) && entries.length > 0;
   }, []);
 
-  const pull = useCallback(async () => {
-    const s = st.current;
-    if (s.pullInflight) {
-      s.pullQueued = true;
-      return;
-    }
-    s.pullInflight = true;
-    const g = s.gen;
-    try {
-      do {
-        s.pullQueued = false;
-        while (await pullPage()) {
-          if (g !== s.gen) return;
-        }
-      } while (s.pullQueued && g === s.gen);
-    } finally {
-      if (g === s.gen) s.pullInflight = false;
-    }
-  }, [pullPage]);
+  const pullPageRef = useRef(pullPage);
+  useLayoutEffect(() => {
+    pullPageRef.current = pullPage;
+  });
+  const pullDrainRef = useRef<ReturnType<typeof createSingleFlightDrain> | null>(null);
+  const pull = useCallback((): Promise<void> => {
+    pullDrainRef.current ??= createSingleFlightDrain(() => pullPageRef.current());
+    return pullDrainRef.current.run();
+  }, []);
 
   const resetRefs = useCallback((cur: ThreadItem | undefined) => {
     const s = st.current;
     const g = ++s.gen;
+    pullDrainRef.current?.reset();
     Object.assign(s, {
       items: [],
       lastSeq: 0,
+      lastErrorSeq: 0,
       echoed: [],
       pendingOptimistic: [],
       liveAt: null,
       sessionId: cur?.sessionId || null,
-      pullInflight: false,
-      pullQueued: false,
       liveInflight: false,
       turn: null,
-      sawErrorInPull: false,
     });
     s.starts.clear();
     s.toolIndex.clear();
@@ -236,8 +223,10 @@ export function useConversation(thread: ThreadItem | undefined) {
     if (!threadKey) return;
     if (!activeSid) return s.sessionId ? scheduleLoad() : undefined;
     if (!s.sessionId) {
-      s.sessionId = activeSid;
-      if (conn !== 'off') void pull().catch(() => {});
+      if (conn !== 'off') {
+        s.sessionId = activeSid;
+        void pull().catch(() => {});
+      }
     } else if (s.sessionId !== activeSid) {
       return scheduleLoad();
     }
@@ -348,7 +337,6 @@ export function useConversation(thread: ThreadItem | undefined) {
           const g = s.gen;
           const seqBefore = s.lastSeq;
           s.doneEpoch += 1;
-          s.sawErrorInPull = false;
           putTurn(null);
           const dropped = dropLive();
           void pull()
@@ -356,10 +344,12 @@ export function useConversation(thread: ThreadItem | undefined) {
             .finally(() => {
               if (g !== s.gen) return;
               const pulledNew = s.lastSeq > seqBefore;
-              const pulledError = s.sawErrorInPull;
+              const pulledError = s.lastErrorSeq > seqBefore;
               const outcome = reconcileJobDone(s, ev, { pulledNew, pulledError }, next);
               if (dropped || outcome.changed) commit();
-              if (outcome.turnError) setTurnError(outcome.turnError);
+              if (outcome.turnError) {
+                setTurnError({ key: threadKey, message: outcome.turnError, sid: threadRef.current?.sessionId ?? null });
+              }
               if (outcome.shouldRefreshThreads) {
                 void qc.invalidateQueries({ queryKey: ['threads'] });
               }
@@ -428,5 +418,20 @@ export function useConversation(thread: ThreadItem | undefined) {
     [qc],
   );
 
-  return { items, loading, loadError, turnError, retry: load, send, turn };
+  const clearTurnError =
+    turnError !== null &&
+    (turnError.key !== threadKey ||
+      (Boolean(activeSid) && activeSid !== turnError.sid) ||
+      (Boolean(thread?.alive) && !thread?.lastError));
+  if (clearTurnError) setTurnError(null);
+
+  return {
+    items,
+    loading,
+    loadError,
+    turnError: clearTurnError ? null : (turnError?.message ?? null),
+    retry: load,
+    send,
+    turn,
+  };
 }

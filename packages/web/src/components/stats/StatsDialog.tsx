@@ -47,7 +47,7 @@ function KpiCard({
   icon: ReactNode;
 }) {
   return (
-    <div className="card flex flex-col gap-1 px-3.5 py-2.5">
+    <div className="card flex min-w-0 flex-col gap-1 px-3.5 py-2.5">
       <div className="flex items-center justify-between text-[11.5px] text-muted">
         <span>{label}</span>
         <span className="text-muted/80">{icon}</span>
@@ -161,7 +161,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             ) : !summary || summary.total === 0 ? (
               <Empty>当前筛选范围内暂无任务回执记录。</Empty>
             ) : (
-              <div className="grid gap-4">
+              <div className="grid min-w-0 grid-cols-1 gap-4">
                 <div className="grid grid-cols-4 gap-2.5 max-[760px]:grid-cols-2">
                   <KpiCard
                     label="任务总数"
@@ -215,7 +215,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                 </div>
 
                 {tab === 'overview' ? (
-                  <div className="grid gap-3.5">
+                  <div className="grid min-w-0 grid-cols-1 gap-3.5">
                     {dailyTrend ? <DailyTrendChart dailyTrend={dailyTrend} /> : null}
 
                     <div className="grid grid-cols-2 items-stretch gap-3 max-[760px]:grid-cols-1">
@@ -237,7 +237,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                             return (
                               <div
                                 key={row.cli}
-                                className={cn('grid gap-1.5 px-3.5 py-2.5 text-[12px]', isLegacyUnknown && 'bg-bg/45')}
+                                className={cn('grid min-w-0 grid-cols-1 gap-1.5 px-3.5 py-2.5 text-[12px]', isLegacyUnknown && 'bg-bg/45')}
                               >
                                 <div className="grid grid-cols-[minmax(0,1fr)_3.5rem_3.75rem_5.25rem] items-center gap-x-1.5">
                                   <div className="min-w-0">
@@ -331,7 +331,7 @@ export function StatsDialog({ open, onOpenChange }: { open: boolean; onOpenChang
                     </div>
                   </div>
                 ) : (
-                  <section className="card overflow-hidden">
+                  <section className="card min-w-0 overflow-hidden">
                     <div className="divide-y divide-line">
                       {data.recent.map((item, idx) => {
                         const clickable = existingThreads.has(item.agent);

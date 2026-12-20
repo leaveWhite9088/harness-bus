@@ -111,7 +111,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
   if (!showPicker) {
     return (
       <Field label="模型">
-        <div className="grid gap-1">
+        <div className="grid min-w-0 grid-cols-1 gap-1">
           <div className="flex items-center gap-2">
             <Input required className="min-w-0 flex-1" placeholder={isFinding ? '正在获取…' : ready ? '' : '填好 Key 和地址后自动获取'} value={value} onChange={(e) => onChange(e.target.value)} />
             {isFinding ? <Spinner /> : ready ? (
@@ -128,7 +128,7 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
 
   return (
     <Field label="模型" className="items-start">
-      <div className="grid gap-1.5">
+      <div className="grid min-w-0 grid-cols-1 gap-1.5">
         <div className="flex items-center gap-2">
           <Input
             className="min-w-0 flex-1"
@@ -145,14 +145,14 @@ export function ModelPicker({ id, apiKey, openai, anthropic, value, onChange, co
             </IconButton>
           ) : null}
         </div>
-        <div className="grid max-h-44 gap-1.5 overflow-y-auto rounded-md border border-line-2 bg-raised px-2.5 py-2">
+        <div className="grid max-h-44 min-w-0 grid-cols-1 gap-1.5 overflow-y-auto rounded-md border border-line-2 bg-raised px-2.5 py-2">
           {shown.map((m, idx) => {
             const selected = chosen.includes(m);
             const ctxErr = selected ? validateModelContext(contexts[m] ?? '') : null;
             const outErr = selected ? validateModelMaxOutput(maxOutputs[m] ?? '') : null;
             const rowErrId = `${errPrefix}-err-${idx}`;
             return (
-              <div key={m} className="grid gap-0.5">
+              <div key={m} className="grid min-w-0 grid-cols-1 gap-0.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <Checkbox className="min-w-0 flex-1" checked={selected} onChange={(on) => toggle(m, on)}>
                     <span className="truncate">{m}</span>

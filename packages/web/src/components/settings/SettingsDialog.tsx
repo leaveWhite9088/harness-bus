@@ -79,15 +79,15 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               </div>
             </div>
           </nav>
-          <section className="flex min-h-0 flex-col">
-            <header className="flex items-center justify-between px-5 pt-4 pb-2">
+          <section className="flex min-h-0 min-w-0 flex-col">
+            <header className="flex items-center justify-between px-5 pt-4 pb-2 max-[620px]:px-3.5">
               <h2 className="m-0 text-[15px] font-semibold">{section.label}</h2>
               <RD.Close className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink" aria-label="关闭">
                 <X className="size-4" />
               </RD.Close>
             </header>
             <RD.Description className="sr-only">{section.label}</RD.Description>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-1 pb-5">
+            <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-5 pt-1 pb-5 max-[620px]:px-3.5">
               <Panel />
             </div>
           </section>

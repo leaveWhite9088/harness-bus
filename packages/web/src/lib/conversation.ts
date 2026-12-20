@@ -17,11 +17,46 @@ export interface PendingOptimistic {
 export interface TranscriptState {
   items: Item[];
   lastSeq: number;
+  lastErrorSeq: number;
   echoed: string[];
   pendingOptimistic: PendingOptimistic[];
   starts: Map<string, number>;
   toolIndex: Map<string, number>;
   toolKeys: Map<string, string>;
+}
+
+export function createSingleFlightDrain(step: () => Promise<boolean>): { run: () => Promise<void>; reset: () => void } {
+  let inflight: Promise<void> | null = null;
+  let queued = false;
+  let epoch = 0;
+  return {
+    run(): Promise<void> {
+      if (inflight) {
+        queued = true;
+        return inflight;
+      }
+      const myEpoch = epoch;
+      const promise = (async () => {
+        try {
+          do {
+            queued = false;
+            while (await step()) {
+              if (myEpoch !== epoch) return;
+            }
+          } while (queued && myEpoch === epoch);
+        } finally {
+          if (myEpoch === epoch) inflight = null;
+        }
+      })();
+      inflight = promise;
+      return promise;
+    },
+    reset() {
+      epoch += 1;
+      inflight = null;
+      queued = false;
+    },
+  };
 }
 
 export const DEFAULT_VISIBLE_BLOCKS = 120;
@@ -88,9 +123,8 @@ export function applyTranscriptEntries(
   entries: readonly TranscriptEntry[],
   who: string,
   nextId: () => string,
-): { addedOrUpdated: boolean; sawError: boolean } {
+): { addedOrUpdated: boolean } {
   let addedOrUpdated = false;
-  let sawError = false;
   const hasNew = entries.some((e) => e.seq > state.lastSeq);
   if (hasNew && dropTransientErrors(state)) addedOrUpdated = true;
 
@@ -170,7 +204,7 @@ export function applyTranscriptEntries(
     } else if (e.role === 'thought') {
       state.items.push({ id: nextId(), kind: 'thought', text: e.text ?? '', chars: e.chars });
     } else if (e.role === 'error') {
-      sawError = true;
+      if (e.seq > state.lastErrorSeq) state.lastErrorSeq = e.seq;
       state.items.push({
         id: nextId(),
         kind: 'error',
@@ -217,7 +251,7 @@ export function applyTranscriptEntries(
     }
   }
 
-  return { addedOrUpdated, sawError };
+  return { addedOrUpdated };
 }
 
 function isCancelledJobEvent(ev: Pick<LiveEvent, 'error' | 'metrics' | 'result'>): boolean {

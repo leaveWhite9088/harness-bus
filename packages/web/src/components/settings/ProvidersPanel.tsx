@@ -210,7 +210,7 @@ export function ProvidersPanel() {
       (!edit.isNew || Boolean(edit.d.apiKey.trim())) &&
       !hasLimitErrors;
     return (
-      <form onSubmit={(e) => void submit(e)} className="grid gap-2.5">
+      <form onSubmit={(e) => void submit(e)} className="grid min-w-0 grid-cols-1 gap-2.5">
         <Field label="名称" className={label}>
           <Input required autoFocus value={edit.d.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -238,7 +238,7 @@ export function ProvidersPanel() {
         />
         <div className="grid grid-cols-[5.5em_minmax(0,1fr)] items-start gap-x-2 text-[12.5px] text-muted">
           <span className="pt-0.5">CLI</span>
-          <div className="grid gap-1.5">
+          <div className="grid min-w-0 grid-cols-1 gap-1.5">
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink max-[620px]:grid-cols-1">
               {clis.map((c) => {
                 const badge = cliProtocolBadge(c);
@@ -289,9 +289,9 @@ export function ProvidersPanel() {
   }
 
   return (
-    <div className="grid gap-3">
+    <div className="grid min-w-0 grid-cols-1 gap-3">
       {providers.length ? (
-        <ul className="m-0 grid list-none gap-2 p-0">
+        <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-2 p-0">
           {providers.map((p) => (
             <ProviderRow key={p.id} p={p} expanded={open.has(p.id)} onToggle={() => toggle(p.id)} testing={testing} result={results[p.id]} onTest={(type) => void test(p, type)} onEdit={() => openEdit(draftOf(p), false)} onRemove={() => void remove(p)} />
           ))}
@@ -325,7 +325,7 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
         .map(([proto, ep]) => `${proto} 裸探活返回 ${ep.status}`)
     : [];
   return (
-    <li className="card">
+    <li className="card min-w-0">
       <div className="flex items-center gap-2 px-2.5 py-2">
         <button type="button" onClick={onToggle} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={expanded}>
           <ChevronRight className={`size-3.5 shrink-0 text-muted transition-transform ${expanded ? 'rotate-90' : ''}`} />
@@ -371,7 +371,7 @@ function ProviderRow({ p, expanded, onToggle, testing, result, onTest, onEdit, o
                 : '提示：单项测试未通过不影响保存与选用，部分带特殊请求头或环境限制的接口在实际派单时仍可由对应执行者直连尝试。'}
             </div>
           ) : null}
-          <ul className="m-0 grid list-none gap-1 p-0">
+          <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-1 p-0">
           {p.support.map((s) => {
             const running = s.enabled && s.supported && (testing === p.id || testing === `${p.id}:${s.type}`);
             const r = running ? undefined : byType.get(s.type);
