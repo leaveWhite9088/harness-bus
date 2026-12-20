@@ -213,7 +213,7 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
       const slot = res.isolation.slotPath ? ` (${res.isolation.slotPath})` : '';
       lines.push(`隔离房间: ${formatIsoStateLabel(res.isolation)}${slot}`);
     }
-    if (res.tail) {
+    if (res.tail && !isQueued) {
       lines.push(`当前阶段: ${res.tail.phase ?? 'starting'} | 已用时 ${formatDuration(res.tail.elapsedMs)} | 工具调用 ${res.tail.toolCalls ?? 0} 次`);
       if (res.tail.openToolSummary) lines.push(`进行中工具: ${oneLineClip(res.tail.openToolSummary, 120)}`);
     }
@@ -225,10 +225,11 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
     }
     return lines.join('\n');
   }
+  if (res.cancelled && res.neverStarted) return `${head} — 已取消，任务尚未开始执行`;
   const dur = formatDuration(res.metrics?.durationMs ?? res.metrics?.totalMs);
   const tools = res.metrics?.toolCalls ?? 0;
   const ctxPart = res.metrics?.context?.percent != null ? `, 上下文 ${Math.round(res.metrics.context.percent)}%` : '';
-  lines.push(`${head} — 完成 (${dur}, ${tools} 次工具调用${ctxPart})`);
+  lines.push(`${head} — ${res.cancelled ? '已取消' : '完成'} (${dur}, ${tools} 次工具调用${ctxPart})`);
   if (res.cliFallbackNotice) lines.push(res.cliFallbackNotice);
   if (res.directWriteNotice) lines.push(res.directWriteNotice);
   const isoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res, invokeCwd));
@@ -246,8 +247,9 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
 
 export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
   const lines = [];
+  const cancelled = (res.results ?? []).filter((r) => r.cancelled).length;
   lines.push(
-    `=== 并行扇出汇总 (${formatDuration(res.totalMs)}) — 完成 ${res.succeeded} · 运行中 ${res.running} · 失败 ${res.failed} ===`,
+    `=== 并行扇出汇总 (${formatDuration(res.totalMs)}) — 完成 ${res.succeeded} · 运行中 ${res.running} · 失败 ${res.failed - cancelled}${cancelled ? ` · 已取消 ${cancelled}` : ''} ===`,
   );
   for (const r of res.results ?? []) {
     const mTag = formatModelTag(r.model ?? r.metrics?.model ?? r.target?.model, r.effort ?? r.metrics?.effort ?? r.target?.effort);
@@ -255,6 +257,14 @@ export function formatFanoutResult(res, { invokeCwd = process.cwd() } = {}) {
     const mWithProv = provId ? `${mTag || 'default'}@${provId}` : mTag;
     const tag = [r.cli ?? r.target?.cli ?? 'auto', mWithProv, r.role, r.topic].filter(Boolean).join('/');
     lines.push('');
+    if (r.cancelled) {
+      lines.push(`--- [${tag}] 已取消${r.jobId ? ` (job=${r.jobId})` : ''} ---`);
+      const isoLine = formatIsoTurnLine(r.isolation, threadCommandRef(r, invokeCwd));
+      if (isoLine) lines.push(isoLine);
+      const partial = r.reply?.text ?? r.text;
+      if (partial) lines.push(partial);
+      continue;
+    }
     if (!r.ok) {
       lines.push(`--- [${tag}] 失败 ---`);
       lines.push(r.error || 'unknown error');
@@ -295,6 +305,9 @@ export function formatTail(snap, mode = 'summary', { full = false } = {}) {
   const mWithProv = snap.providerId ? `${mTag || 'default'}@${snap.providerId}` : mTag;
   const tagParts = [snap.cli, mWithProv, snap.topic].filter(Boolean);
   const tagPrefix = tagParts.length ? `[${tagParts.join(' / ')}] ` : '';
+  if (snap.queued) {
+    return `${tagPrefix}job=${snap.jobId} thread=${snap.thread} 正在排队，前方还有 ${snap.ahead} 个任务，已等待 ${formatDuration(snap.elapsedMs)}`;
+  }
   const state = snap.running ? `运行中(${snap.phase ?? 'busy'})` : `已结束(${snap.outcome ?? snap.metrics?.outcome ?? 'done'})`;
   const charsPart = snap.running && (snap.chars ?? 0) > 0 ? ` 输出=${snap.chars}字` : '';
   lines.push(`${tagPrefix}job=${snap.jobId} thread=${snap.thread} 状态=${state} 用时=${formatDuration(snap.elapsedMs)} 静默=${formatDuration(snap.idleMs)} 工具=${snap.toolCalls ?? 0}次${charsPart}`);

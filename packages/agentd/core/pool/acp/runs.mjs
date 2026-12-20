@@ -105,10 +105,11 @@ export class RunLog {
     run.endedAt = Date.now();
     this.run = null;
     if (run.logFile) flushLogs(run.logFile);
-    if (recordRecent) noteFinishedJob(run.jobId, this.name, run.error ? (run.errorKind || 'error') : 'done');
     const metrics = metricsOf(run);
+    const outcome = metrics.outcome ?? (run.error ? 'error' : 'done');
+    if (recordRecent) noteFinishedJob(run.jobId, this.name, outcome);
     // Fed only once per finished run, so a run is never its own baseline and repeated metric reads do not skew it.
-    if (!run.error) {
+    if (outcome === 'done') {
       this.durationHistory.push(metrics.durationMs);
       while (this.durationHistory.length > KEEP_DURATIONS) this.durationHistory.shift();
     }

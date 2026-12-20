@@ -240,7 +240,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
         ),
       );
       print(res, formatRunResult(res));
-      return 0;
+      return res.cancelled ? 1 : 0;
     } catch (err) {
       io.err(`执行失败: ${err.message}`);
       const hint = authFixHint(flags.cli, err.message, null, { providerId: provPatch.provider ?? null });
@@ -411,7 +411,7 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
     const remLine = res.remaining?.length
-      ? `\n仍有 ${res.remaining.length} 个任务在后台运行: ${res.remaining.join(', ')}（可继续执行: hbus wait ${res.remaining.join(' ')}）`
+      ? `\n仍有 ${res.remaining.length} 个任务未结束: ${res.remaining.join(', ')}（可继续执行: hbus wait ${res.remaining.join(' ')}）`
       : '';
     const provTag = res.providerId ? ` [@${res.providerId}]` : '';
     const formatWaitTimeout = () => {
@@ -422,17 +422,19 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       const continueCmd = activeIds.length ? `hbus wait --timeout ${nextTimeout} ${activeIds.join(' ')}` : `hbus wait --timeout ${nextTimeout}`;
       const rows = activeList.map((a) => {
         const label = a.topic || a.jobId || a.thread || 'unknown';
+        if (a.queued) return `  - ${label} 正在排队，前方还有 ${a.ahead} 个任务，已等待 ${formatDuration(a.elapsedMs)}`;
         const stage = [a.cli, a.phase || 'running'].filter(Boolean).join('/');
         return `  - ${label} (${stage}, 已用时 ${formatDuration(a.elapsedMs)}, 静默 ${formatDuration(a.idleMs)})`;
       });
       return [
-        `等待超时（已等待 ${waitedSec}s，后台任务未被取消），仍有 ${activeList.length} 个任务在后台运行。`,
+        `等待超时（已等待 ${waitedSec}s，后台任务未被取消），仍有 ${activeList.length} 个任务未结束。`,
         ...rows,
         `长任务可加大 --timeout 继续等待: ${continueCmd}（也可用 "hbus ps --active" 查看全部进度）`,
       ].join('\n');
     };
-    const summary =
-      res.reason === 'done'
+    const summary = res.cancelled
+      ? `任务已取消: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}${res.snapshot ? `\n${formatTail(res.snapshot, 'tools')}` : ''}`
+      : res.reason === 'done'
         ? `任务完成: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
           ? `任务失败: ${res.jobId}${provTag} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'tools')}`

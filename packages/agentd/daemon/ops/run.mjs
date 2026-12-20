@@ -9,6 +9,7 @@ import {
   hasInflightJob,
   inflightJobsForAgent,
   isJobInflight,
+  lookupJobOwner,
   pool,
   providerChoiceOf,
   trackInflightJob,
@@ -40,6 +41,16 @@ function liveQueueState(agent, jobId, fallbackAhead = 0) {
   return { state: 'running', running: true, queued: false, ahead: 0 };
 }
 
+function activeJobIds(key) {
+  const agent = pool.get(key);
+  return new Set([
+    agent?.run?.jobId,
+    agent?.line?.activeJobId,
+    ...(agent?.waitingJobs?.() ?? []).map((w) => w.jobId),
+    ...inflightJobsForAgent(key),
+  ].filter(Boolean));
+}
+
 const authHintOpts = (cli, providerId) => (providerId ? { providerId } : { channels: channelsForCli(cli) });
 
 function auditDeny(actor, project, target, detail) {
@@ -49,6 +60,14 @@ function auditDeny(actor, project, target, detail) {
 
 function tailSnapshot(a, jobId, mode = 'summary') {
   const snap = a.tail(jobId);
+  const waiting = jobId && a.queuedJobs?.get(jobId);
+  if (!snap && waiting) {
+    const { ahead } = liveQueueState(a, jobId);
+    return {
+      jobId, thread: a.name, agent: a.name, cli: a.type, topic: threads.findThreadByKey(a.name)?.th?.topic ?? null,
+      phase: 'queued', running: false, queued: true, ahead, elapsedMs: Math.max(0, Date.now() - waiting.at),
+    };
+  }
   if (!snap) return null;
   let reply = snap.reply ?? null;
   if (!snap.running && !reply) {
@@ -431,6 +450,7 @@ async function executeRun(params, sock) {
         ...task,
         ...mm,
         agent: a.name,
+        ...(isCancelled ? { cancelled: true } : {}),
         ...(isolation ? { isolation } : {}),
         ...(error
           ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
@@ -502,13 +522,16 @@ async function executeRun(params, sock) {
   }
 
   const finalizeOutcome = (outcome) => {
-    if (!outcome.ok) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
-    const finalRes = outcome.ev.result ?? outcome.result;
+    if (!outcome.ok && !outcome.ev.cancelled) throw enrichAuthError(a.type, outcome.error, authHintOpts(a.type, runProviderId));
+    const finalRes = outcome.ok
+      ? outcome.ev.result ?? outcome.result
+      : { stopReason: 'cancelled', metrics: outcome.ev.metrics, neverStarted: Boolean(outcome.error.neverStarted) };
     return {
       ...finalRes,
       jobId: started.jobId,
       ...task,
       ...modelMeta(finalRes?.metrics),
+      ...(outcome.ev.cancelled ? { cancelled: true } : {}),
       ...(outcome.ev.isolation ? { isolation: outcome.ev.isolation } : {}),
       receipt: outcome.ev.receipt,
     };
@@ -590,7 +613,10 @@ export function runOps(_ctx) {
               _scopedWorkspaceId,
             },
             sock,
-          ).then((res) => ({ index, target: item, ok: true, ...res }));
+          ).then((res) => ({
+            index, target: item, ...res,
+            ...(res.cancelled ? { ok: false, error: 'cancelled' } : { ok: true }),
+          }));
         }),
       );
 
@@ -661,23 +687,18 @@ export function runOps(_ctx) {
       if (Array.isArray(jobIds) && jobIds.length) {
         watchSet = new Set();
         for (const item of jobIds) {
-          const raw = String(item);
-          if (isJobInflight(raw) || findJobOwner(raw)) {
+          const raw = String(item).trim();
+          if (isJobInflight(raw) || lookupJobOwner(raw)) {
             watchSet.add(raw);
             continue;
           }
           const matched = threads.findThreadByKey(raw) ?? (cwd ? threads.findThread({ cwd, topic: raw }) : null);
           if (matched && inScope(matched.key)) {
-            const agent = pool.get(matched.key);
-            const activeIds = [
-              agent?.run?.jobId,
-              agent?.line?.activeJobId,
-              ...(agent?.waitingJobs?.() ?? []).map((w) => w.jobId),
-              ...inflightJobsForAgent(matched.key),
-            ].filter(Boolean);
-            if (activeIds.length) {
+            const activeIds = activeJobIds(matched.key);
+            if (activeIds.size) {
               for (const jid of activeIds) watchSet.add(jid);
             } else {
+              const agent = pool.get(matched.key);
               const latestJob = agent?.jobs?.size ? [...agent.jobs.values()].at(-1) : null;
               if (latestJob?.jobId) {
                 watchSet.add(latestJob.jobId);
@@ -698,28 +719,47 @@ export function runOps(_ctx) {
         }
       }
 
-      const listActive = () =>
-        [...pool.values()]
-          .filter((a) => a.run && inScope(a.name) && (!watchSet || watchSet.has(a.run.jobId)))
-          .map((a) => tailSnapshot(a, a.run.jobId, 'tools'));
+      const listActive = () => {
+        const active = [];
+        for (const a of pool.values()) {
+          if (!inScope(a.name)) continue;
+          for (const jobId of activeJobIds(a.name)) {
+            if (watchSet && !watchSet.has(jobId)) continue;
+            const snap = tailSnapshot(a, jobId, 'tools');
+            active.push(snap ?? { jobId, thread: a.name, cli: a.type, phase: 'starting', running: true });
+          }
+        }
+        return active;
+      };
 
       const remainingActiveOf = (doneJobId) => {
         if (!watchSet || watchSet.size <= 1) return [];
         return [...watchSet].filter((jid) => {
           if (jid === doneJobId) return false;
-          const o = findJobOwner(jid);
-          if (!o || !inScope(o.name)) return false;
-          return isJobInflight(jid) || o.run?.jobId === jid || o.line?.activeJobId === jid || o.waitingJobs().some((w) => w.jobId === jid);
+          const job = lookupJobOwner(jid);
+          return job?.state === 'active' && inScope(job.threadKey);
         });
       };
 
       const checkImmediate = () => {
         if (watchSet) {
+          let hasActive = false;
           for (const jid of watchSet) {
-            if (isJobInflight(jid)) continue;
-            const owner = findJobOwner(jid);
-            if (!owner || !inScope(owner.name)) continue;
-            const snap = tailSnapshot(owner, jid, 'summary');
+            const job = lookupJobOwner(jid);
+            if (!job || !inScope(job.threadKey)) continue;
+            if (job.state === 'active') {
+              hasActive = true;
+              continue;
+            }
+            const owner = job.agent;
+            const snap = owner ? tailSnapshot(owner, jid, 'summary') : null;
+            if (!snap && job.outcome === 'cancelled') {
+              const remaining = remainingActiveOf(jid);
+              return {
+                reason: 'error', jobId: jid, thread: job.threadKey, cancelled: true, error: 'cancelled', snapshot: null,
+                ...(remaining.length ? { remaining } : {}),
+              };
+            }
             if (snap && !snap.running) {
               const outcome = snap.metrics?.outcome ?? null;
               const errMsg = snap.metrics?.error ?? null;
@@ -744,23 +784,14 @@ export function runOps(_ctx) {
                 ...(waitProv ? { providerId: waitProv } : {}),
                 ...(waitIso ? { isolation: waitIso } : {}),
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
+                ...(outcome === 'cancelled' ? { cancelled: true } : {}),
                 ...(authHint ? { authHint } : {}),
                 ...(remaining.length ? { remaining } : {}),
                 snapshot: snap,
               };
             }
           }
-          const active = [...watchSet].filter((jid) => {
-            const o = findJobOwner(jid);
-            if (!o || !inScope(o.name)) return false;
-            return (
-              isJobInflight(jid) ||
-              o.run?.jobId === jid ||
-              o.line?.activeJobId === jid ||
-              o.waitingJobs().some((w) => w.jobId === jid)
-            );
-          });
-          if (active.length === 0) return { reason: isManaged ? 'empty' : 'unknown', jobIds: [...watchSet] };
+          if (!hasActive) return { reason: isManaged ? 'empty' : 'unknown', jobIds: [...watchSet] };
         } else {
           const running = [...pool.values()].filter((a) => a.run && inScope(a.name));
           if (running.length === 0 && !hasInflightJob(inScope)) return { reason: 'empty', jobIds: [] };
@@ -807,7 +838,7 @@ export function runOps(_ctx) {
           if (!inScope(ev.agent ?? owner?.name)) return;
           const cliName = ev.cli ?? owner?.type ?? null;
           const waitProv = ev.providerId ?? providerIdOf(owner, ev.agent ? threads.findThreadByKey(ev.agent)?.th ?? null : null);
-          const cancelledResult = !ev.error && (ev.result?.stopReason === 'cancelled' || ev.result?.metrics?.outcome === 'cancelled');
+          const cancelledResult = ev.cancelled || ev.result?.stopReason === 'cancelled' || ev.result?.metrics?.outcome === 'cancelled';
           const waitErr = ev.error ?? (cancelledResult ? 'cancelled' : null);
           const authHint = waitErr && !hasAuthHint(waitErr) ? formatAuthHint(cliName, waitErr, authHintOpts(cliName, waitProv)) : null;
           const remaining = remainingActiveOf(ev.jobId);
@@ -821,6 +852,7 @@ export function runOps(_ctx) {
             ...(waitProv ? { providerId: waitProv } : {}),
             ...(ev.isolation ? { isolation: ev.isolation } : {}),
             error: waitErr,
+            ...(cancelledResult ? { cancelled: true } : {}),
             ...(authHint ? { authHint } : {}),
             ...(remaining.length ? { remaining } : {}),
             snapshot: owner ? tailSnapshot(owner, ev.jobId, 'summary') : null,

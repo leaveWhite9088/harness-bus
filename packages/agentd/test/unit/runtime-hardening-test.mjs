@@ -531,6 +531,8 @@ await withTmp('agentd-hardening-', async (dir) => {
   let shutdownOpts = null;
   const fakePool = new Map([['ws~a', { shutdown: async (opts) => { shutdownOpts = opts; await sleep(40); order.push(`agent-stopped:epExists=${existsSync(epFile)}`); } }]]);
   const origExit = process.exit;
+  const originalListeners = ['SIGINT', 'SIGTERM', 'uncaughtException', 'unhandledRejection']
+    .map((event) => [event, new Set(process.listeners(event))]);
   let exitedCode = null;
   process.exit = (c) => { exitedCode = c; order.push('process-exit'); };
   try {
@@ -541,6 +543,9 @@ await withTmp('agentd-hardening-', async (dir) => {
     await lc.shutdown(0);
   } finally {
     process.exit = origExit;
+    for (const [event, original] of originalListeners) {
+      for (const listener of process.listeners(event)) if (!original.has(listener)) process.off(event, listener);
+    }
   }
   check(
     'R-4: lifecycle shutdown drains, stops pool with clearQueue+dispose BEFORE closing server and removing endpoint file',
@@ -612,12 +617,9 @@ await withTmp('agentd-hardening-', async (dir) => {
   // Batch 3 #2a & #6c: runOps.wait disconnects cleanly on socket close and returns immediate snapshot on timeoutMs=0
   {
     const fakeName = 'ws-b3~wait-close';
-    pool.set(fakeName, {
-      name: fakeName, type: 'codex',
-      run: { jobId: 'job-b3-wait-1', startedAt: Date.now(), lastActivityAt: Date.now(), text: '', tools: [], toolTrace: [], openToolCount: 0, waiting: false },
-      waitingJobs: () => [],
-      tail: () => ({ running: true, jobId: 'job-b3-wait-1', idleMs: 0, openToolMs: 0 }),
-    });
+    const agent = new AcpClient(fakeName, { type: 'codex', probe: true });
+    agent.runs.begin('job-b3-wait-1', {});
+    pool.set(fakeName, agent);
     try {
       const sock = new EventEmitter();
       sock.destroyed = false;
