@@ -10,11 +10,7 @@ const KIMI_EFFORT_SET = new Set(KIMI_EFFORTS);
 const KIMI_SUPPORT_EFFORTS_LINE = `support_efforts = [${KIMI_EFFORTS.map((e) => JSON.stringify(e)).join(', ')}]`;
 
 function kimiHomeOf(env = null) {
-  const merged = { ...process.env };
-  for (const [k, v] of Object.entries(env ?? {})) {
-    if (v != null && String(v).trim()) merged[k] = v;
-  }
-  return resolveDirSpec(driver.auth.dir, merged, homedir());
+  return resolveDirSpec(driver.auth.dir, env ?? process.env, homedir());
 }
 
 function readKimiEndpointInfo(opts = {}) {
@@ -37,7 +33,7 @@ function readKimiEndpointInfo(opts = {}) {
   return { mode: 'custom', baseUrl, ...(resolvedModel ? { models: { default: resolvedModel } } : {}) };
 }
 
-function findWireFile(sessionId, env = {}) {
+function findWireFile(sessionId, env = null) {
   if (!sessionId) return null;
   const home = kimiHomeOf(env);
   const sessionsRoot = join(home, 'sessions');
@@ -169,7 +165,7 @@ const driver = defineDriver('kimi', {
     },
   },
 
-  turnError({ sessionId, env = {}, sinceMs = 0 }) {
+  turnError({ sessionId, env = null, sinceMs = 0 }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);
@@ -197,7 +193,7 @@ const driver = defineDriver('kimi', {
     return null;
   },
 
-  activeTurn({ sessionId, env = {} }) {
+  activeTurn({ sessionId, env = null }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);
@@ -219,7 +215,7 @@ const driver = defineDriver('kimi', {
     return null;
   },
 
-  sessionUsage({ sessionId, env = {} }) {
+  sessionUsage({ sessionId, env = null }) {
     const found = findWireFile(sessionId, env);
     if (!found) return null;
     const lines = readWireLines(found.wire);

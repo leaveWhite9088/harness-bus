@@ -2096,6 +2096,30 @@ await withTmp('drivers-p0-p1-fixes-', async (fixTmp) => {
     perfUsage?.used === 22222 && perfUsage?.compactions === 1 && usageParseCalls === 2,
     JSON.stringify({ perfUsage, usageParseCalls }),
   );
+  writeFileSync(
+    join(kimiUsageHome, 'config.toml'),
+    'default_provider = "relay"\n[providers.relay]\nbase_url = "https://host-leak.example.test/v1"\n',
+    'utf8',
+  );
+  await withEnv({ KIMI_CODE_HOME: kimiUsageHome }, () => {
+    const fromHost = getDriver('kimi').endpointInfo();
+    const fromEmptyEnv = getDriver('kimi').endpointInfo({ env: {} });
+    const fromClearedEnv = getDriver('kimi').endpointInfo({ env: { KIMI_CODE_HOME: '' } });
+    const usageFromHost = getDriver('kimi').sessionUsage({ sessionId: 'sid-perf' });
+    const usageFromEmptyEnv = getDriver('kimi').sessionUsage({ sessionId: 'sid-perf', env: {} });
+    const usageFromClearedEnv = getDriver('kimi').sessionUsage({ sessionId: 'sid-perf', env: { KIMI_CODE_HOME: '' } });
+    check(
+      'P1-12c: kimiHomeOf respects explicit empty/cleared env without leaking host process.env.KIMI_CODE_HOME while falling back when env is omitted',
+      fromHost.mode === 'custom' &&
+        fromHost.baseUrl === 'https://host-leak.example.test/v1' &&
+        fromEmptyEnv.baseUrl !== 'https://host-leak.example.test/v1' &&
+        fromClearedEnv.baseUrl !== 'https://host-leak.example.test/v1' &&
+        usageFromHost?.used === 22222 &&
+        usageFromEmptyEnv === null &&
+        usageFromClearedEnv === null,
+      JSON.stringify({ fromHost, fromEmptyEnv, fromClearedEnv, usageFromHost, usageFromEmptyEnv, usageFromClearedEnv }),
+    );
+  });
 
   // P1-12d: pi pickMatch never demotes first-party vendor match, reasoningFor preserves custom maps, uninstalled pi paths returns cli:null, opencode runs .js via node
   const piFixRoot = join(fixTmp, 'pi-fix', 'node_modules', '@earendil-works');
