@@ -14,7 +14,7 @@ const { Sessions } = await import('../../core/pool/acp/sessions.mjs');
 const { AcpTransport } = await import('../../core/pool/acp/transport.mjs');
 const { buildInstance, issueManagedToken, pool, revokeManagedTokens } = await import('../../core/pool/index.mjs');
 const { runMetrics } = await import('../../core/pool/support/index.mjs');
-const { getProvider, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
+const { PROVIDERS_FILE, getProvider, removeProvider, saveProvider } = await import('../../core/providers/index.mjs');
 const { appendReceipt, computeMetrics, journalStart, readTranscript, reconcileJournal } = await import('../../core/records/index.mjs');
 const {
   discardThreadWorktree,
@@ -26,6 +26,7 @@ const {
   resolveThread,
   updateThread,
 } = await import('../../core/threads/index.mjs');
+const { onEvent } = await import('../../daemon/events.mjs');
 const { scopeArgs } = await import('../../daemon/guard.mjs');
 const { providerOps } = await import('../../daemon/ops/providers.mjs');
 const { runOps } = await import('../../daemon/ops/run.mjs');
@@ -304,8 +305,17 @@ await withTmp('audit-p12-wsA-', async (wsA) =>
     const runExistingTopic = scopeArgs('run', asA({ cwd: subA, topic: 'reviewer', prompt: 'review' }));
     const runNewTopic = scopeArgs('run', asA({ cwd: subA, topic: 'brand-new', prompt: 'init' }));
     const fanoutMixed = scopeArgs('fanout', asA({ cwd: subA, prompt: 'go', targets: [{ thread: thRev.key }, { topic: 'reviewer' }, 'dsh'] }));
+    const fanoutTopDir = scopeArgs(
+      'fanout',
+      asA({
+        cwd: subA,
+        dir: 'nested',
+        prompt: 'go',
+        targets: [{ cli: 'codex', topic: 'new-t' }, { cli: 'dsh', dir: 'other' }],
+      }),
+    );
     check(
-      'P1-7a: managed run/fanout targeting existing thread or topic preserves bound cwd (no synthesized dir) while new targets still inherit subdir',
+      'P1-7a: managed run/fanout targeting existing thread or topic preserves bound cwd, and explicit top-level dir is not overridden by subdir synthesis',
       runExistingThread.cwd === thA.thread.workspaceRoot &&
         runExistingThread.dir === undefined &&
         runExistingTopic.cwd === thA.thread.workspaceRoot &&
@@ -315,8 +325,13 @@ await withTmp('audit-p12-wsA-', async (wsA) =>
         fanoutMixed.dir === undefined &&
         fanoutMixed.targets[0].dir === undefined &&
         fanoutMixed.targets[1].dir === undefined &&
-        fanoutMixed.targets[2].dir === 'packages/sub',
-      JSON.stringify({ runExistingThread, runExistingTopic, runNewTopic, fanoutMixed }),
+        fanoutMixed.targets[2].dir === 'packages/sub' &&
+        fanoutTopDir.cwd === thA.thread.workspaceRoot &&
+        fanoutTopDir.dir === 'packages/sub/nested' &&
+        fanoutTopDir.targets[0].dir === undefined &&
+        fanoutTopDir.targets[0].cwd === undefined &&
+        fanoutTopDir.targets[1].dir === 'packages/sub/other',
+      JSON.stringify({ runExistingThread, runExistingTopic, runNewTopic, fanoutMixed, fanoutTopDir }),
     );
 
     revokeManagedTokens(thA.key);
@@ -718,10 +733,113 @@ await withTmp('audit-p28-ws-', async (wsDir) => {
       types: ['pi'],
     });
     const detachedAfterSave = getThreadView(th.key).provider === null && getThreadView(th.key).providerDetached?.providerId === 'p28-prov';
+
+    saveProvider({
+      id: 'p28-ws-ep',
+      name: 'P28 WS',
+      apiKey: 'sk-test-p28-ws',
+      endpoints: { anthropic: 'https://p28.example.test/anthropic', openai: 'https://p28.example.test/v1' },
+      models: ['m1'],
+      types: ['claude', 'codex'],
+    });
+    const thClaude = await resolveThread({ cwd: wsDir, topic: 'p28-claude', cli: 'claude', provider: 'p28-ws-ep', model: 'm1' });
+    const agClaude = pool.get(thClaude.key);
+    let wsBusyErr = false;
+    let wsDetached = false;
+    let failedSaveEvents = [];
+    let failedSaveThrew = false;
+    try {
+      Object.defineProperty(agClaude, 'inUse', { value: true, configurable: true });
+      wsBusyErr = await rejectsMatch(
+        () =>
+          pOps['provider.save']({
+            id: 'p28-ws-ep',
+            name: 'P28 WS',
+            endpoints: { anthropic: '   ', openai: 'https://p28.example.test/v1' },
+            models: ['m1'],
+            types: ['claude', 'codex'],
+          }),
+        /currently running or queued/,
+      );
+      delete agClaude.inUse;
+
+      const wsRes = await pOps['provider.save']({
+        id: 'p28-ws-ep',
+        name: 'P28 WS',
+        endpoints: { anthropic: '   ', openai: 'https://p28.example.test/v1' },
+        models: ['m1'],
+        types: ['claude', 'codex'],
+      });
+      wsDetached =
+        Boolean(wsRes.detachedThreads?.includes(thClaude.key)) &&
+        getThreadView(thClaude.key).provider === null &&
+        getThreadView(thClaude.key).providerDetached?.reason === 'provider_unsupported';
+
+      saveProvider({
+        id: 'p28-ws-ep',
+        name: 'P28 WS',
+        endpoints: { anthropic: 'https://p28.example.test/anthropic', openai: 'https://p28.example.test/v1' },
+        models: ['m1'],
+        types: ['claude', 'codex'],
+      });
+      await updateThread(thClaude.key, { provider: 'p28-ws-ep', model: 'm1' });
+      const origProvidersDisk = readFileSync(PROVIDERS_FILE, 'utf8');
+      const origShutdown = agClaude.shutdown.bind(agClaude);
+      agClaude.transport.child = { pid: 99999 };
+      agClaude.shutdown = async () => {
+        agClaude.transport.child = null;
+        writeFileSync(PROVIDERS_FILE, '{corrupt', 'utf8');
+      };
+      const off = onEvent((ev) => {
+        if (ev.event === 'threads.changed' && ev.thread === thClaude.key) failedSaveEvents.push(ev);
+      });
+      try {
+        failedSaveThrew = await rejectsMatch(
+          () =>
+            pOps['provider.save']({
+              id: 'p28-ws-ep',
+              name: 'P28 WS',
+              endpoints: { anthropic: '   ', openai: 'https://p28.example.test/v1' },
+              models: ['m1'],
+              types: ['claude', 'codex'],
+            }),
+          /unreadable|refusing to overwrite/,
+        );
+      } finally {
+        off();
+        agClaude.shutdown = origShutdown;
+        agClaude.transport.child = null;
+        writeFileSync(PROVIDERS_FILE, origProvidersDisk, 'utf8');
+      }
+    } finally {
+      await removeThread(thClaude.key);
+      removeProvider('p28-ws-ep');
+    }
+
     check(
-      'P2-8: provider.save validates before detaching and detaches dropped-type threads before mutating providers.json',
-      invalidErr && stillAttachedAfterInvalid && busyErr && stillHasCodex && savedRes.detachedThreads?.includes(th.key) && detachedAfterSave,
-      JSON.stringify({ invalidErr, stillAttachedAfterInvalid, busyErr, stillHasCodex, detached: savedRes.detachedThreads, detachedAfterSave }),
+      'P2-8: provider.save validates before detaching, normalizes whitespace-only endpoints before droppedTypes, and publishes threads.changed even if saveProvider throws',
+      invalidErr &&
+        stillAttachedAfterInvalid &&
+        busyErr &&
+        stillHasCodex &&
+        savedRes.detachedThreads?.includes(th.key) &&
+        detachedAfterSave &&
+        wsBusyErr &&
+        wsDetached &&
+        failedSaveThrew &&
+        failedSaveEvents.length === 1,
+      JSON.stringify({
+        invalidErr,
+        stillAttachedAfterInvalid,
+        busyErr,
+        stillHasCodex,
+        detached: savedRes.detachedThreads,
+        detachedAfterSave,
+        wsBusyErr,
+        wsDetached,
+        failedSaveThrew,
+        failedSaveEvents: failedSaveEvents.length,
+      }),
     );
   } finally {
     await removeThread(th.key);

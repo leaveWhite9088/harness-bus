@@ -423,8 +423,14 @@ function checkManagedCaller(op, args, rawCallerToken) {
         deny(actor, ws.id, op, String(item.thread ?? item.topic ?? ''), `managed child agent "${actor}" is not allowed to reset thread context`);
       }
       const isoPatch = enforceIsolatedDispatch(item, String(item.thread ?? item.topic ?? 'fanout'));
-      const itemBaseCwd = item.cwd ?? (safeTopCwd || undefined);
-      const itemNorm = normalizeCwdAndDir(itemBaseCwd, item.dir, 'fanout target ', { preserveExistingThreadDir: isExistingTarget(item) });
+      const hasItemCwd = item.cwd !== undefined && item.cwd !== null && String(item.cwd).trim() !== '';
+      const hasItemDir = item.dir !== undefined && item.dir !== null && String(item.dir).trim() !== '';
+      const itemNorm =
+        hasItemCwd || hasItemDir || preserveTopDir
+          ? normalizeCwdAndDir(hasItemCwd ? item.cwd : safeTopCwd || undefined, item.dir, 'fanout target ', {
+              preserveExistingThreadDir: isExistingTarget(item),
+            })
+          : { cwd: undefined, dir: undefined };
       const resolvedItemThread = item.thread ? checkThreadBelongsToCaller(item.thread) : null;
       if (!item.thread && item.topic) checkIsolatedTopic(item.topic, { existingOnly: true });
       const threadChanged = Boolean(resolvedItemThread && resolvedItemThread !== item.thread);

@@ -18,13 +18,21 @@ function usedBy(id, type, scopedWorkspaceId = null, scopedThreadKey = null) {
 
 const testing = new Map();
 
+function normalizeEndpoints(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const proto of ['anthropic', 'openai']) {
+    const url = String(raw[proto] ?? '').trim().replace(/\/+$/, '');
+    if (url) out[proto] = url;
+  }
+  return out;
+}
+
 function validateSaveBeforeDetach(spec, before) {
   const explicitKey = String(spec.apiKey ?? '').trim();
   if (explicitKey.startsWith('!')) throw new Error('an API key must not start with "!"');
-  const eps = {};
-  for (const proto of ['anthropic', 'openai']) {
-    const raw = String(spec.endpoints?.[proto] ?? '').trim().replace(/\/+$/, '');
-    if (!raw) continue;
+  const eps = normalizeEndpoints(spec.endpoints);
+  for (const [proto, raw] of Object.entries(eps)) {
     let u;
     try {
       u = new URL(raw);
@@ -32,7 +40,6 @@ function validateSaveBeforeDetach(spec, before) {
       throw new Error(`${proto} endpoint is not a URL: ${raw.slice(0, 80)}`);
     }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error(`${proto} endpoint must start with http:// or https://`);
-    eps[proto] = raw;
   }
   if (!Object.keys(eps).length) throw new Error('give at least one endpoint (anthropic or openai)');
   if (!explicitKey) {
@@ -89,14 +96,14 @@ export function providerOps(_ctx) {
       let detached = [];
       if (before) {
         const nextTypes = spec.types === undefined ? before.types : Array.isArray(spec.types) ? spec.types.map(String) : [];
-        const nextEndpoints = spec.endpoints ?? {};
+        const nextEndpoints = normalizeEndpoints(spec.endpoints);
         const nextSupport = new Map(
           providerSupport({ endpoints: nextEndpoints, types: nextTypes }).map((s) => [s.type, s.supported && s.enabled]),
         );
         droppedTypes = before.types.filter((t) => !nextSupport.get(t));
         configChanged =
           Boolean(String(spec.apiKey ?? '').trim()) ||
-          JSON.stringify(before.endpoints ?? {}) !== JSON.stringify(nextEndpoints) ||
+          JSON.stringify(normalizeEndpoints(before.endpoints)) !== JSON.stringify(nextEndpoints) ||
           JSON.stringify(before.contexts ?? {}) !== JSON.stringify(spec.contexts ?? before.contexts ?? {}) ||
           JSON.stringify(before.maxOutputs ?? {}) !== JSON.stringify(spec.maxOutputs ?? before.maxOutputs ?? {});
         if (droppedTypes.length) {
@@ -112,15 +119,19 @@ export function providerOps(_ctx) {
           ({ detached } = await threads.detachThreadsForProvider(spec.id, { types: droppedTypes, reason: 'provider_unsupported' }));
         }
       }
-      const saved = saveProvider(spec);
+      let saved;
+      try {
+        saved = saveProvider(spec);
+      } finally {
+        for (const d of detached) {
+          publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
+        }
+      }
       if (before && configChanged) {
         const idleBound = [...pool.values()].filter(
           (a) => providerChoiceOf(a.spec)?.id === spec.id && a.child && !a.inUse && (a.waitingJobs?.().length ?? 0) === 0,
         );
         await Promise.all(idleBound.map((a) => a.shutdown({ clearQueue: false }).catch(() => {})));
-      }
-      for (const d of detached) {
-        publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
       }
       return detached.length ? { ...saved, detachedThreads: detached.map((d) => d.key) } : saved;
     },
@@ -128,9 +139,13 @@ export function providerOps(_ctx) {
     'provider.remove': async ({ id }) => {
       getProvider(id);
       const { detached } = await threads.detachThreadsForProvider(id, { reason: 'provider_removed' });
-      const removed = removeProvider(id);
-      for (const d of detached) {
-        publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
+      let removed;
+      try {
+        removed = removeProvider(id);
+      } finally {
+        for (const d of detached) {
+          publish(allocEvent('threads.changed', { workspaceId: d.workspaceId, thread: d.key }));
+        }
       }
       return { ...removed, detachedThreads: detached.map((d) => d.key) };
     },
