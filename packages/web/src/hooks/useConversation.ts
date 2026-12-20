@@ -9,6 +9,7 @@ import {
   reconcileJobDone,
   settleOrphanedTools,
   type PendingOptimistic,
+  type TranscriptState,
 } from '@/lib/conversation';
 import { onLive } from '@/lib/events';
 import { threadDisplayName } from '@/lib/format';
@@ -33,7 +34,7 @@ export function useConversation(thread: ThreadItem | undefined) {
     sessionId: null as string | null,
     echoed: [] as string[],
     pendingOptimistic: [] as PendingOptimistic[],
-    starts: new Map<string, number>(),
+    starts: new Map() as TranscriptState['starts'],
     toolIndex: new Map<string, number>(),
     toolKeys: new Map<string, string>(),
     liveAt: null as number | null,

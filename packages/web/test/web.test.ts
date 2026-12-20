@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { api } from '../src/lib/api.ts';
+import { api, cancelThreadJob } from '../src/lib/api.ts';
 import {
   DEFAULT_VISIBLE_BLOCKS,
   applyTranscriptEntries,
@@ -299,6 +299,20 @@ test('api helper sends X-Harness-Bus on every call and JSON content-type on POST
   } finally {
     globalThis.fetch = origFetch2;
   }
+});
+
+test('cancelThreadJob targets the displayed job and reports a stale target without cancelling its successor', async (t) => {
+  const calls: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push([url, init.method, body]);
+    return Response.json(body.jobId === 'a' ? { cancelled: false, reason: '原任务已结束' } : { cancelled: true });
+  });
+  await assert.rejects(cancelThreadJob('ws/a', ' '), /任务编号/);
+  await assert.rejects(cancelThreadJob('ws/a', 'a'), /原任务已结束/);
+  assert.deepEqual(calls, [['/api/threads/ws%2Fa/cancel', 'POST', { jobId: 'a' }]]);
+  await cancelThreadJob('ws/a', 'b');
+  assert.equal(calls.length, 2);
 });
 
 test('theme helpers parse saved mode, resolve system preference, and flip immediately on toggle', () => {
@@ -1061,6 +1075,49 @@ test('thread display title helpers and sidebar search support both human title a
   assert.deepEqual(filterWorkspaceGroups(groups, '死循环')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
   assert.deepEqual(filterWorkspaceGroups(groups, 'auth-fix')[0]?.threads.map((t) => t.key), ['ws~auth-fix']);
   assert.deepEqual(filterWorkspaceGroups(groups, '1b9527')[0]?.threads.map((t) => t.key), ['ws~run-pi-1b9527']);
+});
+
+test('retry requires the failing job’s original prompt and never replays an earlier turn', () => {
+  const state: TranscriptState = {
+    items: [], lastSeq: 0, lastErrorSeq: 0, echoed: [], pendingOptimistic: [],
+    starts: new Map(), toolIndex: new Map(), toolKeys: new Map(),
+  };
+  let seq = 0;
+  const nextId = () => `e${++seq}`;
+  const retryPrompt = () => {
+    const last = state.items.at(-1);
+    assert.ok(last?.kind === 'error');
+    return last.retryPrompt;
+  };
+  const fail = (jobId: string) => reconcileJobDone(
+    state, { jobId, error: 'session/resume failed' }, { pulledNew: false, pulledError: false }, nextId,
+  );
+  applyTranscriptEntries(state, [
+    { seq: 1, role: 'user', jobId: 'a', text: '已成功的任务' },
+    { seq: 2, role: 'assistant', jobId: 'a', text: '完成' },
+  ], 'codex', nextId);
+  fail('b');
+  assert.equal(retryPrompt(), undefined);
+
+  const prompt = '完整的原指令'.repeat(1000);
+  applyTranscriptEntries(state, [{ seq: 3, role: 'user', jobId: 'c', text: prompt }], 'codex', nextId);
+  applyTranscriptEntries(state, [
+    { seq: 4, role: 'user', jobId: 'c', text: '（自动提醒）继续' },
+    { seq: 5, role: 'error', jobId: 'c', error: 'session/resume failed' },
+  ], 'codex', nextId);
+  assert.equal(retryPrompt(), prompt);
+  fail('d');
+  assert.equal(retryPrompt(), undefined);
+
+  applyTranscriptEntries(state, [{ seq: 6, role: 'error', jobId: 'e', error: 'unknown' }], 'codex', nextId);
+  assert.equal(retryPrompt(), undefined);
+  applyTranscriptEntries(state, [{ seq: 7, role: 'error', jobId: 'f', interrupted: true }], 'codex', nextId);
+  assert.match(retryPrompt() ?? '', /不要重复/);
+
+  state.items.push({ id: 'unconfirmed', kind: 'user', text: '本地尚未确认的任务' });
+  state.pendingOptimistic.push({ id: 'unconfirmed', text: '本地尚未确认的任务', trimmed: '本地尚未确认的任务', jobId: null, seqAtSend: 7 });
+  fail('g');
+  assert.equal(retryPrompt(), undefined);
 });
 
 test('P0-4: reconcileJobDone cleans stranded optimistic user bubble on pre-session failure, mid-session resume failure, and pre-start cancel', () => {

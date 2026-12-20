@@ -22,3 +22,9 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 export const enc = encodeURIComponent;
+
+export async function cancelThreadJob(threadKey: string, jobId: string): Promise<void> {
+  if (!jobId?.trim()) throw new Error('未获取到任务编号，请刷新会话后重试。');
+  const result = await api<{ cancelled: boolean; reason?: string }>('POST', `/api/threads/${enc(threadKey)}/cancel`, { jobId });
+  if (!result.cancelled) throw new Error(result.reason || '未能取消该任务，请检查任务状态。');
+}

@@ -20,7 +20,7 @@ export interface TranscriptState {
   lastErrorSeq: number;
   echoed: string[];
   pendingOptimistic: PendingOptimistic[];
-  starts: Map<string, number>;
+  starts: Map<string, { at?: number; prompt?: string }>;
   toolIndex: Map<string, number>;
   toolKeys: Map<string, string>;
 }
@@ -61,6 +61,7 @@ export function createSingleFlightDrain(step: () => Promise<boolean>): { run: ()
 
 export const DEFAULT_VISIBLE_BLOCKS = 120;
 
+const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|网络闪断自动重试|上游重连熔断自愈|静默卡死自愈|自动提醒)/;
 const FAILED_TOOL_STATUS = new Set(['failed', 'error', 'cancelled', 'canceled']);
 const DONE_TOOL_STATUS = new Set(['completed', 'done', ...FAILED_TOOL_STATUS]);
 
@@ -133,11 +134,14 @@ export function applyTranscriptEntries(
     state.lastSeq = e.seq;
     addedOrUpdated = true;
     const at0 = e.ts ? Date.parse(e.ts) : NaN;
-    if (e.role === 'user' && e.jobId && Number.isFinite(at0)) state.starts.set(e.jobId, at0);
-    const tookMs = e.jobId && state.starts.has(e.jobId) && Number.isFinite(at0) ? at0 - (state.starts.get(e.jobId) as number) : undefined;
+    const start = e.jobId ? state.starts.get(e.jobId) : undefined;
+    const tookMs = start?.at != null && Number.isFinite(at0) ? at0 - start.at : undefined;
 
     if (e.role === 'user') {
       const trimmed = (e.text ?? '').trim();
+      if (e.jobId && trimmed && !SYNTHETIC_NOTICE_RE.test(trimmed)) {
+        state.starts.set(e.jobId, { at: Number.isFinite(at0) ? at0 : undefined, prompt: e.text });
+      }
       const at = state.echoed.indexOf(trimmed);
       if (at >= 0) {
         state.echoed.splice(at, 1);
@@ -210,6 +214,8 @@ export function applyTranscriptEntries(
         kind: 'error',
         text: e.error || e.text || '出错了',
         who: e.interrupted ? '被中断' : '出错',
+        jobId: e.jobId,
+        retryPrompt: e.interrupted ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。' : start?.prompt,
         tookMs: e.interrupted ? undefined : (e.durationMs ?? tookMs),
       });
     } else if (!(e.text ?? '').trim()) {
@@ -227,7 +233,7 @@ export function applyTranscriptEntries(
         state.items[idx] = { ...was, tookMs: was.tookMs ?? duration };
       } else {
         const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
-        const startAt = Number.isFinite(began) ? began : e.jobId ? state.starts.get(e.jobId) : undefined;
+        const startAt = Number.isFinite(began) ? began : start?.at;
         state.items.push({
           id: nextId(),
           kind: 'assistant',
@@ -239,7 +245,7 @@ export function applyTranscriptEntries(
       }
     } else {
       const began = e.startedAt ? Date.parse(e.startedAt) : NaN;
-      const startAt = Number.isFinite(began) ? began : e.jobId ? state.starts.get(e.jobId) : undefined;
+      const startAt = Number.isFinite(began) ? began : start?.at;
       state.items.push({
         id: nextId(),
         kind: 'assistant',
@@ -301,14 +307,17 @@ export function reconcileJobDone(
   if (ev.error && !cancelled && !opts.pulledError) {
     if (state.items.length > 0) {
       const last = state.items.at(-1);
-      if (!(last?.kind === 'error' && last.text === ev.error)) {
+      if (!(last?.kind === 'error' && ev.jobId && last.jobId === ev.jobId && last.text === ev.error)) {
         state.items.push({
           id: nextId(),
           kind: 'error',
           text: ev.error,
           who: '出错',
           transient: true,
-          retryPrompt: stranded?.text,
+          jobId: ev.jobId,
+          retryPrompt: ev.jobId
+            ? (stranded?.jobId === ev.jobId ? stranded.text : state.starts.get(ev.jobId)?.prompt)
+            : undefined,
         });
         changed = true;
       }

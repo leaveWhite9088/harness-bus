@@ -278,7 +278,7 @@ export interface TranscriptEntry {
 }
 
 export type Item =
-  | { id: string; kind: 'user' | 'assistant' | 'error'; text: string; who?: string; note?: string; live?: boolean; at?: number; ack?: boolean; tookMs?: number; tookLabel?: string; transient?: boolean; retryPrompt?: string }
+  | { id: string; kind: 'user' | 'assistant' | 'error'; text: string; who?: string; note?: string; live?: boolean; at?: number; ack?: boolean; tookMs?: number; tookLabel?: string; transient?: boolean; jobId?: string; retryPrompt?: string }
   | { id: string; kind: 'thought'; text: string; chars?: number; live?: boolean }
   | { id: string; kind: 'tool'; name: string; detail: string; result: boolean; state?: 'run' | 'done' | 'fail'; startedAt?: number; endedAt?: number; status?: string; input?: string; output?: string; toolCallId?: string };
 

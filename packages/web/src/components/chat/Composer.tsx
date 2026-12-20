@@ -2,20 +2,21 @@ import { ArrowUp, Square } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
-import { api, enc } from '@/lib/api';
 import { useUi } from '@/store';
 
 interface Props {
   threadKey: string;
   placeholder: string;
   busy: boolean;
+  activeJobId?: string;
+  stopping: boolean;
+  onStop: (jobId: string) => Promise<void>;
   onSend: (text: string) => Promise<void>;
 }
 
-export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
+export function Composer({ threadKey, placeholder, busy, activeJobId, stopping, onStop, onSend }: Props) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sendingMap, setSendingMap] = useState<Record<string, boolean>>({});
-  const [stoppingMap, setStoppingMap] = useState<Record<string, boolean>>({});
   const box = useRef<HTMLTextAreaElement>(null);
   const activeKeyRef = useRef(threadKey);
   useLayoutEffect(() => {
@@ -24,7 +25,6 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
 
   const text = drafts[threadKey] ?? '';
   const sending = Boolean(sendingMap[threadKey]);
-  const stopping = Boolean(stoppingMap[threadKey]);
   const creating = useUi((s) => Boolean(s.creatingSession[threadKey]));
 
   const setThreadDraft = (key: string, next: string | ((cur: string) => string)) =>
@@ -70,19 +70,6 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
     }
   };
 
-  const abort = async () => {
-    const originKey = threadKey;
-    if (stoppingMap[originKey]) return;
-    setStoppingMap((m) => ({ ...m, [originKey]: true }));
-    try {
-      await api('POST', `/api/threads/${enc(originKey)}/cancel`, {});
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setStoppingMap(dropKey(originKey));
-    }
-  };
-
   return (
     <form
       onSubmit={(e) => {
@@ -99,7 +86,7 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
           creating
             ? '正在重置上下文，完成后即可发送…'
             : busy
-              ? '当前执行中：发送将加入队列等待，或点击左侧停止按钮中断…'
+              ? '当前任务正在执行，发送的消息将加入队列…'
               : placeholder
         }
         aria-label="消息"
@@ -113,7 +100,14 @@ export function Composer({ threadKey, placeholder, busy, onSend }: Props) {
         className="max-h-[220px] min-h-8 flex-1 resize-none bg-transparent py-1.5 leading-[1.55] outline-none placeholder:text-muted"
       />
       {busy ? (
-        <Button size="none" className="size-8 bg-line text-ink hover:bg-line-2" title="中断当前运行" aria-label="中断当前运行" disabled={stopping} onClick={() => void abort()}>
+        <Button
+          size="none"
+          className="size-8 bg-line text-ink hover:bg-line-2"
+          title={activeJobId ? '中断当前运行' : '正在获取任务编号…'}
+          aria-label="中断当前运行"
+          disabled={stopping || !activeJobId}
+          onClick={() => { if (activeJobId) void onStop(activeJobId); }}
+        >
           {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
         </Button>
       ) : null}

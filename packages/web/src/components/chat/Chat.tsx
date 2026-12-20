@@ -7,11 +7,12 @@ import { toast } from '@/components/ui/toast';
 import { useSelectedThread, useThreadsQuery } from '@/hooks/queries';
 import { useClock } from '@/hooks/useClock';
 import { useConversation } from '@/hooks/useConversation';
-import { api, enc } from '@/lib/api';
+import { api, cancelThreadJob, enc } from '@/lib/api';
 import { DEFAULT_VISIBLE_BLOCKS, groupBlocks, sliceVisibleBlocks } from '@/lib/conversation';
 import { middleEllipsis, threadDisplayName, took } from '@/lib/format';
 import type { Item, Turn } from '@/lib/types';
 import { useUi } from '@/store';
+import { ClearQueueButton } from './ClearQueueButton';
 import { Composer } from './Composer';
 import { Message } from './Message';
 import { ToolGroup } from './ToolGroup';
@@ -79,8 +80,6 @@ function EmptyState({ hasThread, startError }: { hasThread: boolean; startError:
   );
 }
 
-const SYNTHETIC_NOTICE_RE = /^（(?:网络闪断自动续接|网络闪断自动重试|上游重连熔断自愈|静默卡死自愈|自动提醒)/;
-
 export function Chat() {
   const { thread } = useSelectedThread();
   const threadsQuery = useThreadsQuery();
@@ -125,7 +124,7 @@ export function Chat() {
       }
       return next;
     });
-  const [busyJobId, setBusyJobId] = useState<string | null>(null);
+  const [pendingActions, setPendingActions] = useState<string[]>([]);
   const qc = useQueryClient();
   const setDrawer = useUi((s) => s.setDrawer);
 
@@ -212,23 +211,17 @@ export function Chat() {
   const list = useMemo(() => groupBlocks(items), [items]);
   const { visible, hiddenCount } = sliceVisibleBlocks(list, visibleCount);
   const waitingJobs = thread?.waitingJobs ?? [];
+  const queueBusy = waitingJobs.some(({ jobId }) => pendingActions.includes(jobId));
   const isBusy = Boolean(thread?.busy);
   const creating = useUi((s) => Boolean(thread && s.creatingSession[thread.key]));
   const idle = !isBusy && !creating && !turn && !retrying;
   const lastBlock = list.at(-1);
-  const lastErrorId = idle && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item.id : null;
-  const lastUserItem =
-    lastErrorId || (idle && thread?.lastError)
-      ? [...items].reverse().find((i) => i.kind === 'user' && !SYNTHETIC_NOTICE_RE.test(i.text.trim()))
-      : undefined;
-  const lastUserBeforeError = lastUserItem && lastUserItem.kind === 'user' ? lastUserItem.text.trim() : '';
-  const retryFailedTurn = async (isInterrupted: boolean, explicitPrompt?: string) => {
+  const lastError = idle && lastBlock?.kind === 'say' && lastBlock.item.kind === 'error' ? lastBlock.item : null;
+  const startError = idle && !lastError?.transient ? thread?.lastError : null;
+  const retryPrompt = startError ? undefined : lastError?.retryPrompt;
+  const retryFailedTurn = async (prompt: string) => {
     if (retrying) return;
     const originKey = threadKey;
-    const fallbackPrompt = explicitPrompt?.trim() || lastUserBeforeError;
-    const prompt = isInterrupted || !fallbackPrompt
-      ? '请接着刚才中断的位置继续完成当前任务，不要重复已完成的修改。'
-      : fallbackPrompt;
     patchView({ retrying: true });
     try {
       await send(prompt);
@@ -240,39 +233,26 @@ export function Chat() {
   };
 
   const runJobAction = async (jobId: string, fn: () => Promise<void>) => {
-    if (busyJobId) return;
-    setBusyJobId(jobId);
+    if (pendingActions.includes(jobId)) return;
+    setPendingActions((ids) => [...ids, jobId]);
     try {
       await fn();
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setBusyJobId(null);
+      setPendingActions((ids) => ids.filter((id) => id !== jobId));
       await qc.invalidateQueries({ queryKey: ['threads'] });
     }
   };
 
   const cancelJob = (key: string, jobId: string) =>
-    runJobAction(jobId, async () => {
-      await api('POST', `/api/threads/${enc(key)}/cancel`, { jobId });
-    });
+    runJobAction(jobId, () => cancelThreadJob(key, jobId));
 
   const promoteJob = (key: string, jobId: string) =>
     runJobAction(jobId, async () => {
       const res = await api<{ moved?: boolean; detail?: { reason?: string } }>('POST', `/api/threads/${enc(key)}/promote`, { jobId });
       if (res?.moved === false) toast(res.detail?.reason || '该任务已在最前或已开始执行');
     });
-
-  const clearAllWaiting = async () => {
-    if (!thread) return;
-    try {
-      await api('POST', `/api/threads/${enc(thread.key)}/queue/clear`);
-      toast('已清空排队任务');
-    } catch (e) {
-      toast((e as Error).message);
-    }
-    await qc.invalidateQueries({ queryKey: ['threads'] });
-  };
 
   return (
     <>
@@ -315,11 +295,7 @@ export function Chat() {
                       item={b.item}
                       assistantLabel={thread ? threadDisplayName(thread) : undefined}
                       retrying={retrying}
-                      onRetry={
-                        b.item.id === lastErrorId
-                          ? () => void retryFailedTurn(b.item.who === '被中断', b.item.retryPrompt)
-                          : undefined
-                      }
+                      onRetry={b.item === lastError && retryPrompt ? () => void retryFailedTurn(retryPrompt) : undefined}
                     />
                   ) : b.kind === 'thought' ? (
                     <ThoughtBlock key={b.item.id} item={b.item} />
@@ -327,12 +303,8 @@ export function Chat() {
                     <ToolGroup key={b.id} tools={b.tools} />
                   ),
                 )}
-                {idle && !lastErrorId && thread?.lastError ? (
-                  <Message
-                    item={{ id: 'thread-last-error', kind: 'error', text: thread.lastError, who: '出错' }}
-                    retrying={retrying}
-                    onRetry={() => void retryFailedTurn(false)}
-                  />
+                {startError && startError !== lastError?.text ? (
+                  <Message item={{ id: 'thread-last-error', kind: 'error', text: startError, who: '出错' }} />
                 ) : null}
               </div>
             )}
@@ -340,9 +312,7 @@ export function Chat() {
               <div className="mx-auto grid max-w-[740px] grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 *:min-w-0">
                 {waitingJobs.length > 1 ? (
                   <div className="flex justify-end">
-                    <button type="button" className="text-[12px] text-muted hover:text-danger hover:underline" onClick={() => void clearAllWaiting()}>
-                      清空全部排队（{waitingJobs.length}）
-                    </button>
+                    <ClearQueueButton thread={thread} compact />
                   </div>
                 ) : null}
                 {waitingJobs.map((j, i) => (
@@ -350,11 +320,11 @@ export function Chat() {
                     <span className="shrink-0">{j.priority ? '优先排队' : '排队中'}</span>
                     <span title={j.text} className="chat-bubble-queued max-w-[70%] truncate">{j.text}</span>
                     {i > 0 && !j.priority ? (
-                      <button type="button" disabled={Boolean(busyJobId)} aria-label="插队" title="插队：排到下一个" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void promoteJob(thread.key, j.jobId)}>
+                      <button type="button" disabled={queueBusy} aria-label="插队" title="插队：排到下一个" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void promoteJob(thread.key, j.jobId)}>
                         <ArrowUpToLine className="size-3.5" />
                       </button>
                     ) : null}
-                    <button type="button" disabled={Boolean(busyJobId)} aria-label="取消排队" title="取消排队" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void cancelJob(thread.key, j.jobId)}>
+                    <button type="button" disabled={queueBusy} aria-label="取消排队" title="取消排队" className="shrink-0 rounded p-1 hover:bg-hover hover:text-ink disabled:opacity-45" onClick={() => void cancelJob(thread.key, j.jobId)}>
                       <X className="size-3.5" />
                     </button>
                   </div>
@@ -392,6 +362,9 @@ export function Chat() {
           threadKey={thread.key}
           placeholder={`直接对「${middleEllipsis(threadDisplayName(thread), 30)}」插话接管（Enter 发送，Shift+Enter 换行）`}
           busy={isBusy}
+          activeJobId={thread.activity?.jobId}
+          stopping={Boolean(thread.activity?.jobId && pendingActions.includes(thread.activity.jobId))}
+          onStop={(jobId) => cancelJob(thread.key, jobId)}
           onSend={(text) => {
             stick.current = true;
             return send(text);

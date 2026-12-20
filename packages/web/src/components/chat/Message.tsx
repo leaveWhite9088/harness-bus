@@ -42,7 +42,7 @@ export function Message({
         {item.kind === 'assistant' ? <Markdown text={item.text} /> : item.text}
       </div>
       {streamDropped ? (
-        <div className="text-[12px] text-muted">上游模型流连接意外断开，已完成的文件改动仍保留在工作区，可直接重试继续完成。</div>
+        <div className="text-[12px] text-muted">上游模型连接意外断开，请先检查已完成的文件改动，再决定是否重试。</div>
       ) : null}
       {item.kind === 'user' ? (
         <div className="flex items-center gap-2 text-[11.5px] text-muted">

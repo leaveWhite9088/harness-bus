@@ -25,6 +25,7 @@ import {
 import type { ThreadAbsorbResponse, ThreadDiscardResponse, ThreadItem, ThreadsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { useUi } from '@/store';
+import { ClearQueueButton } from './ClearQueueButton';
 import { IsolationDialog } from './IsolationDialog';
 
 export function ChatHeader() {
@@ -36,7 +37,6 @@ export function ChatHeader() {
   const drawer = useUi((s) => s.drawer);
   const setDrawer = useUi((s) => s.setDrawer);
   const [startingKey, setStartingKey] = useState<string | null>(null);
-  const [clearingKey, setClearingKey] = useState<string | null>(null);
   const [recoveringKey, setRecoveringKey] = useState<string | null>(null);
   const [isoActs, setIsoActs] = useState<Record<string, 'absorb' | 'discard'>>({});
   const isoInFlight = useRef<Set<string>>(new Set());
@@ -60,7 +60,6 @@ export function ChatHeader() {
   }
 
   const starting = startingKey === thread.key;
-  const clearingQueue = clearingKey === thread.key;
   const recovering = recoveringKey === thread.key;
 
   const llm = threadLlm(thread, catalog, providerName);
@@ -95,21 +94,19 @@ export function ChatHeader() {
                 ? '待命'
                 : '未启动，发消息时自动拉起';
 
-  const runAction = async (fn: () => Promise<void>, setPending?: (updater: (cur: string | null) => string | null) => void, okMsg?: string) => {
+  const runAction = async (fn: () => Promise<void>, setPending: (updater: (cur: string | null) => string | null) => void) => {
     const key = thread.key;
-    setPending?.(() => key);
+    setPending(() => key);
     try {
       await fn();
-      if (okMsg) toast(okMsg);
     } catch (e) {
       toast((e as Error).message);
     } finally {
-      setPending?.((cur) => (cur === key ? null : cur));
+      setPending((cur) => (cur === key ? null : cur));
       await qc.invalidateQueries({ queryKey: ['threads'] });
     }
   };
 
-  const clearQueue = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/queue/clear`).then(() => undefined), setClearingKey, '已清空排队任务');
   const retry = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/start`).then(() => undefined), setStartingKey);
   const recover = () => runAction(() => api('POST', `/api/threads/${enc(thread.key)}/recover`).then(() => undefined), setRecoveringKey);
 
@@ -430,11 +427,7 @@ export function ChatHeader() {
               重新配置
             </Button>
           ) : null}
-          {waitingCount > 0 ? (
-            <Button size="sm" disabled={clearingQueue} onClick={() => void clearQueue()}>
-              清空排队（{waitingCount}）
-            </Button>
-          ) : null}
+          {waitingCount > 0 ? <ClearQueueButton thread={thread} /> : null}
           {thread.unstable ? (
             <Button size="sm" disabled={recovering} onClick={() => void recover()}>
               {recovering ? <Spinner /> : null}
