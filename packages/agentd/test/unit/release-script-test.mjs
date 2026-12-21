@@ -436,7 +436,7 @@ try {
   const ciSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   const pubSrc = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
   check(
-    'release.mjs guards --tag without --commit and HEAD version match; ci.yml runs tri-platform matrix and verifies standalone release bundle',
+    'release.mjs guards --tag without --commit and HEAD version match; ci.yml runs tri-platform matrix; publish.yml is release-driven with draft/prerelease filter, workflow_dispatch, verify-bundle, and downstream DSH plugin dispatch',
     relSrc.includes('if (wantTag && !wantCommit && !dryRun)') &&
       relSrc.includes("gitText(root, ['show', 'HEAD:package.json']") &&
       ciSrc.includes('ubuntu-latest') &&
@@ -444,7 +444,15 @@ try {
       ciSrc.includes('windows-latest') &&
       ciSrc.includes('npm run release:build') &&
       ciSrc.includes('verify-bundle') &&
-      pubSrc.includes('verify-bundle'),
+      pubSrc.includes('release:') &&
+      pubSrc.includes('types: [published]') &&
+      !pubSrc.includes('push:\n    tags:') &&
+      pubSrc.includes('!github.event.release.draft') &&
+      pubSrc.includes('!github.event.release.prerelease') &&
+      pubSrc.includes('workflow_dispatch:') &&
+      pubSrc.includes('verify-bundle') &&
+      pubSrc.includes('DSH_PLUGIN_DISPATCH_TOKEN') &&
+      pubSrc.includes('/dispatches'),
     'missing release/CI guards',
   );
 } finally {

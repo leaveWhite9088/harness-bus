@@ -546,7 +546,7 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
       }
     }
 
-    console.log('\n发版准备已完成（未自动推送）。确认无误后手动推送分支与标签即可触发云端发布流水线。');
+    console.log('\n发版准备已完成（未自动推送）。确认无误后手动推送分支与标签，并在 GitHub 发布正式 Release（非草稿、非预发布）即可触发云端 npm 发包与下游插件同步。');
     return;
   }
 

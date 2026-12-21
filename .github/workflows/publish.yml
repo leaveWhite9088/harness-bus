@@ -1,12 +1,17 @@
-name: Publish to npm
+name: Publish to npm & Sync DSH Plugin
 
 on:
-  push:
-    tags:
-      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to publish or re-sync (e.g. v0.2.13)'
+        required: true
+        type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || github.event.inputs.tag || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -15,11 +20,35 @@ permissions:
 
 jobs:
   publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)
     runs-on: ubuntu-latest
+    env:
+      TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || (startsWith(inputs.tag, 'v') && inputs.tag || format('v{0}', inputs.tag)) }}
     steps:
-      - name: Checkout repository (full history for secret scan)
+      - name: Validate release trigger
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IS_DRAFT: ${{ github.event.release.draft }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            if [ "$IS_DRAFT" = "true" ] || [ "$IS_PRERELEASE" = "true" ]; then
+              echo "Refusing to publish draft or prerelease: $TARGET_TAG"
+              exit 1
+            fi
+          fi
+          if ! echo "$TARGET_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid release tag '$TARGET_TAG': expected a stable semver tag like v0.2.13"
+            exit 1
+          fi
+          echo "Target release tag: $TARGET_TAG"
+
+      - name: Checkout release tag (full history for secret scan)
         uses: actions/checkout@v6
         with:
+          ref: refs/tags/${{ env.TARGET_TAG }}
           fetch-depth: 0
 
       - name: Setup Node.js 22
@@ -31,11 +60,12 @@ jobs:
       - name: Verify tag matches repository versions
         id: version
         run: |
-          TAG_VER="${GITHUB_REF_NAME#v}"
+          TAG_VER="${TARGET_TAG#v}"
           PKG_VER="$(node -p "require('./package.json').version")"
           echo "Tag version: $TAG_VER | package.json version: $PKG_VER"
           test "$TAG_VER" = "$PKG_VER"
           node scripts/release.mjs --check
+          echo "tag_name=$TARGET_TAG" >> "$GITHUB_OUTPUT"
           echo "tag_ver=$TAG_VER" >> "$GITHUB_OUTPUT"
 
       - name: Check whether version is already published on npm
@@ -59,10 +89,10 @@ jobs:
           }
           appendFileSync(process.env.GITHUB_OUTPUT, `already_published=${already}\n`);
           if (already) {
-            const msg = `Skipped publish: ${pkg}@${ver} is already published on npm.`;
+            const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
             console.log(msg);
             if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Publish skipped (idempotent)\n\n${msg}\n`);
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### npm Publish Skipped (Idempotent)\n\n${msg}\n\n`);
             }
           } else {
             console.log(`${pkg}@${ver} is not yet published on npm; proceeding.`);
@@ -96,3 +126,75 @@ jobs:
       - name: Publish @leavewhite9088/harness-bus to npm via Trusted Publishing
         if: steps.registry.outputs.already_published != 'true'
         run: npm publish ./dist-pkg --provenance --access public --registry=https://registry.npmjs.org
+
+      - name: Sync downstream DSH plugin repository
+        env:
+          DISPATCH_TOKEN: ${{ secrets.DSH_PLUGIN_DISPATCH_TOKEN }}
+          TARGET_REPO: ${{ vars.DSH_PLUGIN_REPO || 'leaveWhite9088/dsh-plugin-harness-bus' }}
+          TAG_NAME: ${{ steps.version.outputs.tag_name }}
+          TAG_VER: ${{ steps.version.outputs.tag_ver }}
+          ALREADY_PUBLISHED: ${{ steps.registry.outputs.already_published }}
+          SOURCE_REPO: ${{ github.repository }}
+          PKG_NAME: '@leavewhite9088/harness-bus'
+        run: |
+          node --input-type=module - <<'EOF'
+          import { appendFileSync } from 'node:fs';
+
+          const token = (process.env.DISPATCH_TOKEN || '').trim();
+          const targetRepo = (process.env.TARGET_REPO || '').trim();
+          const version = process.env.TAG_VER;
+          const tag = process.env.TAG_NAME;
+          const pkg = process.env.PKG_NAME;
+          const summary = process.env.GITHUB_STEP_SUMMARY;
+
+          if (!token) {
+            const msg = `Skipped downstream DSH plugin sync to ${targetRepo} for ${pkg}@${version}: repository secret DSH_PLUGIN_DISPATCH_TOKEN is not configured.`;
+            console.log(msg);
+            if (summary) appendFileSync(summary, `### DSH Plugin Sync Skipped\n\n${msg}\n`);
+            process.exit(0);
+          }
+
+          // Wait briefly for npm registry propagation when this run just published the package.
+          if (process.env.ALREADY_PUBLISHED !== 'true') {
+            const registryUrl = `https://registry.npmjs.org/${encodeURIComponent(pkg)}/${encodeURIComponent(version)}`;
+            for (let attempt = 1; attempt <= 12; attempt += 1) {
+              const check = await fetch(registryUrl);
+              if (check.status === 200) break;
+              if (attempt === 12) {
+                console.warn(`Warning: ${pkg}@${version} returned HTTP ${check.status} on registry check after waiting; proceeding with dispatch anyway.`);
+                break;
+              }
+              await new Promise((r) => setTimeout(r, 5000));
+            }
+          }
+
+          const dispatchUrl = `https://api.github.com/repos/${targetRepo}/dispatches`;
+          const res = await fetch(dispatchUrl, {
+            method: 'POST',
+            headers: {
+              accept: 'application/vnd.github+json',
+              authorization: `Bearer ${token}`,
+              'x-github-api-version': '2022-11-28',
+              'content-type': 'application/json',
+              'user-agent': 'harness-bus-release-workflow',
+            },
+            body: JSON.stringify({
+              event_type: 'harness-bus-release',
+              client_payload: {
+                version,
+                tag,
+                package: pkg,
+                source_repo: process.env.SOURCE_REPO,
+              },
+            }),
+          });
+
+          if (!res.ok) {
+            const detail = (await res.text()).slice(0, 400);
+            throw new Error(`repository_dispatch to ${targetRepo} failed (HTTP ${res.status}): ${detail}`);
+          }
+
+          const msg = `Dispatched \`harness-bus-release\` (${pkg}@${version}) to \`${targetRepo}\`.`;
+          console.log(msg);
+          if (summary) appendFileSync(summary, `### DSH Plugin Sync Dispatched\n\n${msg}\n`);
+          EOF
