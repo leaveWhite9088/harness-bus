@@ -17,6 +17,7 @@ export const piAdapterPath = () =>
 export const installFrom = (detected, node, binaries = {}) => ({
   node,
   dir: (name) => detected[name]?.status === 'broken' ? null : detected[name]?.dir ?? null,
+  broken: (name) => detected[name]?.missingPlatformDeps,
   version: (name) => detected[name]?.version ?? null,
   bin: (name) => binaries[name]?.dir ?? null,
   binVersion: (name) => binaries[name]?.version ?? null,
@@ -56,7 +57,9 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
   const t0 = Date.now();
   const launch = driver.launch(install, { piAdapterPath: adapter });
   if (launch.missing?.length) {
-    return { type: driver.type, ok: false, skipped: `not installed: ${launch.missing.join(', ')}`, ms: 0 };
+    const missing = launch.missing.flatMap((name) => install.broken?.(name) ?? []);
+    const skipped = missing.length ? 'missing platform dependencies: ' + missing.join(', ') : 'not installed: ' + launch.missing.join(', ');
+    return { type: driver.type, ok: false, skipped, ms: 0 };
   }
   const runIn = async (rootDir) => {
     const cwd = join(rootDir, 'work');

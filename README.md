@@ -160,6 +160,10 @@ npm install -g @leavewhite9088/harness-bus   # 1. 全局安装公开单包（命
 hbus init                                    # 2. 体检本机 CLI、分发渐进技能并自检本地总线
 ```
 
+只想配置 Codex 时，可以用 `hbus init --cli codex --yes` 完成第二步。也可以先用 `hbus doctor --fix --cli codex` 预览，再加 `--yes` 执行。hbus 在私有目录 `~/.harness-bus/global/tools/<cli>` 按需安装，npm 可能执行安装脚本。已有可用版本会保留。独立二进制仍需按各自的安装说明准备。
+
+首次 `hbus run --cli codex` 发现缺包时会在交互终端询问。脚本中可显式加 `--yes` 授权。已提交的任务不会重发。`hbus upgrade` 也会复查托管工具，可加 `--yes` 允许修复。`hbus doctor --probe codex` 只验证协议握手，跳过或失败会返回非零。登录状态可用 `hbus auth codex` 查看。
+
 装完后直接回到你顺手的客户端对话即可，不用改私有配置（部分客户端首次装入技能需新开一个对话生效）。平时最常用的是下面三句，换新对话时带上“用 Harness Bus”更容易触发技能：
 
 - *卡在报错修不好时*：“用 Harness Bus 换另一个模型独立查原因，先别告诉它前面的猜测。”

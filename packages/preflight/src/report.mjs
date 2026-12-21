@@ -60,7 +60,7 @@ export function summarize(drivers, detected, env = process.env, probes = null, b
         adapter: adapter.name,
         native: { name: nativeName, installed: Boolean(nativeBin || (detected?.[nativePkg]?.dir && detected[nativePkg].status !== 'broken')), required: Boolean(nativePkg) },
       } : {}),
-      ...(repair.length ? { repairCommand: describeDriverInstall({ ...d, packages: repair }).installCommand } : {}),
+      ...(repair.length ? { privateRepairCommand: 'hbus doctor --fix --cli ' + d.type + ' --yes', repairCommand: describeDriverInstall({ ...d, packages: repair }).installCommand } : {}),
       packages: items.map((p) => ({
         name: p.name,
         wanted: p.wanted,

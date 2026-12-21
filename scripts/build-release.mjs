@@ -63,6 +63,7 @@ for (const doc of ['README.md']) {
 // Rewrite internal workspace specifiers (@harness-bus/*) to relative ESM paths for standalone zero-dependency npm install.
 const TARGETS = {
   '@harness-bus/catalog': join(OUT, 'packages', 'catalog', 'index.mjs'),
+  '@harness-bus/preflight': join(OUT, 'packages', 'preflight', 'src', 'index.mjs'),
   '@harness-bus/drivers': join(OUT, 'packages', 'drivers', 'index.mjs'),
   '@harness-bus/agentd/client': join(OUT, 'packages', 'agentd', 'client', 'index.mjs'),
 };

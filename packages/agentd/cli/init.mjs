@@ -1,4 +1,5 @@
 import { CLI_SPECS, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
+import { interactive, verifyTools } from './setup.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { parseJsonOr, runPreflightAsync, splitListArg, stopRunningDaemon, withDaemon } from './common.mjs';
 import { formatDoctorCliLines, isDaemonStale } from './doctor.mjs';
@@ -243,7 +244,20 @@ export async function runInitCli({ flags, io, print, readCurrentVersion }) {
       return 2;
     }
   }
-  const pre = await runPreflightAsync(['write', '--json', '--with-auth']);
+  const selected = splitListArg(flags.types ?? flags.cli, { unique: true });
+  if ((flags.cli !== undefined && (flags.types !== undefined || selected.length !== 1)) || ((flags.yes || flags.types !== undefined) && !selected.length) || selected.some((t) => !CLI_LABELS.has(t))) {
+    io.err('请用 --cli <cli> 或 --types <a,b> 明确选择已知工具。');
+    return 2;
+  }
+  if (!selected.length && interactive(flags)) {
+    const check = await runPreflightAsync(['check', '--json']);
+    for (const row of parseJsonOr(check.stdout, {})?.rows ?? []) {
+      if (row.adapter && (row.native?.installed || row.status === 'broken')) selected.push(row.type);
+    }
+  }
+  const tools = await verifyTools(selected, flags);
+  // Keep the last published manifest if a requested installation rolled back.
+  const pre = await runPreflightAsync([tools.some((t) => !t.ok) ? 'check' : 'write', '--json', '--with-auth']);
   const preData = parseJsonOr(pre.stdout, { rows: [], raw: pre.stdout, error: pre.stderr });
   const preflightError =
     pre.status !== 0 ? String(pre.stderr || pre.stdout || `preflight exited with code ${pre.status}`).trim() : null;
@@ -346,7 +360,14 @@ export async function runInitCli({ flags, io, print, readCurrentVersion }) {
   const auth = preData.auth ? (await collectAuthReport({ preflight: preData.auth })).report : null;
   const installed = new Set(hello?.clis?.filter((c) => c.installed).map((c) => c.type));
   const nativeReady = (r) => r.readiness === 'authenticated' && !r.daemonEnvGap && !r.daemonDirEnvGap;
-  const ready = (auth?.results ?? []).filter((r) => r.usable && installed.has(r.type) && (r.channels.length || nativeReady(r)));
+  for (const result of tools) {
+    if (result.ok && !installed.has(result.type)) {
+      result.ok = false;
+      result.error = result.type + ' 已通过本地握手，但守护进程未识别，请检查启动环境。';
+    }
+  }
+  const failed = tools.filter((t) => !t.ok);
+  const ready = (auth?.results ?? []).filter((r) => !failed.some((t) => t.type === r.type) && r.usable && installed.has(r.type) && (r.channels.length || nativeReady(r)));
   const readyClis = ready.map((r) => r.type);
   const brokenRows = rows.filter((r) => r.status === 'broken');
   const brokenClis = brokenRows.map((r) => r.type);
@@ -357,7 +378,8 @@ export async function runInitCli({ flags, io, print, readCurrentVersion }) {
   const icebreaker = onboarding.icebreaker;
 
   const payload = {
-    ok: !daemonError && !preflightError,
+    ok: !daemonError && !preflightError && !failed.length,
+    tools,
     readyClis,
     brokenClis,
     missingClis,
@@ -401,7 +423,8 @@ export async function runInitCli({ flags, io, print, readCurrentVersion }) {
       : `已就绪原生工具 (${readyClis.length}): ${readyClis.join(', ') || '(暂无已确认可用的工具)'}`;
 
   const lines = [
-    '=== Harness Bus 初始化完成 ===',
+    failed.length ? '=== Harness Bus 初始化存在未通过项 ===' : '=== Harness Bus 初始化完成 ===',
+    ...tools.map((t) => t.ok ? '✓ ' + t.type + ' 握手通过' : '✗ ' + t.type + ' ' + t.error),
     ...(preflightError ? [`✗ 环境预检失败: ${preflightError}`] : []),
     readyHeading,
     ...formatDoctorCliLines(adapterRows.filter((r) => r.status === 'missing' || r.status === 'broken')),
@@ -431,5 +454,5 @@ export async function runInitCli({ flags, io, print, readCurrentVersion }) {
     ...nextStepLines,
   ];
   print(payload, lines.join('\n'));
-  return daemonError || preflightError ? 1 : 0;
+  return daemonError || preflightError || failed.length ? 1 : 0;
 }

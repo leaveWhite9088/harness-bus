@@ -47,10 +47,10 @@ else if (cmd === 'auth status') {
     const codex = addAdapter('codex');
     check('auth distinguishes a missing adapter from a missing native command',
       auth.includes('原生命令已安装，缺少 ACP 适配器') && auth.includes('npm install -g ' + codex) && !auth.includes('未安装'), auth);
-    const claude = addAdapter('claude');
+    addAdapter('claude');
     for (const out of [doctor, partial]) {
       check('native commands only need their missing adapters',
-        [codex, claude].every((pkg) => out.includes('npm install -g ' + pkg)) &&
+        ['codex', 'claude'].every((type) => out.includes('hbus doctor --fix --cli ' + type + ' --yes')) &&
         (out.match(/原生命令已安装，缺少 ACP 适配器/g) ?? []).length === 2 && !out.includes('@anthropic-ai/claude-code'));
     }
     env.TEST_CODEX_STATUS = 'Not logged in';

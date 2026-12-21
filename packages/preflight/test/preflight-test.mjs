@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
+import { drivers, packagePlatformGaps, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
 import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatformDeps, globalRoot, readBinaryVersion, readPackage } from '../src/detect.mjs';
 import { installPlan, runInstall } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
@@ -307,6 +307,27 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
     bypassReal.length === 0 && bypassCompat.length === 0 && rejectDir.length === 1,
     JSON.stringify({ bypassReal, bypassCompat, rejectDir }),
   );
+
+  const vendor = join(codexPkgDir, 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
+  mkdirSync(dirname(vendor), { recursive: true });
+  writeFileSync(vendor, '');
+  const gaps = packagePlatformGaps('@agentclientprotocol/codex-acp', codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: {} });
+  check('driver recognizes the legacy vendor executable when its optional package is absent', !gaps.length);
+  rmSync(vendor);
+  const before = { CODEX_PATH: process.env.CODEX_PATH, CODEX_BINARY_PATH: process.env.CODEX_BINARY_PATH };
+  try {
+    delete process.env.CODEX_PATH;
+    process.env.CODEX_BINARY_PATH = fakeBin;
+    const launch = () => drivers.codex.launch({ dir: () => codexAcpDir, node: process.execPath });
+    check('launch forwards CODEX_BINARY_PATH to the adapter', launch().env.CODEX_PATH === fakeBin);
+    process.env.CODEX_PATH = process.execPath;
+    check('launch respects the primary CODEX_PATH', !launch().env.CODEX_PATH || launch().env.CODEX_PATH === process.execPath);
+  } finally {
+    for (const [k, v] of Object.entries(before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 
   // Alpine linuxmusl + extra arch tokens (arm/ppc64/riscv64/s390x)
   const sharpRoot = join(base, 'alpine-nm', 'node_modules');

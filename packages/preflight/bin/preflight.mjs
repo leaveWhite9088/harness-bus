@@ -1,23 +1,18 @@
 #!/usr/bin/env node
-import { existsSync } from 'node:fs';
-import { drivers, wantedBinaries, wantedPackages } from '@harness-bus/drivers';
+import { drivers } from '@harness-bus/drivers';
 import {
   authGuidance,
   buildManifest,
-  defaultBinDirs,
-  defaultRoots,
-  detectBinaries,
-  detectPackages,
   formatAuthReport,
   formatReport,
   installFrom,
-  installPlan,
   manifestPath,
-  ownPrefix,
   probeAuthAsync,
   readProbes,
+  repairPlan,
+  repairTool,
+  scanInstall,
   runHealthChecks,
-  runInstall,
   runProbes,
   summarize,
   writeManifest,
@@ -90,54 +85,37 @@ const { command, types, flag } = options;
 
 const node = process.env.MCODE_NODE_BIN || process.execPath;
 
-function look() {
-  const roots = defaultRoots(node);
-  const detected = detectPackages(wantedPackages(), roots);
-  const dirs = defaultBinDirs();
-  const binaries = detectBinaries(wantedBinaries(), dirs);
-  const optional = Object.values(drivers).flatMap((d) => {
-    const name = d.auth?.status?.optionalBin;
-    return name ? [{ name, types: [d.type] }] : [];
-  });
-  for (const b of Object.values(detectBinaries(optional, dirs, { readVersion: () => null }))) {
-    if (b.dir) binaries[b.name] = b;
-  }
-  return { roots: roots.map((r) => ({ ...r, exists: existsSync(r.path) })), detected, binaries };
-}
-
-let { roots, detected, binaries } = look();
-
+let { roots, detected, binaries } = scanInstall(node);
+const chosenDrivers = Object.values(drivers).filter((d) => !types || types.includes(d.type));
 const infoOut = flag('json') ? (...m) => console.error(...m) : (...m) => console.log(...m);
 
 if (command === 'install') {
-  const plan = installPlan({ detected, binaries, drivers, prefix: ownPrefix(), types, pin: flag('pin') });
+  const pin = flag('pin');
+  const plans = chosenDrivers.map(({ type }) => ({ type, ...repairPlan(type, { detected, binaries }, { pin }) }));
   const missingBins = Object.values(binaries).filter((b) => b.status === 'missing' && (!types || b.types.some((t) => types.includes(t))));
-  if (missingBins.length) {
-    infoOut(`note: ${missingBins.map((b) => b.name).join(', ')} is a standalone binary (not an npm package): install it with its own installer.`);
+  for (const b of missingBins) infoOut(b.name + ' needs its standalone installer.');
+  const packages = plans.flatMap((p) => p.packages);
+  for (const plan of plans) {
+    if (plan.command) infoOut('  ' + plan.command.cmd + ' ' + plan.command.args.join(' '));
   }
-  if (!plan.packages.length) {
-    infoOut('nothing to install' + (flag('pin') ? '' : ' (packages found at another version are left alone; --pin installs the verified one too)'));
-  } else {
-    infoOut(`would install into ${plan.prefix}/node_modules:`);
-    for (const p of plan.packages) infoOut(`  ${p.name}@${p.version}  (${p.status})`);
-    infoOut(`  command: ${plan.command.cmd} ${plan.command.args.join(' ')}`);
-    if (!flag('yes')) {
-      if (flag('json')) console.log(JSON.stringify({ dryRun: true, plan, missingBins: missingBins.map((b) => b.name) }, null, 2));
-      else console.log('\nthis changes nothing without --yes: it downloads from the npm registry and runs the packages\' install scripts.');
-      exitClean(0);
-      await new Promise(() => {});
-    }
-    const code = runInstall(plan, { stdio: flag('json') ? ['ignore', 'ignore', 'inherit'] : 'inherit' });
-    if (code !== 0) {
-      console.error(`\nnpm exited with ${code}; nothing was recorded`);
-      exitClean(code);
-      await new Promise(() => {});
-    }
-    ({ roots, detected, binaries } = look());
+  if (!flag('yes')) {
+    if (flag('json')) console.log(JSON.stringify({ dryRun: true, plan: plans.length === 1 ? plans[0] : { packages, plans }, missingBins: missingBins.map((b) => b.name) }));
+    else infoOut(packages.length ? 'Preview only. --yes downloads npm packages and may run install scripts.' : 'nothing to install');
+    exitClean(flag('strict') && (packages.length || missingBins.length) ? 1 : 0);
+    await new Promise(() => {});
   }
+  for (const plan of plans) {
+    if (!plan.command && !types) continue;
+    try {
+      const result = await repairTool(plan.type, { pin, authorize: () => true, stdio: flag('json') ? ['ignore', 'ignore', 'inherit'] : 'inherit' });
+      if (!result.ok) throw new Error('installation incomplete');
+    } catch (err) {
+      console.error(plan.type + ': ' + err.message);
+      process.exitCode = 1;
+    }
+  }
+  ({ roots, detected, binaries } = scanInstall(node));
 }
-
-const chosenDrivers = Object.values(drivers).filter((d) => !types || types.includes(d.type));
 
 if (command === 'health') {
   const results = await runHealthChecks({ drivers: chosenDrivers, detected, binaries, node });
@@ -149,7 +127,7 @@ if (command === 'health') {
       else console.log(`✗ ${r.type.padEnd(9)} failed (${r.ms}ms): ${r.error}`);
     }
   }
-  exitClean(results.some((r) => !r.skipped && !r.ok) ? 1 : 0);
+  exitClean(results.some((r) => !r.ok && (types || !r.skipped)) ? 1 : 0);
   await new Promise(() => {});
 }
 
@@ -185,14 +163,14 @@ if (command === 'probe') {
     infoOut(r.skipped ? `- ${r.type.padEnd(9)} skipped, ${r.skipped}` : `${r.ok ? '✓' : '✗'} ${r.type.padEnd(9)} ${r.checks.map((c) => `${c.ok ? '✓' : '✗'}${c.id}`).join('  ')}`);
   }
   infoOut('');
-  if (results.some((r) => !r.skipped && !r.ok)) process.exitCode = 1;
+  if (results.some((r) => !r.ok && (types || !r.skipped))) process.exitCode = 1;
 }
 
 const summaryDrivers =
-  command === 'check' && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
+  (command === 'check' || command === 'install') && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
 const rows = summarize(summaryDrivers, detected, process.env, readProbes(), binaries);
 
-if (command === 'write' || (command === 'install' && flag('yes'))) {
+if (command === 'write' || (command === 'install' && flag('yes') && !process.exitCode)) {
   const file = writeManifest(manifestPath(), buildManifest({ node, detected, binaries }));
   if (!flag('json')) console.log(`\nmanifest written: ${file}`);
 }

@@ -9,6 +9,9 @@ import {
   findBinaries,
   findMissingPlatformDeps,
   isFileSafe,
+  managedRoot,
+  packagePlatformGaps,
+  preferredPackage,
   prioritizeBinDirs,
   probeNpmGlobalRoot,
   readJsonSafe,
@@ -50,7 +53,7 @@ export function defaultRoots(
   node = process.execPath,
   { env = process.env, platform = process.platform, home = homedir(), spawn = spawnSync } = {},
 ) {
-  const roots = [{ label: 'scaffold', path: join(ownPrefix(), 'node_modules') }];
+  const roots = [{ label: 'scaffold', prefix: ownPrefix(), path: join(ownPrefix(), 'node_modules') }];
   const seen = new Set([normPathKey(roots[0].path, platform)]);
   const pushGlobal = (p) => {
     const clean = String(p ?? '').trim();
@@ -60,7 +63,7 @@ export function defaultRoots(
     seen.add(k);
     roots.push({ label: 'global', path: clean });
   };
-  if (env.AGENTD_NODE_MODULES) {
+  if (env.AGENTD_NODE_MODULES !== undefined) {
     for (const part of splitNodeModulesEnv(env.AGENTD_NODE_MODULES, platform)) pushGlobal(part);
     return roots;
   }
@@ -81,7 +84,7 @@ export function readPackage(root, name) {
 function summarizeDetected(w, found) {
   const healthy = found.filter((f) => !f.broken);
   const candidates = healthy.length > 0 ? healthy : found;
-  const pick = candidates.find((f) => f.explicit) ?? candidates.find((f) => f.version === w.version) ?? candidates[0] ?? null;
+  const pick = preferredPackage(candidates, w.version);
   let status = 'missing';
   let missingPlatformDeps = [];
   if (pick) {
@@ -106,11 +109,14 @@ function summarizeDetected(w, found) {
 export function detectPackages(wanted, roots, opts = {}) {
   const out = {};
   for (const w of wanted) {
-    const found = roots
+    const candidates = roots.flatMap((r) => r.prefix && w.types?.length
+      ? [...w.types.map((type) => ({ label: 'managed', path: managedRoot(r.prefix, type) })), r]
+      : [r]);
+    const found = candidates
       .map((r) => {
         const pkg = readPackage(r.path, w.name);
         if (!pkg) return null;
-        const missingPlatformDeps = findMissingPlatformDeps(pkg.dir, r.path, opts);
+        const missingPlatformDeps = packagePlatformGaps(w.name, pkg.dir, r.path, opts);
         return { ...pkg, source: r.label, missingPlatformDeps, broken: missingPlatformDeps.length > 0 };
       })
       .filter(Boolean);

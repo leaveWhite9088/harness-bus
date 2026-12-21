@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { CLI_TYPES } from '@harness-bus/catalog';
+import { ensureTool } from './setup.mjs';
 import { isRunning } from '../client/index.mjs';
-import { callerMeta, parseNumberFlag, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
+import { callerMeta, isManagedCliEnv, parseNumberFlag, resolveCwd, resolvePromptText, splitListArg, strVal, withDaemon } from './common.mjs';
 import { authFixHint, formatCliStatusLines, formatDuration, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
@@ -206,6 +208,29 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     if (!prompt.trim()) {
       io.err('缺少任务内容：请提供提示词，或使用 --stdin / --file <路径>。');
       return 2;
+    }
+    const cli = strVal(flags.cli);
+    if (flags.yes && (!CLI_TYPES.includes(cli) || isManagedCliEnv())) {
+      io.err('--yes 仅限宿主显式指定 --cli 时使用。');
+      return 2;
+    }
+    // Complete setup before the single run RPC. Never replay a submitted prompt.
+    if (CLI_TYPES.includes(cli) && !isManagedCliEnv()) {
+      let hello;
+      try {
+        hello = await withDaemon((c) => c.call('hello', {}));
+      } catch (err) {
+        io.err('派活前检查失败 ' + err.message);
+        return 1;
+      }
+      const tool = hello.clis?.find((t) => t.type === cli);
+      if ((tool && !tool.installed) || flags.yes) {
+        const setup = await ensureTool(cli, flags);
+        if (!setup.ok) {
+          print({ ok: false, error: { message: setup.error }, setup }, setup.error);
+          return 1;
+        }
+      }
     }
     const cwdPatch = cwdFor(strVal(flags.thread));
     const { effectiveAsync, waitMs, timeoutMs, rpcTimeoutMs } = timing;

@@ -26,7 +26,7 @@ export function installPlan({ detected, prefix, types = null, pin = false, binar
   return {
     prefix,
     packages: wanted.map((d) => ({ name: d.name, version: d.wanted, status: d.status })),
-    command: specs.length ? { cmd: process.platform === 'win32' ? 'npm.cmd' : 'npm', args: ['install', '--prefix', prefix, '--no-audit', '--no-fund', ...specs] } : null,
+    command: specs.length ? { cmd: process.platform === 'win32' ? 'npm.cmd' : 'npm', args: ['install', '--prefix', prefix, '--include=optional', '--save-exact', '--no-audit', '--no-fund', ...specs] } : null,
   };
 }
 
@@ -34,6 +34,6 @@ export function runInstall(plan, { spawn = spawnSync, platform = process.platfor
   if (!plan.command) return 0;
   mkdirSync(plan.prefix, { recursive: true });
   const spec = spawnCommandSpec(plan.command.cmd, plan.command.args, platform);
-  const r = spawn(spec.cmd, spec.args, { stdio, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
+  const r = spawn(spec.cmd, spec.args, { cwd: plan.prefix, stdio, windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
   return r.status ?? 1;
 }

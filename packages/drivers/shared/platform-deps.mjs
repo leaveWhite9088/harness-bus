@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { platformDepsBypassEnvFor } from '@harness-bus/catalog';
 import { isFileSafe, readJsonSafe } from './lib.mjs';
@@ -42,13 +42,21 @@ function isPkgPresent(pkgName, searchRoots) {
   return false;
 }
 
-export function findMissingPlatformDeps(pkgDir, rootDir = null, { platform = process.platform, arch = process.arch, env = process.env } = {}) {
+function executable(file, platform) {
+  if (!isFileSafe(file)) return false;
+  try {
+    if (platform !== 'win32') accessSync(file, constants.X_OK);
+    return true;
+  } catch { return false; }
+}
+
+export function findMissingPlatformDeps(pkgDir, rootDir = null, { platform = process.platform, arch = process.arch, env = process.env, fallback } = {}) {
   const missing = [];
   const checkOne = (dir, extraRoots) => {
     const json = readJsonSafe(join(dir, 'package.json'));
     if (!json || typeof json !== 'object') return json;
     const bypassKeys = platformDepsBypassEnvFor(json.name);
-    if (bypassKeys.some((k) => isFileSafe(env?.[k]))) {
+    if (bypassKeys.length && (executable(bypassKeys.map((k) => env?.[k]).find(Boolean), platform) || executable(fallback?.(dir, platform, arch), platform))) {
       return json;
     }
     const optKeys = Object.keys(json.optionalDependencies ?? {});

@@ -7,7 +7,10 @@ import {
   defaultBinDirs,
   fallbackNodeModuleRoots,
   findBinaryInDirs,
-  findMissingPlatformDeps,
+  managedRoot,
+  packagePlatformGaps,
+  preferredPackage,
+  wantedPackages,
   isFileSafe,
   probeNpmGlobalRoot,
   readJsonSafe,
@@ -21,9 +24,8 @@ export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.
 let cached = { mtime: -1, data: null };
 let npmRootCache = { at: 0, path: null };
 const binCompatCache = new Map();
-const healthyPkgCache = new Map();
 const NPM_ROOT_TTL_MS = 60_000;
-const HEALTHY_PKG_TTL_MS = 5_000;
+const wanted = new Map(wantedPackages().map((p) => [p.name, p]));
 
 function isBinaryCompatible(file, match) {
   if (!isFileSafe(file)) return false;
@@ -104,6 +106,9 @@ export function currentInstall() {
   const node = nodeBin();
   const manifest = readManifest();
   const fastRoots = candidateNodeModuleRoots({ node });
+  // A repair can replace nested binaries without changing the adapter's package.json.
+  // Cache only within this lookup, never across separate RPCs.
+  const healthyPkgCache = new Set();
   const brokenPackages = new Map();
   const checkPkgDir = (name, dir, rootDir = null) => {
     const pkgFile = dir ? join(dir, 'package.json') : null;
@@ -116,36 +121,47 @@ export function currentInstall() {
     }
     const bypassSig = PLATFORM_DEPS_BYPASS_ENV_KEYS.map((k) => process.env[k] ?? '').join('|');
     const cacheKey = `${dir}|${rootDir ?? ''}|${mtime}|${bypassSig}`;
-    const now = Date.now();
-    const cachedAt = healthyPkgCache.get(cacheKey);
-    if (cachedAt && now - cachedAt < HEALTHY_PKG_TTL_MS) {
+    if (healthyPkgCache.has(cacheKey)) {
       brokenPackages.delete(name);
       return dir;
     }
-    const missingDeps = findMissingPlatformDeps(dir, rootDir);
+    const missingDeps = packagePlatformGaps(name, dir, rootDir);
     if (missingDeps.length > 0) {
       healthyPkgCache.delete(cacheKey);
       if (!brokenPackages.has(name)) brokenPackages.set(name, { dir, missingPlatformDeps: missingDeps });
       return null;
     }
-    healthyPkgCache.set(cacheKey, now);
+    healthyPkgCache.add(cacheKey);
     brokenPackages.delete(name);
     return dir;
   };
   const find = (name) => {
+    const spec = wanted.get(name);
+    for (const type of spec?.types ?? []) {
+      const root = managedRoot(join(GLOBAL_DIR, 'tools'), type);
+      const managed = checkPkgDir(name, join(root, name), root);
+      if (managed) return managed;
+    }
     const m = manifest?.packages?.[name];
-    const fromManifest = checkPkgDir(name, m?.dir);
-    if (fromManifest) return fromManifest;
+    const candidates = [];
+    const consider = (dir) => {
+      if (!dir) return false;
+      const version = readVersion(dir);
+      candidates.push({ dir, version });
+      return !spec || version === spec.version;
+    };
+    if (consider(checkPkgDir(name, m?.dir))) return m.dir;
     for (const root of fastRoots) {
-      const hit = checkPkgDir(name, join(root, name), root);
-      if (hit) return hit;
+      const dir = checkPkgDir(name, join(root, name), root);
+      if (consider(dir)) return dir;
     }
-    const npmRoot = cachedNpmGlobalRoot();
-    if (npmRoot && !fastRoots.includes(npmRoot)) {
-      const hit = checkPkgDir(name, join(npmRoot, name), npmRoot);
-      if (hit) return hit;
+    if (!candidates.length) {
+      const npmRoot = cachedNpmGlobalRoot();
+      if (npmRoot && !fastRoots.includes(npmRoot)) consider(checkPkgDir(name, join(npmRoot, name), npmRoot));
     }
-    return null;
+    const pick = preferredPackage(candidates, spec?.version);
+    if (pick) brokenPackages.delete(name);
+    return pick?.dir ?? null;
   };
   const binMatchByName = new Map(wantedBinaries().map((b) => [b.name, b.match ?? null]));
   const findBin = (name) => {

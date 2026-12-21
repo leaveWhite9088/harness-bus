@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { isRunning } from '../client/index.mjs';
-import { AGENTD_ROOT, MONO_ROOT, callerMeta, splitListArg, stopRunningDaemon, winCmdSpec, withDaemon } from './common.mjs';
+import { AGENTD_ROOT, MONO_ROOT, callerMeta, parseJsonOr, runPreflightAsync, splitListArg, stopRunningDaemon, winCmdSpec, withDaemon } from './common.mjs';
+import { managedTools, verifyTools } from './setup.mjs';
 import { installSkills, skillTargets, uninstallSkills } from './skill-install.mjs';
 import { PACKAGE_NAME, buildUpgradeNpmArgs, checkForUpdate, detectInstallPrefix, writeUpdateCache } from './update.mjs';
 
@@ -38,9 +39,14 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
   }
 
   const daemonWasRunning = await isRunning();
+  const used = new Set();
   if (daemonWasRunning && !flags.force) {
     try {
       const list = await withDaemon((c) => c.call('thread.list', { ...callerMeta() }), { start: false });
+      if (!Array.isArray(list.threads)) throw new Error('无法确认会话状态');
+      for (const t of list.threads) {
+        if (list.clis?.some((c) => c.type === t.type && c.installed)) used.add(t.type);
+      }
       const busy = (list.threads ?? []).filter((t) => t.busy || (t.waiting ?? 0) > 0);
       if (busy.length) {
         const names = busy.map((t) => `${t.topic || t.id}(${t.type})`).join(', ');
@@ -48,10 +54,18 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
         return 1;
       }
     } catch (err) {
-      io.err(`[upgrade] 查询活跃会话状态失败 (${err?.message ?? err})，继续升级；如遇中断可加 --force 重试。`);
+      io.err(`[upgrade] 查询活跃会话状态失败 (${err?.message ?? err})，已暂停升级。`);
+      return 1;
     }
   }
 
+  const baseline = await runPreflightAsync(['check', '--json']);
+  const rows = parseJsonOr(baseline.stdout, null)?.rows;
+  if (baseline.status || !Array.isArray(rows)) {
+    io.err('无法读取升级前的工具清单，已暂停升级。');
+    return 1;
+  }
+  for (const type of managedTools(rows)) used.add(type);
   const wantResetCustom = Boolean(flags['reset-custom'] || flags['reset-routing']);
   const explicitTarget = typeof flags.tag === 'string' ? flags.tag : typeof flags.to === 'string' ? flags.to : null;
   let target = explicitTarget || 'latest';
@@ -59,8 +73,14 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
     const checkRes = await checkForUpdate({ currentVersion, force: true, timeoutMs: 4000 });
     if (checkRes.ok && !checkRes.hasUpdate && !flags.force) {
       const skillRows = installSkills({ resetCustom: wantResetCustom });
+      const tools = await verifyTools(used, flags);
+      const failures = tools.filter((r) => !r.ok);
+      if (failures.length) {
+        print({ ok: false, upgraded: false, current: currentVersion, tools }, failures.map((r) => r.type + ': ' + r.error).join('\n'));
+        return 1;
+      }
       print(
-        { ok: true, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows, resetCustom: wantResetCustom },
+        { ok: true, tools, upgraded: false, current: currentVersion, latest: checkRes.latest, skills: skillRows, resetCustom: wantResetCustom },
         `当前已是最新版本 (${currentVersion})，已同步官方主技能、默认路由表与实战手册（${wantResetCustom ? '个人 custom.md 已重置' : '个人 custom.md 已保留'}）。`,
       );
       return 0;
@@ -140,10 +160,15 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
     );
   }
 
-  const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : [])];
+  const initArgs = ['init', ...(wantResetCustom ? ['--reset-custom'] : []),
+    ...(used.size ? ['--types', [...used].join(','), ...(flags.yes ? ['--yes'] : [])] : []),
+    ...(flags.json ? ['--json'] : [])];
   const initRun = runSpec(winCmdSpec(hbusBin, [...hbusEntryArgs, ...initArgs]), upgradeEnv);
+  const tools = parseJsonOr(initRun.stdout, null)?.tools ?? [];
   if (initRun.error) {
     installSkills({ resetCustom: wantResetCustom });
+    print({ ok: false, upgraded: true, target, error: initRun.error.message }, '升级后无法启动初始化：' + initRun.error.message);
+    return 1;
   } else if ((initRun.status ?? 1) !== 0) {
     const exitCode = initRun.status ?? 1;
     const initStderr = boundedTail(initRun.stderr);
@@ -155,6 +180,7 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
           ok: false,
           upgraded: true,
           target,
+          tools,
           initExitCode: exitCode,
           restartExitCode,
           ...(daemonWasRunning && restartExitCode !== 0 ? { daemonStale: true } : {}),
@@ -191,7 +217,7 @@ export async function runUpgradeCli({ flags, io, print, readCurrentVersion }) {
   }
 
   const okMsg = `✓ Harness Bus 已升级至 ${target}，官方技能与默认选型/实战手册已刷新，${wantResetCustom ? '个人 custom.md 已重置。' : '个人 custom.md 已保留。'}`;
-  print({ ok: true, upgraded: true, current: currentVersion, target, restartExitCode, resetCustom: wantResetCustom }, okMsg);
+  print({ ok: true, tools, upgraded: true, current: currentVersion, target, restartExitCode, resetCustom: wantResetCustom }, okMsg);
   return 0;
 }
 
