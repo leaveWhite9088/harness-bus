@@ -981,7 +981,7 @@ function renderHeroClientShowcase() {
 function renderComparisonTable() {
   const table = document.getElementById('compare-table');
   const data = COMPARE_DATA[state.lang];
-  const totalClis = state.catalog?.stats?.total ?? 12;
+  const totalClis = state.catalog?.stats?.total ?? 13;
   const lastCol = data.headers.length - 1;
 
   const thead = el(
@@ -1214,7 +1214,7 @@ function applyLanguage(lang) {
   }
 
   const kickerEl = document.getElementById('hero-kicker-text');
-  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 12);
+  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 13);
 
   const fanoutVideo = document.getElementById('fanout-video');
   if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));

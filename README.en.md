@@ -105,8 +105,9 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.2.1" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.41.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codebuddy-dark.svg" /><img src="assets/badges/codebuddy-light.svg" height="31" alt="CodeBuddy v2.191.3" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
 </p>
 
@@ -135,6 +136,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 | `stepcode` | Step Code | `0.1.9` | Install standalone `step` binary from StepFun (override path via `STEP_BIN`) | `step login` |
 | `qoder` | Qoder | `1.2.1` | `npm install -g @qoder-ai/qodercli@1.2.1` | `qodercli login` |
 | `doubao` | Doubao CLI | `2.41.1` | `npm install -g @bytedance/doubao-cli@2.41.1` (Requires npm `postinstall` scripts to download the native runtime) | `doubao login` |
+| `codebuddy` | CodeBuddy Code | `2.191.3` | `npm install -g @tencent-ai/codebuddy-code@2.191.3` | `codebuddy` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
 <!-- END:CLI_MATRIX -->

@@ -11,7 +11,8 @@
     "qoder",
     "grok",
     "stepcode",
-    "doubao"
+    "doubao",
+    "codebuddy"
   ],
   "showcaseOrder": [
     "claude",
@@ -24,6 +25,7 @@
     "stepcode",
     "qoder",
     "doubao",
+    "codebuddy",
     "opencode",
     "pi"
   ],
@@ -37,7 +39,8 @@
     "grok",
     "stepcode",
     "qoder",
-    "doubao"
+    "doubao",
+    "codebuddy"
   ],
   "skillTargetOrder": [
     "shared",
@@ -52,7 +55,8 @@
     "qoder",
     "grok",
     "stepcode",
-    "doubao"
+    "doubao",
+    "codebuddy"
   ],
   "modelFamilies": [
     {
@@ -80,8 +84,8 @@
     },
     "alwaysInstall": true,
     "verified": {
-      "on": "2026-12-14",
-      "version": "pi 1.8.0 / qoder 1.1.108 / dsh 0.2.2-rc.5 / kimi 2.9.1 / stepcode 0.1.9 / doubao 2.40.2"
+      "on": "2026-12-21",
+      "version": "pi 1.8.0 / qoder 1.1.108 / dsh 0.2.2-rc.5 / kimi 2.9.1 / stepcode 0.1.9 / doubao 2.40.2 / codebuddy 2.191.3"
     }
   },
   "clis": [
@@ -1247,6 +1251,85 @@
         "dark": {
           "bg": "#24304d",
           "ink": "#adc4fb"
+        }
+      }
+    },
+    {
+      "type": "codebuddy",
+      "label": "CodeBuddy Code",
+      "badgeLabel": "CodeBuddy",
+      "description": "Tencent CodeBuddy Code CLI; native ACP, shares Tencent/WorkBuddy account & Credits pool, supports custom OpenAI providers.",
+      "authHint": "运行 \"codebuddy\" 后执行 /login 完成官方登录（与 WorkBuddy 账号和积分互通）、设置 CODEBUDDY_API_KEY，或运行 \"hbus ui\" 配置 OpenAI 兼容渠道",
+      "packages": [
+        {
+          "name": "@tencent-ai/codebuddy-code",
+          "version": "2.191.3"
+        }
+      ],
+      "verified": {
+        "on": "2026-12-21",
+        "note": "ACP v1 over stdio (codebuddy --acp --permission-mode bypassPermissions), session/load resume, --append-system-prompt, /compact, model/thought_level configOptions, free hy4flash-free credit=0, and CODEBUDDY_CONFIG_DIR models.json custom OpenAI provider checked on 2.191.3"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "arg",
+        "resumeMethod": "session/load"
+      },
+      "auth": {
+        "login": "codebuddy",
+        "envKeys": [
+          "CODEBUDDY_API_KEY",
+          "CODEBUDDY_AUTH_TOKEN"
+        ],
+        "dir": {
+          "env": [
+            "CODEBUDDY_CONFIG_DIR"
+          ],
+          "home": ".codebuddy"
+        },
+        "credentials": [
+          "~/AppData/Local/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info",
+          "~/Library/Application Support/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info",
+          "~/.local/share/CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info"
+        ],
+        "hint": {
+          "extraFiles": [
+            "models.json",
+            "settings.json"
+          ],
+          "message": "codebuddy has no login or config in {dir}: run \"codebuddy\" (then /login), set CODEBUDDY_API_KEY / CODEBUDDY_AUTH_TOKEN, or bind a custom provider"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "CODEBUDDY_CONFIG_DIR"
+          ],
+          "home": ".codebuddy"
+        },
+        "verified": {
+          "on": "2026-12-21",
+          "version": "2.191.3"
+        }
+      },
+      "provider": {
+        "protocol": "openai",
+        "scope": "process",
+        "wireApi": "chat-completions"
+      },
+      "routing": {
+        "shortFamily": "Hunyuan",
+        "family": "Hunyuan / 混元与 CodeBuddy 多模型目录",
+        "note": "支持官方登录（与 WorkBuddy 账号和积分互通）与 OpenAI 兼容渠道"
+      },
+      "theme": {
+        "light": {
+          "bg": "#d5f4ea",
+          "ink": "#0e6b54"
+        },
+        "dark": {
+          "bg": "#1c3c34",
+          "ink": "#82e6c8"
         }
       }
     }

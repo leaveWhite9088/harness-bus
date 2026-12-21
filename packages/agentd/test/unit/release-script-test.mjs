@@ -128,9 +128,9 @@ try {
   // Batch 3 #8: driver CLI version discovery, freshness check, and update sync on packages/catalog/clis.json
   const liveDrivers = collectDriverPackages(REPO_ROOT);
   check(
-    'collectDriverPackages reads packages/catalog/clis.json and finds all 10 npm packages and 3 standalone binaries in live repo',
+    'collectDriverPackages reads packages/catalog/clis.json and finds all 11 npm packages and 3 standalone binaries in live repo',
     liveDrivers.every((d) => d.file === 'packages/catalog/clis.json') &&
-      liveDrivers.filter((d) => d.kind === 'npm').length === 10 &&
+      liveDrivers.filter((d) => d.kind === 'npm').length === 11 &&
       liveDrivers.filter((d) => d.kind === 'binary').length === 3,
     JSON.stringify(liveDrivers),
   );
@@ -225,7 +225,7 @@ try {
 
   // Catalog-derived full artifact sync & drift gate (READMEs, badges, skill manuals, theme.css, companions, staleness)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 24 badges, skill manuals, theme.css) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 8, JSON.stringify(liveDocs.mismatches));
+  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 26 badges, skill manuals, theme.css) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 8, JSON.stringify(liveDocs.mismatches));
 
   const liveCompanions = collectCompanionPackages(REPO_ROOT);
   check('collectCompanionPackages surfaces codex companion @openai/codex', liveCompanions.some((c) => c.driver === 'codex' && c.name === '@openai/codex'), JSON.stringify(liveCompanions));

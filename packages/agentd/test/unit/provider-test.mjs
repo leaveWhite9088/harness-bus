@@ -19,7 +19,7 @@ const { checkEndpoint, discoverModels, getDriver } = await import('@harness-bus/
 console.log('\n=== providers ===\n');
 const KEY = 'sk-unit-key-0123456789';
 const spec = { id: 'acme', name: 'Acme', apiKey: KEY, endpoints: { openai: 'https://api.acme.test/v1/', anthropic: '' }, models: 'm1, m2' };
-const ALL_9 = ['claude', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'pi', 'stepcode'];
+const ALL_10 = ['claude', 'codebuddy', 'codex', 'dsh', 'grok', 'kimi', 'mcode', 'opencode', 'pi', 'stepcode'];
 
 try {
   const saved = saveProvider(spec);
@@ -43,11 +43,11 @@ try {
   saveProvider({ ...spec, apiKey: '', name: 'Acme 2' });
   check('saving again without a key keeps the old one', getProvider('acme').apiKey === KEY && getProvider('acme').name === 'Acme 2');
   check(
-    'by default a provider is enabled for all 9 provider-capable CLIs including mcode, grok and stepcode',
-    JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(ALL_9),
+    'by default a provider is enabled for all 10 provider-capable CLIs including mcode, grok, stepcode and codebuddy',
+    JSON.stringify(getProvider('acme').types.sort()) === JSON.stringify(ALL_10),
     getProvider('acme').types.join(),
   );
-  check('the list says which CLIs there are to choose from', providerClis().length === 9 && providerClis().every((c) => c.scope === 'process'));
+  check('the list says which CLIs there are to choose from', providerClis().length === 10 && providerClis().every((c) => c.scope === 'process'));
   check('a CLI that cannot take a provider is refused in the choice', throwsMatch(() => saveProvider({ ...spec, apiKey: '', types: ['nope'] }), /cannot take a provider/));
   saveProvider({ ...spec, apiKey: '', types: ['dsh'] });
   check('the choice is kept', getProvider('acme').types.join() === 'dsh');
@@ -55,12 +55,12 @@ try {
   check('saving without a choice keeps the one it had', getProvider('acme').types.join() === 'dsh');
   check('an executor of a CLI it is not enabled for is refused', throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'opencode'), /not enabled for opencode/));
   check('the support list says enabled or not', providerSupport(getProvider('acme')).find((s) => s.type === 'dsh').enabled && !providerSupport(getProvider('acme')).find((s) => s.type === 'opencode').enabled);
-  saveProvider({ ...spec, apiKey: '', types: ALL_9 });
+  saveProvider({ ...spec, apiKey: '', types: ALL_10 });
 
   const support = Object.fromEntries(providerSupport(getProvider('acme')).map((s) => [s.type, s]));
   check(
-    'support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode/grok/stepcode yes, claude no (needs anthropic), and agy/qoder/doubao never',
-    ['opencode', 'dsh', 'codex', 'pi', 'kimi', 'mcode', 'grok', 'stepcode'].every((t) => support[t].supported) &&
+    'support says which CLIs can take an OpenAI-only provider: opencode/dsh/codex/pi/kimi/mcode/grok/stepcode/codebuddy yes, claude no (needs anthropic), and agy/qoder/doubao never',
+    ['opencode', 'dsh', 'codex', 'pi', 'kimi', 'mcode', 'grok', 'stepcode', 'codebuddy'].every((t) => support[t].supported) &&
       !support.claude.supported && support.claude.reasonCode === 'missing_endpoint' &&
       !support.agy.supported && !support.qoder.supported && !support.doubao.supported &&
       support.agy.reasonCode === 'no_provider_support' && support.qoder.reasonCode === 'no_provider_support' && support.doubao.reasonCode === 'no_provider_support',
@@ -77,7 +77,7 @@ try {
   check('mcode is accepted out of the box when enabled on the provider', cleanInstanceProvider({ id: 'acme', model: 'm2' }, 'mcode')?.model === 'm2');
   saveProvider({ ...spec, apiKey: '', endpoints: bothEp, types: ['claude', 'codex', 'dsh', 'kimi', 'opencode', 'pi'] });
   check('mcode is refused if explicitly unticked on the provider', throwsMatch(() => cleanInstanceProvider({ id: 'acme' }, 'mcode'), /not enabled for mcode/));
-  saveProvider({ ...spec, apiKey: '', endpoints: bothEp, types: ALL_9 });
+  saveProvider({ ...spec, apiKey: '', endpoints: bothEp, types: ALL_10 });
   check('an unknown provider is refused', throwsMatch(() => cleanInstanceProvider({ id: 'nope' }, 'dsh'), /unknown provider/));
 
   const claude = providerForSpawn({ driver: getDriver('claude'), name: 'p~w', choice: { id: 'acme', model: 'm1' }, env: {} });

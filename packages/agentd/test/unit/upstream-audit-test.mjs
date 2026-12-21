@@ -24,7 +24,7 @@ try {
     JSON.stringify(driverTypes.filter((t) => !CLI_FLAG_CONTRACTS[t]?.length)),
   );
 
-  // 1. auditProviderConfigs validates process isolation, no secret leak, valid files, and endpoint wiring for all 12 drivers
+  // 1. auditProviderConfigs validates process isolation, no secret leak, valid files, and endpoint wiring for all 13 drivers
   const provResults = Object.values(drivers).map((d) => ({
     type: d.type,
     res: auditProviderConfigs(d, { endpointBase: 'http://127.0.0.1:41234', workRoot: join(tmp, 'prov', d.type) }),
@@ -33,7 +33,7 @@ try {
     type === 'agy' || type === 'qoder' || type === 'doubao' ? res.status === 'n/a' : res.status === 'ok',
   );
   check(
-    'auditProviderConfigs verifies all 9 provider-capable drivers (process-only, no key leak, valid JSON/TOML/YAML) and marks agy/qoder/doubao n/a',
+    'auditProviderConfigs verifies all 10 provider-capable drivers (process-only, no key leak, valid JSON/TOML/YAML) and marks agy/qoder/doubao n/a',
     allProvOk,
     JSON.stringify(provResults.filter((x) => x.res.status === 'fail')),
   );

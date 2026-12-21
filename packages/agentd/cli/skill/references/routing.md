@@ -22,6 +22,7 @@
 | Step 系列（阶跃星辰） | `stepcode` | 支持官方登录（`step login`）与 OpenAI/Anthropic 兼容渠道 |
 | Qoder 系列 | `qoder` | 走 Qoder 官方登录 |
 | Doubao / 豆包系列（含 `seed-*`） | `doubao` | 走豆包官方扫码登录，内置多款主流模型目录 |
+| Hunyuan / 混元与 CodeBuddy 多模型目录 | `codebuddy` | 支持官方登录（与 WorkBuddy 账号和积分互通）与 OpenAI 兼容渠道 |
 | 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `opencode` / `pi` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
 <!-- END:ROUTING_ORIGINS_TABLE -->
 
@@ -34,9 +35,9 @@
 | 架构设计、复杂方案权衡、模块边界拆分 | `claude` / `agy` | `architect` | 全局抽象与系统权衡强，先产出方案与接口草案再落地 |
 | 复杂功能实现、跨文件重构、疑难根因排障 | `codex` / `claude` / `grok` | `coder` / `debugger` | 工程执行与命令行验证稳，长任务建议配 `--topic <模块名>` 连续跟进 |
 | 关键代码安全审查、边界缺陷挑刺 | `claude` + `codex`（或叠加 `dsh` / `mcode` / `grok`） | `reviewer` | 用 `hbus fanout` 异构双端/三端并行审查，互补效果远胜单一模型 |
-| 独立测试编写、回归验证与挑毛病 | `codex` / `agy` / `qoder` / `doubao` | `tester` | 务必不复用开发会话（开干净新会话），避免带着开发偏见漏测 |
+| 独立测试编写、回归验证与挑毛病 | `codex` / `agy` / `qoder` / `doubao` / `codebuddy` | `tester` | 务必不复用开发会话（开干净新会话），避免带着开发偏见漏测 |
 | 研究问题、实验方案与重要决策独立核查 | 与主控不同的主力模型（如 `codex` / `claude` / `agy` / `dsh`） | `advisor` | 另开干净新会话，隐去主控观点，只给一手材料和通过标准，重点找前提漏洞和反例 |
-| 大代码库只读摸底、调用链梳理、资料与文献核查 | `kimi` / `dsh` / `mcode` / `stepcode` / `qoder` / `doubao` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再附出处证据 |
+| 大代码库只读摸底、调用链梳理、资料与文献核查 | `kimi` / `dsh` / `mcode` / `stepcode` / `qoder` / `doubao` / `codebuddy` | `researcher` | 长上下文与高性价比只读探索，不修改代码，先给精炼结论再附出处证据 |
 | 无原厂底座的开放模型、自定义中转兜底试跑 | `pi` / `opencode`（有原厂底座的仍优先原厂 + `--provider`） | 按需指定 | 配合 `hbus provider list` 查看本地已配第三方渠道并透传 `--provider` 与 `--model` |
 
 ---
@@ -69,7 +70,7 @@ Kimi（`kimi`）在长上下文阅读和大代码库只读摸底上表现比较�
 
 MiniMax（`mcode`）虽然冷启动偏慢，但在需求明确的多步连续改码和常规功能落地里比较稳，适合承接边界清楚的独立子模块实现或批量改造。因为启动开销相对明显，不太适合拿来做零散的一次性短问答，面对尚未拍板的架构取舍时也容易偏离主线。派活时尽量把同一模块的连续工作放进固定 `--topic` 会话里复用上下文，先由主控定好方案、可改文件范围和验收命令再交给它落地。收卷时同样按例核对 `hbus thread diff` 和实跑测试结果。
 
-Qoder（`qoder`）、豆包 CLI（`doubao`）、Step（`stepcode`）和 Grok（`grok`）等其他原厂工具各有侧重。Qoder 与豆包 CLI 走自有官方登录与内置多模型目录，适合承接独立测试编写、代码摸底或作为不同视角的复核者，派给 `doubao` 前可先用 `hbus models doubao` 确认本机账号可用模型；Step 和 Grok 适合在独立子模块试探、只读调研或主力工具卡壳时换一条思路排查。如果单次任务塞入过多互相牵扯的全局约束，它们较容易顾此失彼。派活时把目标收束在一个清晰范围内，收卷时同样以源码路径和真实测试结果为准。
+Qoder（`qoder`）、豆包 CLI（`doubao`）、CodeBuddy Code（`codebuddy`）、Step（`stepcode`）和 Grok（`grok`）等其他原厂工具各有侧重。Qoder、豆包 CLI 与 CodeBuddy Code 内置多模型目录（其中 CodeBuddy Code 与 WorkBuddy 共享腾讯账号与积分池并支持 OpenAI 兼容渠道），适合承接独立测试编写、代码摸底或作为不同视角的复核者，派给 `doubao` / `codebuddy` 前可先用 `hbus models <cli>` 确认本机账号可用模型；Step 和 Grok 适合在独立子模块试探、只读调研或主力工具卡壳时换一条思路排查。如果单次任务塞入过多互相牵扯的全局约束，它们较容易顾此失彼。派活时把目标收束在一个清晰范围内，收卷时同样以源码路径和真实测试结果为准。
 
 ---
 

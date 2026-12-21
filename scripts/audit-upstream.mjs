@@ -72,6 +72,9 @@ export const CLI_FLAG_CONTRACTS = {
     { args: ['acp', 'serve', '--help'], expect: ['--yolo', '--permission-mode', '--model', '--effort'] },
     { args: ['login', '--help'], expect: ['--qr='] },
   ],
+  codebuddy: [
+    { args: ['--help'], expect: ['--acp', '--permission-mode', '--append-system-prompt', '--effort'] },
+  ],
 };
 
 function safeRm(dir) {
@@ -89,7 +92,8 @@ export function auditEntryPaths(driver, install, { piAdapterPath = DEFAULT_PI_AD
   const issues = [];
   if (!isFileSafe(launch.cmd)) issues.push(`launch cmd missing: ${launch.cmd}`);
   const firstScript = launch.args?.[0];
-  if (firstScript && /\.(?:m?js|cjs)$/i.test(firstScript) && !isFileSafe(firstScript)) {
+  const isNodeScript = Boolean(firstScript && !firstScript.startsWith('-') && (/\.(?:m?js|cjs)$/i.test(firstScript) || launch.cmd === install.node));
+  if (isNodeScript && !isFileSafe(firstScript)) {
     issues.push(`launch script missing: ${firstScript}`);
   }
   for (const key of ['PI_RPC_BIN', 'CLAUDE_CODE_EXECUTABLE']) {
@@ -170,7 +174,7 @@ function resolveFlagTarget(driver, install, targetKind) {
   const launch = driver.launch(install, {});
   if (launch.missing?.length || !isFileSafe(launch.cmd)) return null;
   const firstScript = launch.args?.[0];
-  if (firstScript && /\.(?:m?js|cjs)$/i.test(firstScript)) {
+  if (firstScript && !firstScript.startsWith('-') && (/\.(?:m?js|cjs)$/i.test(firstScript) || launch.cmd === install.node)) {
     return isFileSafe(firstScript) ? { cmd: launch.cmd, prefixArgs: [firstScript] } : null;
   }
   return { cmd: launch.cmd, prefixArgs: [] };

@@ -45,7 +45,7 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the twelve CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao', driverTypes.join());
+check('the thirteen CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao,codebuddy', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
@@ -69,7 +69,7 @@ for (const d of Object.values(drivers)) {
   const r = d.rules({ text: 'RULES', file: 'R:/rules.md', env: {} });
   check(`${d.type}: rules() returns args, env, meta and prefix`, Array.isArray(r.args) && typeof r.env === 'object' && 'meta' in r && typeof r.prefix === 'boolean');
   const nofile = d.rules({ text: 'RULES', file: null, env: {} });
-  check(`${d.type}: a rules file that could not be written falls back to the prompt or the text itself`, nofile.prefix === true || nofile.meta != null);
+  check(`${d.type}: a rules file that could not be written falls back to the prompt or the text itself`, nofile.prefix === true || nofile.meta != null || nofile.args.includes('RULES'));
 }
 
 const L = (t) => getDriver(t).launch(full, ctx);
@@ -89,6 +89,13 @@ check(
     L('doubao').args.join(' ') === 'P:/modules/@bytedance/doubao-cli/scripts/run.cjs acp serve --yolo' &&
     L('doubao').env.DOUBAO_CLI_NO_UPDATE_CHECK === '1' &&
     getDriver('doubao').capabilities.resumeMethod === 'session/load',
+);
+check(
+  'codebuddy: node bin/codebuddy --acp --permission-mode bypassPermissions with auto-updater disabled',
+  L('codebuddy').cmd === 'N:/node.exe' &&
+    L('codebuddy').args.join(' ') === 'P:/modules/@tencent-ai/codebuddy-code/bin/codebuddy --acp --permission-mode bypassPermissions' &&
+    L('codebuddy').env.DISABLE_AUTOUPDATER === '1' &&
+    getDriver('codebuddy').capabilities.resumeMethod === 'session/load',
 );
 check(
   'grok: its own binary, agent --always-approve --no-leader stdio without suppressing user MCPs',
@@ -139,6 +146,7 @@ check('kimi: no channel, the text goes in front of the first prompt', R('kimi').
 check('grok: no channel, the text goes in front of the first prompt', R('grok').prefix === true && R('grok').args.length === 0);
 check('stepcode: rules go in front of the first prompt for reliable rule retention', R('stepcode').prefix === true && R('stepcode').args.length === 0);
 check('doubao: rules go in front of the first prompt', R('doubao').prefix === true && R('doubao').args.length === 0);
+check('codebuddy: --append-system-prompt passes the rules text directly', R('codebuddy').args.join() === '--append-system-prompt,RULES' && R('codebuddy').prefix === false);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
@@ -162,7 +170,7 @@ check(
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
-check('providers: every CLI except agy, qoder and doubao takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode' && !getDriver('agy').provider && !getDriver('qoder').provider && !getDriver('doubao').provider);
+check('providers: every CLI except agy, qoder and doubao takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode,codebuddy' && !getDriver('agy').provider && !getDriver('qoder').provider && !getDriver('doubao').provider);
 check('providers: applyProvider skips a CLI that takes none', (() => {
   const r1 = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
   const r2 = applyProvider({ driver: getDriver('qoder'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
@@ -185,6 +193,20 @@ check('providers: dsh gets a patch file and selects the model through its option
 check('dsh: formatModelLabel unpacks JSON 2-tuples and keeps normal IDs intact', getDriver('dsh').formatModelLabel('["mm","m1"]') === 'm1' && getDriver('dsh').formatModelLabel('plain-model') === 'plain-model' && getDriver('dsh').formatModelLabel(null) === null);
 check('providers: pi gets a folder of its own, the key only by name', applied.pi.env.PI_CODING_AGENT_DIR === 'C:/cfg' && JSON.parse(applied.pi.files[0].content).providers.mm.apiKey === '$SCAFFOLD_PROVIDER_KEY');
 check('providers: kimi gets a home of its own with config.toml, the key only by variable name', applied.kimi.env.KIMI_CODE_HOME === 'C:/cfg' && applied.kimi.files[0].name === 'config.toml' && applied.kimi.files[0].content.includes('api_key_env = "SCAFFOLD_PROVIDER_KEY"') && !applied.kimi.files[0].content.includes('enabled = false') && !applied.kimi.files[0].content.includes('custom_headers') && applied.kimi.model === 'm1');
+{
+  const cbCfg = JSON.parse(applied.codebuddy.files[0].content);
+  check(
+    'providers: codebuddy writes models.json under CODEBUDDY_CONFIG_DIR using env placeholder and custom-local model id',
+    applied.codebuddy.env.CODEBUDDY_CONFIG_DIR === 'C:/cfg' &&
+      applied.codebuddy.env.CODEBUDDY_API_KEY === P.apiKey &&
+      applied.codebuddy.env.SCAFFOLD_PROVIDER_KEY === P.apiKey &&
+      applied.codebuddy.files[0].name === 'models.json' &&
+      applied.codebuddy.model === 'custom-local:m1' &&
+      cbCfg.availableModels.join() === 'm1,m2' &&
+      cbCfg.models.every((m) => m.apiKey === '${SCAFFOLD_PROVIDER_KEY}' && m.url === 'https://e.example/x/chat/completions' && m.supportsToolCall === true),
+    JSON.stringify({ env: applied.codebuddy.env, model: applied.codebuddy.model, cfg: cbCfg }),
+  );
+}
 check('kimi: declares implicitToolCompletion capability while standard drivers do not', getDriver('kimi').implicitToolCompletion === true && !getDriver('codex').implicitToolCompletion);
 const kimiOc = getDriver('kimi').provider.apply({ provider: P, endpoint: 'https://opencode.ai/inference/go/openai/v1', model: 'm1', dir: 'C:/cfg/kimi-1', env: {} });
 check('providers: kimi injects x-opencode-session custom_headers for opencode.ai endpoints', /custom_headers = \{ "x-opencode-session" = "ses_[0-9a-f]{24}" \}/.test(kimiOc.files[0].content), kimiOc.files[0].content);
@@ -459,7 +481,7 @@ await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
-check('ten npm packages in all', wanted.length === 10, String(wanted.length));
+check('eleven npm packages in all', wanted.length === 11, String(wanted.length));
 const bins = wantedBinaries();
 check(
   'standalone binaries are listed separately from npm packages',
@@ -1389,7 +1411,7 @@ check(
 // Install catalog: every driver derives exact verified version and install guidance from a single source of truth
 {
   const catalog = cliCatalog();
-  check('catalog: cliCatalog covers all 12 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
+  check('catalog: cliCatalog covers all 13 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
   check(
     'catalog: every npm driver derives npm install -g pkg@version and every standalone binary declares install.note',
     catalog.every((c) => {

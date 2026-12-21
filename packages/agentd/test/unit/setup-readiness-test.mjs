@@ -338,7 +338,7 @@ srv.listen(0, '127.0.0.1', () => {
       });
     });
 
-  const allTypes = ['mcode', 'dsh', 'opencode', 'claude', 'codex', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode', 'doubao'];
+  const allTypes = ['mcode', 'dsh', 'opencode', 'claude', 'codex', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode', 'doubao', 'codebuddy'];
   const mkStaleDir = (name) => {
     const dir = join(home, `stale-${name}`);
     mkdirSync(dir, { recursive: true });
