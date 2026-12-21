@@ -114,6 +114,14 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
     io.err(`未知原生工具 "${targetCli}"；可选: ${CLI_TYPES.join(', ')}`);
     return 2;
   }
+  if (flags.fix || flags.yes) {
+    if (!flags.fix || !cliFlag || flags.probe || flags['prune-worktrees']) {
+      io.err('用法: hbus doctor --fix --cli <cli> [--yes] [--json]');
+      return 2;
+    }
+    const { runFix } = await import('./repair.mjs');
+    return runFix(cliFlag, { flags, print });
+  }
   const wantPruneWorktrees = Boolean(flags['prune-worktrees']);
   const git = probeGitWorktreeSupport();
   const checkArgs = ['check', '--json', '--with-auth', ...(targetCli ? ['--type', targetCli] : [])];

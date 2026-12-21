@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { detectModelFamily, getCliSpec, resolveDirSpec } from '@harness-bus/catalog';
 
@@ -38,6 +38,16 @@ export function defineDriver(type, hooks = {}) {
 }
 
 export const slash = (p) => String(p).replace(/\\/g, '/');
+
+// Only a slot explicitly activated for this tool may override a shared install.
+export function managedRoot(prefix, type) {
+  const slot = join(prefix, type);
+  try {
+    if (lstatSync(slot, { throwIfNoEntry: false })?.isDirectory() &&
+        readFileSync(join(slot, '.hbus-managed'), 'utf8') === type) return join(slot, 'node_modules');
+  } catch {}
+  return null;
+}
 
 export function isFileSafe(p) {
   if (!p) return false;

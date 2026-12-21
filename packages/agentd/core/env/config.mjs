@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { driverTypes, getDriver } from '@harness-bus/drivers';
+import { describeDriverInstall, driverTypes, getDriver } from '@harness-bus/drivers';
 import { CONFIG } from '../base/index.mjs';
 import { currentInstall } from './install.mjs';
 
@@ -10,12 +10,10 @@ export const PI_ADAPTER_PATH = join(ROOT, 'pi-adapter', 'acp-adapter.mjs');
 
 function brokenInfoFor(driver, install) {
   if (typeof install?.broken !== 'function') return null;
-  const pkgs = [];
   const deps = [];
   for (const p of driver.packages ?? []) {
     const info = install.broken(p.name);
     if (info?.missingPlatformDeps?.length) {
-      pkgs.push(p.name);
       deps.push(...info.missingPlatformDeps);
     }
   }
@@ -23,7 +21,7 @@ function brokenInfoFor(driver, install) {
   if (!missingPlatformDeps.length) return null;
   return {
     missingPlatformDeps,
-    hint: `缺少当前平台原生可选依赖 (${missingPlatformDeps.join(', ')})，请重新安装 ${pkgs.join(' ')}（勿使用 --omit=optional）`,
+    hint: `缺少当前平台原生可选依赖 (${missingPlatformDeps.join(', ')})，请先运行 hbus doctor --fix --cli ${driver.type} 预览修复`,
   };
 }
 
@@ -34,6 +32,10 @@ function specFor(driver) {
     if (res?.missing?.length) {
       const broken = brokenInfoFor(driver, install);
       if (broken) return { ...res, brokenHint: broken.hint, missingPlatformDeps: broken.missingPlatformDeps };
+      const installHint = driver.packages.length
+        ? `请运行 hbus doctor --fix --cli ${driver.type} 预览修复`
+        : describeDriverInstall(driver).installHint;
+      return { ...res, installHint };
     }
     return res;
   };

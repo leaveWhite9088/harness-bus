@@ -13,7 +13,7 @@ export function spawnProcess(client) {
     if (l.brokenHint) {
       throw new Error(`${client.type} is broken: ${l.brokenHint}`);
     }
-    throw new Error(`${client.type} is not installed: ${l.missing.join(', ')} not found. Run "hbus doctor --json" for missing tools and the exact install command (repairCommand), or choose an installed CLI.`);
+    throw new Error(`${client.type} is not installed: ${l.missing.join(', ')} not found. ${l.installHint || 'Run hbus doctor --json for installation guidance.'}`);
   }
   const inj = client._inj();
   const driver = client.spec.driver;

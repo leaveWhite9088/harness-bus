@@ -25,6 +25,7 @@ export const BOOL_FLAGS = new Set([
   'clear-symlink-dirs',
   'clear-title',
   'discover',
+  'fix',
   'force',
   'full',
   'help',
@@ -46,6 +47,7 @@ export const BOOL_FLAGS = new Set([
   'version',
   'watch',
   'worktree',
+  'yes',
 ]);
 
 // Flags that take a value. Together with BOOL_FLAGS this is the full set the CLI
@@ -139,7 +141,7 @@ export const COMMAND_SPECS = {
     flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
     positionals: (rest) => (['login', 'status', 'wait', 'cancel'].includes(rest[0]) ? 2 : undefined),
   },
-  doctor: { flags: ['probe', 'prune-worktrees', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
+  doctor: { flags: ['fix', 'yes', 'probe', 'prune-worktrees', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
   init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   upgrade: { flags: UPGRADE_FLAGS, positionals: 0 },
   update: { flags: UPGRADE_FLAGS, positionals: 0 },
@@ -290,7 +292,7 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
 
 const FLAG_TOKEN_RE = /^-(?:-|[A-Za-z])/;
 const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*(?:=.*)?$/;
-const TARGET_FLAGS = new Set(['cwd', 'topic', 'thread', 'job', 'jobId']);
+const TARGET_FLAGS = new Set(['cli', 'cwd', 'topic', 'thread', 'job', 'jobId']);
 
 export function findMissingValueFlag(flags) {
   for (const [k, v] of Object.entries(flags ?? {})) {

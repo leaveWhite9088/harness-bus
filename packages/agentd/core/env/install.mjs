@@ -12,7 +12,9 @@ import {
   probeNpmGlobalRoot,
   readJsonSafe,
   spawnCommandSpec,
+  managedRoot,
   wantedBinaries,
+  wantedPackages,
 } from '@harness-bus/drivers';
 import { GLOBAL_DIR } from '../base/index.mjs';
 
@@ -21,7 +23,8 @@ export const CLIS_FILE = process.env.AGENTD_CLIS_FILE || join(GLOBAL_DIR, 'clis.
 let cached = { mtime: -1, data: null };
 let npmRootCache = { at: 0, path: null };
 const binCompatCache = new Map();
-const healthyPkgCache = new Map();
+const sharedPkgCache = new Map();
+const packageOwners = new Map(wantedPackages().map((p) => [p.name, p.types]));
 const NPM_ROOT_TTL_MS = 60_000;
 const HEALTHY_PKG_TTL_MS = 5_000;
 
@@ -105,7 +108,7 @@ export function currentInstall() {
   const manifest = readManifest();
   const fastRoots = candidateNodeModuleRoots({ node });
   const brokenPackages = new Map();
-  const checkPkgDir = (name, dir, rootDir = null) => {
+  const checkPkgDir = (name, dir, rootDir = null, healthyPkgCache = sharedPkgCache) => {
     const pkgFile = dir ? join(dir, 'package.json') : null;
     if (!pkgFile) return null;
     let mtime;
@@ -132,7 +135,16 @@ export function currentInstall() {
     brokenPackages.delete(name);
     return dir;
   };
+  // Repair can replace nested binaries without changing the adapter package.json.
+  const managedCache = new Map();
   const find = (name) => {
+    for (const type of packageOwners.get(name) ?? []) {
+      const root = managedRoot(join(GLOBAL_DIR, 'tools'), type);
+      if (root) {
+        const hit = checkPkgDir(name, join(root, name), root, managedCache);
+        if (hit) return hit;
+      }
+    }
     const m = manifest?.packages?.[name];
     const fromManifest = checkPkgDir(name, m?.dir);
     if (fromManifest) return fromManifest;

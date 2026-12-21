@@ -71,7 +71,7 @@ export async function runCli(
     else io.err(err?.message ?? String(err));
     return 1;
   }
-  if (code === 0 && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
+  if (code === 0 && !flags.fix && !asJson && cmd && cmd !== 'help' && cmd !== 'version' && !flags.help && !flags.version) {
     const emitNotice = Boolean(process.stderr.isTTY || NON_TTY_UPDATE_NOTICE_COMMANDS.has(cmd));
     const notice = maybeNotifyUpdate({ currentVersion: readCurrentVersion(), command: cmd, asJson, emitNotice });
     if (notice) io.err(`\n${notice}`);

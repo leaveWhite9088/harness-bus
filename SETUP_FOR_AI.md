@@ -85,6 +85,7 @@ hbus init --json
 | 一眼看清当前运行着几个子代理、有没有卡顿或上游重连 | `hbus ps`（或人工实时盯盘 `hbus ps --watch`） |
 | 查看/修改会话配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
+| 修复单个 npm 工具 | 先用 `hbus doctor --fix --cli <cli>` 只读预览。向用户说明 npm 可能执行安装脚本，经确认后加 `--yes`。修复在 `global/tools/<cli>` 隔离安装，验证握手后切换。独立二进制请按官方指引安装。 |
 | 排查本机环境、13 款 CLI 推荐版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |

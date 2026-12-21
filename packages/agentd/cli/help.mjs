@@ -31,6 +31,7 @@ export function helpText() {
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
+    '  hbus doctor --fix --cli <cli> [--yes] [--json]  预览单个工具的私有修复，加 --yes 执行',
     '  hbus doctor [--probe [cli]] [--prune-worktrees] [--json]  体检本机工具、守护进程、孤儿工作树与技能状态',
     '  hbus logs [--lines <N>]                    查看守护进程日志（未启动时离线直读本地日志，不拉起进程）',
     '  hbus restart                               重启守护进程',
@@ -315,14 +316,16 @@ const SUB_HELP = Object.assign(Object.create(null), {
 说明:
   最多接受 1 个位置参数；未知主题会提示并回落到全部命令。`,
 
-  doctor: `hbus doctor — 本机体检（只读，不派活）
+  doctor: `hbus doctor — 本机体检与显式修复（默认只读，不派活）
 
 用法:
   hbus doctor [--cli <cli>] [--json]    体检守护进程、Git 隔离支持、原生 CLI 探测、孤儿工作树与技能状态
   hbus doctor --probe [cli] [--json]    额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）
+  hbus doctor --fix --cli <cli> [--yes] [--json]  只读预览单个工具的私有修复
   hbus doctor --prune-worktrees [--json]  安全清理异常宕机遗留的未登记孤儿隔离工作树（先解绑共享依赖链接，绝不误伤主仓）
 
 说明:
+  --fix 加 --yes 才会握手、按需安装 npm 包并验证切换。npm 可能执行安装脚本。独立二进制请按官方指引安装。
   doctor 不接受位置参数（--probe 除外，最多一个 CLI 名称）。
   生命周期命令是顶层命令：hbus logs / hbus restart / hbus stop / hbus uninstall。`,
 });

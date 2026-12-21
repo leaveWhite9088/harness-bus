@@ -186,6 +186,8 @@ hbus ui                                                           # 按需弹开
 hbus models codex                                                 # 探测可用模型、推理强度与已适配渠道
 hbus thread show auth                                             # 会话管理（show / update / reset / probe / recover / transcript / queue）
 hbus role add --file ./audit.md                                   # 从 Markdown 文件一键导入自定义角色
+hbus doctor --fix --cli codex                                      # 只读预览单个工具的修复方案
+hbus doctor --fix --cli codex --yes                                # 按需安装到私有目录并验证握手，npm 可能执行安装脚本
 hbus doctor --probe                                               # 体检本机 CLI 与技能状态（加 --probe 做零消耗握手实测）
 hbus auth                                                         # 探测各原生 CLI 登录状态并给出官方登录指引
 hbus logs                                                         # 查看守护进程日志（守护进程未启动时也可离线直读）

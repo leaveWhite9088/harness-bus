@@ -40,7 +40,7 @@ export function cliCatalog() {
   return Object.values(drivers).map((d) => describeDriverInstall(d));
 }
 
-export { binaryEnvKey, binaryEnvKeys, defaultBinDirs, fallbackNodeModuleRoots, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, isFileSafe, killProcessTree, packageBin, prioritizeBinDirs, probeNpmGlobalRoot, readJsonSafe, slash, spawnCommandSpec } from './shared/index.mjs';
+export { binaryEnvKey, binaryEnvKeys, defaultBinDirs, fallbackNodeModuleRoots, findBinaries, findBinary, findBinaryInDirs, findMissingPlatformDeps, isFileSafe, managedRoot, killProcessTree, packageBin, prioritizeBinDirs, probeNpmGlobalRoot, readJsonSafe, slash, spawnCommandSpec } from './shared/index.mjs';
 export {
   AcpProcess,
   applyProvider,

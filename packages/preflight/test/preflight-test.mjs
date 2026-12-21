@@ -10,6 +10,7 @@ import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth, probeAuthAsync } from '../src/auth.mjs';
 import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
 import { describeBehaviour, formatReport, hintsFor, summarize, worst } from '../src/report.mjs';
+import { rollback, samePackagePath } from '../src/repair.mjs';
 import { compareVersions } from '../src/version.mjs';
 
 let failed = 0;
@@ -19,6 +20,30 @@ const check = (name, ok, extra = '') => {
 };
 
 console.log('\n=== preflight ===\n');
+
+check('verify and daemon paths normalize drive case, separators, and relative prefixes',
+  samePackagePath('c:/HBUS/tools/node_modules/@scope/pkg', 'C:\\hbus\\.\\tools', '@scope/pkg', 'win32') &&
+  !samePackagePath('d:/hbus/tools/node_modules/@scope/pkg', 'C:/hbus/tools', '@scope/pkg', 'win32') &&
+  !samePackagePath('/tmp/Tools/node_modules/pkg', '/tmp/tools', 'pkg', 'linux') &&
+  samePackagePath(join(process.cwd(), 'tools', 'node_modules', 'pkg'), './data/../tools', 'pkg') &&
+  !samePackagePath(null, './tools', 'pkg'));
+
+{
+  const original = new Error('daemon mismatch');
+  const paths = { target: 'active', backup: 'previous', stage: 'staged', activated: true };
+  for (const locked of ['active', 'previous', 'both', 'none']) {
+    const attempts = [];
+    const result = await rollback(original, paths, (from, to) => {
+      attempts.push(from + '->' + to);
+      if (locked === from || locked === 'both') throw new Error('EBUSY ' + from);
+    }).catch((err) => err);
+    check('rollback preserves the cause and tries both moves when locked: ' + locked,
+      attempts.join() === 'active->staged,previous->active' &&
+      (locked === 'none' ? result === original : result.cause === original && result.message.includes(original.message)) &&
+      (!['active', 'both'].includes(locked) || result.message.includes('EBUSY active')) &&
+      (!['previous', 'both'].includes(locked) || result.message.includes('保留在 previous')));
+  }
+}
 
 check('0.7.6 is newer than 0.6.12', compareVersions('0.7.6', '0.6.12') === 1);
 check('0.1.5-rc.2 is older than 0.1.5', compareVersions('0.1.5-rc.2', '0.1.5') === -1);

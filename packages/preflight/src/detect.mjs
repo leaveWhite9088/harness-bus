@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  managedRoot,
   binaryEnvKeys,
   defaultBinDirs,
   fallbackNodeModuleRoots,
@@ -50,7 +51,7 @@ export function defaultRoots(
   node = process.execPath,
   { env = process.env, platform = process.platform, home = homedir(), spawn = spawnSync } = {},
 ) {
-  const roots = [{ label: 'scaffold', path: join(ownPrefix(), 'node_modules') }];
+  const roots = [{ label: 'scaffold', prefix: ownPrefix(), path: join(ownPrefix(), 'node_modules') }];
   const seen = new Set([normPathKey(roots[0].path, platform)]);
   const pushGlobal = (p) => {
     const clean = String(p ?? '').trim();
@@ -81,7 +82,7 @@ export function readPackage(root, name) {
 function summarizeDetected(w, found) {
   const healthy = found.filter((f) => !f.broken);
   const candidates = healthy.length > 0 ? healthy : found;
-  const pick = candidates.find((f) => f.explicit) ?? candidates.find((f) => f.version === w.version) ?? candidates[0] ?? null;
+  const pick = candidates.find((f) => f.explicit || f.source === 'managed') ?? candidates.find((f) => f.version === w.version) ?? candidates[0] ?? null;
   let status = 'missing';
   let missingPlatformDeps = [];
   if (pick) {
@@ -106,7 +107,12 @@ function summarizeDetected(w, found) {
 export function detectPackages(wanted, roots, opts = {}) {
   const out = {};
   for (const w of wanted) {
-    const found = roots
+    const candidates = roots.flatMap((root) => {
+      if (!root.prefix) return [root];
+      const paths = (w.types ?? []).map((type) => managedRoot(root.prefix, type)).filter(Boolean);
+      return [...paths.map((path) => ({ label: 'managed', path })), root];
+    });
+    const found = candidates
       .map((r) => {
         const pkg = readPackage(r.path, w.name);
         if (!pkg) return null;
