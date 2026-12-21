@@ -25,8 +25,6 @@ export const BOOL_FLAGS = new Set([
   'clear-symlink-dirs',
   'clear-title',
   'discover',
-  'fix',
-  'yes',
   'force',
   'full',
   'help',
@@ -119,13 +117,13 @@ export const VALUE_FLAGS = new Set([
 export const KNOWN_FLAGS = new Set([...BOOL_FLAGS, ...VALUE_FLAGS]);
 
 // Unified single source of truth for top-level CLI commands, their accepted flags, and positional limits.
-const UPGRADE_FLAGS = ['yes', 'check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'];
+const UPGRADE_FLAGS = ['check', 'tag', 'to', 'force', 'reset-custom', 'reset-routing', 'json'];
 
 export const COMMAND_SPECS = {
   list: { flags: ['cwd', 'json'], positionals: 0 },
   models: { flags: ['cli', 'refresh', 'model', 'provider', 'json'], positionals: (_rest, flags) => (flags?.cli && flags.cli !== true ? 0 : 1) },
   run: {
-    flags: ['yes', 'cwd', 'dir', 'thread', 'topic', 'title', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
+    flags: ['cwd', 'dir', 'thread', 'topic', 'title', 'cli', 'role', 'model', 'effort', 'provider', 'native', 'clear-provider', 'worktree', 'no-worktree', 'base', 'reset', 'async', 'sync-wait', 'wait', 'timeout', 'stdin', 'file', 'json'],
     positionals: Infinity,
   },
   fanout: {
@@ -141,8 +139,8 @@ export const COMMAND_SPECS = {
     flags: ['strict', 'region', 'provider', 'method', 'timeout', 'json'],
     positionals: (rest) => (['login', 'status', 'wait', 'cancel'].includes(rest[0]) ? 2 : undefined),
   },
-  doctor: { flags: ['fix', 'yes', 'probe', 'prune-worktrees', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
-  init: { flags: ['types', 'cli', 'yes', 'all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
+  doctor: { flags: ['probe', 'prune-worktrees', 'cli', 'json'], positionals: (_rest, flags) => (flags?.probe ? (flags?.cli && flags.cli !== true ? 0 : 1) : 0) },
+  init: { flags: ['all', 'targets', 'reset-custom', 'reset-routing', 'json'], positionals: 0 },
   upgrade: { flags: UPGRADE_FLAGS, positionals: 0 },
   update: { flags: UPGRADE_FLAGS, positionals: 0 },
   ui: { flags: ['port', 'no-open'], positionals: 0 },
@@ -292,7 +290,7 @@ export function locateScript(relFromMono, fallbackFromAgentd = null) {
 
 const FLAG_TOKEN_RE = /^-(?:-|[A-Za-z])/;
 const SHORT_FLAG_RE = /^-[A-Za-z][A-Za-z0-9-]*(?:=.*)?$/;
-const TARGET_FLAGS = new Set(['cli', 'cwd', 'topic', 'thread', 'job', 'jobId']);
+const TARGET_FLAGS = new Set(['cwd', 'topic', 'thread', 'job', 'jobId']);
 
 export function findMissingValueFlag(flags) {
   for (const [k, v] of Object.entries(flags ?? {})) {

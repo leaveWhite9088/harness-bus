@@ -27,7 +27,6 @@
   },
   "dependencies": {
     "@harness-bus/catalog": "*",
-    "@harness-bus/drivers": "*",
-    "@harness-bus/preflight": "*"
+    "@harness-bus/drivers": "*"
   }
 }

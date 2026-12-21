@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import { findMissingPlatformDeps } from './shared/index.mjs';
 import { describeCliInstall } from '@harness-bus/catalog';
 import agy from './agy/index.mjs';
@@ -34,23 +33,12 @@ function collectWanted(field, withMatch = false) {
 }
 
 export const wantedPackages = () => collectWanted('packages');
-// Each managed prefix belongs to a single CLI. Never resolve a different tool from its transitive dependencies.
-export function managedRoot(prefix, type) {
-  return join(prefix, type, 'node_modules');
-}
-
-// A verified private install must take effect immediately, even with an older manifest.
-export function preferredPackage(candidates, version) {
-  return candidates.find((p) => p.explicit || p.source === 'managed') ??
-    candidates.find((p) => p.version === version) ?? candidates[0] ?? null;
-}
+export const wantedBinaries = () => collectWanted('binaries', true);
 
 export function packagePlatformGaps(name, dir, root, opts) {
   const driver = Object.values(drivers).find((d) => d.packages.some((p) => p.name === name));
   return findMissingPlatformDeps(dir, root, { fallback: driver?.platformFallback, ...opts });
 }
-
-export const wantedBinaries = () => collectWanted('binaries', true);
 
 export const describeDriverInstall = describeCliInstall;
 

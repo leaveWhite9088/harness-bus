@@ -4,7 +4,6 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CLI_SPECS, CLI_TYPES } from '@harness-bus/catalog';
 import { PROTOCOL, isRunning } from '../client/index.mjs';
-import { runFix } from './setup.mjs';
 import { collectAuthReport, formatAuthBrief } from './auth.mjs';
 import { callerMeta, parseJsonOr, runPreflightAsync, strVal, withDaemon } from './common.mjs';
 import { formatSkillStatusLines, statusSkills } from './skill-install.mjs';
@@ -68,14 +67,14 @@ export function formatDoctorCliLines(rows) {
       return [
         `  ${mark} ${r.type.padEnd(10)} ${native}${cliVersion}，${state} ${adapter.name}${version}（已验证 ${adapter.wanted}）`,
         ...(r.status === 'broken' ? r.hints.map((h) => `      ${h}`) : []),
-        ...(r.repairCommand ? [`      安装/修复: ${r.privateRepairCommand || r.repairCommand}`] : []),
+        ...(r.repairCommand ? [`      安装/修复: ${r.repairCommand}`] : []),
         ...(!r.native.installed && r.installNote ? [`      ${r.installNote}`] : []),
       ];
     }
     const wantedList = pkgs.map((p) => p.wanted).filter(Boolean);
     const verifiedText = wantedList.length ? `已验证 ${wantedList.join(' + ')}` : '';
     if (r.status === 'missing') {
-      const hint = r.installHint ? ` -> ${r.privateRepairCommand || r.installHint}` : '';
+      const hint = r.installHint ? ` -> ${r.installHint}` : '';
       return [`  ${mark} ${String(r.type).padEnd(10)} ${String(r.status).padEnd(8)} ${verifiedText}${hint}`.trimEnd()];
     }
     const pkgSummary = pkgs
@@ -88,7 +87,7 @@ export function formatDoctorCliLines(rows) {
     if (r.status === 'broken') {
       const extra = [];
       if (Array.isArray(r.hints)) extra.push(...r.hints.map((h) => `      ${h}`));
-      if (r.installHint) extra.push(`      安装/修复: ${r.privateRepairCommand || r.installHint}`);
+      if (r.installHint) extra.push(`      安装/修复: ${r.installHint}`);
       return [rowLine, ...extra];
     }
     return [rowLine];
@@ -114,13 +113,6 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
   if (targetCli && !KNOWN_CLI_TYPES.has(targetCli)) {
     io.err(`未知原生工具 "${targetCli}"；可选: ${CLI_TYPES.join(', ')}`);
     return 2;
-  }
-  if (flags.fix || flags.yes) {
-    if (!flags.fix || !cliFlag || flags.probe || flags['prune-worktrees']) {
-      io.err('用法: hbus doctor --fix --cli <cli> [--yes] [--json]');
-      return 2;
-    }
-    return runFix(cliFlag, { flags, io, print });
   }
   const wantPruneWorktrees = Boolean(flags['prune-worktrees']);
   const git = probeGitWorktreeSupport();
@@ -277,8 +269,8 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
   print(payload, lines.join('\n'));
   if (preflightError) return 1;
   if (healthData && (hRes.status !== 0 || healthData.error ||
-      (targetCli && !healthData.results?.some((r) => r.type === targetCli && r.ok === true && !r.skipped)) ||
-      healthData.results?.some((r) => !r.skipped && !r.ok))) {
+      (targetCli && !healthData.results.some((r) => r.type === targetCli && r.ok === true && !r.skipped)) ||
+      healthData.results.some((r) => !r.skipped && !r.ok))) {
     return 1;
   }
   if (orphanReport?.errors?.length) return 1;

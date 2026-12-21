@@ -61,6 +61,8 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
     const skipped = missing.length ? 'missing platform dependencies: ' + missing.join(', ') : 'not installed: ' + launch.missing.join(', ');
     return { type: driver.type, ok: false, skipped, ms: 0 };
   }
+  const error = driver.setupError?.();
+  if (error) return { type: driver.type, ok: false, error, ms: 0 };
   const runIn = async (rootDir) => {
     const cwd = join(rootDir, 'work');
     mkdirSync(cwd, { recursive: true });

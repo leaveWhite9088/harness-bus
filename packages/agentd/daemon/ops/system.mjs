@@ -1,4 +1,4 @@
-import { AGENTS, cliAvailability, currentInstall, enrichAuthError } from '../../core/env/index.mjs';
+import { AGENTS, cliAvailability, enrichAuthError } from '../../core/env/index.mjs';
 import {
   activeDeviceLoginCount,
   activeProbeCount,
@@ -19,14 +19,9 @@ import { EPOCH, RING_MAX, eventsSince, subscribe, unsubscribe } from '../events.
 
 const clampLimit = (v, fallback, max) => Math.max(1, Math.min(Math.floor(Number(v)) || fallback, max));
 
-function resolvedPackages(driver) {
-  const install = currentInstall();
-  return Object.fromEntries(driver.packages.map(({ name }) => [name, install.dir(name)]));
-}
-
 export function systemOps(ctx) {
   return {
-    hello: ({ verifyCli, _scopedWorkspaceId, _scopedThreadKey = null } = {}) => ({
+    hello: ({ _scopedWorkspaceId, _scopedThreadKey = null } = {}) => ({
       protocol: ctx.protocol,
       version: ctx.version ?? null,
       epoch: EPOCH,
@@ -39,9 +34,6 @@ export function systemOps(ctx) {
           : [...pool.keys()],
       types: Object.keys(AGENTS),
       clis: cliAvailability(),
-      ...(!_scopedWorkspaceId && Object.hasOwn(AGENTS, verifyCli) ? {
-        resolvedPackages: resolvedPackages(AGENTS[verifyCli].driver),
-      } : {}),
     }),
 
     // Which credential/config-dir variables this daemon's own environment carries, by name only:

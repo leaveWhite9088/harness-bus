@@ -180,6 +180,8 @@ const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty
 const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
 check('everything missing: all eleven packages, pinned', all.packages.length === 11 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
 check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
+check('npm installs exact versions including optional platform dependencies',
+  all.command.args.includes('--include=optional') && all.command.args.includes('--save-exact'));
 const onlyPi = installPlan({ detected: empty, prefix: 'X', types: ['pi'] });
 check('--type narrows it to the packages that CLI needs', onlyPi.packages.length === 1 && onlyPi.packages[0].name === '@earendil-works/pi-coding-agent');
 const nativeClaudeBin = { claude: { dir: join(base, 'bins', 'claude') } };
@@ -314,6 +316,10 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
   const gaps = packagePlatformGaps('@agentclientprotocol/codex-acp', codexAcpDir, platRoot, { platform: 'win32', arch: 'x64', env: {} });
   check('driver recognizes the legacy vendor executable when its optional package is absent', !gaps.length);
   rmSync(vendor);
+  check('Codex validates its home and explicit binary without changing the environment',
+    drivers.codex.setupError({ CODEX_HOME: join(base, 'no-such-home') })?.includes('CODEX_HOME') &&
+    drivers.codex.setupError({ CODEX_BINARY_PATH: fakeDirAsBin })?.includes('CODEX_BINARY_PATH') &&
+    drivers.codex.setupError({ CODEX_HOME: base, CODEX_PATH: process.execPath, CODEX_BINARY_PATH: fakeDirAsBin }) === null);
   const before = { CODEX_PATH: process.env.CODEX_PATH, CODEX_BINARY_PATH: process.env.CODEX_BINARY_PATH };
   try {
     delete process.env.CODEX_PATH;

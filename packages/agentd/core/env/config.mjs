@@ -10,10 +10,12 @@ export const PI_ADAPTER_PATH = join(ROOT, 'pi-adapter', 'acp-adapter.mjs');
 
 function brokenInfoFor(driver, install) {
   if (typeof install?.broken !== 'function') return null;
+  const pkgs = [];
   const deps = [];
   for (const p of driver.packages ?? []) {
     const info = install.broken(p.name);
     if (info?.missingPlatformDeps?.length) {
+      pkgs.push(p.name);
       deps.push(...info.missingPlatformDeps);
     }
   }
@@ -21,7 +23,7 @@ function brokenInfoFor(driver, install) {
   if (!missingPlatformDeps.length) return null;
   return {
     missingPlatformDeps,
-    hint: `缺少当前平台原生可选依赖 (${missingPlatformDeps.join(', ')})，请运行 hbus doctor --fix --cli ${driver.type} --yes`,
+    hint: `缺少当前平台原生可选依赖 (${missingPlatformDeps.join(', ')})，请重新安装 ${pkgs.join(' ')}（勿使用 --omit=optional）`,
   };
 }
 

@@ -108,8 +108,12 @@ const driver = defineDriver('codex', {
   parseSessionWarning: parseCodexSessionWarning,
 
   setupError(env = process.env) {
-    if (env.CODEX_HOME && !statSync(env.CODEX_HOME, { throwIfNoEntry: false })?.isDirectory()) {
-      return 'CODEX_HOME 目录不存在，请检查路径或先完成 Codex 初始化。';
+    if (env.CODEX_HOME) {
+      try {
+        if (!statSync(env.CODEX_HOME).isDirectory()) return 'CODEX_HOME 必须指向目录。';
+      } catch {
+        return 'CODEX_HOME 目录不存在或无法访问，请检查配置。';
+      }
     }
     const key = env.CODEX_PATH ? 'CODEX_PATH' : 'CODEX_BINARY_PATH';
     const file = env[key];
