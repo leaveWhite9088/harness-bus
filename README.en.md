@@ -106,12 +106,13 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.2.1" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.41.1" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codebuddy-dark.svg" /><img src="assets/badges/codebuddy-light.svg" height="31" alt="CodeBuddy v2.191.3" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/zcode-dark.svg" /><img src="assets/badges/zcode-light.svg" height="31" alt="ZCode v0.118.4" /></picture></a><br />
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
 </p>
 
-<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> &amp; <code>doubao</code> use built-in login)</sub></p>
+<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> &amp; <code>doubao</code> &amp; <code>zcode</code> use built-in login)</sub></p>
 <!-- END:CLI_BADGES -->
 
 <a id="cli-matrix"></a>
@@ -137,6 +138,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 | `qoder` | Qoder | `1.2.1` | `npm install -g @qoder-ai/qodercli@1.2.1` | `qodercli login` |
 | `doubao` | Doubao CLI | `2.41.1` | `npm install -g @bytedance/doubao-cli@2.41.1` (Requires npm `postinstall` scripts to download the native runtime) | `doubao login` |
 | `codebuddy` | CodeBuddy Code | `2.191.3` | `npm install -g @tencent-ai/codebuddy-code@2.191.3` | `codebuddy` |
+| `zcode` | ZCode | `0.118.4` | `npm install -g zcode-acp-server@0.118.4` (requires local ZCode app/CLI (or `ZCODE_BIN`) + `zcode-acp-server`) | `zcode-acp setup` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
 <!-- END:CLI_MATRIX -->

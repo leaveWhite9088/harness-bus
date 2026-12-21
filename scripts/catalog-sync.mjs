@@ -312,7 +312,7 @@ function renderRoutingOriginsTable(raw, g) {
     (c) => `| ${escapeMdCell(c.routing?.family || c.label)} | \`${c.type}\` | ${escapeMdCell(c.routing?.note || '-')} |`,
   );
   const fbList = g.fallbackClis.map((c) => `\`${c.type}\``).join(' / ');
-  rows.push(`| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | ${fbList} | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |`);
+  rows.push(`| 无原厂底座的开放模型（如 Qwen / Llama 等）或原厂不可用时的兜底 | ${fbList} | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |`);
   return [...header, ...rows].join('\n');
 }
 
@@ -320,7 +320,7 @@ function renderSkillOriginRule(raw, g) {
   const originClis = orderedClis(raw, 'routingOrder', (c) => !c.routing?.genericFallback);
   const fallbacks = g.fallbackClis.map((c) => `\`${c.type}\``).join(' / ');
   const pairs = originClis.map((c) => `${c.routing?.shortFamily || c.label} → \`${c.type}\``).join('、');
-  return `1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（${pairs}），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 GLM 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 ${fallbacks} 等通用底座，并在汇报时顺口说明回退原因。`;
+  return `1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（${pairs}），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 Qwen 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 ${fallbacks} 等通用底座，并在汇报时顺口说明回退原因。`;
 }
 
 function renderSkillOpsSummary(g) {

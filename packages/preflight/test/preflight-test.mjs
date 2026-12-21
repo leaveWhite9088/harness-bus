@@ -185,12 +185,13 @@ const rows = summarize(
     GROK_HOME: join(base, 'no-grok'),
     STEP_CODING_AGENT_DIR: join(base, 'no-stepcode', 'agent'),
     CODEBUDDY_CONFIG_DIR: join(base, 'no-codebuddy'),
+    ZCODE_HOME: join(base, 'no-zcode'),
   },
   null,
   bOk,
 );
 const row = (t) => rows.find((r) => r.type === t);
-check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && row('doubao').status === 'ok' && row('codebuddy').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
+check('a CLI is as bad as its worst package or binary', row('opencode').status === 'newer' && row('mcode').status === 'ok' && row('agy').status === 'ok' && row('qoder').status === 'ok' && row('grok').status === 'ok' && row('stepcode').status === 'ok' && row('doubao').status === 'ok' && row('codebuddy').status === 'ok' && row('zcode').status === 'ok' && worst(['ok', 'older', 'newer']) === 'older');
 check('hints for what no version check sees (claude settings, pi credentials, kimi config, agy/qoder/grok/stepcode login)', row('claude').hints.length === 1 && row('pi').hints.length === 1 && row('kimi').hints.length === 1 && row('agy').hints.length === 1 && row('qoder').hints.length === 1 && row('grok').hints.length === 1 && row('stepcode').hints.length === 1 && row('mcode').hints.length === 0);
 
 const manifest = buildManifest({ node: 'N:\\node.exe', detected: noGlobal, binaries: bMissing, now: new Date('2026-11-10T00:00:00Z') });
@@ -203,7 +204,7 @@ check('the manifest is written as JSON (folders created)', JSON.parse(readFileSy
 
 const empty = detectPackages(wanted, [{ label: 'global', path: join(base, 'empty') }]);
 const all = installPlan({ detected: empty, prefix: join(base, 'tools') });
-check('everything missing: all eleven packages, pinned', all.packages.length === 11 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
+check('everything missing: all twelve packages, pinned', all.packages.length === 12 && all.command.args.includes(`@deepseek-ai/dsh@${want('@deepseek-ai/dsh')}`) && all.command.args.includes('--prefix'));
 check('the plan installs into the prefix, never globally', !all.command.args.includes('-g') && !all.command.args.includes('--global'));
 check('npm installs exact versions including optional platform dependencies',
   all.command.args.includes('--include=optional') && all.command.args.includes('--save-exact'));
@@ -858,6 +859,25 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       cbFileOk.deviceLogin === false &&
       authDirOf(drivers.codebuddy.auth, { CODEBUDDY_CONFIG_DIR: join(base, 'cb-cfg') }, base) === join(base, 'cb-cfg'),
     JSON.stringify({ cbFileOk, cbEnvOk, cbNone }),
+  );
+
+  const zcodeHome = join(base, '.zcode');
+  const zcodeCredFile = join(zcodeHome, 'v2', 'credentials.json');
+  const zcodePlanFile = join(zcodeHome, 'v2', 'acp-accounts.json');
+  const zcCredOk = probeAuth(drivers.zcode, { env: {}, home: base, install, fs: fakeFs({ [zcodeCredFile]: '{"oauth":{"token":"enc:v2:os:mock"}}' }) });
+  const zcPlanOk = probeAuth(drivers.zcode, { env: {}, home: base, install, fs: fakeFs({ [zcodePlanFile]: '{"version":1,"accounts":{"bigmodel":{"apiKey":"sk-test-zc"}}}' }) });
+  const zcNone = probeAuth(drivers.zcode, { env: {}, home: base, install, fs: noFiles });
+  check(
+    'zcode: detects v2/credentials.json or v2/acp-accounts.json, stays native-only, and honors ZCODE_HOME',
+    zcCredOk.state === 'authenticated' &&
+      zcCredOk.source === 'file' &&
+      zcPlanOk.state === 'authenticated' &&
+      zcPlanOk.source === 'file' &&
+      zcNone.state === 'unknown' &&
+      zcCredOk.supportsProvider === false &&
+      zcCredOk.deviceLogin === false &&
+      authDirOf(drivers.zcode.auth, { ZCODE_HOME: join(base, 'alt-zcode') }, base) === join(base, 'alt-zcode'),
+    JSON.stringify({ zcCredOk, zcPlanOk, zcNone }),
   );
 
   check('a CLI that is not installed is reported as such, without asking anything', probeAuth(drivers.stepcode, { installed: false }).state === 'not-installed');

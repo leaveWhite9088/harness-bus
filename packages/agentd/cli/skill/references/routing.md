@@ -23,7 +23,8 @@
 | Qoder 系列 | `qoder` | 走 Qoder 官方登录 |
 | Doubao / 豆包系列（含 `seed-*`） | `doubao` | 走豆包官方扫码登录，内置多款主流模型目录 |
 | Hunyuan / 混元与 CodeBuddy 多模型目录 | `codebuddy` | 支持官方登录（与 WorkBuddy 账号和积分互通）与 OpenAI 兼容渠道 |
-| 无原厂底座的开放模型（如 GLM / Qwen 等）或原厂不可用时的兜底 | `opencode` / `pi` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
+| GLM / 智谱 ZCode | `zcode` | 仅支持官方自带登录（ZCode 桌面端登录或 zcode-acp setup 编码套餐密钥） |
+| 无原厂底座的开放模型（如 Qwen / Llama 等）或原厂不可用时的兜底 | `opencode` / `pi` | 若因原厂未安装、未登录或渠道未登记该模型而改用通用底座，须在汇报中向用户说明原因 |
 <!-- END:ROUTING_ORIGINS_TABLE -->
 
 ---

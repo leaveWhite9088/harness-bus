@@ -446,7 +446,7 @@ for (const [label, files, aliasRoot] of [
 {
   const derived = checkCatalogDerived(MONO_ROOT);
   check(
-    'all 8 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 26 badge SVGs, skill manuals, theme.css) stay in sync with packages/catalog/clis.json',
+    'all 8 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 28 badge SVGs, skill manuals, theme.css) stay in sync with packages/catalog/clis.json',
     derived.ok && derived.checkedTargets === 8,
     derived.mismatches.length ? derived.mismatches.map((m) => `${m.location}: ${m.actual}`).join('; ') : `checkedTargets=${derived.checkedTargets}`,
   );

@@ -45,7 +45,7 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the thirteen CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao,codebuddy', driverTypes.join());
+check('the fourteen CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao,codebuddy,zcode', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
@@ -98,6 +98,20 @@ check(
     getDriver('codebuddy').capabilities.resumeMethod === 'session/load',
 );
 check(
+  'zcode: node dist/cli.js server --backend zcode with Node runtime pinned and headless yolo baseline',
+  L('zcode').cmd === 'N:/node.exe' &&
+    L('zcode').args.join(' ') === 'P:/modules/zcode-acp-server/dist/cli.js server --backend zcode' &&
+    L('zcode').env.ZCODE_ACP_RUNTIME === 'node' &&
+    L('zcode').env.ZCODE_ACP_COMPILE === '0' &&
+    L('zcode').env.ZCODE_ACP_MODE === 'yolo' &&
+    L('zcode').env.ZCODE_ACP_SANDBOX === '0' &&
+    L('zcode').env.ZCODE_ACP_REMOTE === '0' &&
+    L('zcode').env.ZCODE_NODE === 'N:/node.exe' &&
+    getDriver('zcode').setupError({ ZCODE_BIN: '/definitely/missing/zcode.cjs' })?.includes('ZCODE_BIN') &&
+    getDriver('zcode').setupError({}) === null,
+  JSON.stringify(L('zcode')),
+);
+check(
   'grok: its own binary, agent --always-approve --no-leader stdio without suppressing user MCPs',
   L('grok').cmd === 'B:/bin/grok.exe' &&
     L('grok').args.join(' ') === 'agent --always-approve --no-leader stdio' &&
@@ -147,6 +161,7 @@ check('grok: no channel, the text goes in front of the first prompt', R('grok').
 check('stepcode: rules go in front of the first prompt for reliable rule retention', R('stepcode').prefix === true && R('stepcode').args.length === 0);
 check('doubao: rules go in front of the first prompt', R('doubao').prefix === true && R('doubao').args.length === 0);
 check('codebuddy: --append-system-prompt passes the rules text directly', R('codebuddy').args.join() === '--append-system-prompt,RULES' && R('codebuddy').prefix === false);
+check('zcode: rules go in front of the first prompt', R('zcode').prefix === true && R('zcode').args.length === 0);
 
 check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
 check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
@@ -170,12 +185,13 @@ check(
 
 const P = { id: 'mm', apiKey: 'sk-test-0123456789', models: ['m1', 'm2'] };
 const withProvider = driverTypes.filter((t) => getDriver(t).provider);
-check('providers: every CLI except agy, qoder and doubao takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode,codebuddy' && !getDriver('agy').provider && !getDriver('qoder').provider && !getDriver('doubao').provider);
+check('providers: every CLI except agy, qoder, doubao and zcode takes a custom provider', withProvider.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,grok,stepcode,codebuddy' && !getDriver('agy').provider && !getDriver('qoder').provider && !getDriver('doubao').provider && !getDriver('zcode').provider);
 check('providers: applyProvider skips a CLI that takes none', (() => {
   const r1 = applyProvider({ driver: getDriver('agy'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
   const r2 = applyProvider({ driver: getDriver('qoder'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
   const r3 = applyProvider({ driver: getDriver('doubao'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
-  return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '') && r3.ok === false && /no way/.test(r3.skipped ?? '');
+  const r4 = applyProvider({ driver: getDriver('zcode'), provider: { ...P, endpoints: { openai: 'https://e.example/x' } }, model: 'm1', dir: 'C:/cfg', env: {} });
+  return r1.ok === false && /no way/.test(r1.skipped ?? '') && r2.ok === false && /no way/.test(r2.skipped ?? '') && r3.ok === false && /no way/.test(r3.skipped ?? '') && r4.ok === false && /no way/.test(r4.skipped ?? '');
 })());
 const applied = Object.fromEntries(withProvider.map((t) => [t, getDriver(t).provider.apply({ provider: P, endpoint: 'https://e.example/x', model: 'm1', dir: 'C:/cfg', env: {} })]));
 check('providers: every provider-capable CLI declares protocol and process-only scope without global hooks', withProvider.every((t) => ['anthropic', 'openai'].includes(getDriver(t).provider.protocol) && getDriver(t).provider.scope === 'process' && !applied[t].global));
@@ -481,7 +497,7 @@ await withEnv({ INITIAL_AGENT_MODE: undefined, PLAYWRIGHT_BROWSERS_PATH: 'C:/pw-
 
 const wanted = wantedPackages();
 check('each npm package is listed once, with the CLIs that use it', new Set(wanted.map((p) => p.name)).size === wanted.length && wanted.some((p) => p.name === '@anthropic-ai/claude-code' && p.types.join() === 'claude'));
-check('eleven npm packages in all', wanted.length === 11, String(wanted.length));
+check('twelve npm packages in all', wanted.length === 12, String(wanted.length));
 const bins = wantedBinaries();
 check(
   'standalone binaries are listed separately from npm packages',
@@ -1411,7 +1427,7 @@ check(
 // Install catalog: every driver derives exact verified version and install guidance from a single source of truth
 {
   const catalog = cliCatalog();
-  check('catalog: cliCatalog covers all 13 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
+  check('catalog: cliCatalog covers all 14 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
   check(
     'catalog: every npm driver derives npm install -g pkg@version and every standalone binary declares install.note',
     catalog.every((c) => {

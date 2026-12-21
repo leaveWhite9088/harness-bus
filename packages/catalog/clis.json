@@ -12,7 +12,8 @@
     "grok",
     "stepcode",
     "doubao",
-    "codebuddy"
+    "codebuddy",
+    "zcode"
   ],
   "showcaseOrder": [
     "claude",
@@ -26,6 +27,7 @@
     "qoder",
     "doubao",
     "codebuddy",
+    "zcode",
     "opencode",
     "pi"
   ],
@@ -40,7 +42,8 @@
     "stepcode",
     "qoder",
     "doubao",
-    "codebuddy"
+    "codebuddy",
+    "zcode"
   ],
   "skillTargetOrder": [
     "shared",
@@ -56,7 +59,8 @@
     "grok",
     "stepcode",
     "doubao",
-    "codebuddy"
+    "codebuddy",
+    "zcode"
   ],
   "modelFamilies": [
     {
@@ -66,7 +70,7 @@
     },
     {
       "family": "zai",
-      "pattern": "(?:^|[/_:-])glm[-_.\\d]|zai|zhipu",
+      "pattern": "(?:^|[\\\\/_:-])glm[-_.\\d]|zai|zhipu",
       "flags": "i"
     },
     {
@@ -1351,6 +1355,80 @@
         "dark": {
           "bg": "#1c3c34",
           "ink": "#82e6c8"
+        }
+      }
+    },
+    {
+      "type": "zcode",
+      "label": "ZCode",
+      "badgeLabel": "ZCode",
+      "description": "Zhipu ZCode via external ACP bridge zcode-acp-server; uses local ZCode desktop/CLI login or Coding Plan credentials.",
+      "authHint": "请先在 ZCode 桌面端完成登录，或运行 \"zcode-acp setup --provider bigmodel\"（或 zai）配置编码套餐密钥",
+      "packages": [
+        {
+          "name": "zcode-acp-server",
+          "version": "0.118.4"
+        }
+      ],
+      "install": {
+        "note": "需提前安装 ZCode 桌面端或 ZCode CLI（非默认路径可用 ZCODE_BIN 指定），再安装外部桥接包 zcode-acp-server",
+        "noteShort": "需提前安装 ZCode 本体 + `zcode-acp-server`",
+        "noteEn": "requires local ZCode app/CLI (or `ZCODE_BIN`) + `zcode-acp-server`"
+      },
+      "verified": {
+        "on": "2026-12-21",
+        "note": "ACP v1 over stdio via zcode-acp-server@0.118.4 (server --backend zcode, ZCODE_ACP_RUNTIME=node, ZCODE_ACP_COMPILE=0, ZCODE_ACP_MODE=yolo, ZCODE_ACP_SANDBOX=0), rules.new, rules.resume, tool.read, /compact, model/thought configOptions and cross-restart hbus resume checked on Windows with ZCode 3.18.2"
+      },
+      "capabilities": {
+        "compact": "/compact",
+        "rules": "prompt"
+      },
+      "auth": {
+        "login": "zcode-acp setup",
+        "envKeys": [],
+        "dir": {
+          "env": [
+            "ZCODE_HOME"
+          ],
+          "home": ".zcode"
+        },
+        "credentials": [
+          "v2/credentials.json",
+          "v2/acp-accounts.json",
+          "v2/config.json"
+        ],
+        "hint": {
+          "extraFiles": [
+            "v2/provider_config.json"
+          ],
+          "message": "zcode has no credentials in {dir}: sign in via the ZCode desktop app or run \"zcode-acp setup --provider bigmodel\" (or zai)"
+        }
+      },
+      "skill": {
+        "dir": {
+          "env": [
+            "ZCODE_HOME"
+          ],
+          "home": ".zcode"
+        },
+        "verified": {
+          "on": "2026-12-21",
+          "note": "zcode-acp-server 0.118.4 (~/.zcode/skills/*/SKILL.md 优先，~/.agents/skills 自动去重，源码核验)"
+        }
+      },
+      "routing": {
+        "shortFamily": "GLM",
+        "family": "GLM / 智谱 ZCode",
+        "note": "仅支持官方自带登录（ZCode 桌面端登录或 zcode-acp setup 编码套餐密钥）"
+      },
+      "theme": {
+        "light": {
+          "bg": "#e5e7ec",
+          "ink": "#2d3442"
+        },
+        "dark": {
+          "bg": "#2b303c",
+          "ink": "#d0d6e2"
         }
       }
     }

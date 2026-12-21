@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="142" height="31" viewBox="0 0 142 31" role="img" aria-label="ZCode v0.118.4">
+  <title>ZCode · verified v0.118.4</title>
+  <defs>
+    <clipPath id="c-zcode-dark">
+      <rect x="0.5" y="0.5" width="141" height="29" rx="7.5"/>
+    </clipPath>
+  </defs>
+  <rect x="0.5" y="1.5" width="141" height="29" rx="7.5" fill="#0e1117"/>
+  <g clip-path="url(#c-zcode-dark)">
+    <rect x="0" y="0" width="142" height="30" fill="#1a1e26"/>
+    <rect x="74" y="0" width="68" height="30" fill="#272c36"/>
+    <line x1="74" y1="0" x2="74" y2="30" stroke="#2d3340" stroke-width="1"/>
+    <line x1="1" y1="1.2" x2="141" y2="1.2" stroke="rgba(255,255,255,0.05)" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="141" height="29" rx="7.5" fill="none" stroke="#323846" stroke-width="1"/>
+  <svg x="8.5" y="7.25" width="15.5" height="15.5" viewBox="0 0 24 24">
+    <rect x="0.75" y="0.75" width="22.5" height="22.5" rx="5" fill="#14161b" stroke="#454d5d" stroke-width="1.5"/><g transform="translate(4.5 4.5) scale(0.625)" fill="#eceff4" fill-rule="evenodd"><path d="M12.105 2L9.927 4.953H.653L2.83 2h9.276zM23.254 19.048L21.078 22h-9.242l2.174-2.952h9.244zM24 2L9.264 22H0L14.736 2H24z"/></g>
+  </svg>
+  <text x="31" y="15.3" dominant-baseline="central" fill="#eceae3" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="11.8" font-weight="600" letter-spacing="-0.01em">ZCode</text>
+  <text x="108" y="15.5" text-anchor="middle" dominant-baseline="central" fill="#d0d6e2" font-family="ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, monospace" font-size="10.4" font-weight="600">v0.118.4</text>
+</svg>

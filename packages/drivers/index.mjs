@@ -13,8 +13,9 @@ import opencode from './opencode/index.mjs';
 import pi from './pi/index.mjs';
 import qoder from './qoder/index.mjs';
 import stepcode from './stepcode/index.mjs';
+import zcode from './zcode/index.mjs';
 
-export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok, stepcode, doubao, codebuddy };
+export const drivers = { mcode, dsh, opencode, claude, codex, pi, kimi, agy, qoder, grok, stepcode, doubao, codebuddy, zcode };
 export const driverTypes = Object.keys(drivers);
 export const getDriver = (type) => drivers[type] ?? null;
 

@@ -75,6 +75,9 @@ export const CLI_FLAG_CONTRACTS = {
   codebuddy: [
     { args: ['--help'], expect: ['--acp', '--permission-mode', '--append-system-prompt', '--effort'] },
   ],
+  zcode: [
+    { args: ['--help'], expect: ['server', 'setup', 'doctor', '--backend'] },
+  ],
 };
 
 function safeRm(dir) {

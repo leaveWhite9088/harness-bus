@@ -26,7 +26,7 @@ const check = (name, ok, detail = '') => {
 
 console.log('\n=== catalog ===\n');
 
-check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 13 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
+check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 14 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
 check(
   'DEFAULT_CLI_ORDER covers CLI_TYPES exactly with zero duplicates',
   DEFAULT_CLI_ORDER.length === CLI_TYPES.length &&
@@ -122,7 +122,7 @@ check(
 );
 
 check(
-  'buildSkillTargetSpecs generates all 14 targets with dynamic skillName, legacy agy migration, and verified provenance',
+  'buildSkillTargetSpecs generates all 15 targets with dynamic skillName, legacy agy migration, and verified provenance',
   (() => {
     const targets = buildSkillTargetSpecs('/home/me', {});
     const customTargets = buildSkillTargetSpecs('/home/me', {}, 'custom-skill');
@@ -131,8 +131,9 @@ check(
     const pi = targets.find((t) => t.id === 'pi');
     const doubao = targets.find((t) => t.id === 'doubao');
     const codebuddy = targets.find((t) => t.id === 'codebuddy');
+    const zcode = targets.find((t) => t.id === 'zcode');
     return (
-      targets.length === 14 &&
+      targets.length === 15 &&
       targets[0].id === 'shared' &&
       targets[0].alwaysInstall === true &&
       CLI_TYPES.every((t) => targets.some((x) => x.id === t)) &&
@@ -142,7 +143,8 @@ check(
       pi?.detectDir === join('/home/me', '.pi') &&
       pi?.skillDir === join('/home/me', '.pi', 'agent', 'skills', 'harness-bus') &&
       doubao?.skillDir === join('/home/me', 'Doubao', 'skills', 'harness-bus') &&
-      codebuddy?.skillDir === join('/home/me', '.codebuddy', 'skills', 'harness-bus')
+      codebuddy?.skillDir === join('/home/me', '.codebuddy', 'skills', 'harness-bus') &&
+      zcode?.skillDir === join('/home/me', '.zcode', 'skills', 'harness-bus')
     );
   })(),
 );
@@ -168,6 +170,7 @@ check(
   detectModelFamily('deepseek-reasoner') === 'deepseek' &&
     detectModelFamily('glm-5') === 'zai' &&
     detectModelFamily('zhipu/glm-4.7') === 'zai' &&
+    detectModelFamily('builtin:bigmodel-coding-plan\\GLM-5.3') === 'zai' &&
     detectModelFamily('qwen3-coder') === 'qwen' &&
     detectModelFamily('gpt-5') === null,
 );
@@ -175,12 +178,12 @@ check(
 const groups = cliCapabilityGroups();
 check(
   'cliCapabilityGroups derives accurate capability breakdowns from CLI_SPECS',
-  groups.total === 13 &&
-    groups.skillTargetTotal === 14 &&
-    groups.npmTypes.length === 10 &&
+  groups.total === 14 &&
+    groups.skillTargetTotal === 15 &&
+    groups.npmTypes.length === 11 &&
     groups.binaryTypes.length === 3 &&
     groups.providerTypes.length === 10 &&
-    groups.nativeOnlyTypes.join(',') === 'agy,qoder,doubao' &&
+    groups.nativeOnlyTypes.join(',') === 'agy,qoder,doubao,zcode' &&
     groups.statusCommandTypes.length === 8 &&
     groups.deviceLoginTypes.length === 7 &&
     groups.openaiChatTypes.includes('dsh') &&
