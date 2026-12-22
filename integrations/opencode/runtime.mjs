@@ -1,11 +1,15 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const MAIN_PACKAGE = '@leavewhite9088/harness-bus';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SKILLS_DIR = join(HERE, 'skills');
+
+function pathDelimiter(platform = process.platform) {
+  return platform === 'win32' ? ';' : ':';
+}
 
 function findPathKey(env = process.env) {
   for (const key of Object.keys(env ?? {})) {
@@ -19,10 +23,10 @@ function getEnvPath(env = process.env) {
   return String(env?.[key] ?? '');
 }
 
-function findExecutableOnPath(names, env = process.env) {
+function findExecutableOnPath(names, env = process.env, platform = process.platform) {
   const pathVal = getEnvPath(env);
   if (!pathVal) return null;
-  for (const rawDir of pathVal.split(delimiter)) {
+  for (const rawDir of pathVal.split(pathDelimiter(platform))) {
     const dir = rawDir.trim().replace(/^"(.*)"$/u, '$1');
     if (!dir) continue;
     for (const name of names) {
@@ -35,7 +39,7 @@ function findExecutableOnPath(names, env = process.env) {
 
 export function hasGlobalHbus(env = process.env, platform = process.platform) {
   const names = platform === 'win32' ? ['hbus.exe', 'hbus.cmd', 'hbus.bat', 'hbus'] : ['hbus'];
-  return Boolean(findExecutableOnPath(names, env));
+  return Boolean(findExecutableOnPath(names, env, platform));
 }
 
 // OpenCode runs plugins inside a compiled Bun binary where process.execPath points to `opencode`,
@@ -44,7 +48,7 @@ export function resolveNodeExecutable({ env = process.env, platform = process.pl
   const override = String(env?.HBUS_NODE_BIN ?? '').trim();
   if (override && existsSync(override)) return override;
   const names = platform === 'win32' ? ['node.exe', 'node.cmd'] : ['node'];
-  const onPath = findExecutableOnPath(names, env);
+  const onPath = findExecutableOnPath(names, env, platform);
   if (onPath) return onPath;
   if (!isBun && execPath && existsSync(execPath)) return execPath;
   return 'node';
@@ -73,13 +77,14 @@ export function resolveBundledHbus({ fromUrl = import.meta.url, platform = proce
 
 export function appendPathEntry(env, dir, platform = process.platform) {
   if (!dir) return;
+  const sep = pathDelimiter(platform);
   const key = findPathKey(env);
   const current = String(env[key] ?? getEnvPath(process.env));
-  const parts = current ? current.split(delimiter).filter(Boolean) : [];
+  const parts = current ? current.split(sep).filter(Boolean) : [];
   const norm = (p) => (platform === 'win32' ? p.replace(/[\\/]+$/u, '').toLowerCase() : p.replace(/\/+$/u, ''));
   const targetNorm = norm(dir);
   if (parts.some((p) => norm(p.replace(/^"(.*)"$/u, '$1')) === targetNorm)) {
     return;
   }
-  env[key] = parts.length ? `${parts.join(delimiter)}${delimiter}${dir}` : dir;
+  env[key] = parts.length ? `${parts.join(sep)}${sep}${dir}` : dir;
 }

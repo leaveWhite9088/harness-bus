@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const MAIN_PACKAGE = '@leavewhite9088/harness-bus';
 const SUBCOMMANDS = [
@@ -23,8 +23,9 @@ function getEnvPath(env = process.env) {
 function findGlobalHbus(env = process.env, platform = process.platform) {
   const pathVal = getEnvPath(env);
   if (!pathVal) return null;
+  const sep = platform === 'win32' ? ';' : ':';
   const names = platform === 'win32' ? ['hbus.exe', 'hbus.cmd', 'hbus.bat', 'hbus'] : ['hbus'];
-  for (const rawDir of pathVal.split(delimiter)) {
+  for (const rawDir of pathVal.split(sep)) {
     const dir = rawDir.trim().replace(/^"(.*)"$/u, '$1');
     if (!dir) continue;
     for (const name of names) {

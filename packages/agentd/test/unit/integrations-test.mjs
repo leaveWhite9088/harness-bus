@@ -132,11 +132,11 @@ try {
 
   const fakeGlobalDir = join(tmp, 'fake-global-bin');
   mkdirSync(fakeGlobalDir, { recursive: true });
-  writeFileSync(join(fakeGlobalDir, 'hbus'), '#!/bin/sh\n');
+  writeFileSync(join(fakeGlobalDir, process.platform === 'win32' ? 'hbus.cmd' : 'hbus'), '#!/bin/sh\n');
   const globalResolved = resolveHbusCommand({
     env: { PATH: fakeGlobalDir },
-    platform: 'linux',
-    execPath: '/usr/bin/node',
+    platform: process.platform,
+    execPath: process.execPath,
     fromUrl: pathToFileURL(fakeExtFile).href,
   });
   check('Pi adapter prefers global hbus on PATH over bundled fallback', globalResolved?.source === 'global' && globalResolved.hasGlobal === true);
