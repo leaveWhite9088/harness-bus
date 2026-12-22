@@ -8,13 +8,14 @@ import { checkIntegrations, listIntegrationDirs, syncIntegrations } from '../../
 import piExtension, { resolveHbusCommand } from '../../../../integrations/pi/extensions/index.mjs';
 import opencodePlugin, { HarnessBusPlugin } from '../../../../integrations/opencode/index.mjs';
 import { appendPathEntry, hasGlobalHbus, resolveNodeExecutable, SKILLS_DIR } from '../../../../integrations/opencode/runtime.mjs';
+import * as dshPlugin from '../../../../integrations/dsh/index.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
-console.log('\n=== integrations (Pi & OpenCode) ===\n');
+console.log('\n=== integrations (DSH, Pi & OpenCode) ===\n');
 
 const liveIds = listIntegrationDirs(REPO_ROOT);
-check('integrations/ exposes pi and opencode packages outside core workspaces', liveIds.join(',') === 'opencode,pi', JSON.stringify(liveIds));
+check('integrations/ exposes dsh, opencode, and pi packages outside core workspaces', liveIds.join(',') === 'dsh,opencode,pi', JSON.stringify(liveIds));
 
 const liveCheck = checkIntegrations(REPO_ROOT);
 check('live integration packages have synced skills, LICENSE, zero install scripts, and zero third-party deps', liveCheck.ok && liveCheck.checked, JSON.stringify(liveCheck.mismatches));
@@ -24,13 +25,14 @@ check('integrations/* is excluded from core npm workspaces', !(rootPkg.workspace
 
 const pubYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
 check(
-  'publish.yml sequentially publishes main package, Pi adapter, and OpenCode adapter with independent idempotency and preserves DSH sync',
+  'publish.yml sequentially publishes main package followed by Pi, OpenCode, and DSH adapters with independent idempotency',
   pubYml.includes('@leavewhite9088/pi-harness-bus') &&
     pubYml.includes('@leavewhite9088/opencode-harness-bus') &&
-    pubYml.includes('publish-pi:') &&
-    pubYml.includes('publish-opencode:') &&
-    pubYml.includes('needs: [publish, publish-pi]') &&
-    pubYml.includes('sync-dsh-plugin:') &&
+    pubYml.includes('@leavewhite9088/dsh-plugin-harness-bus') &&
+    pubYml.includes('publish-integrations:') &&
+    pubYml.includes('max-parallel: 1') &&
+    pubYml.includes('fail-fast: false') &&
+    !pubYml.includes('sync-dsh-plugin:') &&
     pubYml.includes('sync-integrations.mjs --check'),
 );
 
@@ -203,6 +205,25 @@ try {
       Boolean(cfg.command?.hbus?.template) &&
       Boolean(cfg.command?.['hbus-ui']?.template),
     JSON.stringify(cfg),
+  );
+
+  // DSH adapter security, metadata, and skill rendering behavior
+  const dshSrc = readFileSync(join(REPO_ROOT, 'integrations', 'dsh', 'index.mjs'), 'utf8');
+  const dshPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'integrations', 'dsh', 'package.json'), 'utf8'));
+  const dshParsed = dshPlugin.parseSkillMarkdown('---\nname: harness-bus\ndescription: "Test desc"\n---\n\n# Title\n\n<!-- HOST_SELF_CHECK -->\n');
+  const dshRendered = dshPlugin.renderDshSkillBody(dshParsed.content, '/opt/harness-bus/bin/hbus.mjs');
+  check(
+    'DSH adapter declares dsh.bundle, 0.3 prerelease support, zero dangerous primitives, and renders DSH self-check + CLI fallback',
+    dshPkg.dsh?.bundle?.patch === './cordis.patch.yml' &&
+      dshPkg.engines?.dsh?.includes('0.3.0-alpha.1') &&
+      dshPkg.repository?.directory === 'integrations/dsh' &&
+      !/child_process|\beval\s*\(|\bnew\s+Function\b|\bfetch\s*\(/u.test(dshSrc) &&
+      dshPlugin.name === 'harness-bus' &&
+      dshPlugin.inject.includes('skills') &&
+      dshParsed.description === 'Test desc' &&
+      !dshRendered.includes('<!-- HOST_SELF_CHECK -->') &&
+      dshRendered.includes('DSH_HARNESS_BUS_CLI') &&
+      dshRendered.includes('/opt/harness-bus/bin/hbus.mjs'),
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Harness Bus",
+    "description": "留在 DeepSeek Harness 中，通过 hbus 一句话调度本机多款原生 AI 编程工具（Claude Code、Codex、Antigravity、Kimi、MiniMax、ZCode 等）协同写码与交叉评审。"
+  }
+}

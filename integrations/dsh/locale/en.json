@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Harness Bus",
+    "description": "Dispatch local native AI coding CLIs (Claude Code, Codex, Antigravity, Kimi, MiniMax, ZCode, and more) from DeepSeek Harness via hbus."
+  }
+}

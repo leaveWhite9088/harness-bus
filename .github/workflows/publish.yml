@@ -157,17 +157,32 @@ jobs:
           console.warn(`Warning: ${pkg}@${ver} did not appear in abbreviated packument after 90s; proceeding with downstream steps.`);
           EOF
 
-  publish-pi:
+  publish-integrations:
     needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - label: Pi
+            dir: integrations/pi
+            pkg: '@leavewhite9088/pi-harness-bus'
+          - label: OpenCode
+            dir: integrations/opencode
+            pkg: '@leavewhite9088/opencode-harness-bus'
+          - label: DSH
+            dir: integrations/dsh
+            pkg: '@leavewhite9088/dsh-plugin-harness-bus'
     env:
       TAG_NAME: ${{ needs.publish.outputs.tag_name }}
       TAG_VER: ${{ needs.publish.outputs.tag_ver }}
-      PKG_DIR: integrations/pi
-      PKG_NAME: '@leavewhite9088/pi-harness-bus'
+      PKG_LABEL: ${{ matrix.label }}
+      PKG_DIR: ${{ matrix.dir }}
+      PKG_NAME: ${{ matrix.pkg }}
     steps:
       - name: Checkout release tag
         uses: actions/checkout@v6
@@ -179,18 +194,19 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Verify Pi integration package version and synced skills
+      - name: Verify ${{ matrix.label }} integration package version and contracts
         run: |
           node scripts/sync-integrations.mjs --check
-          node -e "const p = require('./${PKG_DIR}/package.json'); if (p.name !== process.env.PKG_NAME || p.version !== process.env.TAG_VER || p.dependencies?.['@leavewhite9088/harness-bus'] !== process.env.TAG_VER) throw new Error('Version mismatch in ' + process.env.PKG_DIR);"
+          node -e "const p = require('./' + process.env.PKG_DIR + '/package.json'); if (p.name !== process.env.PKG_NAME || p.version !== process.env.TAG_VER || p.dependencies?.['@leavewhite9088/harness-bus'] !== process.env.TAG_VER) throw new Error('Version mismatch in ' + process.env.PKG_DIR);"
 
-      - name: Check whether @leavewhite9088/pi-harness-bus is already published on npm
+      - name: Check whether ${{ matrix.pkg }} is already published on npm
         id: registry
         run: |
           node --input-type=module - <<'EOF'
           import { appendFileSync } from 'node:fs';
           const pkg = process.env.PKG_NAME;
           const ver = process.env.TAG_VER;
+          const label = process.env.PKG_LABEL;
           const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
           const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
           let already = false;
@@ -205,7 +221,7 @@ jobs:
             const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
             console.log(msg);
             if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Pi Adapter Skipped (Idempotent)\n\n${msg}\n\n`);
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${label} Adapter Skipped (Idempotent)\n\n${msg}\n\n`);
             }
           }
           EOF
@@ -214,12 +230,12 @@ jobs:
         if: steps.registry.outputs.already_published != 'true'
         run: npm install -g npm@latest
 
-      - name: Publish @leavewhite9088/pi-harness-bus via Trusted Publishing
+      - name: Publish ${{ matrix.pkg }} via Trusted Publishing
         if: steps.registry.outputs.already_published != 'true'
         run: |
           if ! npm publish "./${PKG_DIR}" --provenance --access public --registry=https://registry.npmjs.org; then
             {
-              echo "### Pi Adapter Publish Failed"
+              echo "### ${PKG_LABEL} Adapter Publish Failed"
               echo ""
               echo "If \`${PKG_NAME}\` has not been configured for npm OIDC Trusted Publishing yet, bind it on npmjs.com:"
               echo "- Package: \`${PKG_NAME}\`"
@@ -231,148 +247,6 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "### Pi Adapter Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "### ${PKG_LABEL} Adapter Published" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Published \`${PKG_NAME}@${TAG_VER}\` with provenance." >> "$GITHUB_STEP_SUMMARY"
-
-  publish-opencode:
-    needs: [publish, publish-pi]
-    if: always() && needs.publish.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
-      TAG_VER: ${{ needs.publish.outputs.tag_ver }}
-      PKG_DIR: integrations/opencode
-      PKG_NAME: '@leavewhite9088/opencode-harness-bus'
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@v6
-        with:
-          ref: refs/tags/${{ env.TAG_NAME }}
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-
-      - name: Verify OpenCode integration package version and synced skills
-        run: |
-          node scripts/sync-integrations.mjs --check
-          node -e "const p = require('./${PKG_DIR}/package.json'); if (p.name !== process.env.PKG_NAME || p.version !== process.env.TAG_VER || p.dependencies?.['@leavewhite9088/harness-bus'] !== process.env.TAG_VER) throw new Error('Version mismatch in ' + process.env.PKG_DIR);"
-
-      - name: Check whether @leavewhite9088/opencode-harness-bus is already published on npm
-        id: registry
-        run: |
-          node --input-type=module - <<'EOF'
-          import { appendFileSync } from 'node:fs';
-          const pkg = process.env.PKG_NAME;
-          const ver = process.env.TAG_VER;
-          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
-          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
-          let already = false;
-          if (res.status === 200) {
-            const data = await res.json();
-            already = Boolean(data?.versions && Object.prototype.hasOwnProperty.call(data.versions, ver));
-          } else if (res.status !== 404) {
-            throw new Error(`Unexpected npm registry status ${res.status} when checking ${pkg}@${ver}`);
-          }
-          appendFileSync(process.env.GITHUB_OUTPUT, `already_published=${already}\n`);
-          if (already) {
-            const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
-            console.log(msg);
-            if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### OpenCode Adapter Skipped (Idempotent)\n\n${msg}\n\n`);
-            }
-          }
-          EOF
-
-      - name: Upgrade npm CLI for OIDC Trusted Publishing
-        if: steps.registry.outputs.already_published != 'true'
-        run: npm install -g npm@latest
-
-      - name: Publish @leavewhite9088/opencode-harness-bus via Trusted Publishing
-        if: steps.registry.outputs.already_published != 'true'
-        run: |
-          if ! npm publish "./${PKG_DIR}" --provenance --access public --registry=https://registry.npmjs.org; then
-            {
-              echo "### OpenCode Adapter Publish Failed"
-              echo ""
-              echo "If \`${PKG_NAME}\` has not been configured for npm OIDC Trusted Publishing yet, bind it on npmjs.com:"
-              echo "- Package: \`${PKG_NAME}\`"
-              echo "- Repository: \`${{ github.repository }}\`"
-              echo "- Workflow filename: \`publish.yml\`"
-              echo "- Allowed actions: check \`Allow npm publish\`"
-              echo ""
-              echo "Then re-run this workflow via \`workflow_dispatch\` with tag \`${TAG_NAME}\`."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          echo "### OpenCode Adapter Published" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Published \`${PKG_NAME}@${TAG_VER}\` with provenance." >> "$GITHUB_STEP_SUMMARY"
-
-  sync-dsh-plugin:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Sync downstream DSH plugin repository
-        env:
-          DISPATCH_TOKEN: ${{ secrets.DSH_PLUGIN_DISPATCH_TOKEN }}
-          TARGET_REPO: ${{ vars.DSH_PLUGIN_REPO || 'leaveWhite9088/dsh-plugin-harness-bus' }}
-          TAG_NAME: ${{ needs.publish.outputs.tag_name }}
-          TAG_VER: ${{ needs.publish.outputs.tag_ver }}
-          SOURCE_REPO: ${{ github.repository }}
-          PKG_NAME: '@leavewhite9088/harness-bus'
-        run: |
-          node --input-type=module - <<'EOF'
-          import { appendFileSync } from 'node:fs';
-
-          const token = (process.env.DISPATCH_TOKEN || '').trim();
-          const targetRepo = (process.env.TARGET_REPO || '').trim();
-          const version = process.env.TAG_VER;
-          const tag = process.env.TAG_NAME;
-          const pkg = process.env.PKG_NAME;
-          const summary = process.env.GITHUB_STEP_SUMMARY;
-
-          if (!token) {
-            const msg = `Skipped downstream DSH plugin sync to ${targetRepo} for ${pkg}@${version}: repository secret DSH_PLUGIN_DISPATCH_TOKEN is not configured.`;
-            console.log(msg);
-            if (summary) appendFileSync(summary, `### DSH Plugin Sync Skipped\n\n${msg}\n`);
-            process.exit(0);
-          }
-
-          const dispatchUrl = `https://api.github.com/repos/${targetRepo}/dispatches`;
-          const res = await fetch(dispatchUrl, {
-            method: 'POST',
-            headers: {
-              accept: 'application/vnd.github+json',
-              authorization: `Bearer ${token}`,
-              'x-github-api-version': '2022-11-28',
-              'content-type': 'application/json',
-              'user-agent': 'harness-bus-release-workflow',
-            },
-            body: JSON.stringify({
-              event_type: 'harness-bus-release',
-              client_payload: {
-                version,
-                tag,
-                package: pkg,
-                source_repo: process.env.SOURCE_REPO,
-              },
-            }),
-          });
-
-          if (!res.ok) {
-            const detail = (await res.text()).slice(0, 400);
-            throw new Error(`repository_dispatch to ${targetRepo} failed (HTTP ${res.status}): ${detail}`);
-          }
-
-          const msg = `Dispatched \`harness-bus-release\` (${pkg}@${version}) to \`${targetRepo}\`.`;
-          console.log(msg);
-          if (summary) appendFileSync(summary, `### DSH Plugin Sync Dispatched\n\n${msg}\n`);
-          EOF

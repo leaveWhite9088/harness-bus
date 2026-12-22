@@ -15,6 +15,7 @@ const CUSTOM_REF_INTEGRATION =
   '  - 用户个人偏好覆盖（可选）：本适配包随包附带 `references/routing.md` 与 `references/playbooks.md`，不预置空白模板；若本机已运行 `hbus init`，用户技能目录中自行维护的 `references/custom.md` 仍享有最高优先级。';
 
 const FORBIDDEN_LIFECYCLE_SCRIPTS = new Set(['preinstall', 'install', 'postinstall', 'prepare']);
+const RUNTIME_SKILL_INTEGRATIONS = new Set(['dsh']);
 const PI_HOST_PACKAGES = new Set([
   '@earendil-works/pi-ai',
   '@earendil-works/pi-agent-core',
@@ -134,6 +135,59 @@ function checkPackageContract(root, id, mismatches) {
       });
     }
   }
+
+  if (id === 'dsh') {
+    if (pkg.dsh?.bundle?.patch !== './cordis.patch.yml') {
+      mismatches.push({
+        location: `${pkgRel} (dsh.bundle.patch)`,
+        expected: './cordis.patch.yml',
+        actual: JSON.stringify(pkg.dsh?.bundle?.patch ?? null),
+      });
+    }
+    if (typeof pkg.engines?.dsh !== 'string' || !pkg.engines.dsh.includes('0.3.0')) {
+      mismatches.push({
+        location: `${pkgRel} (engines.dsh)`,
+        expected: 'non-empty DSH range including 0.3.0 prerelease branch',
+        actual: JSON.stringify(pkg.engines?.dsh ?? null),
+      });
+    }
+    if (pkg.repository?.directory !== 'integrations/dsh') {
+      mismatches.push({
+        location: `${pkgRel} (repository.directory)`,
+        expected: 'integrations/dsh',
+        actual: JSON.stringify(pkg.repository?.directory ?? null),
+      });
+    }
+    for (const rel of ['index.mjs', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'screenshots.json']) {
+      if (!existsSync(join(root, 'integrations', id, rel))) {
+        mismatches.push({
+          location: `integrations/${id}/${rel}`,
+          expected: 'present in DSH integration package',
+          actual: 'missing file',
+        });
+      }
+    }
+    const shotsPath = join(root, 'integrations', id, 'screenshots.json');
+    if (existsSync(shotsPath)) {
+      try {
+        const shots = JSON.parse(readFileSync(shotsPath, 'utf8'));
+        const ok = Array.isArray(shots) && shots.length >= 1 && shots.every((u) => typeof u === 'string' && /^https:\/\/raw\.githubusercontent\.com\/.+\.(?:png|jpg|jpeg|webp)$/iu.test(u));
+        if (!ok) {
+          mismatches.push({
+            location: `integrations/${id}/screenshots.json`,
+            expected: 'non-empty array of GitHub raw image URLs',
+            actual: JSON.stringify(shots),
+          });
+        }
+      } catch (err) {
+        mismatches.push({
+          location: `integrations/${id}/screenshots.json`,
+          expected: 'valid JSON',
+          actual: String(err?.message ?? err),
+        });
+      }
+    }
+  }
 }
 
 function planIntegrationSync(root = DEFAULT_ROOT) {
@@ -150,20 +204,22 @@ function planIntegrationSync(root = DEFAULT_ROOT) {
   for (const id of ids) {
     checkPackageContract(root, id, mismatches);
     const base = join(root, 'integrations', id);
-    const expected = [
-      { rel: `integrations/${id}/LICENSE`, abs: join(base, 'LICENSE'), next: sources.license },
-      { rel: `integrations/${id}/skills/${SKILL_NAME}/SKILL.md`, abs: join(base, 'skills', SKILL_NAME, 'SKILL.md'), next: sources.skill },
-      {
-        rel: `integrations/${id}/skills/${SKILL_NAME}/references/routing.md`,
-        abs: join(base, 'skills', SKILL_NAME, 'references', 'routing.md'),
-        next: sources.routing,
-      },
-      {
-        rel: `integrations/${id}/skills/${SKILL_NAME}/references/playbooks.md`,
-        abs: join(base, 'skills', SKILL_NAME, 'references', 'playbooks.md'),
-        next: sources.playbooks,
-      },
-    ];
+    const expected = [{ rel: `integrations/${id}/LICENSE`, abs: join(base, 'LICENSE'), next: sources.license }];
+    if (!RUNTIME_SKILL_INTEGRATIONS.has(id)) {
+      expected.push(
+        { rel: `integrations/${id}/skills/${SKILL_NAME}/SKILL.md`, abs: join(base, 'skills', SKILL_NAME, 'SKILL.md'), next: sources.skill },
+        {
+          rel: `integrations/${id}/skills/${SKILL_NAME}/references/routing.md`,
+          abs: join(base, 'skills', SKILL_NAME, 'references', 'routing.md'),
+          next: sources.routing,
+        },
+        {
+          rel: `integrations/${id}/skills/${SKILL_NAME}/references/playbooks.md`,
+          abs: join(base, 'skills', SKILL_NAME, 'references', 'playbooks.md'),
+          next: sources.playbooks,
+        },
+      );
+    }
     for (const item of expected) {
       const prev = existsSync(item.abs) ? readFileSync(item.abs, 'utf8') : null;
       plans.push({ ...item, prev });

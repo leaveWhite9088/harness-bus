@@ -1,0 +1,3 @@
+- insert:
+    - id: harness-bus
+      name: '@leavewhite9088/dsh-plugin-harness-bus'

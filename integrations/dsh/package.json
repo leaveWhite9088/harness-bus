@@ -1,0 +1,61 @@
+{
+  "name": "@leavewhite9088/dsh-plugin-harness-bus",
+  "version": "0.2.13",
+  "description": "DeepSeek Harness plugin bundle for Harness Bus — dispatch local native AI coding CLIs via hbus without switching windows.",
+  "license": "MIT",
+  "author": "leaveWhite9088",
+  "type": "module",
+  "main": "./index.mjs",
+  "icon": "./icon.svg",
+  "homepage": "https://github.com/leaveWhite9088/harness-bus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leaveWhite9088/harness-bus.git",
+    "directory": "integrations/dsh"
+  },
+  "bugs": {
+    "url": "https://github.com/leaveWhite9088/harness-bus/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "cordis",
+    "harness-bus",
+    "hbus",
+    "multi-agent",
+    "ai-coding"
+  ],
+  "engines": {
+    "node": ">=22.12.0",
+    "dsh": ">=0.2.0-rc.1 || >=0.2.1-rc.1 || >=0.2.2-rc.1 || >=0.2.3-alpha.1 || >=0.3.0-alpha.1"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./icon.svg": "./icon.svg",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale/*.json",
+    "screenshots.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@leavewhite9088/harness-bus": "0.2.13"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
