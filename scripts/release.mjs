@@ -15,6 +15,7 @@ import {
   syncDriverDocs,
   syncDriverVersions,
 } from './release-drivers.mjs';
+import { checkIntegrations, listIntegrationDirs, syncIntegrations } from './sync-integrations.mjs';
 
 export { SEMVER_RE, compareSemver, isValidSemver };
 
@@ -112,6 +113,16 @@ export function collectVersionState(root = DEFAULT_ROOT) {
     });
   }
 
+  for (const id of listIntegrationDirs(root)) {
+    const relPath = `integrations/${id}/package.json`;
+    const pkg = JSON.parse(readFileSync(join(root, relPath), 'utf8'));
+    entries.push({ location: relPath, version: pkg.version ?? null });
+    entries.push({
+      location: `${relPath} (dependencies["${PACKAGE_NAME}"])`,
+      version: pkg.dependencies?.[PACKAGE_NAME] ?? null,
+    });
+  }
+
   const mismatches = entries
     .filter((entry) => entry.version !== expected)
     .map((entry) => ({ location: entry.location, expected, actual: entry.version }));
@@ -122,8 +133,15 @@ export function collectVersionState(root = DEFAULT_ROOT) {
 export function checkVersions(root = DEFAULT_ROOT) {
   const state = collectVersionState(root);
   const docs = checkDriverDocs(root);
-  const mismatches = [...state.mismatches, ...docs.mismatches];
-  return { ok: mismatches.length === 0, ...state, mismatches, driverDocsChecked: docs.checked };
+  const integrations = checkIntegrations(root);
+  const mismatches = [...state.mismatches, ...docs.mismatches, ...integrations.mismatches];
+  return {
+    ok: mismatches.length === 0,
+    ...state,
+    mismatches,
+    driverDocsChecked: docs.checked,
+    integrationsChecked: integrations.checked,
+  };
 }
 
 export function syncVersions(root = DEFAULT_ROOT, nextVersion, { dryRun = false } = {}) {
@@ -178,6 +196,16 @@ export function syncVersions(root = DEFAULT_ROOT, nextVersion, { dryRun = false 
     }
     const updated = code.replace(FALLBACK_RE, `$1${nextVersion}$3`);
     writeIfChanged(commandsPath, updated);
+  }
+
+  for (const id of listIntegrationDirs(root)) {
+    const pkgPath = join(root, 'integrations', id, 'package.json');
+    const parsed = readJsonWithFormat(pkgPath);
+    parsed.data.version = nextVersion;
+    if (parsed.data.dependencies && Object.hasOwn(parsed.data.dependencies, PACKAGE_NAME)) {
+      parsed.data.dependencies[PACKAGE_NAME] = nextVersion;
+    }
+    writeIfChanged(pkgPath, formatJsonLike(parsed.data, parsed));
   }
 
   return { fromVersion, toVersion: nextVersion, changedFiles, dryRun };
@@ -360,7 +388,8 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
   if (cmd === 'check') {
     const res = checkVersions(root);
     const docsNote = res.driverDocsChecked ? ' + catalog-derived docs/badges/skills/theme' : '';
-    console.log(`Root version: ${res.expected} (${res.entries.length} locations checked${docsNote})`);
+    const intNote = res.integrationsChecked ? ' + integrations' : '';
+    console.log(`Root version: ${res.expected} (${res.entries.length} locations checked${docsNote}${intNote})`);
     if (res.ok) {
       console.log('✓ All repository versions are synchronized.');
       return;
@@ -446,7 +475,14 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     if (wantTag && !wantCommit && !dryRun) {
       const preview = syncVersions(root, targetVersion, { dryRun: true });
       const docPreview = syncDriverDocs(root, { dryRun: true });
-      if (preview.changedFiles.length > 0 || docPreview.changedFiles.length > 0 || flags['sync-drivers']) {
+      const intPreview = syncIntegrations(root, { dryRun: true });
+      if (
+        preview.changedFiles.length > 0 ||
+        docPreview.changedFiles.length > 0 ||
+        intPreview.changedFiles.length > 0 ||
+        intPreview.removedFiles.length > 0 ||
+        flags['sync-drivers']
+      ) {
         console.error('✗ 检测到版本或驱动文件将发生变更，不能在不传 --commit 的情况下单独使用 --tag（否则标签会打在旧版本提交上）。请同时传 --commit，或先提交版本变更后再打标签。');
         process.exit(1);
       }
@@ -476,8 +512,9 @@ async function main(argv = process.argv.slice(2), root = DEFAULT_ROOT) {
     }
 
     const docSync = syncDriverDocs(root, { dryRun, rawCatalog: nextCatalog });
+    const intSync = syncIntegrations(root, { dryRun });
     const syncRes = syncVersions(root, targetVersion, { dryRun });
-    const allChangedFiles = [...new Set([...driverChangedFiles, ...docSync.changedFiles, ...syncRes.changedFiles])];
+    const allChangedFiles = [...new Set([...driverChangedFiles, ...docSync.changedFiles, ...intSync.changedFiles, ...syncRes.changedFiles])];
     console.log(
       `${dryRun ? '[dry-run] ' : ''}Version sync: ${syncRes.fromVersion} -> ${syncRes.toVersion} (${allChangedFiles.length} files)`,
     );

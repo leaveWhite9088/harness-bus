@@ -1,4 +1,4 @@
-name: Publish to npm & Sync DSH Plugin
+name: Publish to npm & Sync Ecosystem Plugins
 
 on:
   release:
@@ -16,7 +16,6 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   publish:
@@ -24,6 +23,13 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      tag_name: ${{ steps.version.outputs.tag_name }}
+      tag_ver: ${{ steps.version.outputs.tag_ver }}
+      already_published: ${{ steps.registry.outputs.already_published }}
     env:
       TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || (startsWith(inputs.tag, 'v') && inputs.tag || format('v{0}', inputs.tag)) }}
     steps:
@@ -57,7 +63,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
-      - name: Verify tag matches repository versions
+      - name: Verify tag matches repository versions and integrations
         id: version
         run: |
           TAG_VER="${TARGET_TAG#v}"
@@ -68,7 +74,7 @@ jobs:
           echo "tag_name=$TARGET_TAG" >> "$GITHUB_OUTPUT"
           echo "tag_ver=$TAG_VER" >> "$GITHUB_OUTPUT"
 
-      - name: Check whether version is already published on npm
+      - name: Check whether main package is already published on npm
         id: registry
         env:
           TAG_VER: ${{ steps.version.outputs.tag_ver }}
@@ -79,7 +85,7 @@ jobs:
           const pkg = process.env.PKG_NAME;
           const ver = process.env.TAG_VER;
           const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
-          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json' } });
+          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
           let already = false;
           if (res.status === 200) {
             const data = await res.json();
@@ -92,7 +98,7 @@ jobs:
             const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
             console.log(msg);
             if (process.env.GITHUB_STEP_SUMMARY) {
-              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### npm Publish Skipped (Idempotent)\n\n${msg}\n\n`);
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Main Package Skipped (Idempotent)\n\n${msg}\n\n`);
             }
           } else {
             console.log(`${pkg}@${ver} is not yet published on npm; proceeding.`);
@@ -127,13 +133,199 @@ jobs:
         if: steps.registry.outputs.already_published != 'true'
         run: npm publish ./dist-pkg --provenance --access public --registry=https://registry.npmjs.org
 
+      - name: Wait for @leavewhite9088/harness-bus propagation on npm
+        if: steps.registry.outputs.already_published != 'true'
+        env:
+          TAG_VER: ${{ steps.version.outputs.tag_ver }}
+          PKG_NAME: '@leavewhite9088/harness-bus'
+        run: |
+          node --input-type=module - <<'EOF'
+          const pkg = process.env.PKG_NAME;
+          const ver = process.env.TAG_VER;
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
+          for (let attempt = 1; attempt <= 18; attempt += 1) {
+            const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
+            if (res.status === 200) {
+              const data = await res.json();
+              if (data?.versions && Object.prototype.hasOwnProperty.call(data.versions, ver)) {
+                console.log(`${pkg}@${ver} is visible on npm abbreviated packument (attempt ${attempt}).`);
+                process.exit(0);
+              }
+            }
+            if (attempt < 18) await new Promise((r) => setTimeout(r, 5000));
+          }
+          console.warn(`Warning: ${pkg}@${ver} did not appear in abbreviated packument after 90s; proceeding with downstream steps.`);
+          EOF
+
+  publish-pi:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      TAG_VER: ${{ needs.publish.outputs.tag_ver }}
+      PKG_DIR: integrations/pi
+      PKG_NAME: '@leavewhite9088/pi-harness-bus'
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG_NAME }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Verify Pi integration package version and synced skills
+        run: |
+          node scripts/sync-integrations.mjs --check
+          node -e "const p = require('./${PKG_DIR}/package.json'); if (p.name !== process.env.PKG_NAME || p.version !== process.env.TAG_VER || p.dependencies?.['@leavewhite9088/harness-bus'] !== process.env.TAG_VER) throw new Error('Version mismatch in ' + process.env.PKG_DIR);"
+
+      - name: Check whether @leavewhite9088/pi-harness-bus is already published on npm
+        id: registry
+        run: |
+          node --input-type=module - <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          const pkg = process.env.PKG_NAME;
+          const ver = process.env.TAG_VER;
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
+          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
+          let already = false;
+          if (res.status === 200) {
+            const data = await res.json();
+            already = Boolean(data?.versions && Object.prototype.hasOwnProperty.call(data.versions, ver));
+          } else if (res.status !== 404) {
+            throw new Error(`Unexpected npm registry status ${res.status} when checking ${pkg}@${ver}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `already_published=${already}\n`);
+          if (already) {
+            const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
+            console.log(msg);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Pi Adapter Skipped (Idempotent)\n\n${msg}\n\n`);
+            }
+          }
+          EOF
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
+        run: npm install -g npm@latest
+
+      - name: Publish @leavewhite9088/pi-harness-bus via Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
+        run: |
+          if ! npm publish "./${PKG_DIR}" --provenance --access public --registry=https://registry.npmjs.org; then
+            {
+              echo "### Pi Adapter Publish Failed"
+              echo ""
+              echo "If \`${PKG_NAME}\` has not been configured for npm OIDC Trusted Publishing yet, bind it on npmjs.com:"
+              echo "- Package: \`${PKG_NAME}\`"
+              echo "- Repository: \`${{ github.repository }}\`"
+              echo "- Workflow filename: \`publish.yml\`"
+              echo "- Allowed actions: check \`Allow npm publish\`"
+              echo ""
+              echo "Then re-run this workflow via \`workflow_dispatch\` with tag \`${TAG_NAME}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "### Pi Adapter Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`${PKG_NAME}@${TAG_VER}\` with provenance." >> "$GITHUB_STEP_SUMMARY"
+
+  publish-opencode:
+    needs: [publish, publish-pi]
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      TAG_VER: ${{ needs.publish.outputs.tag_ver }}
+      PKG_DIR: integrations/opencode
+      PKG_NAME: '@leavewhite9088/opencode-harness-bus'
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG_NAME }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Verify OpenCode integration package version and synced skills
+        run: |
+          node scripts/sync-integrations.mjs --check
+          node -e "const p = require('./${PKG_DIR}/package.json'); if (p.name !== process.env.PKG_NAME || p.version !== process.env.TAG_VER || p.dependencies?.['@leavewhite9088/harness-bus'] !== process.env.TAG_VER) throw new Error('Version mismatch in ' + process.env.PKG_DIR);"
+
+      - name: Check whether @leavewhite9088/opencode-harness-bus is already published on npm
+        id: registry
+        run: |
+          node --input-type=module - <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          const pkg = process.env.PKG_NAME;
+          const ver = process.env.TAG_VER;
+          const url = `https://registry.npmjs.org/${encodeURIComponent(pkg)}`;
+          const res = await fetch(url, { headers: { accept: 'application/vnd.npm.install-v1+json', 'cache-control': 'no-cache' } });
+          let already = false;
+          if (res.status === 200) {
+            const data = await res.json();
+            already = Boolean(data?.versions && Object.prototype.hasOwnProperty.call(data.versions, ver));
+          } else if (res.status !== 404) {
+            throw new Error(`Unexpected npm registry status ${res.status} when checking ${pkg}@${ver}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `already_published=${already}\n`);
+          if (already) {
+            const msg = `Skipped npm publish: ${pkg}@${ver} is already published on npm.`;
+            console.log(msg);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### OpenCode Adapter Skipped (Idempotent)\n\n${msg}\n\n`);
+            }
+          }
+          EOF
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
+        run: npm install -g npm@latest
+
+      - name: Publish @leavewhite9088/opencode-harness-bus via Trusted Publishing
+        if: steps.registry.outputs.already_published != 'true'
+        run: |
+          if ! npm publish "./${PKG_DIR}" --provenance --access public --registry=https://registry.npmjs.org; then
+            {
+              echo "### OpenCode Adapter Publish Failed"
+              echo ""
+              echo "If \`${PKG_NAME}\` has not been configured for npm OIDC Trusted Publishing yet, bind it on npmjs.com:"
+              echo "- Package: \`${PKG_NAME}\`"
+              echo "- Repository: \`${{ github.repository }}\`"
+              echo "- Workflow filename: \`publish.yml\`"
+              echo "- Allowed actions: check \`Allow npm publish\`"
+              echo ""
+              echo "Then re-run this workflow via \`workflow_dispatch\` with tag \`${TAG_NAME}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "### OpenCode Adapter Published" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`${PKG_NAME}@${TAG_VER}\` with provenance." >> "$GITHUB_STEP_SUMMARY"
+
+  sync-dsh-plugin:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
       - name: Sync downstream DSH plugin repository
         env:
           DISPATCH_TOKEN: ${{ secrets.DSH_PLUGIN_DISPATCH_TOKEN }}
           TARGET_REPO: ${{ vars.DSH_PLUGIN_REPO || 'leaveWhite9088/dsh-plugin-harness-bus' }}
-          TAG_NAME: ${{ steps.version.outputs.tag_name }}
-          TAG_VER: ${{ steps.version.outputs.tag_ver }}
-          ALREADY_PUBLISHED: ${{ steps.registry.outputs.already_published }}
+          TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+          TAG_VER: ${{ needs.publish.outputs.tag_ver }}
           SOURCE_REPO: ${{ github.repository }}
           PKG_NAME: '@leavewhite9088/harness-bus'
         run: |
@@ -152,20 +344,6 @@ jobs:
             console.log(msg);
             if (summary) appendFileSync(summary, `### DSH Plugin Sync Skipped\n\n${msg}\n`);
             process.exit(0);
-          }
-
-          // Wait briefly for npm registry propagation when this run just published the package.
-          if (process.env.ALREADY_PUBLISHED !== 'true') {
-            const registryUrl = `https://registry.npmjs.org/${encodeURIComponent(pkg)}/${encodeURIComponent(version)}`;
-            for (let attempt = 1; attempt <= 12; attempt += 1) {
-              const check = await fetch(registryUrl);
-              if (check.status === 200) break;
-              if (attempt === 12) {
-                console.warn(`Warning: ${pkg}@${version} returned HTTP ${check.status} on registry check after waiting; proceeding with dispatch anyway.`);
-                break;
-              }
-              await new Promise((r) => setTimeout(r, 5000));
-            }
           }
 
           const dispatchUrl = `https://api.github.com/repos/${targetRepo}/dispatches`;

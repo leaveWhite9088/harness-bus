@@ -1,0 +1,49 @@
+{
+  "name": "@leavewhite9088/opencode-harness-bus",
+  "version": "0.2.13",
+  "description": "OpenCode plugin for Harness Bus — dispatch local native AI coding CLIs via hbus from OpenCode without switching windows.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "author": "leaveWhite9088",
+  "license": "MIT",
+  "homepage": "https://github.com/leaveWhite9088/harness-bus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leaveWhite9088/harness-bus.git",
+    "directory": "integrations/opencode"
+  },
+  "bugs": {
+    "url": "https://github.com/leaveWhite9088/harness-bus/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "harness-bus",
+    "hbus",
+    "multi-agent",
+    "coding-agent",
+    "ai-coding",
+    "acp"
+  ],
+  "files": [
+    "index.mjs",
+    "runtime.mjs",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@leavewhite9088/harness-bus": "0.2.13"
+  }
+}
