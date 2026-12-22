@@ -1,6 +1,6 @@
 {
   "name": "@leavewhite9088/pi-harness-bus",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Pi package for Harness Bus — dispatch local native AI coding CLIs via hbus from Pi without switching windows.",
   "type": "module",
   "author": "leaveWhite9088",
@@ -37,7 +37,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@leavewhite9088/harness-bus": "0.2.13"
+    "@leavewhite9088/harness-bus": "0.2.14"
   },
   "pi": {
     "extensions": [
