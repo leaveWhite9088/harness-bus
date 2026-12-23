@@ -440,6 +440,7 @@ try {
     relSrc.includes('if (wantTag && !wantCommit && !dryRun)') &&
       relSrc.includes("gitText(root, ['show', 'HEAD:package.json']") &&
       ciSrc.includes('ubuntu-latest') &&
+      ciSrc.includes('macos-26-intel') &&
       ciSrc.includes('macos-latest') &&
       ciSrc.includes('windows-latest') &&
       ciSrc.includes('npm run release:build') &&

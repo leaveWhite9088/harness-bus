@@ -11,6 +11,13 @@ on:
         description: 'Include macOS cross-platform gate'
         type: boolean
         default: true
+      macos_runner:
+        description: 'macOS runner image'
+        type: choice
+        default: 'macos-26-intel'
+        options:
+          - macos-26-intel
+          - macos-latest
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -37,6 +44,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RUN_MACOS: ${{ inputs.run_macos }}
+          INPUT_MACOS_RUNNER: ${{ inputs.macos_runner }}
           PR_HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'run-macos') }}
         run: |
           code="true"
@@ -57,8 +65,13 @@ jobs:
             fi
           fi
 
+          case "$INPUT_MACOS_RUNNER" in
+            macos-latest|macos-26-intel) macos_runner="$INPUT_MACOS_RUNNER" ;;
+            *) macos_runner="macos-26-intel" ;;
+          esac
+
           if [ "$EVENT_NAME" = "push" ] || [ "$PR_HAS_MACOS_LABEL" = "true" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_RUN_MACOS" != "false" ]; }; then
-            cross_os='["windows-latest","macos-latest"]'
+            cross_os="[\"windows-latest\",\"${macos_runner}\"]"
           else
             cross_os='["windows-latest"]'
           fi
