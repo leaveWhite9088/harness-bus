@@ -2,7 +2,7 @@ import '../lib/isolate.mjs';
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getDriver } from '@harness-bus/drivers';
+import { driverTypes, getDriver } from '@harness-bus/drivers';
 import { buildInitOnboarding } from '../../cli/lifecycle.mjs';
 import { parseJson, runHbus, withTmp, writeBinWrapper } from '../lib/helpers.mjs';
 import { check } from '../lib/scheduler.mjs';
@@ -341,7 +341,6 @@ srv.listen(0, '127.0.0.1', () => {
       });
     });
 
-  const allTypes = ['mcode', 'dsh', 'opencode', 'claude', 'codex', 'pi', 'kimi', 'agy', 'qoder', 'grok', 'stepcode', 'doubao', 'codebuddy', 'zcode'];
   const mkStaleDir = (name) => {
     const dir = join(home, `stale-${name}`);
     mkdirSync(dir, { recursive: true });
@@ -349,7 +348,7 @@ srv.listen(0, '127.0.0.1', () => {
   };
 
   const busyDataDir = mkStaleDir('busy');
-  const busyMock = await spawnStaleMock({ version: '0.1.0', types: allTypes, busy: true, failOrphans: true });
+  const busyMock = await spawnStaleMock({ version: '0.1.0', types: driverTypes, busy: true, failOrphans: true });
   try {
     const busyEnv = { ...env, AGENTD_PORT: String(busyMock.port), AGENTD_PIPE: '' };
     const staleDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: busyDataDir, env: busyEnv }).stdout);
@@ -371,7 +370,7 @@ srv.listen(0, '127.0.0.1', () => {
   }
 
   const loginDataDir = mkStaleDir('login');
-  const loginMock = await spawnStaleMock({ types: allTypes, loginWaiting: true });
+  const loginMock = await spawnStaleMock({ types: driverTypes, loginWaiting: true });
   try {
     const loginEnv = { ...env, AGENTD_PORT: String(loginMock.port), AGENTD_PIPE: '' };
     const loginInit = parseJson(runHbus(['init', '--targets', 'shared', '--json'], { dataDir: loginDataDir, env: loginEnv }).stdout);
@@ -386,7 +385,7 @@ srv.listen(0, '127.0.0.1', () => {
   }
 
   const newerDataDir = mkStaleDir('newer');
-  const newerMock = await spawnStaleMock({ version: '9.9.9', types: allTypes });
+  const newerMock = await spawnStaleMock({ version: '9.9.9', types: driverTypes });
   try {
     const newerEnv = { ...env, AGENTD_PORT: String(newerMock.port), AGENTD_PIPE: '' };
     const newerDoc = parseJson(runHbus(['doctor', '--json'], { dataDir: newerDataDir, env: newerEnv }).stdout);
@@ -406,7 +405,7 @@ srv.listen(0, '127.0.0.1', () => {
   }
 
   const refreshDataDir = mkStaleDir('refresh');
-  const missingDriverMock = await spawnStaleMock({ version: currentVersion, types: allTypes.filter((t) => t !== 'doubao') });
+  const missingDriverMock = await spawnStaleMock({ version: currentVersion, types: driverTypes.filter((t) => t !== 'doubao') });
   const refreshEnv = { ...env, AGENTD_PORT: String(missingDriverMock.port), AGENTD_PIPE: '' };
   try {
     const refreshRes = runHbus(['init', '--targets', 'shared', '--json'], { dataDir: refreshDataDir, env: refreshEnv });

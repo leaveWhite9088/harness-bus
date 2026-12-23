@@ -42,6 +42,7 @@ const BUNDLE_RUNTIME_FILES = [
   'packages/backend/src/server.mjs',
   'packages/backend/src/daemon.mjs',
   'packages/drivers/index.mjs',
+  'packages/drivers/omicos/acp-adapter.mjs',
   'packages/preflight/src/index.mjs',
   'packages/agentd/pi-adapter/acp-adapter.mjs',
   'packages/agentd/scripts/restart-daemon.mjs',

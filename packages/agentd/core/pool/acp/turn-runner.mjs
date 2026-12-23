@@ -138,7 +138,7 @@ async function promptTurn(client, promptText, timeoutMs, run = client.run, { too
       if (!wasPrimed && sidBefore && progressAfter === progressBefore) {
         client.rulesChannel?.unprime(sidBefore);
       }
-      if (run?.cancelRequested || client._disposed || client._hardStopping) throw err;
+      if (client.spec.driver?.capabilities?.replayPrompt === false || run?.cancelRequested || client._disposed || client._hardStopping) throw err;
       if (!client.child || err.forced || err.kind === 'timeout' || !BUSY_CONFLICT_RE.test(err.message)) throw err;
       if (attempt === 3) {
         const sid = client.sessionId ?? run?.sessionId;
@@ -186,7 +186,7 @@ async function promptWithRecovery(client, run, promptText, { timeoutMs, toolLimi
       const stallRetries = run.stallRetries ?? 0;
       const hadProgress = (run.toolCalls ?? 0) > 0 || run.text.length > 0 || run.thoughtChars > 0;
       const diedMidStream = !client.child && /\bACP exited\b/i.test(err.message) && hadProgress;
-      const baseEligible = !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap && !err.recoveryTimeout;
+      const baseEligible = client.spec.driver?.capabilities?.replayPrompt !== false && !isAborted() && !err.stopped && !err.stuckTool && !err.hardCap && !err.recoveryTimeout;
       const upstreamStall = err.upstreamStall || (!err.forced && err.kind === 'timeout' && (run.upstreamRetries ?? 0) > 0);
       const upstreamStallRecover = baseEligible && upstreamStall && retries < MAX_NET_RETRIES;
       const silentMidTurnRecover =
@@ -290,7 +290,7 @@ async function sendTurn(client, run, text, { timeoutMs, toolLimitMs = null, hard
   }
 
   // Skip auto-nudge for slash commands (e.g. /compact legitimately ends without text).
-  const nudgeable = !isCompactCommand(client.type, text) && !String(text).trim().startsWith('/');
+  const nudgeable = client.spec.driver?.capabilities?.replayPrompt !== false && !isCompactCommand(client.type, text) && !String(text).trim().startsWith('/');
   let hadOpenTools = false;
   let openToolDetail = '';
   let detachedTurn = null;

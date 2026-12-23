@@ -24,7 +24,7 @@
   A model's own native harness always knows it best — zero copy-pasting, zero wrapper compromises.
 </p>
 
-<h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-clis"><ins>Supported CLIs</ins></a> &nbsp;·&nbsp; <a href="#key-features"><ins>Key Features →</ins></a></h3>
+<h3 align="center"><a href="#get-started-in-60-seconds"><ins>Get Started</ins></a> &nbsp;·&nbsp; <a href="#supported-native-tools"><ins>Supported Tools</ins></a> &nbsp;·&nbsp; <a href="#key-features"><ins>Key Features →</ins></a></h3>
 
 https://github.com/user-attachments/assets/841b945c-b99e-43e2-9966-5bd4484d0b5c
 
@@ -87,11 +87,12 @@ Watch every active thread at a glance, expand full reasoning traces and tool cal
 
 ---
 
-## Supported Native CLIs
+## Supported Native Tools
 
+<a id="supported-native-clis"></a>
 <a id="supported-clis"></a>
 
-Connected natively via a zero-internal-dependency, pluggable driver layer — independently maintained per vendor and continuously expanding (badges show recommended versions; the latest real-machine check for each CLI is recorded under `verified` in `packages/catalog/clis.json`):
+Pluggable drivers connect to native CLIs and local services. CLI badges show recommended versions. See `verified` in `packages/catalog/clis.json` for real-machine checks.
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
@@ -109,6 +110,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/zcode-dark.svg" /><img src="assets/badges/zcode-light.svg" height="31" alt="ZCode v0.118.4" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/omicos-dark.svg" /><img src="assets/badges/omicos-light.svg" height="31" alt="OmicOS read-only" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
 </p>
 
@@ -117,12 +119,18 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 
 <a id="cli-matrix"></a>
 
+**[OmicOS](https://omicos.cn/) (local, read-only)** is a closed-source AI research application for omics and translational research teams. It helps researchers review literature, analyze data, and check conclusions against evidence. Harness Bus provides the connector only and does not include or redistribute OmicOS.
+
+Set both `HBUS_OMICOS_URL=http://127.0.0.1:<port>` and `HBUS_OMICOS_PROCESS_ID=<process_id>` in the environment that starts the Harness Bus daemon. Use the `process_id` from the intended instance’s `/api/process/info`. Then try `hbus run --cli omicos --role reviewer "Compare the report with the analysis scripts and flag unsupported claims"`.
+
+Harness Bus connects only to that running instance. It does not scan ports, install or start OmicOS, or copy skills to it. Tasks are text-only. The `read_only` permission restricts workspace writes; a task still creates or resumes an OmicOS conversation and calls the service’s configured model. Third-party providers, `--model`, `--effort` and `/compact` are not supported.
+
 <details>
-<summary><strong>Recommended CLI versions, install commands &amp; login reference</strong></summary>
+<summary><strong>Tool setup, recommended versions &amp; login reference</strong></summary>
 
 <br />
 
-> Once installed, run `hbus doctor` anytime to compare your local CLI versions against the recommended versions; the latest real-machine check for each tool is recorded under `verified` in `packages/catalog/clis.json`.
+> Once installed, run `hbus doctor` anytime to compare your local CLI versions against the recommended versions; the latest real-machine check for each CLI is recorded under `verified` in `packages/catalog/clis.json`.
 
 <!-- BEGIN:CLI_MATRIX -->
 | CLI | Tool | Recommended Version | Recommended Install | Login |
@@ -141,6 +149,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 | `zcode` | ZCode | `0.118.4` | `npm install -g zcode-acp-server@0.118.4` (requires local ZCode app/CLI (or `ZCODE_BIN`) + `zcode-acp-server`) | `zcode-acp setup` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
+| `omicos` | OmicOS | - | Read-only connection to a running local service; set both `HBUS_OMICOS_URL` and `HBUS_OMICOS_PROCESS_ID` | - |
 <!-- END:CLI_MATRIX -->
 
 </details>

@@ -9,6 +9,7 @@ import { useCatalog, useProviderName, useSelectedThread } from '@/hooks/queries'
 import { useActivity } from '@/hooks/useActivity';
 import { api, enc } from '@/lib/api';
 import {
+  cliOption,
   threadDisplayName,
   threadEffort,
   threadHasCustomTitle,
@@ -31,9 +32,10 @@ import { IsolationDialog } from './IsolationDialog';
 export function ChatHeader() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { thread, threads } = useSelectedThread();
-  const { data: catalog } = useCatalog(thread?.type);
-  const providerName = useProviderName();
+  const { thread, threads, clis } = useSelectedThread();
+  const { service, modelType } = cliOption(thread?.type ?? '', clis);
+  const { data: catalog } = useCatalog(modelType);
+  const providerName = useProviderName(!service);
   const drawer = useUi((s) => s.drawer);
   const setDrawer = useUi((s) => s.setDrawer);
   const [startingKey, setStartingKey] = useState<string | null>(null);
@@ -62,8 +64,8 @@ export function ChatHeader() {
   const starting = startingKey === thread.key;
   const recovering = recoveringKey === thread.key;
 
-  const llm = threadLlm(thread, catalog, providerName);
-  const effort = threadEffort(thread);
+  const llm = service ? { text: '只读 Core', faint: false } : threadLlm(thread, catalog, providerName);
+  const effort = service ? null : threadEffort(thread);
   const waitingCount = thread.waiting ?? 0;
 
   const retryInfo = thread.busy ? (live?.upstreamRetry ?? thread.activity?.upstreamRetry ?? null) : null;
@@ -90,9 +92,7 @@ export function ChatHeader() {
             ? '上次任务因服务重启中断，请检查文件状态'
             : thread.lastError
               ? `启动失败：${thread.lastError.split('\n', 1)[0].slice(0, 80)}`
-              : thread.alive
-                ? '待命'
-                : '未启动，发消息时自动拉起';
+              : service?.state ?? (thread.alive ? '待命' : '未启动，发消息时自动拉起');
 
   const runAction = async (fn: () => Promise<void>, setPending: (updater: (cur: string | null) => string | null) => void) => {
     const key = thread.key;
@@ -417,7 +417,7 @@ export function ChatHeader() {
           <ContextRing c={thread.context} />
           <span
             className={cn('inline-flex max-w-[340px] min-w-0 items-center max-[620px]:max-w-[220px] gap-1.5 text-[12.5px]', stateTone)}
-            title={retryInfo?.message ?? thread.lastError ?? state}
+            title={retryInfo?.message ?? thread.lastError ?? service?.detail ?? state}
           >
             {creating || starting ? <Spinner /> : null}
             <span className="min-w-0 truncate">{starting ? '正在启动…' : state}</span>

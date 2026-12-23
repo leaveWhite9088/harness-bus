@@ -25,13 +25,8 @@ export function useSelectedThread() {
     }
   }, [data, found, sel, select]);
 
-  return { thread: found, sel: found?.key ?? sel, threads: data?.threads ?? [] };
+  return { thread: found, sel: found?.key ?? sel, threads: data?.threads ?? [], types: data?.types ?? [], clis: data?.clis };
 }
-
-export const useCliTypes = () => {
-  const { data } = useThreadsQuery();
-  return data?.types ?? [];
-};
 
 export const useCatalog = (type: string | undefined) =>
   useQuery({
@@ -74,8 +69,8 @@ export const useProviders = (enabled = true) =>
     enabled,
   });
 
-export function useProviderName() {
-  const list = useProviders().data?.providers ?? [];
+export function useProviderName(enabled = true) {
+  const list = useProviders(enabled).data?.providers ?? [];
   return (id: string) => list.find((p) => p.id === id)?.name ?? id;
 }
 

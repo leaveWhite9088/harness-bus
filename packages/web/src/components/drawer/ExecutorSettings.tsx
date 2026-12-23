@@ -6,15 +6,15 @@ import { Select } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
 import {
   useCatalog,
-  useCliTypes,
   useModelEffort,
   useProviders,
   useRefreshCatalog,
   useRoles,
+  useThreadsQuery,
 } from '@/hooks/queries';
 import { useDraft } from '@/hooks/useDraft';
 import { api, enc } from '@/lib/api';
-import { effortOptions, modelLabel, modelName, threadDisplayName, threadIdLabel } from '@/lib/format';
+import { cliOption, effortOptions, modelLabel, modelName, threadDisplayName, threadIdLabel } from '@/lib/format';
 import type { ThreadItem } from '@/lib/types';
 import { useUi } from '@/store';
 import { RuntimeFields } from './RuntimeFields';
@@ -24,9 +24,9 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   const confirm = useConfirm();
   const { select, setDrawer, reloadConversation, setCreatingSession } = useUi.getState();
   const resetting = useUi((s) => Boolean(s.creatingSession[t.key]));
-  const types = useCliTypes();
+  const { data } = useThreadsQuery();
+  const types = data?.types ?? [];
   const { data: roles = [] } = useRoles(t.cwd);
-  const providers = useProviders().data?.providers ?? [];
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -59,7 +59,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     }
   };
 
-  const { data: threadCatalog } = useCatalog(t.type);
+  const { data: threadCatalog } = useCatalog(cliOption(t.type, data?.clis).modelType);
   const rawSavedModel = t.preferModel ?? '';
   const savedModel = rawSavedModel && rawSavedModel === threadCatalog?.default ? '' : rawSavedModel;
 
@@ -73,7 +73,8 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
   };
   const draft = useDraft(`draft:thread:${t.key}`, savedBase);
   const v = draft.values;
-  const activeType = v.type || t.type;
+  const { service, modelType: activeType } = cliOption(v.type || t.type, data?.clis);
+  const providers = useProviders(!service).data?.providers ?? [];
   const { data: catalog, isFetching: modelsFetching } = useCatalog(activeType);
   const { refresh: refreshModels, refreshing: modelsRefreshing } = useRefreshCatalog(activeType);
   const current = v.type === t.type ? savedModel : '';
@@ -115,14 +116,16 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
     const patch: Record<string, unknown> = {};
     if (v.type !== t.type) patch.type = v.type;
     if (v.role !== savedBase.role) patch.role = v.role || null;
-    if (v.model !== current) patch.model = v.model || null;
-    if (v.effort !== savedBase.effort) patch.effort = v.effort || null;
-    if (v.provider !== savedBase.provider || (v.provider && v.providerModel !== savedBase.providerModel)) {
-      patch.provider = v.provider ? { id: v.provider, model: v.providerModel || providers.find((p) => p.id === v.provider)?.models[0] } : null;
-      if (!v.provider) patch.native = true;
-    } else if (!v.provider && (t.providerDetached || patch.model !== undefined || patch.type !== undefined)) {
-      patch.provider = null;
-      patch.native = true;
+    if (!service) {
+      if (v.model !== current) patch.model = v.model || null;
+      if (v.effort !== savedBase.effort) patch.effort = v.effort || null;
+      if (v.provider !== savedBase.provider || (v.provider && v.providerModel !== savedBase.providerModel)) {
+        patch.provider = v.provider ? { id: v.provider, model: v.providerModel || providers.find((p) => p.id === v.provider)?.models[0] } : null;
+        if (!v.provider) patch.native = true;
+      } else if (!v.provider && (t.providerDetached || patch.model !== undefined || patch.type !== undefined)) {
+        patch.provider = null;
+        patch.native = true;
+      }
     }
     if (Object.keys(patch).length === 0) return;
     setSaving(true);
@@ -277,7 +280,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
       </form>
 
       <form onSubmit={(e) => void submit(e)} className="grid gap-2">
-        {t.providerDetached ? (
+        {t.providerDetached && !service ? (
           <div className="notice-warn rounded-md px-2.5 py-2 text-[12px] leading-relaxed">
             原渠道「{t.providerDetached.providerId}」已移除或不再支持当前 CLI，请重新选择供应商和模型，或保持“自带登录”并点击下方按钮确认启用。
           </div>
@@ -302,7 +305,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
                 ...(keepProv ? {} : { provider: '', providerModel: '' }),
               });
             }}
-            options={(types.length ? types : [t.type]).map((cli) => ({ value: cli, label: cli }))}
+            options={(types.length ? types : [t.type]).map((type) => cliOption(type, data?.clis))}
           />
         </Field>
         <Field label="角色">
@@ -313,7 +316,14 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
             options={roleOptions}
           />
         </Field>
-        <RuntimeFields
+        {service ? (
+          <Field label="本地服务" className="items-start">
+            <div className="grid min-w-0 gap-1 text-[12px] leading-relaxed">
+              <span>只读 Core · {service.state}{service.version ? ` · ${service.version}` : ''}</span>
+              <span className="break-all text-muted">{service.detail}</span>
+            </div>
+          </Field>
+        ) : <RuntimeFields
           type={v.type}
           providerId={v.provider}
           providerModel={v.providerModel}
@@ -343,7 +353,7 @@ export function ExecutorSettings({ t }: { t: ThreadItem }) {
               void refreshModels();
             },
           }}
-        />
+        />}
         <div className="mt-1 flex items-center justify-end gap-3">
           {draft.dirty ? (
             <Button variant="link" onClick={draft.undo}>

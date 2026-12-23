@@ -1,6 +1,6 @@
 ---
 name: harness-bus
-description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Antigravity、Kimi Code、MiniMax Code、Grok Build、Step Code、Qoder、Doubao、CodeBuddy、ZCode、OpenCode、Pi）协同作业、并行评审、科研论证复核、跨视角调研与持续跟进子代理会话。用户要求跨工具派活、交叉评审、科研复核、查子代理状态或管理本地协作总线时加载本技能。
+description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harness（Claude Code、Codex、DeepSeek、Antigravity、Kimi Code、MiniMax Code、Grok Build、Step Code、Qoder、Doubao、CodeBuddy、ZCode、OpenCode、Pi、OmicOS 本地服务）协同作业、并行评审、科研论证复核、跨视角调研与持续跟进子代理会话。用户要求跨工具派活、交叉评审、科研复核、查子代理状态或管理本地协作总线时加载本技能。
 ---
 
 # Harness Bus（`hbus`）协作指南
@@ -30,9 +30,10 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
    ```bash
    hbus run [-C <目录>] --cli codex --role coder --topic auth --title "实现鉴权校验" [--model <id>] [--effort high] [--provider <id>|--native] [--sync-wait <秒>] [--timeout <秒>] "实现鉴权校验并跑通单测"
    ```
+   - **OmicOS 本地只读**：仅在用户指定时用 `hbus run --cli omicos --role reviewer "核对已有分析结果"`。守护进程须同时设置 `HBUS_OMICOS_URL`（`http://127.0.0.1:端口`）和对应实例的 `HBUS_OMICOS_PROCESS_ID`。不扫描端口、不安装或启动服务，不传 `--model`、`--effort`、`--provider`，不派写入任务。
    - **长任务书首选 `--stdin <<'EOF'`**：多行提示词、含代码块或特殊引号时直接走标准输入，不必先建临时文件再传 `--file`（已有现成文件时再传 `--file <路径>`）。
    - **人话标题与机器标识分离**：派活（无论命名会话还是临时会话，含 `fanout`）顺手带简短中文 `--title "<10字左右目标>"` 供用户在仪表盘一眼看懂，与机器寻址的 `--topic` 彻底分离，绝不影响上下文复用；`--topic` 仍只用于同模块多轮续聊。
-   - **会话分工与压缩**：仅同模块多轮开发/返工、分阶段长任务或需续聊复用上下文时传固定 `--topic <简短语义名>`（禁止顺手拼日期/时间戳造一次性唯一名；每目录滚动保留 **15 个**命名会话）；一次性问答核查、独立只读审查/盲审、单轮对比、批量跑分或模型快评务必省略 `--topic` 走临时会话（避免挤占名额并刷屏侧栏，结束后在 `hbus ps` 与仪表盘默认折叠回收，判定对照见 `references/playbooks.md`）。上下文占用偏高（如超过 75%）且阶段收口时可发 `/compact` 压缩（DeepSeek Harness 靠内置自动压缩，不发 `/compact`）；方向跑偏或换全新任务时，空闲后用 `hbus thread reset <topic>` 或 `--reset` 重置。
+   - **会话分工与压缩**：仅同模块多轮开发/返工、分阶段长任务或需续聊复用上下文时传固定 `--topic <简短语义名>`（禁止顺手拼日期/时间戳造一次性唯一名；每目录滚动保留 **15 个**命名会话）；一次性问答核查、独立只读审查/盲审、单轮对比、批量跑分或模型快评务必省略 `--topic` 走临时会话（避免挤占名额并刷屏侧栏，结束后在 `hbus ps` 与仪表盘默认折叠回收，判定对照见 `references/playbooks.md`）。上下文占用偏高（如超过 75%）且阶段收口时可发 `/compact` 压缩（DeepSeek Harness 靠内置自动压缩，OmicOS 不支持 `/compact`）；方向跑偏或换全新任务时，空闲后用 `hbus thread reset <topic>` 或 `--reset` 重置。
    - **自然语言定根与省参技巧**：当用户口头指定某个子目录作为本次项目根目录时，统一使用短参数 `-C <该目录>`（等价 `--cwd`），或提前设置环境变量 `HBUS_CWD=<该目录>` 避免每条命令重复传长路径；只传 `jobId` 的 `wait` / `tail` / `cancel` 无需传目录参数。
    - **同步等待上限 vs 后台静默超时**：`hbus run` 默认**硬同步等待 90 秒**（可用 `--sync-wait <秒>` 或 `--wait <秒>` 覆盖，设 `0` 或 `--async` 立即转后台；超时**不会取消任务**，仅返回 `jobId` 交回主控）；`--timeout <秒>` 控制的是**后台任务单步静默超时**（默认 8 分钟，高推理档 10 分钟）。
 3. **多路并行扇出（交叉评审 / 赛马对照）**
@@ -83,7 +84,7 @@ description: 通过统一命令行 hbus 调度本机多款原生 AI 编程 Harne
 - `hbus ps`（默认折叠已结束临时会话，加 `--all` 看全部，加 `--full` 不截断长主题名，加 `--watch` 实时刷新）：查看活跃任务与命名会话的模型、强度、阶段（含 `reconnecting` 上游重连与 `reconfig` 渠道待重选）及静默时长；
 - `hbus ui`：拉起本地仪表盘（左树全展开、人工接管会话、可视化配置第三方渠道与角色）；
 <!-- BEGIN:SKILL_OPS_SUMMARY -->
-- `hbus init`（自动体检 14 款原生 CLI 并向本机已存在的 **15 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 14 款工具本机版本、推荐版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`doubao`/`grok`/`kimi`/`mcode`/`opencode`/`qoder` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
+- `hbus init`（自动体检 14 款原生 CLI 并向本机已存在的 **15 类客户端及共享技能目录**分发技能）/ `hbus thread recover <topic|key>` / `hbus doctor [--probe [cli]] [--json]`（查看 15 款工具接入信息及原生 CLI 的版本、精确安装命令与必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ `hbus auth [cli...]`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 `hbus auth login|status|wait|cancel <cli>`（仅在用户明确要求时，对 `codex`/`doubao`/`grok`/`kimi`/`mcode`/`opencode`/`qoder` 发起设备码交接并两步收口，详见 `references/playbooks.md`）/ `hbus logs [-n <N>]`（守护进程未启动时也可离线直读本地 `agentd.log` 末尾而不拉起进程）/ `hbus restart` / `hbus stop` / `hbus uninstall [--force]`（默认保留已修改的 `custom.md`）；
 <!-- END:SKILL_OPS_SUMMARY -->
 - **第三方渠道与角色管理（进程级无痕隔离，绝不改宿主全局配置）**：`hbus provider list | show <id> | discover | add | update <id> | test <id> | remove <id>` 与 `hbus role list | show <id> | add|save [id] --file <角色.md> | remove <id>`（用户写出角色 `.md` 文件后直接由你执行 `hbus role add --file <路径.md>` 一键导入，自动解析 frontmatter 与标题；运行 `hbus provider --help` / `hbus role --help` 或查阅 `references/playbooks.md`；**严禁在回复中回显任何明文密钥**）；
 - **无痛更新规则**：`hbus` 最多每天在后台静默检查一次新版（离线跳过、绝不阻塞）。若你在命令输出末尾看到“发现新版本”提示，且当前无紧急任务，顺口询问用户是否升级；**经用户同意后**运行 `hbus upgrade`（自动确认无忙碌任务、升级包体、覆盖刷新官方 `SKILL.md` / `references/routing.md` / `references/playbooks.md`，并**保留用户的 `references/custom.md`**、平滑重启守护进程）。

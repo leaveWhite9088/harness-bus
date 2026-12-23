@@ -99,10 +99,15 @@ function replaceRequired(text, re, replacer, desc) {
   return next;
 }
 
+const isService = (c) => c.install?.kind === 'service';
+const isModelOrigin = (c) => !isService(c) && !c.routing?.genericFallback;
+
 function deriveGroups(raw) {
-  const clis = raw.clis ?? [];
+  const all = raw.clis ?? [];
+  const services = all.filter(isService);
+  const clis = all.filter((c) => !isService(c));
   const npmClis = clis.filter((c) => (c.packages?.length ?? 0) > 0);
-  const binaryClis = clis.filter((c) => (c.packages?.length ?? 0) === 0);
+  const binaryClis = clis.filter((c) => (c.binaries?.length ?? 0) > 0);
   const providerClis = clis.filter((c) => Boolean(c.provider));
   const nativeOnlyClis = clis.filter((c) => !c.provider);
   const anthropicOnly = [];
@@ -116,13 +121,15 @@ function deriveGroups(raw) {
   }
   const deviceSupported = clis.filter((c) => Boolean(c.auth?.deviceLogin)).map((c) => c.type).sort();
   const deviceUnsupported = clis.filter((c) => !c.auth?.deviceLogin).map((c) => c.type).sort();
-  const noCompact = clis.filter((c) => !c.capabilities?.compact);
+  const noCompact = all.filter((c) => !c.capabilities?.compact);
   const fallbackClis = orderedClis(raw, 'showcaseOrder', (c) => Boolean(c.routing?.genericFallback));
   const bypassEnvKeys = [...new Set(clis.flatMap((c) => (c.platformDepsBypass ?? []).flatMap((b) => b.envKeys ?? [])))];
   const binaryEnvKeys = binaryClis.flatMap((c) => (c.binaries ?? []).map((b) => binaryEnvName(b.name)));
   const skillOrder = Array.isArray(raw.skillTargetOrder) ? raw.skillTargetOrder : ['shared', ...clis.map((c) => c.type)];
   return {
-    total: clis.length,
+    total: all.length,
+    cliTotal: clis.length,
+    services,
     skillTargetTotal: skillOrder.length,
     npmTypes: npmClis.map((c) => c.type).sort(),
     binaryTypes: binaryClis.map((c) => c.type).sort(),
@@ -185,18 +192,25 @@ function renderSetupSummaryBullets(raw, g) {
   const bypassList = g.bypassEnvKeys.map((k) => `\`${k}\``).join(' / ');
   const binEnvList = g.binaryEnvKeys.map((k) => `\`${k}\``).join(' / ');
   const skillCliList = skillCliTypes.map((t) => `\`${t}\``).join('、');
+  const serviceNotes = g.services.map((s) => `\`${s.type}\`：${describeCliInstall(s).installHint}。`).join('');
   return [
-    `1. 只读离线体检本机已安装的 **${g.total} 款原生编码工具**（${g.npmTypes.length} 款 npm 分发：${npmList}；${g.binaryTypes.length} 款独立二进制：${binList}；其中 ${g.providerCount} 款支持进程级第三方渠道，${nativeList} 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 ${bypassList} 环境变量，独立二进制亦支持 ${binEnvList} 覆盖；`,
+    `1. 只读离线体检本机已安装的 **${g.cliTotal} 款原生编码工具**（${g.npmTypes.length} 款 npm 分发：${npmList}；${g.binaryTypes.length} 款独立二进制：${binList}；其中 ${g.providerCount} 款支持进程级第三方渠道，${nativeList} 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 ${bypassList} 环境变量，独立二进制亦支持 ${binEnvList} 覆盖。${serviceNotes}`,
     `2. 自动识别本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**（\`~/.agents\` 必装，按需覆盖 ${skillCliList}，并尊重 ${skillEnvGroups.join('、')} 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 \`SKILL.md\`、官方默认选型手册 \`references/routing.md\`、官方实战排障手册 \`references/playbooks.md\`（3 份官方文件每次 \`hbus init\` 或 \`hbus upgrade\` 均自动覆盖刷新），以及供用户自由定制的 \`references/custom.md\`（最高优先级，初始化与升级永不覆盖，除非显式传 \`--reset-custom\`）；`,
   ].join('\n');
+}
+
+function badgeText(spec) {
+  if (isService(spec)) return spec.capabilities?.access === 'read_only' ? 'read-only' : 'service';
+  const { version } = cliHeadlineVersion(spec);
+  if (!version) throw new Error(`CLI "${spec.type}" has no headline version in catalog`);
+  return `v${version}`;
 }
 
 function renderReadmeBadges(raw, g, lang = 'zh') {
   const clis = orderedClis(raw, 'showcaseOrder');
   const items = clis.map((c) => {
     const label = c.badgeLabel || c.label;
-    const { version } = cliHeadlineVersion(c);
-    const alt = xmlEscape(`${label} v${version}`);
+    const alt = xmlEscape(`${label} ${badgeText(c)}`);
     return `<a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/${c.type}-dark.svg" /><img src="assets/badges/${c.type}-light.svg" height="31" alt="${alt}" /></picture></a>`;
   });
   const moreBadge =
@@ -231,7 +245,7 @@ function renderReadmeMatrix(raw, lang = 'zh') {
       ? lang === 'en'
         ? `\`${version}\` (adapter \`${adapterVersion}\`)`
         : `\`${version}\`（适配器 \`${adapterVersion}\`）`
-      : `\`${version}\``;
+      : version ? `\`${version}\`` : '-';
     let installCell;
     if (info.installCommand) {
       const note = lang === 'en' ? c.install?.noteEn : c.install?.noteShort || c.install?.note;
@@ -256,10 +270,9 @@ export function renderBadgeSvg(existingSvg, cliSpec) {
   if (!divMatch) throw new Error(`Badge SVG for "${cliSpec.type}" is missing divider <line x1="..." y1="0">`);
   const div = Number(divMatch[1]);
   const label = xmlEscape(cliSpec.badgeLabel || cliSpec.label || cliSpec.type);
-  const { version } = cliHeadlineVersion(cliSpec);
-  if (!version) throw new Error(`CLI "${cliSpec.type}" has no headline version in catalog`);
-  const verText = xmlEscape(`v${version}`);
-  const rw = Math.round(`v${version}`.length * 6.4 + 17);
+  const text = badgeText(cliSpec);
+  const verText = xmlEscape(text);
+  const rw = Math.round(text.length * 6.4 + 17);
   const w = div + rw;
   const innerW = w - 1;
   const cx = Number.isInteger(div + rw / 2) ? String(div + rw / 2) : (div + rw / 2).toFixed(1);
@@ -271,7 +284,7 @@ export function renderBadgeSvg(existingSvg, cliSpec) {
     () => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="31" viewBox="0 0 ${w} 31" role="img" aria-label="${label} ${verText}">`,
     'root <svg> header',
   );
-  next = replaceRequired(next, /<title>[^<]*<\/title>/, () => `<title>${label} · verified ${verText}</title>`, '<title>');
+  next = replaceRequired(next, /<title>[^<]*<\/title>/, () => `<title>${label} · ${isService(cliSpec) ? '' : 'verified '}${verText}</title>`, '<title>');
   next = replaceRequired(
     next,
     /(<rect x="0\.5" y="(?:0|1)\.5" width=")\d+(" height="29" rx="7\.5")/g,
@@ -306,7 +319,7 @@ export function renderBadgeSvg(existingSvg, cliSpec) {
 }
 
 function renderRoutingOriginsTable(raw, g) {
-  const originClis = orderedClis(raw, 'routingOrder', (c) => !c.routing?.genericFallback);
+  const originClis = orderedClis(raw, 'routingOrder', isModelOrigin);
   const header = ['| 模型家族 | 首选原厂 Harness | 说明 |', '| --- | --- | --- |'];
   const rows = originClis.map(
     (c) => `| ${escapeMdCell(c.routing?.family || c.label)} | \`${c.type}\` | ${escapeMdCell(c.routing?.note || '-')} |`,
@@ -317,7 +330,7 @@ function renderRoutingOriginsTable(raw, g) {
 }
 
 function renderSkillOriginRule(raw, g) {
-  const originClis = orderedClis(raw, 'routingOrder', (c) => !c.routing?.genericFallback);
+  const originClis = orderedClis(raw, 'routingOrder', isModelOrigin);
   const fallbacks = g.fallbackClis.map((c) => `\`${c.type}\``).join(' / ');
   const pairs = originClis.map((c) => `${c.routing?.shortFamily || c.label} → \`${c.type}\``).join('、');
   return `1. **原厂底座优先**：有自家原生 Harness 的模型家族，无论走官方登录还是第三方兼容渠道，一律**优先使用该模型的原厂底座**（${pairs}），以完整保留原装系统提示、思考格式与工具循环；仅当该模型没有原厂底座（如 Qwen 等开放模型），或原厂未安装/未登录/渠道未配置该模型时，才退回到 ${fallbacks} 等通用底座，并在汇报时顺口说明回退原因。`;
@@ -325,11 +338,11 @@ function renderSkillOriginRule(raw, g) {
 
 function renderSkillOpsSummary(g) {
   const devList = g.deviceSupported.map((t) => `\`${t}\``).join('/');
-  return `- \`hbus init\`（自动体检 ${g.total} 款原生 CLI 并向本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**分发技能）/ \`hbus thread recover <topic|key>\` / \`hbus doctor [--probe [cli]] [--json]\`（查看 ${g.total} 款工具本机版本、推荐版本与精确安装命令，含必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ \`hbus auth [cli...]\`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 \`hbus auth login|status|wait|cancel <cli>\`（仅在用户明确要求时，对 ${devList} 发起设备码交接并两步收口，详见 \`references/playbooks.md\`）/ \`hbus logs [-n <N>]\`（守护进程未启动时也可离线直读本地 \`agentd.log\` 末尾而不拉起进程）/ \`hbus restart\` / \`hbus stop\` / \`hbus uninstall [--force]\`（默认保留已修改的 \`custom.md\`）；`;
+  return `- \`hbus init\`（自动体检 ${g.cliTotal} 款原生 CLI 并向本机已存在的 **${g.skillTargetTotal} 类客户端及共享技能目录**分发技能）/ \`hbus thread recover <topic|key>\` / \`hbus doctor [--probe [cli]] [--json]\`（查看 ${g.total} 款工具接入信息及原生 CLI 的版本、精确安装命令与必需适配器；需要帮用户安装或修复某款工具时直接读此输出，勿凭记忆猜测包名）/ \`hbus auth [cli...]\`（探测各 CLI 可用与登录状态；已绑渠道直接可用不催登官方）与 \`hbus auth login|status|wait|cancel <cli>\`（仅在用户明确要求时，对 ${devList} 发起设备码交接并两步收口，详见 \`references/playbooks.md\`）/ \`hbus logs [-n <N>]\`（守护进程未启动时也可离线直读本地 \`agentd.log\` 末尾而不拉起进程）/ \`hbus restart\` / \`hbus stop\` / \`hbus uninstall [--force]\`（默认保留已修改的 \`custom.md\`）；`;
 }
 
 function updateSkillFrontmatter(text, raw) {
-  const labels = orderedClis(raw, 'showcaseOrder').map((c) => c.badgeLabel || c.label).join('、');
+  const labels = orderedClis(raw, 'showcaseOrder').map((c) => isService(c) ? `${c.label} 本地服务` : c.badgeLabel || c.label).join('、');
   const re = /(Harness（)[^）]+(）协同作业)/;
   if (!re.test(text)) return { found: false, content: text };
   return { found: true, content: text.replace(re, (_, a, b) => `${a}${labels}${b}`) };
@@ -391,7 +404,7 @@ function validateCatalogOrderArrays(raw, mismatches) {
     }
   }
   if (Array.isArray(raw.routingOrder)) {
-    const originTypes = (raw.clis ?? []).filter((c) => !c.routing?.genericFallback).map((c) => c.type);
+    const originTypes = (raw.clis ?? []).filter(isModelOrigin).map((c) => c.type);
     const missing = originTypes.filter((t) => !raw.routingOrder.includes(t));
     const unknown = raw.routingOrder.filter((t) => !originTypes.includes(t));
     if (missing.length || unknown.length) {
@@ -440,8 +453,9 @@ function planCatalogDerived(root, raw) {
     for (const m of missingMarkers) {
       mismatches.push({ location: `SETUP_FOR_AI.md (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
     }
-    if (!content.includes(`${groups.total} 款原生 CLI`)) {
-      mismatches.push({ location: 'SETUP_FOR_AI.md (CLI heading count)', expected: `${groups.total} 款原生 CLI`, actual: 'CLI count out of sync' });
+    const headingCount = `${groups.cliTotal} 款原生 CLI${groups.services.length ? ` 与 ${groups.services.length} 个本地服务` : ''}`;
+    if (!content.includes(headingCount)) {
+      mismatches.push({ location: 'SETUP_FOR_AI.md (CLI heading count)', expected: headingCount, actual: 'CLI count out of sync' });
     }
     filePlans.push({ rel: 'SETUP_FOR_AI.md', abs: setupPath, prev, next: content });
   }

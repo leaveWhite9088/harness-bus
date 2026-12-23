@@ -5,9 +5,10 @@ import { callerMeta, parseNumberFlag, resolveCwd, resolvePromptText, splitListAr
 import { authFixHint, formatCliStatusLines, formatDuration, formatFanoutResult, formatIsoTurnLine, formatList, formatModels, formatPs, formatRunResult, formatTail, threadCommandRef } from './format.mjs';
 
 function partitionCliStatus(cliStatus, fallbackTypes = []) {
-  const installedClis = cliStatus ? cliStatus.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
-  const brokenClis = cliStatus ? cliStatus.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
-  const missingClis = cliStatus ? cliStatus.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
+  const tools = cliStatus?.filter((x) => !x.service);
+  const installedClis = tools ? tools.filter((x) => x.installed).map((x) => x.type) : fallbackTypes;
+  const brokenClis = tools ? tools.filter((x) => !x.installed && x.broken).map((x) => x.type) : [];
+  const missingClis = tools ? tools.filter((x) => !x.installed && !x.broken).map((x) => x.type) : [];
   return {
     installedClis,
     ...(brokenClis.length ? { brokenClis } : {}),

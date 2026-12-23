@@ -26,9 +26,13 @@ export function hintsFor(type, env = process.env) {
   return [String(hint.message).replaceAll('{dir}', dir).replaceAll('{file}', file)];
 }
 
-export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}) {
+export function summarize(drivers, detected, env = process.env, probes = null, binaries = {}, health = []) {
   return Object.values(drivers).map((d) => {
     const info = describeDriverInstall(d);
+    if (info.kind === 'service') {
+      const serviceStatus = health.find((r) => r.type === d.type)?.serviceStatus;
+      return { type: d.type, label: d.label, kind: info.kind, status: serviceStatus?.state ?? 'unknown', serviceStatus, packages: [] };
+    }
     const nativeName = d.auth?.status?.optionalBin;
     const nativePkg = d.auth?.status?.pkg;
     const nativeBin = binaries[nativeName]?.dir;
@@ -99,6 +103,11 @@ export function formatReport({ node, roots, rows }) {
   roots.forEach((r, i) => lines.push(`${i === 0 ? 'looked in ' : '          '}${r.label.padEnd(8)} ${r.path}${r.exists === false ? '  (not there)' : ''}`));
   lines.push('');
   for (const row of rows) {
+    if (row.kind === 'service') {
+      const { state = 'unchecked', version, detail } = row.serviceStatus ?? {};
+      lines.push(`${row.type.padEnd(11)} read-only service: ${[state, version, detail].filter(Boolean).join(' · ')}`);
+      continue;
+    }
     lines.push(`${MARK[row.status]} ${row.type.padEnd(9)} ${NOTE[row.status]}`);
     for (const p of row.packages) {
       const at = p.providedBy || (p.version ? `${p.version} (${p.source})` : '-');

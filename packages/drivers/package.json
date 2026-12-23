@@ -9,7 +9,7 @@
     ".": "./index.mjs"
   },
   "scripts": {
-    "test": "node test/drivers-test.mjs"
+    "test": "node test/drivers-test.mjs && node test/omicos-test.mjs"
   },
   "dependencies": {
     "@harness-bus/catalog": "*"

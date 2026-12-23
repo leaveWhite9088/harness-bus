@@ -10,6 +10,7 @@ export function spawnProcess(client) {
 
   const l = client.spec.launch();
   if (l.missing?.length) {
+    if (client.spec.driver?.serviceStatus) throw new Error(`${client.type} 未配置: ${l.missing.join(', ')}。${l.installHint ?? ''}`);
     if (l.brokenHint) {
       throw new Error(`${client.type} is broken: ${l.brokenHint}`);
     }

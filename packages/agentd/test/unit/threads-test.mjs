@@ -232,12 +232,34 @@ await withTmp('hbus-threads-test-', async (tmp) => {
   for (const t of [...listThreads({ cwd: wsLru })]) await removeThread(t.key);
 
   // 18. thread.list exposes live cli availability metadata
-  const listedWithClis = tOps['thread.list']({ cwd: ws1 });
+  const listedWithClis = await tOps['thread.list']({ cwd: ws1 });
+  const service = listedWithClis.clis.find((c) => c.type === 'omicos');
+  check('thread.list distinguishes local service health from CLI installation',
+    service?.service && ['unconfigured', 'offline', 'online'].includes(service.serviceStatus?.state));
   check(
     'thread.list returns clis availability array alongside types',
     Array.isArray(listedWithClis.clis) && listedWithClis.clis.length === listedWithClis.types.length && listedWithClis.clis.every((c) => typeof c.type === 'string' && typeof c.installed === 'boolean' && typeof c.authHint === 'string'),
     JSON.stringify({ clis: listedWithClis.clis?.length, types: listedWithClis.types?.length }),
   );
+
+  const fallback = await withEnv({
+    AGENTD_NODE_MODULES: emptyInstallDir, AGENTD_BIN_PATH: emptyInstallDir, AGENTD_CLIS_FILE: join(tmp, 'missing-clis.json'),
+    HBUS_OMICOS_URL: 'http://127.0.0.1:1', HBUS_OMICOS_PROCESS_ID: 'local-test',
+  }, () => resolveThread({ cwd: ws1, topic: 'missing-tools' }));
+  check('a configured service is never picked as an implicit fallback', fallback.thread.type !== 'omicos');
+  await removeThread(fallback.key);
+
+  const pinned = { cwd: ws1, topic: 'local-service', cli: 'omicos' };
+  check('service rejects per-turn model and effort overrides before thread creation',
+    await rejectsMatch(() => resolveThread({ ...pinned, model: 'test-model' }), /--model/) &&
+    await rejectsMatch(() => resolveThread({ ...pinned, effort: 'high' }), /--effort/) &&
+    !listThreads({ cwd: ws1 }).some((t) => t.topic === pinned.topic));
+  const switched = await resolveThread({ ...pinned, cli: 'codex', model: 'test-model', effort: 'high' });
+  const local = await updateThread(switched.key, { type: 'omicos' });
+  check('switching to a service clears old runtime overrides and blocks new ones',
+    local.type === 'omicos' && !local.preferModel && !local.effort && !local.provider &&
+    await rejectsMatch(() => updateThread(switched.key, { model: 'changed' }), /--model/));
+  await removeThread(switched.key);
 
   // 19-21. sweepIdle concurrency, updateThread atomic validation, default role & role restart
   const wsRace = join(tmp, 'ws-sweep-race');

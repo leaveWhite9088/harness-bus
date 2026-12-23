@@ -107,6 +107,7 @@ export function cliAvailability(install = currentInstall()) {
     return {
       type: t,
       label: driver.label,
+      ...(driver.serviceStatus ? { service: true } : {}),
       installed: missing.length === 0,
       broken: Boolean(broken),
       ...(broken ? { missingPlatformDeps: broken.missingPlatformDeps, brokenHint: broken.hint } : {}),

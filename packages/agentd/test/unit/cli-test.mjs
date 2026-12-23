@@ -734,6 +734,10 @@ try {
     `${listRes.status}: ${listRes.stderr || listRes.stdout.slice(0, 240)}`,
   );
 
+  check('list keeps local services out of installed and missing CLI groups',
+    listJson?.cliStatus?.some((c) => c.type === 'omicos' && c.service && c.serviceStatus) &&
+    !listJson.installedClis.includes('omicos') && !listJson.missingClis.includes('omicos'));
+
   const globalDir = join(process.env.AGENTD_DATA_DIR, 'global');
   mkdirSync(globalDir, { recursive: true });
   writeFileSync(join(globalDir, 'agentd.log'), Array.from({ length: 15 }, (_, i) => `line-${i + 1}`).join('\n') + '\n', 'utf8');
@@ -1079,10 +1083,12 @@ await withTmp('hbus-doc-meta-', (docDir) => {
   const rows = parseJson(docJsonRes.stdout)?.preflight?.rows ?? [];
   const claudeRow = rows.find((r) => r.type === 'claude');
   const grokRow = rows.find((r) => r.type === 'grok');
+  const omicosRow = rows.find((r) => r.type === 'omicos');
   check(
-    'hbus doctor --json exposes driver-derived verified versions and install hints for all 14 CLIs',
-    docJsonRes.status === 0 && rows.length === 14 &&
-      rows.every((r) => typeof r.installHint === 'string' && r.installHint.length > 0 && Array.isArray(r.packages) && r.packages.every((p) => p.wanted)) &&
+    'hbus doctor --json lists 14 installable CLIs and a service without an install command',
+    docJsonRes.status === 0 && rows.length === 15 &&
+      omicosRow?.kind === 'service' && omicosRow.packages.length === 0 && !omicosRow.installCommand &&
+      rows.filter((r) => r.kind !== 'service').every((r) => typeof r.installHint === 'string' && r.installHint.length > 0 && Array.isArray(r.packages) && r.packages.every((p) => p.wanted)) &&
       Boolean(claudeRow?.installCommand?.includes('@agentclientprotocol/claude-agent-acp@') && claudeRow?.installCommand?.includes('@anthropic-ai/claude-code@')) &&
       grokRow?.kind === 'binary' && /GROK_BIN/.test(grokRow?.installHint ?? ''),
     `${docJsonRes.status}: rows=${rows.length} ${docJsonRes.stderr}`,

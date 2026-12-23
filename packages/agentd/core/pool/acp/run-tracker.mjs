@@ -10,6 +10,7 @@ const finished = (status) =>
 
 function isMeaningfulActivity(u) {
   if (!u || typeof u !== 'object') return false;
+  if (u.sessionUpdate === 'session_info_update') return u._meta?.hbus?.modelProgress === true;
   if (u.sessionUpdate === 'agent_message_chunk') return Boolean(u.content?.text);
   if (u.sessionUpdate === 'agent_thought_chunk') return Boolean(u.content?.text);
   if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') return true;

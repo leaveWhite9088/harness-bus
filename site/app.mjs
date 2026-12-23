@@ -86,7 +86,7 @@ const COPY = {
     navQuickstart: 'Get Started',
     mobileMenuOpen: 'Open navigation menu',
     mobileMenuClose: 'Close navigation menu',
-    heroKicker: (n) => `Works inside your existing client · ${n} local native CLIs`,
+    heroKicker: (n) => `Works inside your existing client · ${n} local tools`,
     heroLine1: 'Stay in your favorite client.',
     heroLine2Prefix: 'Summon ',
     heroLine2Mark: 'local native CLIs',
@@ -114,7 +114,7 @@ const COPY = {
     scSub: 'From plain-language director + rigorous coder pairs to unattended benchmark loops and research workflows — let every native harness do what it does best.',
     scClisLabel: 'Lineup',
     scPromptLabel: 'Say this right inside your client',
-    ecoHeading: (n) => `Native support for ${n} leading CLIs, and growing`,
+    ecoHeading: (n) => `Native support for ${n} local tools, and growing`,
     ecoSub: 'Verified across both npm packages and standalone binaries. Most support process-isolated third-party providers alongside official built-in logins.',
     ecoMatrixLink: 'See recommended versions, install commands & login reference on GitHub',
     qsHeading: 'Get started in 60 seconds',
@@ -201,7 +201,7 @@ const COMPARE_DATA = {
         'Locked to one desktop app & specific versions',
         'Hardwired to a single pair; cannot swap hosts or roster',
         'Can call multiple CLIs, but mainly one-shot Q&A',
-        (n) => `Any client can lead; summon ${n} local native CLIs freely with zero client patching`,
+        (n) => `Any client can lead; summon ${n} local tools freely with zero client patching`,
       ],
       [
         'Native Fidelity',
@@ -981,7 +981,7 @@ function renderHeroClientShowcase() {
 function renderComparisonTable() {
   const table = document.getElementById('compare-table');
   const data = COMPARE_DATA[state.lang];
-  const totalClis = state.catalog?.stats?.total ?? 14;
+  const totalClis = state.catalog?.stats?.total ?? 15;
   const lastCol = data.headers.length - 1;
 
   const thead = el(
@@ -1113,28 +1113,29 @@ function renderBadgeWall() {
   document.getElementById('eco-matrix-link').href = matrixHref;
 
   const wall = document.getElementById('badge-wall');
-  const items = clis.map((cli) =>
-    el(
+  const items = clis.map((cli) => {
+    const label = cli.version ? `${cli.label} v${cli.version}` : cli.label;
+    return el(
       'a',
       {
         className: 'badge-item',
         href: matrixHref,
         target: '_blank',
         rel: 'noopener noreferrer',
-        title: `${cli.label} v${cli.version}`,
+        title: label,
       },
       el('img', {
         className: 'show-light',
         src: `./assets/badges/${cli.type}-light.svg`,
-        alt: `${cli.label} v${cli.version}`,
+        alt: label,
       }),
       el('img', {
         className: 'show-dark',
         src: `./assets/badges/${cli.type}-dark.svg`,
-        alt: `${cli.label} v${cli.version}`,
+        alt: label,
       }),
-    ),
-  );
+    );
+  });
 
   const moreLight = state.lang === 'en' ? './assets/badges/more-en-light.svg' : './assets/badges/more-light.svg';
   const moreDark = state.lang === 'en' ? './assets/badges/more-en-dark.svg' : './assets/badges/more-dark.svg';
@@ -1214,7 +1215,7 @@ function applyLanguage(lang) {
   }
 
   const kickerEl = document.getElementById('hero-kicker-text');
-  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 14);
+  if (kickerEl) kickerEl.textContent = t('heroKicker')(state.catalog?.stats?.total ?? 15);
 
   const fanoutVideo = document.getElementById('fanout-video');
   if (fanoutVideo) fanoutVideo.setAttribute('aria-label', t('proof1Alt'));

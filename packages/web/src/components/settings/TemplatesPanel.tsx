@@ -5,9 +5,9 @@ import { useConfirm } from '@/components/ui/confirm';
 import { Button, DialogActions, Empty, Field, IconButton, Input, RetryNotice, Textarea } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/select';
 import { toast } from '@/components/ui/toast';
-import { useCliTypes, useRoles, useSelectedThread } from '@/hooks/queries';
+import { useRoles, useSelectedThread } from '@/hooks/queries';
 import { api, enc } from '@/lib/api';
-import { slug } from '@/lib/format';
+import { cliOption, slug } from '@/lib/format';
 import type { RoleTemplate } from '@/lib/types';
 
 const EMPTY: RoleTemplate = { id: '', name: '', role: '', dir: '.', type: '', model: '', prompt: '' };
@@ -16,10 +16,10 @@ const ROLE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 export function TemplatesPanel() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const { thread } = useSelectedThread();
+  const { thread, types, clis } = useSelectedThread();
   const { data: roles = [], isPending, isError, error, refetch } = useRoles(thread?.cwd);
-  const types = useCliTypes();
   const [edit, setEdit] = useState<{ r: RoleTemplate; isNew: boolean } | null>(null);
+  const service = edit && cliOption(edit.r.type, clis).service;
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<RoleTemplate>) => setEdit((e) => (e ? { ...e, r: { ...e.r, ...patch } } : e));
 
@@ -43,7 +43,7 @@ export function TemplatesPanel() {
     }
     setSaving(true);
     try {
-      await api('PUT', `/api/roles/${enc(id)}`, { ...edit.r, id });
+      await api('PUT', `/api/roles/${enc(id)}`, { ...edit.r, id, model: service ? '' : edit.r.model });
       setEdit(null);
       await qc.invalidateQueries({ queryKey: ['roles'] });
       toast('已保存角色模板');
@@ -66,7 +66,7 @@ export function TemplatesPanel() {
   };
 
   if (edit) {
-    const cliOptions = [{ value: '', label: '不限（按调用指定）' }, ...types.map((t) => ({ value: t, label: t }))];
+    const cliOptions = [{ value: '', label: '不限（按调用指定）' }, ...types.map((t) => cliOption(t, clis))];
     if (edit.r.type && !cliOptions.some((o) => o.value === edit.r.type)) {
       cliOptions.push({ value: edit.r.type, label: edit.r.type });
     }
@@ -90,9 +90,11 @@ export function TemplatesPanel() {
             options={cliOptions}
           />
         </Field>
-        <Field label="推荐模型">
-          <Input placeholder="可选" value={edit.r.model} onChange={(e) => set({ model: e.target.value })} />
-        </Field>
+        {!service ? (
+          <Field label="推荐模型">
+            <Input placeholder="可选" value={edit.r.model} onChange={(e) => set({ model: e.target.value })} />
+          </Field>
+        ) : null}
         <Field label="角色细则" className="items-start">
           <Textarea mono className="h-60 resize-y" placeholder="派活传 --role 时自动注入执行者的行为规范" value={edit.r.prompt} onChange={(e) => set({ prompt: e.target.value })} />
         </Field>

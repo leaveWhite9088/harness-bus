@@ -17,23 +17,32 @@ console.log('\n=== upstream audit & verified probe writeback ===\n');
 
 const tmp = mkdtempSync(join(tmpdir(), 'hbus-audit-test-'));
 try {
-  // 0. Every registered driver has a CLI flag contract
+  const cliTypes = driverTypes.filter((t) => drivers[t].install?.kind !== 'service');
   check(
-    'CLI_FLAG_CONTRACTS covers every registered driver type',
-    driverTypes.every((t) => Array.isArray(CLI_FLAG_CONTRACTS[t]) && CLI_FLAG_CONTRACTS[t].length > 0),
-    JSON.stringify(driverTypes.filter((t) => !CLI_FLAG_CONTRACTS[t]?.length)),
+    'CLI_FLAG_CONTRACTS covers every CLI, not service connections',
+    cliTypes.every((t) => Array.isArray(CLI_FLAG_CONTRACTS[t]) && CLI_FLAG_CONTRACTS[t].length > 0) && !CLI_FLAG_CONTRACTS.omicos,
+    JSON.stringify(cliTypes.filter((t) => !CLI_FLAG_CONTRACTS[t]?.length)),
   );
 
-  // 1. auditProviderConfigs validates process isolation, no secret leak, valid files, and endpoint wiring for all 14 drivers
+  const serviceAudit = await auditUpstream({ types: ['omicos'], online: false, runHandshake: false });
+  const service = serviceAudit.results[0];
+  check(
+    'service driver is not counted as an installed CLI, probed or marked verified in the upstream audit',
+    service?.type === 'omicos' && service.installed === null && service.items.length === 0 &&
+      Object.values(service.checks).every((c) => c.status === 'n/a') && formatAuditReport(serviceAudit).includes('local service'),
+    JSON.stringify(service),
+  );
+
+  // 1. auditProviderConfigs validates process isolation, no secret leak, valid files, and endpoint wiring
   const provResults = Object.values(drivers).map((d) => ({
     type: d.type,
     res: auditProviderConfigs(d, { endpointBase: 'http://127.0.0.1:41234', workRoot: join(tmp, 'prov', d.type) }),
   }));
   const allProvOk = provResults.every(({ type, res }) =>
-    type === 'agy' || type === 'qoder' || type === 'doubao' || type === 'zcode' ? res.status === 'n/a' : res.status === 'ok',
+    ['agy', 'qoder', 'doubao', 'zcode', 'omicos'].includes(type) ? res.status === 'n/a' : res.status === 'ok',
   );
   check(
-    'auditProviderConfigs verifies all 10 provider-capable drivers (process-only, no key leak, valid JSON/TOML/YAML) and marks agy/qoder/doubao/zcode n/a',
+    'auditProviderConfigs verifies all 10 provider-capable drivers and marks native-only clients and services n/a',
     allProvOk,
     JSON.stringify(provResults.filter((x) => x.res.status === 'fail')),
   );

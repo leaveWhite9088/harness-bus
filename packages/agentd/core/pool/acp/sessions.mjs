@@ -248,7 +248,7 @@ export class Sessions {
         await this.attach(this.preferSession, wantCwd, { skipModel });
         return this.sessionId;
       } catch (err) {
-        if (err?.code === 'MODEL_SWITCH_FAILED' || isDeadOrCancelled(this.agent, err)) throw err;
+        if (this.agent.spec.driver?.capabilities?.strictResume || err?.code === 'MODEL_SWITCH_FAILED' || isDeadOrCancelled(this.agent, err)) throw err;
         log(`[${this.agent.name}] could not resume ${this.preferSession}: ${err.message}; starting a new session`);
         this.preferSession = null;
       }

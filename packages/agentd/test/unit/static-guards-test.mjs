@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CLI_TYPES, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
+import { CLI_SPECS, CLI_TYPES, DEFAULT_CLI_ORDER } from '@harness-bus/catalog';
 import { driverTypes } from '@harness-bus/drivers';
 import { checkCatalogDerived } from '../../../../scripts/catalog-sync.mjs';
 import { skillTargets } from '../../cli/skill-install.mjs';
@@ -427,14 +427,15 @@ for (const [label, files, aliasRoot] of [
 }
 
 // ============================================================================
-// 7. Skill distribution targets must cover every driver type
+// 7. Skill distribution targets must match the clients that declare skill support
 // ============================================================================
 {
   const ids = new Set(skillTargets(join(MONO_ROOT, '.hbus-guard-home'), {}).map((t) => t.id));
-  const missing = driverTypes.filter((t) => !ids.has(t));
-  const unknown = [...ids].filter((id) => id !== 'shared' && !driverTypes.includes(id));
+  const expected = ['shared', ...CLI_SPECS.filter((c) => c.skill).map((c) => c.type)];
+  const missing = expected.filter((t) => !ids.has(t));
+  const unknown = [...ids].filter((id) => !expected.includes(id));
   check(
-    'skillTargets() covers every driverTypes entry (add a distribution target whenever a new CLI driver lands)',
+    'skillTargets() covers the shared target and only catalog clients with a skill directory',
     missing.length === 0 && unknown.length === 0,
     missing.length || unknown.length ? JSON.stringify({ missing, unknown }) : '',
   );
@@ -446,7 +447,7 @@ for (const [label, files, aliasRoot] of [
 {
   const derived = checkCatalogDerived(MONO_ROOT);
   check(
-    'all 8 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 28 badge SVGs, skill manuals, theme.css) stay in sync with packages/catalog/clis.json',
+    'all 8 catalog-derived targets (SETUP_FOR_AI.md, README.md, README.en.md, 30 badge SVGs, skill manuals, theme.css) stay in sync with packages/catalog/clis.json',
     derived.ok && derived.checkedTargets === 8,
     derived.mismatches.length ? derived.mismatches.map((m) => `${m.location}: ${m.actual}`).join('; ') : `checkedTargets=${derived.checkedTargets}`,
   );

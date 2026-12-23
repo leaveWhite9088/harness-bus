@@ -155,6 +155,11 @@ check(
     JSON.stringify({ quietAfterMeta, quietAfterText: tIdle.quiet().forMs }),
   );
 
+  const buffered = new RunTracker({ name: 'ws-t~buffered', getRun: () => null });
+  buffered.onUpdate({ sessionUpdate: 'session_info_update', _meta: { hbus: { modelProgress: true } } });
+  check('buffered model output counts as activity without exposing a draft answer',
+    buffered.quiet().hasSignal && !buffered.streamedText && buffered.lastKind === null);
+
   const rWarn = logStore.begin('job-warn-1', { sessionId: 'S-WARN', model: 'gpt-6-sol' });
   const tWarn = new RunTracker({
     name: 'ws-t~warn',

@@ -102,6 +102,11 @@ export async function probeEffort(type, model, { refresh = false, provider = nul
 export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
   if (agent.inUse) throw new Error(`${agent.name} is busy; wait for it to finish before probing`);
   const t0 = Date.now();
+  if (agent.spec.driver?.serviceStatus) {
+    const { state, detail } = await agent.spec.driver.serviceStatus();
+    const ok = state === 'online';
+    return { ok, agent: agent.name, type: agent.type, ms: Date.now() - t0, ...(ok ? { reply: detail } : { error: detail }) };
+  }
   return withProbeInstance(
     {
       id: `probe-${agent.type}-t-${++probeSeq}`,

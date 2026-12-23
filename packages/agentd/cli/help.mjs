@@ -319,8 +319,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
   doctor: `hbus doctor — 本机体检与显式修复（默认只读，不派活）
 
 用法:
-  hbus doctor [--cli <cli>] [--json]    体检守护进程、Git 隔离支持、原生 CLI 探测、孤儿工作树与技能状态
-  hbus doctor --probe [cli] [--json]    额外拉起适配器做零模型消耗的协议握手（可只测一个 CLI）
+  hbus doctor [--cli <cli>] [--json]    体检守护进程、Git 隔离支持、原生 CLI、本地服务、孤儿工作树与技能状态
+  hbus doctor --probe [cli] [--json]    检查适配器握手或本地服务身份（零模型消耗，可只测一个工具）
   hbus doctor --fix --cli <cli> [--yes] [--json]  只读预览单个工具的私有修复
   hbus doctor --prune-worktrees [--json]  安全清理异常宕机遗留的未登记孤儿隔离工作树（先解绑共享依赖链接，绝不误伤主仓）
 

@@ -197,6 +197,7 @@
   .cli-chip[data-cli='doubao'] { background: #dde7fb; color: #2d4c9c; }
   .cli-chip[data-cli='codebuddy'] { background: #d5f4ea; color: #0e6b54; }
   .cli-chip[data-cli='zcode'] { background: #e5e7ec; color: #2d3442; }
+  .cli-chip[data-cli='omicos'] { background: #d1f1f0; color: #075e62; }
   /* END:CLI_CHIP_THEMES */
 
   :root[data-theme='dark'] .cli-chip { background: #2c303a; color: #b8bcc7; }
@@ -215,6 +216,7 @@
   :root[data-theme='dark'] .cli-chip[data-cli='doubao'] { background: #24304d; color: #adc4fb; }
   :root[data-theme='dark'] .cli-chip[data-cli='codebuddy'] { background: #1c3c34; color: #82e6c8; }
   :root[data-theme='dark'] .cli-chip[data-cli='zcode'] { background: #2b303c; color: #d0d6e2; }
+  :root[data-theme='dark'] .cli-chip[data-cli='omicos'] { background: #163d42; color: #8ce4df; }
   /* END:CLI_CHIP_THEMES_DARK */
 
   /* 工具输出块：默认暖纸底，成功薄荷绿、失败柔和朱红 */

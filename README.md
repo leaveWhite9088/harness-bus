@@ -91,7 +91,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 <a id="supported-clis"></a>
 
-通过零内部依赖的可插拔驱动层原生直连，按厂商独立演进并持续接入新工具，下面列出当前支持的原生 CLI（徽章显示推荐版本，各工具最近一次真机验证记录见 `packages/catalog/clis.json` 的 `verified` 字段）：
+通过可插拔驱动直连原生 CLI 与本地服务。CLI 徽章显示推荐版本，真机验证记录见 `packages/catalog/clis.json` 中的 `verified` 字段。
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
@@ -109,6 +109,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/zcode-dark.svg" /><img src="assets/badges/zcode-light.svg" height="31" alt="ZCode v0.118.4" /></picture></a><br />
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.10.0" /></picture></a>&nbsp;
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/omicos-dark.svg" /><img src="assets/badges/omicos-light.svg" height="31" alt="OmicOS read-only" /></picture></a>&nbsp;
   <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-dark.svg" /><img src="assets/badges/more-light.svg" height="31" alt="持续扩展更多原生 CLI" /></picture></a>
 </p>
 
@@ -117,12 +118,18 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 
 <a id="cli-matrix"></a>
 
+**[OmicOS（官网）](https://omicos.cn/) · 本地只读**：OmicOS 是面向组学与转化研究团队的闭源 AI 科研软件，可辅助梳理文献证据、分析数据和复核研究结论。Harness Bus 只提供连接驱动，不包含或分发 OmicOS 本体。
+
+在启动 Harness Bus 守护进程的环境中同时设置 `HBUS_OMICOS_URL=http://127.0.0.1:<端口>` 和 `HBUS_OMICOS_PROCESS_ID=<该实例的 process_id>`，后者取自目标实例的 `/api/process/info`。例如：`hbus run --cli omicos --role reviewer "对照分析脚本和报告，列出缺少证据支持的结论"`。
+
+只连接指定的已运行实例，不扫描端口、不安装或启动 OmicOS，也不向它分发技能。仅支持文本任务，`read_only` 限制工作区写入；派活仍会在 OmicOS 创建或续用会话并调用其配置的模型。不支持第三方渠道、`--model`、`--effort` 或 `/compact`。
+
 <details>
-<summary><strong>展开原生 CLI 推荐版本、安装与登录命令速查</strong></summary>
+<summary><strong>展开工具接入、推荐版本与登录命令速查</strong></summary>
 
 <br />
 
-> 安装 `hbus` 后可随时运行 `hbus doctor` 对比本机版本与官方推荐版本；各工具最近一次真机实测记录保存在 `packages/catalog/clis.json` 的 `verified` 字段。
+> 安装 `hbus` 后可随时运行 `hbus doctor` 对比本机版本与官方推荐版本；各 CLI 最近一次真机实测记录保存在 `packages/catalog/clis.json` 的 `verified` 字段。
 
 <!-- BEGIN:CLI_MATRIX -->
 | 命令 | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
@@ -141,6 +148,7 @@ https://github.com/user-attachments/assets/56358947-6ee8-497b-8b85-9288b423ff89
 | `zcode` | ZCode | `0.118.4` | `npm install -g zcode-acp-server@0.118.4`（需提前安装 ZCode 本体 + `zcode-acp-server`） | `zcode-acp setup` |
 | `opencode` | OpenCode | `1.19.6` | `npm install -g opencode-ai@1.19.6` | `opencode auth login` |
 | `pi` | Pi | `1.10.0` | `npm install -g @earendil-works/pi-coding-agent@1.10.0` | `pi auth login <provider>` |
+| `omicos` | OmicOS | - | 只读连接已运行的本地服务；同时设置 HBUS_OMICOS_URL（http://127.0.0.1:端口）和 HBUS_OMICOS_PROCESS_ID | - |
 <!-- END:CLI_MATRIX -->
 
 </details>

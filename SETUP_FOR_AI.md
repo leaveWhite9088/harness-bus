@@ -46,7 +46,7 @@ hbus init --json
 ```
 该命令会自动完成：
 <!-- BEGIN:CLI_SUMMARY_BULLETS -->
-1. 只读离线体检本机已安装的 **14 款原生编码工具**（11 款 npm 分发：`claude`、`codebuddy`、`codex`、`doubao`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`zcode`；3 款独立二进制：`agy`、`grok`、`stepcode`；其中 10 款支持进程级第三方渠道，`agy` 与 `qoder` 与 `doubao` 与 `zcode` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` / `STEP_BIN` 覆盖；
+1. 只读离线体检本机已安装的 **14 款原生编码工具**（11 款 npm 分发：`claude`、`codebuddy`、`codex`、`doubao`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`zcode`；3 款独立二进制：`agy`、`grok`、`stepcode`；其中 10 款支持进程级第三方渠道，`agy` 与 `qoder` 与 `doubao` 与 `zcode` 走自带登录）并落盘清单；若用户以自定义路径放置 Codex 二进制，体检会自动识别 `CODEX_PATH` / `CODEX_BINARY_PATH` 环境变量，独立二进制亦支持 `AGY_BIN` / `GROK_BIN` / `STEP_BIN` 覆盖。`omicos`：只读连接已运行的本地服务；同时设置 HBUS_OMICOS_URL（http://127.0.0.1:端口）和 HBUS_OMICOS_PROCESS_ID。
 2. 自动识别本机已存在的 **15 类客户端及共享技能目录**（`~/.agents` 必装，按需覆盖 `agy`、`claude`、`codex`、`dsh`、`kimi`、`mcode`、`opencode`、`pi`、`qoder`、`grok`、`stepcode`、`doubao`、`codebuddy`、`zcode`，并尊重 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`DSH_HOME`、`KIMI_CODE_HOME`、`MINIMAX_DATA_DIR` / `MINIMAX_CONFIG_DIR`、`XDG_CONFIG_HOME` / `XDG_DATA_HOME`、`PI_CODING_AGENT_DIR`、`QODER_CONFIG_DIR`、`GROK_HOME`、`STEP_CODING_AGENT_DIR`、`CODEBUDDY_CONFIG_DIR`、`ZCODE_HOME` 等自定义主目录环境变量），幂等分发**一主三辅分层技能**：精简主入口 `SKILL.md`、官方默认选型手册 `references/routing.md`、官方实战排障手册 `references/playbooks.md`（3 份官方文件每次 `hbus init` 或 `hbus upgrade` 均自动覆盖刷新），以及供用户自由定制的 `references/custom.md`（最高优先级，初始化与升级永不覆盖，除非显式传 `--reset-custom`）；
 <!-- END:CLI_SUMMARY_BULLETS -->
 3. 自动按需拉起本地单例守护进程 `agentd` 并做握手自检；
@@ -86,7 +86,8 @@ hbus init --json
 | 查看/修改会话配置、历史对话、排队任务或解除熔断 | `hbus thread <show\|update\|reset\|probe\|recover\|transcript\|queue> <topic>` |
 | 从用户编写的角色 `.md` 文件一键导入自定义角色 | `hbus role add --file <路径.md>`（自动解析 frontmatter、首行标题与文件名 ID） |
 | 修复单个 npm 工具 | 先用 `hbus doctor --fix --cli <cli>` 只读预览。向用户说明 npm 可能执行安装脚本，经确认后加 `--yes`。修复在 `global/tools/<cli>` 隔离安装，验证握手后切换。独立二进制请按官方指引安装。 |
-| 排查本机环境、14 款 CLI 推荐版本与精确安装命令、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
+| 排查本机环境、CLI 推荐版本与安装命令、本地服务配置、平台可选依赖（支持 `CODEX_PATH` 覆盖）与技能状态 | `hbus doctor` / `hbus doctor --probe [cli]` / `hbus doctor --json`（含缺包安装命令，加 `--probe` 做零消耗适配器握手实测） |
+| 用户明确指定本地 OmicOS | 确认守护进程的 `HBUS_OMICOS_URL` 和 `HBUS_OMICOS_PROCESS_ID` 来自同一实例（`/api/process/info` 的 `process_id`）。仅派发只读任务；不扫端口、不代装或启动服务、不分发技能、不配第三方渠道，不传 `--model` 或 `--effort`。 |
 | 某个 CLI 到底有没有登录、该去哪登录 | `hbus auth [cli...]`（探测登录状态并给出登录指引；hbus 不会替用户登录） |
 | 检查或一键平滑升级到最新公开版（刷新 3 份官方技能，保留个人 `custom.md`） | `hbus upgrade --check` / `hbus upgrade` |
 | 查看守护进程最近日志或热重启（守护进程未启动时也可离线读日志，不拉起进程） | `hbus logs [-n 80]` / `hbus restart` |
@@ -96,9 +97,9 @@ hbus init --json
 
 ---
 
-## 14 款原生 CLI 推荐版本与安装速查（自动同步）
+## 14 款原生 CLI 与 1 个本地服务接入速查（自动同步）
 
-> 下表由 `packages/catalog/clis.json` 在发版与门禁阶段自动生成并校验一致性（零手工维护），表中版本号为当前推荐版本，各工具最近一次真机验证记录见同文件的 `verified` 字段。已安装 `hbus` 后也可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本对比及精确安装命令。
+> 下表由 `packages/catalog/clis.json` 在发版与门禁阶段自动生成并校验一致性（零手工维护），表中版本号为当前推荐版本，各 CLI 最近一次真机验证记录见同文件的 `verified` 字段。已安装 `hbus` 后也可随时运行 `hbus doctor`（或 `hbus doctor --json`）获取本机版本对比及精确安装命令。
 
 <!-- BEGIN:CLI_VERSIONS_TABLE -->
 | CLI | 工具名 | 推荐版本 | 推荐安装命令 / 获取方式 | 登录命令 |
@@ -117,4 +118,5 @@ hbus init --json
 | `doubao` | Doubao CLI | `2.41.1` | `npm install -g @bytedance/doubao-cli@2.41.1`（安装时需允许 npm postinstall 脚本下载原生运行时（首次安装或有旧实例运行时可加 --foreground-scripts）） | `doubao login` |
 | `codebuddy` | CodeBuddy Code | `2.191.3` | `npm install -g @tencent-ai/codebuddy-code@2.191.3` | `codebuddy` |
 | `zcode` | ZCode | `0.118.4` | `npm install -g zcode-acp-server@0.118.4`（需提前安装 ZCode 桌面端或 ZCode CLI（非默认路径可用 ZCODE_BIN 指定），再安装外部桥接包 zcode-acp-server） | `zcode-acp setup` |
+| `omicos` | OmicOS | - | 只读连接已运行的本地服务；同时设置 HBUS_OMICOS_URL（http://127.0.0.1:端口）和 HBUS_OMICOS_PROCESS_ID | - |
 <!-- END:CLI_VERSIONS_TABLE -->

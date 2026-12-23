@@ -146,7 +146,7 @@ await withTmp('sec-wsA-', async (rootA) =>
         throwsMatch(() => scopeArgs('thread.cancel', asA({ thread: resB.key })), /outside its workspace/),
     );
 
-    const listScoped = tOps['thread.list'](scopeArgs('thread.list', asA()));
+    const listScoped = await tOps['thread.list'](scopeArgs('thread.list', asA()));
     check(
       'P0-1a: managed thread.list without cwd is forced to own workspace (0 cross-workspace leak)',
       listScoped.workspaces.length === 1 && listScoped.workspaces[0].id === wsA && listScoped.threads.every((t) => t.workspaceId === wsA),
@@ -376,7 +376,7 @@ await withTmp('sec-wsA-', async (rootA) =>
     {
       const subDirA = join(rootA, 'packages', 'subapp');
       mkdirSync(join(subDirA, 'src'), { recursive: true });
-      const listFromSub = tOps['thread.list'](scopeArgs('thread.list', asA({ cwd: subDirA })));
+      const listFromSub = await tOps['thread.list'](scopeArgs('thread.list', asA({ cwd: subDirA })));
       const listSubOk = listFromSub.workspaces.length === 1 && listFromSub.workspaces[0].id === wsA;
       const runSubArgs = scopeArgs('run', asA({ cwd: subDirA, dir: 'src', prompt: 'hi' }));
       const fanSubArgs = scopeArgs('fanout', asA({ cwd: subDirA, prompt: 'hi', targets: [{ cli: 'codex', dir: 'src' }, 'dsh'] }));
@@ -449,7 +449,7 @@ await withTmp('sec-wsA-', async (rootA) =>
       const absorbBlocked = throwsMatch(() => scopeArgs('thread.absorb', asIso1({ thread: iso1.key })), /not allowed to call "thread\.absorb"/);
       const discardBlocked = throwsMatch(() => scopeArgs('thread.discard', asIso1({ thread: iso1.key })), /not allowed to call "thread\.discard"/);
       const scopedListArgs = scopeArgs('thread.list', asIso1({ cwd: prep1.cwd }));
-      const scopedListRes = tOps['thread.list'](scopedListArgs);
+      const scopedListRes = await tOps['thread.list'](scopedListArgs);
       const ownSlotScopedOk = scopedListRes.threads.length === 1 && scopedListRes.threads[0].key === iso1.key;
       const runForcedIso = scopeArgs('run', asIso1({ cwd: prep1.cwd, prompt: 'hi' })).isolate === true;
       check(

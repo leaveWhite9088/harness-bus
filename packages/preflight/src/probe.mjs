@@ -40,12 +40,14 @@ async function withTempWorkRoot(prefix, fn) {
 export async function runProbes({ drivers, detected, binaries = {}, node, log = () => {}, probe = probeDriver, file = probesPath() }) {
   const install = installFrom(detected, node, binaries);
   const results = await Promise.all(
-    drivers.map((driver) =>
-      withTempWorkRoot(`preflight-probe-${driver.type}-`, (workRoot) =>
+    drivers.map((driver) => {
+      if (driver.install?.kind === 'service') return { type: driver.type, ok: false, skipped: 'read-only service; use preflight health' };
+      return withTempWorkRoot(`preflight-probe-${driver.type}-`, (workRoot) =>
         probe({ driver, install, piAdapterPath: piAdapterPath(), workRoot, log: (line) => log(`[${driver.type}] ${line}`) }),
-      ),
-    ),
+      );
+    }),
   );
+  if (results.every((r) => r.skipped)) return results;
   const record = readProbes(file);
   for (const r of results) if (!r.skipped) record.results[r.type] = r;
   record.schema = 1;
@@ -55,6 +57,13 @@ export async function runProbes({ drivers, detected, binaries = {}, node, log = 
 
 export async function healthCheckDriver({ driver, install, piAdapterPath: adapter = piAdapterPath(), workRoot = null, timeoutMs = HEALTH_TIMEOUT_MS }) {
   const t0 = Date.now();
+  if (driver.install?.kind === 'service') {
+    const serviceStatus = await driver.serviceStatus();
+    const { state, detail, version } = serviceStatus;
+    const result = { type: driver.type, serviceStatus, ok: state === 'online', ms: Date.now() - t0 };
+    if (result.ok) return { ...result, agent: [driver.label, version].filter(Boolean).join(' ') };
+    return state === 'unconfigured' ? { ...result, skipped: detail } : { ...result, error: detail };
+  }
   const launch = driver.launch(install, { piAdapterPath: adapter });
   if (launch.missing?.length) {
     const missing = launch.missing.flatMap((name) => install.broken?.(name) ?? []);
@@ -102,11 +111,7 @@ export async function healthCheckDriver({ driver, install, piAdapterPath: adapte
 
 export function runHealthChecks({ drivers, detected, binaries = {}, node, timeoutMs = HEALTH_TIMEOUT_MS }) {
   const install = installFrom(detected, node, binaries);
-  return Promise.all(
-    drivers.map((driver) =>
-      withTempWorkRoot(`preflight-health-${driver.type}-`, (workRoot) => healthCheckDriver({ driver, install, workRoot, timeoutMs })),
-    ),
-  );
+  return Promise.all(drivers.map((driver) => healthCheckDriver({ driver, install, timeoutMs })));
 }
 
 export function behaviourOf(record, type, packages) {

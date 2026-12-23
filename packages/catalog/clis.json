@@ -13,7 +13,8 @@
     "stepcode",
     "doubao",
     "codebuddy",
-    "zcode"
+    "zcode",
+    "omicos"
   ],
   "showcaseOrder": [
     "claude",
@@ -29,7 +30,8 @@
     "codebuddy",
     "zcode",
     "opencode",
-    "pi"
+    "pi",
+    "omicos"
   ],
   "routingOrder": [
     "claude",
@@ -1429,6 +1431,42 @@
         "dark": {
           "bg": "#2b303c",
           "ink": "#d0d6e2"
+        }
+      }
+    },
+    {
+      "type": "omicos",
+      "label": "OmicOS",
+      "description": "Read-only access to an existing local OmicOS service, pinned to its URL and process ID.",
+      "authHint": "请同时设置 HBUS_OMICOS_URL（http://127.0.0.1:端口）和对应实例的 HBUS_OMICOS_PROCESS_ID",
+      "packages": [],
+      "binaries": [],
+      "install": {
+        "kind": "service",
+        "requiredEnv": [
+          "HBUS_OMICOS_URL",
+          "HBUS_OMICOS_PROCESS_ID"
+        ],
+        "note": "只读连接已运行的本地服务；同时设置 HBUS_OMICOS_URL（http://127.0.0.1:端口）和 HBUS_OMICOS_PROCESS_ID",
+        "noteEn": "Read-only connection to a running local service; set both `HBUS_OMICOS_URL` and `HBUS_OMICOS_PROCESS_ID`"
+      },
+      "capabilities": {
+        "compact": null,
+        "rules": "prompt",
+        "modelSwitch": false,
+        "effort": false,
+        "access": "read_only",
+        "replayPrompt": false,
+        "strictResume": true
+      },
+      "theme": {
+        "light": {
+          "bg": "#d1f1f0",
+          "ink": "#075e62"
+        },
+        "dark": {
+          "bg": "#163d42",
+          "ink": "#8ce4df"
         }
       }
     }

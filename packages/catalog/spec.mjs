@@ -179,13 +179,13 @@ export function describeCliInstall(spec) {
   if (!spec) return null;
   const pkgs = Array.isArray(spec.packages) ? spec.packages.map((p) => ({ name: p.name, version: p.version })) : [];
   const bins = Array.isArray(spec.binaries) ? spec.binaries.map((b) => ({ name: b.name, version: b.version })) : [];
-  const kind = pkgs.length > 0 ? 'npm' : 'binary';
+  const kind = spec.install?.kind ?? (pkgs.length > 0 ? 'npm' : 'binary');
   const installCommand = pkgs.length > 0 ? `npm install -g ${pkgs.map((p) => `${p.name}@${p.version}`).join(' ')}` : null;
   const latestCommand = pkgs.length > 0 ? `npm install -g ${pkgs.map((p) => p.name).join(' ')}` : null;
   const installNote = typeof spec.install?.note === 'string' && spec.install.note.trim() ? spec.install.note.trim() : null;
   const installHint = installCommand
     ? (installNote ? `${installCommand}（${installNote}）` : installCommand)
-    : (installNote || `请按 ${spec.label || spec.type} 官方安装指引获取独立二进制`);
+    : (installNote || (kind === 'service' ? '请连接已运行的本地服务' : `请按 ${spec.label || spec.type} 官方安装指引获取独立二进制`));
   const providerProtocols = spec.provider
     ? [...new Set((spec.provider.protocols ?? [spec.provider.protocol]).filter(Boolean))]
     : [];
@@ -195,7 +195,7 @@ export function describeCliInstall(spec) {
     kind,
     packages: pkgs,
     binaries: bins,
-    verified: spec.verified ?? null,
+    verified: spec.verified?.on ? spec.verified : null,
     login: spec.auth?.login ?? null,
     providerProtocols,
     installCommand,
@@ -208,6 +208,7 @@ export function describeCliInstall(spec) {
 export function cliCapabilityGroups() {
   const npmTypes = [];
   const binaryTypes = [];
+  const serviceTypes = [];
   const providerTypes = [];
   const nativeOnlyTypes = [];
   const statusCommandTypes = [];
@@ -216,7 +217,8 @@ export function cliCapabilityGroups() {
   const openaiChatTypes = [];
 
   for (const c of CLI_SPECS) {
-    if (c.packages.length > 0) npmTypes.push(c.type);
+    if (c.install?.kind === 'service') serviceTypes.push(c.type);
+    else if (c.packages.length > 0) npmTypes.push(c.type);
     else binaryTypes.push(c.type);
 
     if (c.provider) {
@@ -239,6 +241,7 @@ export function cliCapabilityGroups() {
     skillTargetTotal: SKILL_TARGET_ORDER.length,
     npmTypes,
     binaryTypes,
+    serviceTypes,
     providerTypes,
     nativeOnlyTypes,
     statusCommandTypes,

@@ -8,7 +8,7 @@ import { dataDir, defaultRoots, detectBinaries, detectPackages, findMissingPlatf
 import { installPlan, runInstall } from '../src/install.mjs';
 import { buildManifest, writeManifest } from '../src/manifest.mjs';
 import { authDirOf, authGuidance, evidenceOf, hasCredentialish, probeAuth, probeAuthAsync } from '../src/auth.mjs';
-import { behaviourOf, healthCheckDriver, readProbes, runProbes } from '../src/probe.mjs';
+import { behaviourOf, healthCheckDriver, readProbes, runHealthChecks, runProbes } from '../src/probe.mjs';
 import { describeBehaviour, formatReport, hintsFor, summarize, worst } from '../src/report.mjs';
 import { rollback, samePackagePath } from '../src/repair.mjs';
 import { compareVersions } from '../src/version.mjs';
@@ -266,6 +266,25 @@ if (process.platform === 'win32') {
 }
 
 const pf = join(base, 'global', 'clis-probes.json');
+{
+  const service = { ...drivers.omicos, launch: () => { throw new Error('unexpected adapter launch'); } };
+  for (const state of ['unconfigured', 'offline', 'online']) {
+    const status = { state, detail: 'identity check', ...(state === 'online' ? { version: '1.2.3' } : {}) };
+    service.serviceStatus = async () => status;
+    const health = await runHealthChecks({ drivers: [service], detected: {}, node: process.execPath });
+    const [r] = health;
+    check(`read-only service health: ${state}`, r.serviceStatus === status && r.ok === (state === 'online') &&
+      (state === 'online' ? r.agent.includes(status.version) : state === 'offline' ? r.error === status.detail : r.skipped === status.detail));
+    const [serviceRow] = summarize([service], {}, {}, null, {}, health);
+    const report = formatReport({ node: process.execPath, roots: [], rows: [serviceRow] });
+    check(`service report shows ${state} without installation, login or behaviour prompts`,
+      serviceRow.status === state && serviceRow.serviceStatus === status && !serviceRow.packages.length && !serviceRow.login &&
+      report.includes(state) && report.includes(status.detail) && !/install|npm|behaviour|probe/.test(report), report);
+  }
+  const [skip] = await runProbes({ drivers: [service], detected: {}, node: process.execPath, file: pf,
+    probe: () => { throw new Error('unexpected model probe'); } });
+  check('service never enters a model probe or writes a behaviour record', skip.skipped && !existsSync(pf));
+}
 const fakeProbe = async ({ driver }) => ({
   type: driver.type,
   at: '2026-11-10T00:00:00.000Z',
@@ -938,6 +957,17 @@ check('default preflight dataDir without AGENTD_DATA_DIR is ~/.harness-bus', dat
       encoding: 'utf8',
       windowsHide: true,
     });
+    const serviceCheck = run('check', '--type', 'omicos', '--json', '--with-auth');
+    const serviceData = serviceCheck.status === 0 ? JSON.parse(serviceCheck.stdout) : null;
+    check('service-only check bypasses package scans and login checks when no instance is configured',
+      serviceData?.roots.length === 0 && serviceData.rows.length === 1 && serviceData.rows[0].kind === 'service' &&
+      serviceData.rows[0].serviceStatus.state === 'unconfigured' && !serviceData.auth.results.length && !existsSync(isoData),
+      serviceCheck.stderr);
+    const serviceHealth = run('health', '--type', 'omicos', '--json');
+    const unconfigured = JSON.parse(serviceHealth.stdout).results[0];
+    check('targeted service health fails for missing configuration, not a missing package',
+      serviceHealth.status === 1 && unconfigured.skipped && unconfigured.serviceStatus.state === 'unconfigured' &&
+      !unconfigured.skipped.includes('not installed'), serviceHealth.stderr);
     const ro = run('install', '--type', 'agy');
     check(
       'preflight install without --yes stays read-only and never writes clis.json even when nothing is queued for npm install',

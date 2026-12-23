@@ -211,6 +211,12 @@ function inferProviderForModel(cli, model, preferProviderId = null) {
   return null;
 }
 
+function checkRuntimeOptions(type, model, effort) {
+  const caps = AGENTS[type].driver.capabilities;
+  if (model && caps.modelSwitch === false) throw new Error(`${type} 由本地服务选择模型，不支持 --model`);
+  if (effort && caps.effort === false) throw new Error(`${type} 不支持 --effort`);
+}
+
 function normalizeProvider(provider, cli, model, existingProvider = null) {
   if (provider === null || provider === '') return null;
   if (typeof provider === 'string' || (provider && typeof provider === 'object')) {
@@ -228,8 +234,7 @@ function isCliLikelyReady(type, { allowChannel = false } = {}) {
   return envKeys.some((k) => Boolean(String(process.env[k] ?? '').trim()));
 }
 
-function pickDefaultCli(installedSet = null, { allowChannel = false } = {}) {
-  const installed = installedSet ?? new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
+function pickDefaultCli(installed, { allowChannel = false } = {}) {
   const installedOrdered = DEFAULT_CLI_ORDER.filter((t) => installed.has(t));
   const readyFirst = installedOrdered.find((t) => isCliLikelyReady(t, { allowChannel }));
   if (readyFirst) return readyFirst;
@@ -604,7 +609,8 @@ export async function resolveThread({
       }
     }
 
-    const installed = cli ? null : new Set(cliAvailability().filter((c) => c.installed).map((c) => c.type));
+    // Local services are opt-in executors, not a fallback for missing native tools.
+    const installed = cli ? null : new Set(cliAvailability().filter((c) => c.installed && !c.service).map((c) => c.type));
     const roleCli =
       roleDef?.type &&
       AGENTS[roleDef.type] &&
@@ -614,6 +620,7 @@ export async function resolveThread({
     const chosenModel = model || roleDef?.model || null;
     const chosenCli = cli || roleCli || pickDefaultCli(installed, { allowChannel: Boolean(provider || chosenModel) });
     if (!AGENTS[chosenCli]) throw new Error(`unknown CLI "${chosenCli}"; available: ${Object.keys(AGENTS).join(', ')}`);
+    checkRuntimeOptions(chosenCli, chosenModel, effort);
     const chosenProvider = normalizeProvider(provider, chosenCli, chosenModel);
     const effectiveModel = chosenProvider ? null : chosenModel;
     const isoDecision = await decideIsolationMode({
@@ -742,6 +749,7 @@ function planThreadUpdate(
   }
 
   const nextModel = nextProvider ? null : hasExplicitModel ? explicitModel : typeChanged ? null : th.model;
+  checkRuntimeOptions(nextType, nextModel, nextEffort);
   const roleChanged = nextRole !== (th.role ?? null);
   const modelChanged = nextModel !== (th.model ?? null);
   const effortChanged = nextEffort !== (th.effort ?? null);

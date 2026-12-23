@@ -25,6 +25,7 @@ import {
 } from '../src/lib/chart.ts';
 import {
   buildSelectedModelLimits,
+  cliOption,
   compactNumber,
   effortOptions,
   formatFileBytes,
@@ -205,6 +206,22 @@ test('formatEndpointHint formats official and custom endpoints cleanly', () => {
   const custom = formatEndpointHint({ mode: 'custom', baseUrl: 'https://relay.example.test/v1', models: { default: 'deepseek-r1' } });
   assert.equal(custom?.isCustom, true);
   assert.equal(custom?.detail, 'https://relay.example.test/v1 · 默认模型 deepseek-r1');
+});
+
+test('service choices retain Core identity and state without a model or effort query target', () => {
+  for (const [state, label] of [['unconfigured', '未配置'], ['offline', '离线'], ['online', '在线']] as const) {
+    const serviceStatus = { state, detail: 'identity check', version: state === 'online' ? '1.2.3' : undefined };
+    const cli = { type: 'local', label: 'OmicOS', service: true, serviceStatus, installed: state !== 'unconfigured', authHint: null };
+    const choice = cliOption('local', [cli]);
+    assert.equal(choice.value, 'local');
+    assert.equal(choice.label, `OmicOS Core · 只读 · ${label}`);
+    assert.equal(choice.modelType, undefined);
+    assert.deepEqual(choice.service, { ...serviceStatus, state: label });
+    assert.equal(cliOption('local', [{ ...cli, service: false }]).modelType, 'local');
+  }
+  const configured = { type: 'local', label: 'OmicOS', service: true, installed: true, authHint: null };
+  assert.equal(cliOption('local', [configured]).service?.state, '已配置，未探测');
+  assert.equal(cliOption('codex').modelType, 'codex');
 });
 
 test('format helpers normalize durations, sizes, model labels, and effort options', () => {

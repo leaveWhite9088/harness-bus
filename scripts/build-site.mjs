@@ -188,7 +188,7 @@ function parsePort(argv) {
 const argv = process.argv.slice(2);
 const catalog = buildSite();
 console.log(
-  `Built static landing site to site/dist/ (v${catalog.version}, ${catalog.stats.total} CLIs synced from packages/catalog/clis.json).`,
+  `Built static landing site to site/dist/ (v${catalog.version}, ${catalog.stats.total} tools synced from packages/catalog/clis.json).`,
 );
 
 if (argv.includes('--serve')) {

@@ -121,6 +121,8 @@ try {
   writeFileSync(join(tmp, 'dist-pkg', 'packages', 'agentd', 'cli', 'skill', 'references', 'playbooks.md'), '# playbooks\n', 'utf8');
   writeFileSync(join(tmp, 'dist-pkg', 'SETUP_FOR_AI.md'), '# Setup for AI\n', 'utf8');
 
+  const runtimeBundle = verifyReleaseBundle(tmp, '0.2.2', { requireRuntime: true });
+  check('release bundles must include the OmicOS ACP adapter', runtimeBundle.errors.some((e) => e.includes('packages/drivers/omicos/acp-adapter.mjs')));
   const okBundle = verifyReleaseBundle(tmp, '0.2.2');
   const wrongVerBundle = verifyReleaseBundle(tmp, '0.2.3');
   check('verifyReleaseBundle passes on complete bundle and rejects mismatched version', okBundle.ok && !wrongVerBundle.ok);
@@ -220,12 +222,21 @@ try {
       draft.includes('- ci: add idempotent publish check') &&
       draft.includes('已验证 CLI 版本基线：') &&
       draft.includes('claude ') &&
-      draft.includes('stepcode '),
+      draft.includes('stepcode ') && !draft.includes('omicos'),
   );
 
   // Catalog-derived full artifact sync & drift gate (READMEs, badges, skill manuals, theme.css, companions, staleness)
   const liveDocs = checkDriverDocs(REPO_ROOT);
-  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 28 badges, skill manuals, theme.css) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 8, JSON.stringify(liveDocs.mismatches));
+  check('live catalog-derived artifacts (SETUP_FOR_AI, READMEs, 30 badges, skill manuals, theme.css) match packages/catalog/clis.json', liveDocs.ok && liveDocs.checked && liveDocs.checkedTargets === 8, JSON.stringify(liveDocs.mismatches));
+  const service = loadCliCatalog(REPO_ROOT).find((c) => c.type === 'omicos');
+  const serviceBadge = readFileSync(join(REPO_ROOT, 'assets', 'badges', 'omicos-light.svg'), 'utf8');
+  check(
+    'a local service is listed without a package, version, verification claim or login command',
+    service?.kind === 'service' && !liveDrivers.some((d) => d.driver === service.type) &&
+      renderCliMatrixMarkdown([service]).includes('| `omicos` | OmicOS | - |') &&
+      renderCliNotesSummary([service]) === '' && serviceBadge.includes('OmicOS read-only') &&
+      !/verified|vnull|vundefined/.test(serviceBadge),
+  );
 
   const liveCompanions = collectCompanionPackages(REPO_ROOT);
   check('collectCompanionPackages surfaces codex companion @openai/codex', liveCompanions.some((c) => c.driver === 'codex' && c.name === '@openai/codex'), JSON.stringify(liveCompanions));

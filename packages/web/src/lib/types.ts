@@ -226,7 +226,9 @@ export interface CliAvailability {
   label: string;
   installed: boolean;
   missing?: string[];
-  authHint: string;
+  authHint: string | null;
+  service?: boolean;
+  serviceStatus?: { state: 'unconfigured' | 'online' | 'offline'; detail: string; version?: string };
 }
 
 export interface ThreadsResponse {

@@ -141,7 +141,7 @@ const cliKeywords = [...new Set(SHOWCASE_ORDER.map((t) => specByType.get(t)).fil
 const releasePkg = {
   name: '@leavewhite9088/harness-bus',
   version,
-  description: `Stay in your favorite AI coding CLI and summon other local native CLIs (${cliNamesList}) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.`,
+  description: `Stay in your favorite AI coding CLI and summon local tools (${cliNamesList}) for debugging, parallel review, or persistent topic threads — zero wrappers, zero window-switching.`,
   type: 'module',
   author: 'leaveWhite9088',
   license: 'MIT',

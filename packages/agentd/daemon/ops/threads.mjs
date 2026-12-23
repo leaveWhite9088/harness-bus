@@ -50,7 +50,7 @@ function resolveRemoveKey(args) {
 
 export function threadOps(ctx) {
   return {
-    'thread.list': ({ cwd, onlyBusy, _scopedThreadKey = null } = {}) => {
+    'thread.list': async ({ cwd, onlyBusy, _scopedThreadKey = null } = {}) => {
       let workspaces = threads.listWorkspaces({ cwd });
       if (_scopedThreadKey) {
         workspaces = workspaces
@@ -63,7 +63,9 @@ export function threadOps(ctx) {
         workspaces: onlyBusy ? workspaces.map((w) => ({ ...w, threads: w.threads.filter((t) => t.busy || t.waiting > 0) })).filter((w) => w.threads.length > 0) : workspaces,
         threads: filtered,
         types: Object.keys(AGENTS),
-        clis: cliAvailability(),
+        clis: await Promise.all(cliAvailability().map(async (cli) =>
+          cli.service ? { ...cli, serviceStatus: await AGENTS[cli.type].driver.serviceStatus() } : cli,
+        )),
         limits: {
           alive: aliveCount(),
           maxProcesses: maxProcesses(),

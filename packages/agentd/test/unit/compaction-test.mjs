@@ -8,7 +8,7 @@ const { writeFakeAcp } = await import('../lib/fake-acp.mjs');
 
 console.log('\n=== compaction passthrough & context tracking ===\n');
 
-check('canCompact is true for all CLIs except dsh', canCompact('claude') && canCompact('agy') && canCompact('kimi') && canCompact('grok') && canCompact('qoder') && canCompact('stepcode') && !canCompact('dsh'));
+check('canCompact excludes dsh and the read-only service', canCompact('claude') && canCompact('agy') && canCompact('kimi') && canCompact('grok') && canCompact('qoder') && canCompact('stepcode') && !canCompact('dsh') && !canCompact('omicos'));
 check('isCompactCommand matches /compact only for compaction-capable CLIs', isCompactCommand('kimi', ' /compact ') && isCompactCommand('claude', '/compact') && !isCompactCommand('dsh', '/compact') && !isCompactCommand('kimi', 'please compact'));
 
 noteSession('ctx-demo', 'S-1', { context: { used: 60_000, size: 200_000, percent: 30 } });

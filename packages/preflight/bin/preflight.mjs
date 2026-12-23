@@ -89,8 +89,12 @@ try {
 const { command, types, flag } = options;
 
 const node = process.env.MCODE_NODE_BIN || process.execPath;
+const chosenDrivers = Object.values(drivers).filter((d) => !types || types.includes(d.type));
+const tools = chosenDrivers.filter((d) => d.install?.kind !== 'service');
+const services = chosenDrivers.filter((d) => d.install?.kind === 'service');
 
 function look() {
+  if (!tools.length && command !== 'write') return { roots: [], detected: {}, binaries: {} };
   const roots = defaultRoots(node);
   const detected = detectPackages(wantedPackages(), roots);
   const dirs = defaultBinDirs();
@@ -109,7 +113,7 @@ let { roots, detected, binaries } = look();
 
 const infoOut = flag('json') ? (...m) => console.error(...m) : (...m) => console.log(...m);
 
-if (command === 'install') {
+if (command === 'install' && tools.length) {
   const plan = installPlan({ detected, binaries, drivers, prefix: ownPrefix(), types, pin: flag('pin') });
   const missingBins = Object.values(binaries).filter((b) => b.status === 'missing' && (!types || b.types.some((t) => types.includes(t))));
   if (missingBins.length) {
@@ -137,8 +141,6 @@ if (command === 'install') {
   }
 }
 
-const chosenDrivers = Object.values(drivers).filter((d) => !types || types.includes(d.type));
-
 if (command === 'health') {
   const results = await runHealthChecks({ drivers: chosenDrivers, detected, binaries, node });
   if (flag('json')) console.log(JSON.stringify({ node, results }, null, 2));
@@ -160,7 +162,7 @@ async function authResults(rows, checkFiles) {
   const install = installFrom(detected, node, binaries);
   const rowOf = Object.fromEntries(rows.map((r) => [r.type, r]));
   return Promise.all(
-    chosenDrivers.map(async (d) => {
+    tools.map(async (d) => {
       const { status, native, adapter, packages, repairCommand } = rowOf[d.type];
       const installed = status !== 'missing' && status !== 'broken';
       const probe = await probeAuthAsync(d, { install, installed, checkFiles });
@@ -174,14 +176,14 @@ async function authResults(rows, checkFiles) {
 }
 
 if (command === 'auth') {
-  const results = await authResults(summarize(drivers, detected, process.env, null, binaries), true);
+  const results = await authResults(summarize(tools, detected, process.env, null, binaries), true);
   console.log(flag('json') ? JSON.stringify({ node, results }, null, 2) : formatAuthReport({ results }));
   exitClean(flag('strict') && results.some((r) => r.installed && r.state === 'unauthenticated') ? 1 : 0);
   await new Promise(() => {});
 }
 
 if (command === 'probe') {
-  infoOut(`probing ${chosenDrivers.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)\n`);
+  if (tools.length) infoOut(`probing ${tools.map((d) => d.type).join(', ')} (real models, a few short prompts each; this takes a minute or two)\n`);
   const results = await runProbes({ drivers: chosenDrivers, detected, binaries, node, log: (l) => infoOut(l) });
   infoOut('');
   for (const r of results) {
@@ -191,14 +193,13 @@ if (command === 'probe') {
   if (results.some((r) => !r.skipped && !r.ok)) process.exitCode = 1;
 }
 
-const summaryDrivers =
-  (command === 'check' || command === 'install') && types ? Object.fromEntries(chosenDrivers.map((d) => [d.type, d])) : drivers;
-const rows = summarize(summaryDrivers, detected, process.env, readProbes(), binaries);
+const health = command === 'check' ? await runHealthChecks({ drivers: services, detected, binaries, node }) : [];
+const rows = summarize(command === 'write' ? drivers : chosenDrivers, detected, process.env, tools.length ? readProbes() : null, binaries, health);
 
 const incomplete = rows.some((r) => r.status === 'missing' || r.status === 'broken');
 // npm can exit successfully after skipping an optional platform package.
 const failedInstall = command === 'install' && flag('yes') && types && incomplete;
-if (command === 'write' || (command === 'install' && flag('yes') && !failedInstall)) {
+if (command === 'write' || (command === 'install' && tools.length && flag('yes') && !failedInstall)) {
   const file = writeManifest(manifestPath(), buildManifest({ node, detected, binaries }));
   if (!flag('json')) console.log(`\nmanifest written: ${file}`);
 }
@@ -208,21 +209,22 @@ if (flag('json')) {
   console.log(JSON.stringify({ node, roots, rows, auth }, null, 2));
 } else {
   console.log((command === 'check' ? '' : '\n') + formatReport({ node, roots, rows }));
-  if (rows.some((r) => r.status === 'missing' || r.status === 'broken') && command === 'check') {
-    const selection = (types ?? []).map((type) => ` --type ${type}`).join('');
+  if (incomplete && command === 'check') {
+    const selection = types ? tools.map((d) => ` --type ${d.type}`).join('') : '';
     console.log(`\nmissing/broken CLIs can be installed at their verified versions: preflight install${selection} --yes   (only into ~/.harness-bus/global/tools, not globally)`);
   }
 }
 
-exitClean(failedInstall || (flag('strict') && incomplete) ? 1 : process.exitCode ?? 0);
+const failedService = health.some((r) => !r.ok && (types || !r.skipped));
+exitClean(failedInstall || (flag('strict') && (incomplete || failedService)) ? 1 : process.exitCode ?? 0);
 
 function readHelp() {
   return [
     'preflight [check|write|health|auth|probe|install] [--yes] [--pin] [--type a,b] [--json] [--strict] [--with-auth]',
     '  --type   select CLIs by name, e.g. --type codex --type claude or --type "codex,claude"',
-    '  check    report only (default)',
+    '  check    report installed tools and check local service identity (default)',
     '  write    report, and write the manifest the daemon reads',
-    '  health   start each installed adapter and verify ACP initialize handshake (zero model cost)',
+    '  health   verify adapter initialization or local service identity (zero model cost)',
     '  auth     report whether each CLI is logged in, and how to log it in (zero model cost)',
     '  probe    run the behaviour probes (real models; opt-in)',
     '  install  show what would be installed; with --yes install the verified versions of what is missing into ~/.harness-bus/global/tools',

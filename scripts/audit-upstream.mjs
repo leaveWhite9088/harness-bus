@@ -257,7 +257,7 @@ function validateGeneratedFile(name, content) {
 }
 
 export function auditProviderConfigs(driver, { endpointBase = 'http://127.0.0.1:1', workRoot = null, install = null } = {}) {
-  if (!driver?.provider) return { status: 'n/a', detail: 'native login only', issues: [] };
+  if (!driver?.provider) return { status: 'n/a', detail: 'no third-party provider support', issues: [] };
   const protocols = [...new Set((driver.provider.protocols ?? [driver.provider.protocol]).filter(Boolean))];
   const ownRoot = !workRoot;
   const dirRoot = workRoot || mkdtempSync(join(tmpdir(), `hbus-audit-prov-${driver.type}-`));
@@ -320,11 +320,11 @@ export async function auditUpstream({
     if (unknown.length) throw new Error(`unknown CLI type(s): ${unknown.join(', ')}`);
   }
   const chosen = Object.values(allDrivers).filter((d) => !types?.length || types.includes(d.type));
-  const roots = defaultRoots(node);
-  const detected = detectPackages(wantedPackages(), roots);
-  const dirs = defaultBinDirs();
-  const binaries = detectBinaries(wantedBinaries(), dirs);
-  const optionalBins = Object.values(allDrivers).flatMap((d) => {
+  const hasCli = chosen.some((d) => d.install?.kind !== 'service');
+  const detected = hasCli ? detectPackages(wantedPackages(), defaultRoots(node)) : {};
+  const dirs = hasCli ? defaultBinDirs() : [];
+  const binaries = hasCli ? detectBinaries(wantedBinaries(), dirs) : {};
+  const optionalBins = chosen.flatMap((d) => {
     const name = d.auth?.status?.optionalBin;
     return name ? [{ name, types: [d.type] }] : [];
   });
@@ -332,7 +332,7 @@ export async function auditUpstream({
     if (b.dir) binaries[b.name] = b;
   }
   const install = installFrom(detected, node, binaries);
-  const versionReport = online
+  const versionReport = online && hasCli
     ? await checkDriverVersions(root, { ...(fetchLatest ? { fetchLatest } : {}), inspectLocalBinaries: false })
     : { entries: [], companions: [], staleVerified: findStaleVerifications(root) };
 
@@ -344,6 +344,13 @@ export async function auditUpstream({
   try {
     const results = await Promise.all(
       chosen.map(async (driver) => {
+        if (driver.install?.kind === 'service') {
+          const na = { status: 'n/a', detail: 'local service; no external CLI' };
+          return {
+            type: driver.type, label: driver.label, installed: null, items: [], stale: null,
+            checks: { version: na, entries: na, flags: na, handshake: na, provider: na },
+          };
+        }
         const nativeName = driver.auth?.status?.optionalBin;
         const nativePkg = driver.auth?.status?.pkg;
         const nativeBin = nativeName ? binaries[nativeName]?.dir ?? null : null;
@@ -475,7 +482,7 @@ export function formatAuditReport(report) {
   ];
   for (const r of report.results) {
     const c = r.checks;
-    const notes = [];
+    const notes = r.installed === null ? [c.version.detail] : [];
     for (const it of r.items) {
       const localStr = it.local ? `local ${it.local}${it.localDrift ? ` ${it.localStatus}` : ''}` : 'missing';
       const latStr = it.outdated && it.latest ? ` -> npm ${it.latest}` : it.lookupError ? `, npm lookup failed: ${it.lookupError}` : '';
@@ -496,7 +503,8 @@ export function formatAuditReport(report) {
       lines.push(`  · ${comp.driver.padEnd(9)} ${comp.name.padEnd(28)} ${comp.error ? `lookup failed: ${comp.error}` : `latest ${comp.latest}`}`);
     }
   }
-  lines.push('', `Summary: ${report.failCount} failed, ${report.warnCount} warnings, ${report.results.filter((r) => r.installed).length}/${report.results.length} installed locally.`);
+  const clis = report.results.filter((r) => r.installed !== null);
+  lines.push('', `Summary: ${report.failCount} failed, ${report.warnCount} warnings, ${clis.filter((r) => r.installed).length}/${clis.length} installed locally.`);
   return lines.join('\n');
 }
 

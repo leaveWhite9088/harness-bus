@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PROTOCOL, connect } from '../../client/index.mjs';
 import { atomicWriteText, maxPositionals, parseArgv, winCmdSpec } from '../../cli/common.mjs';
-import { isDaemonStale, parseGitVersion, probeGitWorktreeSupport } from '../../cli/doctor.mjs';
+import { formatDoctorCliLines, isDaemonStale, parseGitVersion, probeGitWorktreeSupport } from '../../cli/doctor.mjs';
 import { formatPs } from '../../cli/format.mjs';
 import { runCli } from '../../cli/index.mjs';
 import { buildInitOnboarding, hasActiveDeviceLogin } from '../../cli/init.mjs';
@@ -439,6 +439,13 @@ await withTmp('hbus-validation-', async (tmp) => {
 
 // 6. Git worktree check in hbus doctor + doctor --cli filtering
 {
+  for (const [state, label] of [['unconfigured', '未配置'], ['offline', '离线'], ['online', '在线']]) {
+    const serviceStatus = { state, detail: 'instance check', ...(state === 'online' ? { version: '1.2.3' } : {}) };
+    const [line] = formatDoctorCliLines([{ type: 'omicos', kind: 'service', status: state, serviceStatus, packages: [] }]);
+    check(`doctor identifies a read-only service as ${state} without login or install advice`,
+      line.includes(`只读服务${label}`) && line.includes(serviceStatus.detail) && !/安装|登录|npm/.test(line) &&
+      (state !== 'online' || line.includes('1.2.3')), line);
+  }
   const vOld = parseGitVersion('git version 2.39.5 (Apple Git-154)');
   const vMin = parseGitVersion('git version 2.40.0');
   const vWin = parseGitVersion('git version 2.44.0.windows.1');

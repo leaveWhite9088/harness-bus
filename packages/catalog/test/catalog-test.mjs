@@ -26,7 +26,7 @@ const check = (name, ok, detail = '') => {
 
 console.log('\n=== catalog ===\n');
 
-check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 14 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
+check('CLI_SPECS has unique types and matches CLI_TYPES', CLI_SPECS.length === 15 && new Set(CLI_TYPES).size === CLI_SPECS.length, CLI_TYPES.join(','));
 check(
   'DEFAULT_CLI_ORDER covers CLI_TYPES exactly with zero duplicates',
   DEFAULT_CLI_ORDER.length === CLI_TYPES.length &&
@@ -42,24 +42,43 @@ check(
     Object.isFrozen(getCliSpec('stepcode').binaryMatch.preferDirs),
 );
 check(
-  'every CLI spec carries required identity, auth, skill, theme, and verified metadata',
+  'every driver has identity and theme metadata; installable CLIs also declare login, skill and verification',
   CLI_SPECS.every(
     (c) =>
       c.type &&
       c.label &&
       c.description &&
       c.authHint &&
-      c.auth?.login &&
-      c.auth?.dir &&
-      c.skill?.dir &&
-      c.skill?.verified?.on &&
-      c.verified?.on &&
       c.theme?.light?.bg &&
       c.theme?.light?.ink &&
       c.theme?.dark?.bg &&
       c.theme?.dark?.ink &&
-      (c.packages.length > 0 || c.binaries.length > 0),
+      (c.install?.kind === 'service' || (
+        c.auth?.login && c.auth?.dir && c.skill?.dir && c.skill?.verified?.on && c.verified?.on &&
+        (c.packages.length > 0 || c.binaries.length > 0)
+      )),
   ),
+);
+
+const omicos = getCliSpec('omicos');
+const service = describeCliInstall(omicos);
+check(
+  'OmicOS connects only to an existing service with both environment settings and no CLI, login, provider, skill or version',
+  CLI_TYPES.at(-1) === 'omicos' && DEFAULT_CLI_ORDER.at(-1) === 'omicos' &&
+    omicos.install?.kind === 'service' && service.kind === 'service' &&
+    omicos.install.requiredEnv.join() === 'HBUS_OMICOS_URL,HBUS_OMICOS_PROCESS_ID' &&
+    omicos.install.requiredEnv.every((key) => service.installHint.includes(key)) &&
+    !omicos.skill && !omicos.provider && !omicos.auth?.login && !omicos.auth?.dir &&
+    service.packages.length === 0 && service.binaries.length === 0 && service.providerProtocols.length === 0 &&
+    service.installCommand === null && service.latestCommand === null && service.login === null &&
+    service.verified === null && describeCliInstall({ ...omicos, verified: {} }).verified === null &&
+    cliHeadlineVersion(omicos).version === null,
+);
+check(
+  'OmicOS requires read-only prompt rules, strict resume, no replay, no model or effort selection and no compact',
+  omicos.capabilities.access === 'read_only' && omicos.capabilities.rules === 'prompt' &&
+    omicos.capabilities.strictResume === true && omicos.capabilities.replayPrompt === false &&
+    omicos.capabilities.modelSwitch === false && omicos.capabilities.effort === false && omicos.capabilities.compact === null,
 );
 
 check(
@@ -136,7 +155,7 @@ check(
       targets.length === 15 &&
       targets[0].id === 'shared' &&
       targets[0].alwaysInstall === true &&
-      CLI_TYPES.every((t) => targets.some((x) => x.id === t)) &&
+      CLI_SPECS.every((c) => targets.some((x) => x.id === c.type) === Boolean(c.skill)) &&
       agy?.skillDir === join('/home/me', '.gemini', 'config', 'skills', 'harness-bus') &&
       agy?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'harness-bus') &&
       agyCustom?.legacy?.skillDir === join('/home/me', '.gemini', 'antigravity', 'skills', 'custom-skill') &&
@@ -178,12 +197,13 @@ check(
 const groups = cliCapabilityGroups();
 check(
   'cliCapabilityGroups derives accurate capability breakdowns from CLI_SPECS',
-  groups.total === 14 &&
+  groups.total === 15 &&
     groups.skillTargetTotal === 15 &&
     groups.npmTypes.length === 11 &&
-    groups.binaryTypes.length === 3 &&
+    groups.binaryTypes.join(',') === 'agy,grok,stepcode' &&
+    groups.serviceTypes.join(',') === 'omicos' &&
     groups.providerTypes.length === 10 &&
-    groups.nativeOnlyTypes.join(',') === 'agy,qoder,doubao,zcode' &&
+    groups.nativeOnlyTypes.join(',') === 'agy,qoder,doubao,zcode,omicos' &&
     groups.statusCommandTypes.length === 8 &&
     groups.deviceLoginTypes.length === 7 &&
     groups.openaiChatTypes.includes('dsh') &&

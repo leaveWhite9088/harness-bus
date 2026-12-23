@@ -55,6 +55,11 @@ export function probeGitWorktreeSupport() {
 
 export function formatDoctorCliLines(rows) {
   return (rows ?? []).flatMap((r) => {
+    if (r.serviceStatus) {
+      const { state, version, detail } = r.serviceStatus;
+      const [mark, label] = { online: ['✓', '在线'], offline: ['✗', '离线'], unconfigured: ['·', '未配置'] }[state];
+      return [`  ${mark} ${r.type.padEnd(10)} 只读服务${label}${version ? ` ${version}` : ''}：${detail}`];
+    }
     const mark = r.status === 'broken' ? '✗' : r.status !== 'missing' ? '✓' : '·';
     const pkgs = Array.isArray(r.packages) ? r.packages : [];
     if (r.adapter) {
@@ -191,7 +196,8 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
   const parsedHealth = hRes && parseJsonOr(hRes.stdout, null);
   const healthData = !hRes ? null : Array.isArray(parsedHealth?.results)
     ? parsedHealth : { results: [], error: hRes.stderr || 'health check failed' };
-  const authReport = auth ? (await collectAuthReport({ preflight: auth })).report : null;
+  const serviceOnly = preData.rows?.length && preData.rows.every((r) => r.kind === 'service');
+  const authReport = auth && !serviceOnly ? (await collectAuthReport({ preflight: auth })).report : null;
   const skills = statusSkills();
   const daemonStale = Boolean(daemonRunning && daemonInfo && isDaemonStale(daemonInfo, currentVersion));
   const payload = {
@@ -210,7 +216,7 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
   const cliLines = formatDoctorCliLines(preData?.rows);
   const healthLines = healthData
     ? [
-        '适配器实测握手 (--probe):',
+        '零模型消耗检查 (--probe):',
         ...(healthData.results ?? []).map((r) => {
           if (r.skipped) return `  · ${String(r.type).padEnd(10)} skipped (${r.skipped})`;
           if (r.ok) return `  ✓ ${String(r.type).padEnd(10)} ready (${r.agent}, ${r.ms}ms)`;
@@ -218,7 +224,7 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
         }),
         ...(healthData.error ? [`  ✗ ${healthData.error}`] : []),
       ]
-    : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
+    : serviceOnly ? [] : ['提示: 运行 "hbus doctor --probe [cli]" 可实际拉起适配器做零模型消耗的协议握手检查。'];
   const orphanLines = [];
   if (orphanReport) {
     const orphanErrs = orphanReport.errors ?? [];
@@ -262,12 +268,14 @@ export async function runDoctorCli({ rest, flags, io, print, readCurrentVersion 
           : '运行中'
     }`,
     formatGitWorktreeLine(git),
-    '原生 CLI 探测:',
+    serviceOnly ? '本地服务探测:' : '原生 CLI 探测:',
     ...cliLines,
     ...healthLines,
     ...orphanLines,
-    '登录状态 (运行 "hbus auth" 查看完整登录指引):',
-    ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
+    ...(serviceOnly ? [] : [
+      '登录状态 (运行 "hbus auth" 查看完整登录指引):',
+      ...(authReport ? formatAuthBrief(authReport) : ['  · (登录探测失败)']),
+    ]),
     '技能安装状态:',
     ...formatSkillStatusLines(skills),
     ...(process.platform === 'win32'

@@ -45,10 +45,11 @@ const full = { node: 'N:/node.exe', dir: (n) => `P:/modules/${n}`, version: () =
 const empty = { node: 'N:/node.exe', dir: () => null, version: () => null, bin: () => null, binVersion: () => null };
 const ctx = { piAdapterPath: 'A:/agentd/pi-adapter/acp-adapter.mjs' };
 
-check('the fourteen CLIs have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao,codebuddy,zcode', driverTypes.join());
+check('all CLIs and services have a driver', driverTypes.join() === 'mcode,dsh,opencode,claude,codex,pi,kimi,agy,qoder,grok,stepcode,doubao,codebuddy,zcode,omicos', driverTypes.join());
 
 for (const d of Object.values(drivers)) {
   const deps = [...d.packages, ...(d.binaries ?? [])];
+  const service = d.install?.kind === 'service';
   const ok =
     typeof d.label === 'string' &&
     typeof d.description === 'string' &&
@@ -56,16 +57,16 @@ for (const d of Object.values(drivers)) {
     d.authHint.length > 0 &&
     Array.isArray(d.packages) &&
     (d.binaries === undefined || Array.isArray(d.binaries)) &&
-    deps.length > 0 &&
+    (service ? deps.length === 0 && typeof d.serviceStatus === 'function' : deps.length > 0 && d.verified?.on && d.verified?.note) &&
     deps.every((p) => p.name && /^\d+\.\d+\.\d+/.test(p.version)) &&
-    d.verified?.on && d.verified?.note &&
     d.capabilities && 'compact' in d.capabilities && d.capabilities.rules && !('mcp' in d.capabilities) &&
     typeof d.launch === 'function' && typeof d.rules === 'function';
   check(`${d.type}: follows the contract`, Boolean(ok));
-  const l = d.launch(full, ctx);
-  check(`${d.type}: launch gives cmd, args and env, and nothing is missing when everything is installed`, Boolean(l.cmd) && Array.isArray(l.args) && typeof l.env === 'object' && l.missing.length === 0, JSON.stringify(l));
-  const m = d.launch(empty, ctx);
-  check(`${d.type}: launch does not throw when nothing is installed, and names what is missing`, m.missing.length >= 1 && m.missing.every((n) => deps.some((p) => p.name === n)), JSON.stringify(m.missing));
+  const l = d.launch(full, service ? { env: { HBUS_OMICOS_URL: 'http://127.0.0.1:1234', HBUS_OMICOS_PROCESS_ID: 'local-test' } } : ctx);
+  check(`${d.type}: launch gives cmd, args and env, and nothing is missing when configured`, Boolean(l.cmd) && Array.isArray(l.args) && typeof l.env === 'object' && l.missing.length === 0, JSON.stringify(l));
+  const m = d.launch(empty, { ...ctx, env: {} });
+  const required = service ? d.install.requiredEnv : deps.map((p) => p.name);
+  check(`${d.type}: launch names missing prerequisites`, m.missing.length >= 1 && m.missing.every((n) => required.includes(n)), JSON.stringify(m.missing));
   const r = d.rules({ text: 'RULES', file: 'R:/rules.md', env: {} });
   check(`${d.type}: rules() returns args, env, meta and prefix`, Array.isArray(r.args) && typeof r.env === 'object' && 'meta' in r && typeof r.prefix === 'boolean');
   const nofile = d.rules({ text: 'RULES', file: null, env: {} });
@@ -163,7 +164,7 @@ check('doubao: rules go in front of the first prompt', R('doubao').prefix === tr
 check('codebuddy: --append-system-prompt passes the rules text directly', R('codebuddy').args.join() === '--append-system-prompt,RULES' && R('codebuddy').prefix === false);
 check('zcode: rules go in front of the first prompt', R('zcode').prefix === true && R('zcode').args.length === 0);
 
-check('compaction: every CLI but dsh has /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === (t !== 'dsh')));
+check('compaction: only dsh and omicos omit /compact', driverTypes.every((t) => (getDriver(t).capabilities.compact === '/compact') === !['dsh', 'omicos'].includes(t)));
 check('no driver exposes legacy disk session listing hooks', driverTypes.every((t) => !('sessionsOnDisk' in getDriver(t).capabilities) && typeof getDriver(t).diskSessions === 'undefined'));
 
 check('pi: the session folder is the one it is given, per instance', getDriver('pi').instanceEnv({ id: 'p~x', sessionsDir: 'C:/c/p/pi-sessions/x' }).PI_SESSION_DIR === 'C:/c/p/pi-sessions/x');
@@ -1375,6 +1376,7 @@ check(
   'auth: every driver declares its login command, env keys, credential files and config dir',
   driverTypes.every((t) => {
     const a = getDriver(t).auth;
+    if (getDriver(t).serviceStatus) return !a;
     return (
       Boolean(a) &&
       typeof a.login === 'string' &&
@@ -1427,7 +1429,7 @@ check(
 // Install catalog: every driver derives exact verified version and install guidance from a single source of truth
 {
   const catalog = cliCatalog();
-  check('catalog: cliCatalog covers all 14 drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
+  check('catalog: cliCatalog covers all drivers in registry order', catalog.length === driverTypes.length && catalog.map((c) => c.type).join() === driverTypes.join());
   check(
     'catalog: every npm driver derives npm install -g pkg@version and every standalone binary declares install.note',
     catalog.every((c) => {
@@ -1439,6 +1441,7 @@ check(
           c.installHint.includes(c.installCommand)
         );
       }
+      if (c.kind === 'service') return c.binaries.length === 0 && c.packages.length === 0 && c.installCommand === null && Boolean(c.installNote);
       return c.binaries.length >= 1 && c.installCommand === null && typeof c.installNote === 'string' && c.installNote.length > 0 && c.installHint === c.installNote;
     }),
     JSON.stringify(catalog.map((c) => ({ type: c.type, kind: c.kind, cmd: c.installCommand, note: c.installNote }))),

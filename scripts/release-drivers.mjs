@@ -328,13 +328,13 @@ export function syncVerifiedFromProbes(
 
 export function renderCliNotesSummary(catalog = []) {
   if (!Array.isArray(catalog) || catalog.length === 0) return '';
-  const items = catalog.map((entry) => {
+  const items = catalog.flatMap((entry) => {
     const pkgs = Array.isArray(entry.packages) ? entry.packages : [];
     const bins = Array.isArray(entry.binaries) ? entry.binaries : [];
     const vers = (pkgs.length ? pkgs : bins).map((x) => x.version).filter(Boolean).join('+');
-    return `${entry.type} ${vers}`;
+    return vers ? [`${entry.type} ${vers}`] : [];
   });
-  return `已验证 CLI 版本基线：${items.join(' · ')}`;
+  return items.length ? `已验证 CLI 版本基线：${items.join(' · ')}` : '';
 }
 
 export function checkDriverDocs(root = DEFAULT_ROOT, { rawCatalog = null } = {}) {

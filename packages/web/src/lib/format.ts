@@ -1,4 +1,4 @@
-import type { ModelCatalog, ThreadItem } from './types';
+import type { CliAvailability, ModelCatalog, ThreadItem } from './types';
 
 export function shortAgo(iso?: string | null, busy = false, now = Date.now()): string {
   if (busy) return 'now';
@@ -185,6 +185,15 @@ export function middleEllipsis(text: string, maxUnits = 30, maxTailUnits = 9): s
   }
   if (headEnd <= 0 || tailStart >= chars.length || headEnd >= tailStart) return raw;
   return `${chars.slice(0, headEnd).join('')}…${chars.slice(tailStart).join('')}`;
+}
+
+export function cliOption(type: string, clis?: CliAvailability[]) {
+  const cli = clis?.find((c) => c.type === type);
+  if (!cli?.service) return { value: type, label: type, modelType: type };
+  const status = cli.serviceStatus;
+  const state = status ? { unconfigured: '未配置', online: '在线', offline: '离线' }[status.state] : cli.installed ? '已配置，未探测' : '未配置';
+  const service = { state, version: status?.version, detail: status?.detail ?? (cli.installed ? null : cli.authHint) };
+  return { value: type, label: `${cli.label} Core · 只读 · ${state}`, service, modelType: undefined };
 }
 
 export function modelLabel(value: string, name?: string | null): string {

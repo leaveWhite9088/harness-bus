@@ -20,6 +20,11 @@ export async function probeDriver({ driver, install, piAdapterPath, workRoot, lo
     ok: false,
     checks: [],
   };
+  if (driver.serviceStatus) {
+    const { state, detail } = await driver.serviceStatus();
+    const ok = state === 'online';
+    return { ...result, ok, checks: [{ id: 'identity', ok, detail }] };
+  }
   const add = (id, ok, detail = '') => {
     result.checks.push({ id, ok: Boolean(ok), detail: String(detail).slice(0, 240) });
     log(`${ok ? '✓' : '✗'} ${id}${ok || !detail ? '' : `  (${String(detail).slice(0, 120)})`}`);
