@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -128,7 +128,7 @@ try {
     'Pi adapter falls back to bundled @leavewhite9088/harness-bus when global hbus is absent',
     bundledResolved?.source === 'bundled' &&
       bundledResolved.command === '/usr/bin/node' &&
-      bundledResolved.prefixArgs[0] === fakeHbusBin,
+      realpathSync(bundledResolved.prefixArgs[0]) === realpathSync(fakeHbusBin),
     JSON.stringify(bundledResolved),
   );
 
