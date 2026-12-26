@@ -191,31 +191,31 @@ function renderSetupSummaryBullets(raw, g) {
   ].join('\n');
 }
 
-function renderReadmeBadges(raw, g, lang = 'zh') {
+function renderReadmeBadges(raw, g, lang = 'zh', wallWidth = null) {
   const clis = orderedClis(raw, 'showcaseOrder');
-  const items = clis.map((c) => {
-    const label = c.badgeLabel || c.label;
-    const { version } = cliHeadlineVersion(c);
-    const alt = xmlEscape(`${label} v${version}`);
-    return `<a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/${c.type}-dark.svg" /><img src="assets/badges/${c.type}-light.svg" height="31" alt="${alt}" /></picture></a>`;
-  });
-  const moreBadge =
-    lang === 'en'
-      ? '<a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>'
-      : '<a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-dark.svg" /><img src="assets/badges/more-light.svg" height="31" alt="持续扩展更多原生 CLI" /></picture></a>';
-  items.push(moreBadge);
-
-  const badgeLines = items.map((html, idx) => {
-    const isLast = idx === items.length - 1;
-    const suffix = isLast ? '' : (idx + 1) % 4 === 0 ? '<br />' : '&nbsp;';
-    return `  ${html}${suffix}`;
-  });
+  const summary = clis
+    .map((c) => {
+      const label = c.badgeLabel || c.label;
+      const { version } = cliHeadlineVersion(c);
+      return `${label} v${version}`;
+    })
+    .join(' · ');
+  const alt = xmlEscape(lang === 'en' ? `Supported native CLIs: ${summary}` : `支持的原生 CLI：${summary}`);
+  const darkSrc = lang === 'en' ? 'assets/badges/wall-en-dark.svg' : 'assets/badges/wall-dark.svg';
+  const lightSrc = lang === 'en' ? 'assets/badges/wall-en-light.svg' : 'assets/badges/wall-light.svg';
+  const widthAttr = Number.isFinite(wallWidth) && wallWidth > 0 ? ` width="${wallWidth}"` : '';
   const nativeCodes = g.nativeOnlyTypes.map((t) => `<code>${t}</code>`).join(lang === 'en' ? ' &amp; ' : ' / ');
   const sub =
     lang === 'en'
       ? `<p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (${nativeCodes} use built-in login)</sub></p>`
       : `<p align="center"><sub>兼容 npm 分发与独立二进制 CLI · 绝大多数支持进程级无痕第三方中转渠道（${nativeCodes} 走官方自带登录）</sub></p>`;
-  return ['<p align="center">', ...badgeLines, '</p>', '', sub].join('\n');
+  return [
+    '<p align="center">',
+    `  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="${darkSrc}" /><img src="${lightSrc}"${widthAttr} alt="${alt}" /></picture></a>`,
+    '</p>',
+    '',
+    sub,
+  ].join('\n');
 }
 
 function renderReadmeMatrix(raw, lang = 'zh') {
@@ -303,6 +303,72 @@ export function renderBadgeSvg(existingSvg, cliSpec) {
     'version <text>',
   );
   return next.replace(/\n/g, eol);
+}
+
+export function renderBadgeWallSvg(items, { lang = 'zh', perRow = 4, gapX = 8, gapY = 8, eol = '\n' } = {}) {
+  const seenIds = new Map();
+  const parsed = items.map(({ id, svg }) => {
+    const norm = normEol(svg).trim();
+    const openMatch = /^<svg\b([^>]*)>/.exec(norm);
+    if (!openMatch || !norm.endsWith('</svg>')) {
+      throw new Error(`Badge SVG "${id}" has invalid root <svg> wrapper`);
+    }
+    const attrs = openMatch[1];
+    const w = Number(/\bwidth="(\d+(?:\.\d+)?)"/.exec(attrs)?.[1]);
+    const h = Number(/\bheight="(\d+(?:\.\d+)?)"/.exec(attrs)?.[1]);
+    if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(h) || h <= 0) {
+      throw new Error(`Badge SVG "${id}" is missing numeric width/height`);
+    }
+    const inner = norm
+      .slice(openMatch[0].length, -'</svg>'.length)
+      .replace(/^\s*<title>[^<]*<\/title>\s*/u, '')
+      .trim();
+    for (const m of inner.matchAll(/\bid="([^"]+)"/gu)) {
+      const prev = seenIds.get(m[1]);
+      if (prev) throw new Error(`Duplicate SVG id "${m[1]}" across badges "${prev}" and "${id}"`);
+      seenIds.set(m[1], id);
+    }
+    const aria = /\baria-label="([^"]*)"/.exec(attrs)?.[1] ?? id;
+    return { id, w, h, inner, aria };
+  });
+
+  const rows = [];
+  for (let i = 0; i < parsed.length; i += perRow) {
+    const slice = parsed.slice(i, i + perRow);
+    const rowWidth = slice.reduce((acc, it) => acc + it.w, 0) + gapX * Math.max(0, slice.length - 1);
+    const rowHeight = Math.max(...slice.map((it) => it.h));
+    rows.push({ items: slice, rowWidth, rowHeight });
+  }
+
+  const canvasW = rows.length ? Math.max(...rows.map((r) => r.rowWidth)) : 0;
+  const canvasH = rows.reduce((acc, r) => acc + r.rowHeight, 0) + gapY * Math.max(0, rows.length - 1);
+  const titleText =
+    lang === 'en'
+      ? `Harness Bus supported native CLIs (${parsed.map((it) => it.aria).join(' · ')})`
+      : `Harness Bus 支持的原生 CLI（${parsed.map((it) => it.aria).join(' · ')}）`;
+
+  const lines = [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${canvasW}" height="${canvasH}" viewBox="0 0 ${canvasW} ${canvasH}" role="img" aria-label="${xmlEscape(titleText)}">`,
+    `  <title>${xmlEscape(titleText)}</title>`,
+  ];
+
+  let y = 0;
+  for (const row of rows) {
+    let x = Math.round((canvasW - row.rowWidth) / 2);
+    for (const it of row.items) {
+      const indented = it.inner
+        .split('\n')
+        .map((line) => (line.trim() ? `    ${line.trimStart()}` : ''))
+        .filter(Boolean)
+        .join('\n');
+      lines.push(`  <g transform="translate(${x}, ${y})">`, indented, '  </g>');
+      x += it.w + gapX;
+    }
+    y += row.rowHeight + gapY;
+  }
+  lines.push('</svg>', '');
+
+  return { svg: lines.join('\n').replace(/\n/g, eol), width: canvasW, height: canvasH };
 }
 
 function renderRoutingOriginsTable(raw, g) {
@@ -446,7 +512,56 @@ function planCatalogDerived(root, raw) {
     filePlans.push({ rel: 'SETUP_FOR_AI.md', abs: setupPath, prev, next: content });
   }
 
-  // 2. README.md & README.en.md
+  // 2. assets/badges/<type>-{light,dark}.svg + composite wall-{light,dark}.svg / wall-en-{light,dark}.svg
+  const badgesDir = join(root, 'assets', 'badges');
+  const wallWidths = { zh: null, en: null };
+  if (existsSync(badgesDir)) {
+    checkedTargets += 1;
+    const renderedBadges = { light: new Map(), dark: new Map() };
+    let allBadgesReady = true;
+    for (const cli of raw.clis ?? []) {
+      for (const mode of ['light', 'dark']) {
+        const rel = `assets/badges/${cli.type}-${mode}.svg`;
+        const abs = join(root, rel);
+        if (!existsSync(abs)) {
+          allBadgesReady = false;
+          mismatches.push({ location: rel, expected: 'existing badge SVG preserving original brand glyph', actual: 'missing file' });
+          continue;
+        }
+        const prev = readFileSync(abs, 'utf8');
+        try {
+          const next = renderBadgeSvg(prev, cli);
+          renderedBadges[mode].set(cli.type, next);
+          filePlans.push({ rel, abs, prev, next });
+        } catch (err) {
+          allBadgesReady = false;
+          mismatches.push({ location: rel, expected: 'valid badge SVG template', actual: err?.message ?? String(err) });
+        }
+      }
+    }
+    if (allBadgesReady && (raw.clis?.length ?? 0) > 0) {
+      const showcaseClis = orderedClis(raw, 'showcaseOrder');
+      for (const lang of ['zh', 'en']) {
+        for (const mode of ['light', 'dark']) {
+          const wallItems = showcaseClis.map((c) => ({ id: `${c.type}-${mode}`, svg: renderedBadges[mode].get(c.type) }));
+          const moreName = lang === 'en' ? `more-en-${mode}.svg` : `more-${mode}.svg`;
+          const morePath = join(badgesDir, moreName);
+          if (existsSync(morePath)) {
+            wallItems.push({ id: moreName.replace(/\.svg$/u, ''), svg: readFileSync(morePath, 'utf8') });
+          }
+          const wallRel = lang === 'en' ? `assets/badges/wall-en-${mode}.svg` : `assets/badges/wall-${mode}.svg`;
+          const wallAbs = join(root, wallRel);
+          const prev = existsSync(wallAbs) ? readFileSync(wallAbs, 'utf8') : null;
+          const eol = prev ? detectEol(prev) : '\n';
+          const { svg: next, width } = renderBadgeWallSvg(wallItems, { lang, eol });
+          if (mode === 'light') wallWidths[lang] = width;
+          filePlans.push({ rel: wallRel, abs: wallAbs, prev, next });
+        }
+      }
+    }
+  }
+
+  // 3. README.md & README.en.md
   for (const [rel, lang] of [
     ['README.md', 'zh'],
     ['README.en.md', 'en'],
@@ -456,36 +571,13 @@ function planCatalogDerived(root, raw) {
     checkedTargets += 1;
     const prev = readFileSync(abs, 'utf8');
     const { content, missingMarkers } = applyBlockEdits(prev, [
-      { label: 'CLI_BADGES', markers: MARKERS.readmeBadges, body: renderReadmeBadges(raw, groups, lang) },
+      { label: 'CLI_BADGES', markers: MARKERS.readmeBadges, body: renderReadmeBadges(raw, groups, lang, wallWidths[lang]) },
       { label: 'CLI_MATRIX', markers: MARKERS.readmeMatrix, body: renderReadmeMatrix(raw, lang) },
     ]);
     for (const m of missingMarkers) {
       mismatches.push({ location: `${rel} (${m.label})`, expected: `${m.markers[0]} ... ${m.markers[1]}`, actual: 'missing auto-sync markers' });
     }
     filePlans.push({ rel, abs, prev, next: content });
-  }
-
-  // 3. assets/badges/<type>-{light,dark}.svg
-  const badgesDir = join(root, 'assets', 'badges');
-  if (existsSync(badgesDir)) {
-    checkedTargets += 1;
-    for (const cli of raw.clis ?? []) {
-      for (const mode of ['light', 'dark']) {
-        const rel = `assets/badges/${cli.type}-${mode}.svg`;
-        const abs = join(root, rel);
-        if (!existsSync(abs)) {
-          mismatches.push({ location: rel, expected: 'existing badge SVG preserving original brand glyph', actual: 'missing file' });
-          continue;
-        }
-        const prev = readFileSync(abs, 'utf8');
-        try {
-          const next = renderBadgeSvg(prev, cli);
-          filePlans.push({ rel, abs, prev, next });
-        } catch (err) {
-          mismatches.push({ location: rel, expected: 'valid badge SVG template', actual: err?.message ?? String(err) });
-        }
-      }
-    }
   }
 
   // 4. Skill manuals
@@ -560,7 +652,13 @@ function planCatalogDerived(root, raw) {
   }
 
   for (const plan of filePlans) {
-    if (normEol(plan.prev) !== normEol(plan.next)) {
+    if (plan.prev === null) {
+      mismatches.push({
+        location: plan.rel,
+        expected: `synced with ${CATALOG_REL_PATH}`,
+        actual: 'missing generated file (run: npm run catalog:sync)',
+      });
+    } else if (normEol(plan.prev) !== normEol(plan.next)) {
       mismatches.push({
         location: plan.rel,
         expected: `synced with ${CATALOG_REL_PATH}`,
