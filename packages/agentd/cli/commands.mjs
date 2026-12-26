@@ -22,7 +22,7 @@ import { PACKAGE_NAME, maybeNotifyUpdate } from './update.mjs';
 
 export { helpText, parseArgv };
 
-const FALLBACK_VERSION = '0.2.14';
+const FALLBACK_VERSION = '0.2.15';
 
 function readCurrentVersion() {
   try {
