@@ -22,4 +22,15 @@ export {
   recoveryFirstSignalTimeoutMs,
   stuckToolMs,
 } from './config.mjs';
+export {
+  CUSTOM_TOOLS_FILE,
+  customToolIds,
+  customToolSpec,
+  getCustomTool,
+  initCustomTools,
+  listCustomTools,
+  removeCustomTool,
+  resetCustomToolsForTest,
+  saveCustomTool,
+} from './custom-tools.mjs';
 export { CLIS_FILE, candidateNodeModuleRoots, currentInstall } from './install.mjs';

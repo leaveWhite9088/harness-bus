@@ -16,7 +16,7 @@ const ctx = { protocol: 3, startedAt: 'now', idleInstanceMs: 1000 };
 const ops = buildOps(ctx);
 const names = Object.keys(ops);
 
-check('the streamlined operation table builds cleanly', names.length >= 25 && names.length <= 50, String(names.length));
+check('the streamlined operation table builds cleanly', names.length >= 25 && names.length <= 55, String(names.length));
 check('every operation is a function', names.every((n) => typeof ops[n] === 'function'));
 
 const { threadOps } = await import('../../daemon/ops/threads.mjs');

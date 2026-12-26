@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describeDriverInstall, driverTypes, getDriver } from '@harness-bus/drivers';
 import { CONFIG } from '../base/index.mjs';
+import { customToolIds, customToolSpec, listCustomTools } from './custom-tools.mjs';
 import { currentInstall } from './install.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -49,7 +50,28 @@ function specFor(driver) {
   };
 }
 
-export const AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getDriver(t))]));
+const BUILTIN_AGENTS = Object.fromEntries(driverTypes.map((t) => [t, specFor(getDriver(t))]));
+
+function lookupAgent(prop) {
+  if (typeof prop !== 'string') return Reflect.get(BUILTIN_AGENTS, prop);
+  if (Object.hasOwn(BUILTIN_AGENTS, prop)) return BUILTIN_AGENTS[prop];
+  return customToolSpec(prop) ?? undefined;
+}
+
+export const AGENTS = new Proxy(BUILTIN_AGENTS, {
+  get: (_target, prop) => lookupAgent(prop),
+  set: (target, prop, value) => Reflect.set(target, prop, value),
+  has: (_target, prop) => (typeof prop === 'string' ? Object.hasOwn(BUILTIN_AGENTS, prop) || Boolean(customToolSpec(prop)) : Reflect.has(BUILTIN_AGENTS, prop)),
+  ownKeys: () => [...Reflect.ownKeys(BUILTIN_AGENTS), ...customToolIds()],
+  getOwnPropertyDescriptor: (target, prop) => {
+    if (Object.hasOwn(target, prop)) return Reflect.getOwnPropertyDescriptor(target, prop);
+    if (typeof prop === 'string') {
+      const spec = customToolSpec(prop);
+      if (spec) return { enumerable: true, configurable: true, writable: false, value: spec };
+    }
+    return undefined;
+  },
+});
 
 const AUTH_ERROR_RE =
   /\b(401|403|unauthorized|unauthenticated|not logged in|login[_ ]required|auth(?:entication)? (?:failed|required)|invalid api key|missing api key|no api key found|credential|token expired)\b|未登录|认证失败|登录失效|请先登录/i;
@@ -99,7 +121,7 @@ export function enrichAuthError(type, err, opts = {}) {
 }
 
 export function cliAvailability(install = currentInstall()) {
-  return driverTypes.map((t) => {
+  const builtin = driverTypes.map((t) => {
     const driver = getDriver(t);
     const l = driver.launch(install, { piAdapterPath: PI_ADAPTER_PATH });
     const missing = Array.isArray(l?.missing) ? l.missing : [];
@@ -114,6 +136,18 @@ export function cliAvailability(install = currentInstall()) {
       authHint: driver.authHint ?? null,
     };
   });
+  const custom = listCustomTools({ masked: true }).map((t) => ({
+    type: t.id,
+    label: t.name,
+    custom: true,
+    installed: t.installed,
+    broken: false,
+    missing: t.installed ? [] : [t.command],
+    permission: t.permission,
+    worktree: t.worktree,
+    authHint: null,
+  }));
+  return [...builtin, ...custom];
 }
 
 const HIGH_EFFORT_RE = /^(high|xhigh|max)$/i;

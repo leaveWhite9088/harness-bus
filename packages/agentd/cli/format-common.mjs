@@ -206,9 +206,11 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
   if (!Array.isArray(cliStatus) || !cliStatus.length) {
     return [`原生工具: ${clis.length ? clis.join(', ') : emptyFallback}`];
   }
-  const installed = cliStatus.filter((c) => c.installed).map((c) => c.type);
-  const broken = cliStatus.filter((c) => !c.installed && c.broken);
-  const missing = cliStatus.filter((c) => !c.installed && !c.broken).map((c) => c.type);
+  const builtin = cliStatus.filter((c) => !c.custom);
+  const custom = cliStatus.filter((c) => c.custom);
+  const installed = builtin.filter((c) => c.installed).map((c) => c.type);
+  const broken = builtin.filter((c) => !c.installed && c.broken);
+  const missing = builtin.filter((c) => !c.installed && !c.broken).map((c) => c.type);
   const lines = [
     installed.length
       ? `已安装工具 (${installed.length}): ${installed.join(', ')}（登录与渠道可用性请以 "hbus auth" 或已配置渠道为准）`
@@ -221,6 +223,11 @@ export function formatCliStatusLines(cliStatus, clis = [], { emptyReady = '(暂�
     }
   }
   if (missing.length) lines.push(`未安装工具 (${missing.length}): ${missing.join(', ')}`);
+  if (custom.length) {
+    lines.push(
+      `自定义外部工具 (${custom.length}): ${custom.map((c) => `${c.type}${c.installed ? '' : ' [命令未找到]'}`).join(', ')}`,
+    );
+  }
   return lines;
 }
 

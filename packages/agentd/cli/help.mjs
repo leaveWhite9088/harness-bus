@@ -1,5 +1,6 @@
 import { cliCapabilityGroups } from '@harness-bus/catalog';
 import { providerHelpText } from './provider.mjs';
+import { toolHelpText } from './tool.mjs';
 
 const CLI_GROUPS = cliCapabilityGroups();
 const STATUS_CLI_TEXT = CLI_GROUPS.statusCommandTypes.join('/');
@@ -30,6 +31,7 @@ export function helpText() {
     '  hbus ui [--port <port>] [--no-open]             启动本地轻量仪表盘（左树全展开 + 渠道密钥配置）',
     '  hbus auth [cli...] [--json] [--strict]         探测各原生 CLI 可用/登录状态，或用 login/status/wait/cancel 交接设备码登录',
     '  hbus provider <list|show|discover|add|update|test|remove>  管理第三方渠道（hbus provider --help 查看详细用法）',
+    '  hbus tool <list|show|add|test|remove>           管理自定义外部标准 ACP 工具（hbus tool --help 查看详细用法）',
     '  hbus role <list|show|add|save|remove>           查看或管理角色模板（支持从用户 .md 文件一键导入，hbus role --help 查看用法）',
     '  hbus doctor --fix --cli <cli> [--yes] [--json]  预览单个工具的私有修复，加 --yes 执行',
     '  hbus doctor [--probe [cli]] [--prune-worktrees] [--json]  体检本机工具、守护进程、孤儿工作树与技能状态',
@@ -332,5 +334,6 @@ const SUB_HELP = Object.assign(Object.create(null), {
 
 export function subHelpText(sub) {
   if (sub === 'provider') return providerHelpText();
+  if (sub === 'tool') return toolHelpText();
   return Object.hasOwn(SUB_HELP, sub) ? SUB_HELP[sub] : null;
 }

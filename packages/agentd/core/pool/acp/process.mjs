@@ -45,6 +45,7 @@ export function spawnProcess(client) {
       client.preferModel = prov.model || null;
     }
     client.spawnedEnv = env;
+    client.transport.permissionMode = driver?.permissionMode === 'reject' ? 'reject' : 'auto';
     client.transport.spawn({ cmd: l.cmd, args: [...l.args, ...inj.args, ...extraArgs], env });
   } catch (err) {
     revokeManagedTokens(client.name);

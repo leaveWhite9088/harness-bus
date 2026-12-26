@@ -622,6 +622,7 @@ export async function resolveThread({
       role: roleDef?.id ?? null,
       roleDef,
       cwd: targetCwd,
+      toolWorktree: AGENTS[chosenCli]?.driver?.capabilities?.worktree !== false,
     });
 
     const ws = existingWs ?? upsertWorkspace({ id: wsId, root });

@@ -1,6 +1,6 @@
 export { AcpClient } from './acp/index.mjs';
 export { buildInstance, listInstances } from './instances.mjs';
-export { activeProbeCount, probeEffort, probeModels, probeThread, shutdownProbes } from './probe.mjs';
+export { activeProbeCount, probeCustomTool, probeEffort, probeModels, probeThread, shutdownProbes } from './probe.mjs';
 export {
   activeDeviceLoginCount,
   buildDeviceLoginInvocation,

@@ -39,6 +39,7 @@ export const MANAGED_AGENT_ALLOWED = new Set([
   'wait',
   'role.list',
   'role.get',
+  'tool.list',
   'provider.list',
   'cli.models',
   'cli.effort',
