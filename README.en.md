@@ -95,21 +95,7 @@ Connected natively via a zero-internal-dependency, pluggable driver layer — in
 
 <!-- BEGIN:CLI_BADGES -->
 <p align="center">
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/claude-dark.svg" /><img src="assets/badges/claude-light.svg" height="31" alt="Claude Code v2.1.358" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codex-dark.svg" /><img src="assets/badges/codex-light.svg" height="31" alt="Codex v2.18.0" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/dsh-dark.svg" /><img src="assets/badges/dsh-light.svg" height="31" alt="DeepSeek v0.3.0-rc.4" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/agy-dark.svg" /><img src="assets/badges/agy-light.svg" height="31" alt="Antigravity v1.6.4" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/kimi-dark.svg" /><img src="assets/badges/kimi-light.svg" height="31" alt="Kimi Code v2.11.0" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mcode-dark.svg" /><img src="assets/badges/mcode-light.svg" height="31" alt="MiniMax Code v0.9.2" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/grok-dark.svg" /><img src="assets/badges/grok-light.svg" height="31" alt="Grok Build v1.0.116" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/stepcode-dark.svg" /><img src="assets/badges/stepcode-light.svg" height="31" alt="Step Code v0.1.9" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/qoder-dark.svg" /><img src="assets/badges/qoder-light.svg" height="31" alt="Qoder v1.2.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/doubao-dark.svg" /><img src="assets/badges/doubao-light.svg" height="31" alt="Doubao v2.41.1" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/codebuddy-dark.svg" /><img src="assets/badges/codebuddy-light.svg" height="31" alt="CodeBuddy v2.191.9" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/zcode-dark.svg" /><img src="assets/badges/zcode-light.svg" height="31" alt="ZCode v0.118.4" /></picture></a><br />
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/opencode-dark.svg" /><img src="assets/badges/opencode-light.svg" height="31" alt="OpenCode v1.19.6" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/pi-dark.svg" /><img src="assets/badges/pi-light.svg" height="31" alt="Pi v1.11.0" /></picture></a>&nbsp;
-  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/more-en-dark.svg" /><img src="assets/badges/more-en-light.svg" height="31" alt="More native CLIs coming soon" /></picture></a>
+  <a href="#cli-matrix"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/wall-en-dark.svg" /><img src="assets/badges/wall-en-light.svg" width="670" alt="Supported native CLIs: Claude Code v2.1.358 · Codex v2.18.0 · DeepSeek v0.3.0-rc.4 · Antigravity v1.6.4 · Kimi Code v2.11.0 · MiniMax Code v0.9.2 · Grok Build v1.0.116 · Step Code v0.1.9 · Qoder v1.2.1 · Doubao v2.41.1 · CodeBuddy v2.191.9 · ZCode v0.118.4 · OpenCode v1.19.6 · Pi v1.11.0" /></picture></a>
 </p>
 
 <p align="center"><sub>Supports both npm-distributed and standalone binary CLIs · Most support process-isolated third-party providers (<code>agy</code> &amp; <code>qoder</code> &amp; <code>doubao</code> &amp; <code>zcode</code> use built-in login)</sub></p>

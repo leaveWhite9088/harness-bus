@@ -358,32 +358,42 @@ try {
     const fixed = checkVersions(docTmp);
     const fixedDerived = checkCatalogDerived(docTmp);
     const updatedDocText = readFileSync(join(docTmp, 'SETUP_FOR_AI.md'), 'utf8');
+    const updatedZhReadme = readFileSync(join(docTmp, 'README.md'), 'utf8');
     const updatedEnText = readFileSync(join(docTmp, 'README.en.md'), 'utf8');
     const updatedBadge = readFileSync(join(docTmp, 'assets', 'badges', 'demo-light.svg'), 'utf8');
+    const updatedWall = readFileSync(join(docTmp, 'assets', 'badges', 'wall-light.svg'), 'utf8');
+    const updatedEnWall = readFileSync(join(docTmp, 'assets', 'badges', 'wall-en-dark.svg'), 'utf8');
     const updatedSkill = readFileSync(join(docTmp, 'packages', 'agentd', 'cli', 'skill', 'SKILL.md'), 'utf8');
     const updatedTheme = readFileSync(join(docTmp, 'packages', 'web', 'src', 'theme.css'), 'utf8');
     const renderedSample = renderCliMatrixMarkdown(loadCliCatalog(docTmp));
     check(
-      'checkVersions detects drift across docs, badges, skill manuals, and theme.css without node_modules and sync repairs all cleanly',
+      'checkVersions detects drift across docs, badges, composite walls, skill manuals, and theme.css without node_modules and sync repairs all cleanly',
       !drifted.ok &&
-        drifted.mismatches.length >= 10 &&
-        dryDoc.changedFiles.length === 11 &&
-        syncedDoc.changedFiles.length === 11 &&
+        drifted.mismatches.length >= 14 &&
+        dryDoc.changedFiles.length === 15 &&
+        syncedDoc.changedFiles.length === 15 &&
         fixed.ok &&
         fixedDerived.ok &&
         updatedDocText.includes('\r\n') &&
         updatedDocText.includes('**2 款原生编码工具**') &&
         updatedDocText.includes('`DEMO_HOME`') &&
         updatedDocText.includes('npm install -g @demo/cli@1.2.3') &&
+        updatedZhReadme.includes('assets/badges/wall-light.svg') &&
+        updatedZhReadme.includes('assets/badges/wall-dark.svg') &&
+        updatedEnText.includes('assets/badges/wall-en-light.svg') &&
         updatedEnText.includes('Install standalone binx binary') &&
         updatedBadge.includes('v1.2.3') &&
         updatedBadge.includes('data-brand="demo"') &&
+        updatedWall.includes('data-brand="demo"') &&
+        updatedWall.includes('data-brand="binx"') &&
+        updatedWall.includes('v1.2.3') &&
+        updatedEnWall.includes('v0.5.0') &&
         updatedSkill.includes('Harness（Demo CLI、BinX）协同作业') &&
         updatedSkill.includes('Demo → `demo`') &&
         updatedTheme.includes("  .cli-chip[data-cli='demo'] { background: #eeeeee; color: #111111; }") &&
         updatedTheme.includes('  /* END:CLI_CHIP_THEMES */') &&
         renderedSample.includes('| `demo` | Demo CLI | `1.2.3` |'),
-      JSON.stringify({ drifted: drifted.mismatches.length, fixed: fixed.mismatches }),
+      JSON.stringify({ drifted: drifted.mismatches.length, dryCount: dryDoc.changedFiles.length, fixed: fixed.mismatches }),
     );
 
     // Companion check (both ok and non-blocking error) + --update --dry-run derived preview via nextCatalog
@@ -404,6 +414,7 @@ try {
         dryBump.changedFiles.join() === 'packages/catalog/clis.json' &&
         dryDerivedPreview.changedFiles.includes('README.md') &&
         dryDerivedPreview.changedFiles.includes('assets/badges/demo-light.svg') &&
+        dryDerivedPreview.changedFiles.includes('assets/badges/wall-light.svg') &&
         readFileSync(join(docTmp, 'assets', 'badges', 'demo-light.svg'), 'utf8').includes('v1.2.3'),
       JSON.stringify({ companions: compReport.companions, dryDerivedPreview }),
     );
