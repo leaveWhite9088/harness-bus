@@ -250,3 +250,183 @@ jobs:
           echo "### ${PKG_LABEL} Adapter Published" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Published \`${PKG_NAME}@${TAG_VER}\` with provenance." >> "$GITHUB_STEP_SUMMARY"
+
+  publish-vscode:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG_NAME: ${{ needs.publish.outputs.tag_name }}
+      TAG_VER: ${{ needs.publish.outputs.tag_ver }}
+      EXT_PUBLISHER: leaveWhite9088
+      EXT_NAME: harness-bus
+      EXT_ID: leaveWhite9088.harness-bus
+      EXT_DIR: integrations/vscode
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ env.TAG_NAME }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Verify VS Code extension version and contracts
+        run: |
+          node scripts/sync-integrations.mjs --check
+          node -e "const p = require('./' + process.env.EXT_DIR + '/package.json'); if (p.publisher !== process.env.EXT_PUBLISHER || p.name !== process.env.EXT_NAME || p.version !== process.env.TAG_VER) throw new Error('Manifest mismatch in ' + process.env.EXT_DIR);"
+
+      - name: Package .vsix once
+        id: pack
+        run: |
+          VSIX_PATH="${RUNNER_TEMP}/${EXT_NAME}-${TAG_VER}.vsix"
+          (cd "${EXT_DIR}" && npx --yes @vscode/vsce@4.1.1 package --no-dependencies -o "${VSIX_PATH}")
+          ls -lh "${VSIX_PATH}"
+          echo "vsix_path=${VSIX_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to VS Code Marketplace (OIDC + idempotent)
+        id: vsce
+        run: |
+          ALREADY=$(node --input-type=module - <<'EOF'
+          const extId = process.env.EXT_ID;
+          const ver = process.env.TAG_VER;
+          try {
+            const res = await fetch('https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery', {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                accept: 'application/json;api-version=7.1-preview.1',
+              },
+              body: JSON.stringify({
+                filters: [{ criteria: [{ filterType: 7, value: extId }] }],
+                flags: 1,
+              }),
+              signal: AbortSignal.timeout(15000),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              const versions = data?.results?.[0]?.extensions?.[0]?.versions ?? [];
+              if (versions.some((v) => v?.version === ver)) {
+                console.log('true');
+                process.exit(0);
+              }
+            }
+          } catch {}
+          console.log('false');
+          EOF
+          )
+          if [ "$ALREADY" = "true" ]; then
+            echo "Skipped VS Code Marketplace publish: ${EXT_ID}@${TAG_VER} is already published."
+            {
+              echo "### VS Code Marketplace Skipped (Idempotent)"
+              echo ""
+              echo "\`${EXT_ID}@${TAG_VER}\` is already published on VS Code Marketplace."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if npx --yes @vscode/vsce@4.1.1 publish --oidc --packagePath "${{ steps.pack.outputs.vsix_path }}"; then
+            {
+              echo "### VS Code Marketplace Published"
+              echo ""
+              echo "Published \`${EXT_ID}@${TAG_VER}\` via OIDC Trusted Publishing."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=published" >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "### VS Code Marketplace Publish Failed"
+              echo ""
+              echo "If Trusted Publishing is not yet bound for \`${EXT_PUBLISHER}\`, configure a policy at Visual Studio Marketplace Manage → **Trusted Publishing**:"
+              echo "- Publisher ID: \`${EXT_PUBLISHER}\`"
+              echo "- Provider: \`GitHub Actions\`"
+              echo "- Repository owner: \`${{ github.repository_owner }}\`"
+              echo "- Repository: \`${{ github.event.repository.name }}\`"
+              echo "- Workflow filename: \`publish.yml\`"
+              echo "- Environment: *(leave empty)*"
+              echo ""
+              echo "Then re-run this workflow via \`workflow_dispatch\` with tag \`${TAG_NAME}\`."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to Open VSX (OIDC with OVSX_PAT fallback + idempotent)
+        id: ovsx
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          ALREADY=$(node --input-type=module - <<'EOF'
+          const url = `https://open-vsx.org/api/${encodeURIComponent(process.env.EXT_PUBLISHER)}/${encodeURIComponent(process.env.EXT_NAME)}/${encodeURIComponent(process.env.TAG_VER)}`;
+          try {
+            const res = await fetch(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+            if (res.status === 200) {
+              console.log('true');
+              process.exit(0);
+            }
+          } catch {}
+          console.log('false');
+          EOF
+          )
+          if [ "$ALREADY" = "true" ]; then
+            echo "Skipped Open VSX publish: ${EXT_ID}@${TAG_VER} is already published."
+            {
+              echo "### Open VSX Skipped (Idempotent)"
+              echo ""
+              echo "\`${EXT_ID}@${TAG_VER}\` is already published on Open VSX."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -n "$OVSX_PAT" ]; then
+            AUTH_MODE="OVSX_PAT fallback"
+            PUBLISH_OK=0
+            npx --yes ovsx@1.5.0 publish "${{ steps.pack.outputs.vsix_path }}" --pat "$OVSX_PAT" --skip-duplicate && PUBLISH_OK=1 || PUBLISH_OK=0
+          else
+            AUTH_MODE="OIDC Trusted Publishing"
+            PUBLISH_OK=0
+            npx --yes ovsx@1.5.0 publish "${{ steps.pack.outputs.vsix_path }}" --trusted-publishing --skip-duplicate && PUBLISH_OK=1 || PUBLISH_OK=0
+          fi
+
+          if [ "$PUBLISH_OK" = "1" ]; then
+            {
+              echo "### Open VSX Published"
+              echo ""
+              echo "Published \`${EXT_ID}@${TAG_VER}\` via ${AUTH_MODE}."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=published" >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "### Open VSX Publish Failed"
+              echo ""
+              echo "Ensure the \`${EXT_PUBLISHER}\` namespace is claimed (e.g. Option 1 after VS Code Marketplace publish) and the Eclipse Publisher Agreement is signed:"
+              echo "1. **First-ever Open VSX publish**: Open VSX requires at least one published version before binding Trusted Publishing. Temporarily set repo secret \`OVSX_PAT\` and re-run \`workflow_dispatch\` with tag \`${TAG_NAME}\`."
+              echo "2. **Bind Trusted Publishing** at Open VSX → **Settings → Trusted Publishers**:"
+              echo "   - Namespace: \`${EXT_PUBLISHER}\`"
+              echo "   - Extension: \`${EXT_NAME}\`"
+              echo "   - Provider: \`GitHub Actions\`"
+              echo "   - Repository owner: \`${{ github.repository_owner }}\`"
+              echo "   - Repository: \`${{ github.event.repository.name }}\`"
+              echo "   - Workflow filename: \`publish.yml\`"
+              echo "   - Environment: *(leave empty)*"
+              echo "3. Delete \`OVSX_PAT\` after Trusted Publishing is bound so future releases are 100% tokenless OIDC."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Finalize VS Code & Open VSX publish status
+        run: |
+          echo "VS Code Marketplace: ${{ steps.vsce.outputs.status }} | Open VSX: ${{ steps.ovsx.outputs.status }}"
+          if [ "${{ steps.vsce.outputs.status }}" = "failed" ] || [ "${{ steps.ovsx.outputs.status }}" = "failed" ]; then
+            exit 1
+          fi

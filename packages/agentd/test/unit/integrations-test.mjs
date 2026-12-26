@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -10,12 +11,16 @@ import opencodePlugin, { HarnessBusPlugin } from '../../../../integrations/openc
 import { appendPathEntry, hasGlobalHbus, resolveNodeExecutable, SKILLS_DIR } from '../../../../integrations/opencode/runtime.mjs';
 import * as dshPlugin from '../../../../integrations/dsh/index.mjs';
 
+const require = createRequire(import.meta.url);
+const vscodeRuntime = require('../../../../integrations/vscode/runtime.js');
+const { createExtension: createVscodeExtension } = require('../../../../integrations/vscode/extension.js');
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 
-console.log('\n=== integrations (DSH, Pi & OpenCode) ===\n');
+console.log('\n=== integrations (DSH, OpenCode, Pi & VS Code) ===\n');
 
 const liveIds = listIntegrationDirs(REPO_ROOT);
-check('integrations/ exposes dsh, opencode, and pi packages outside core workspaces', liveIds.join(',') === 'dsh,opencode,pi', JSON.stringify(liveIds));
+check('integrations/ exposes dsh, opencode, pi, and vscode packages outside core workspaces', liveIds.join(',') === 'dsh,opencode,pi,vscode', JSON.stringify(liveIds));
 
 const liveCheck = checkIntegrations(REPO_ROOT);
 check('live integration packages have synced skills, LICENSE, zero install scripts, and zero third-party deps', liveCheck.ok && liveCheck.checked, JSON.stringify(liveCheck.mismatches));
@@ -25,11 +30,15 @@ check('integrations/* is excluded from core npm workspaces', !(rootPkg.workspace
 
 const pubYml = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'publish.yml'), 'utf8');
 check(
-  'publish.yml sequentially publishes main package followed by Pi, OpenCode, and DSH adapters with independent idempotency',
+  'publish.yml sequentially publishes main package followed by Pi, OpenCode, DSH adapters and VS Code / Open VSX dual publish with independent idempotency',
   pubYml.includes('@leavewhite9088/pi-harness-bus') &&
     pubYml.includes('@leavewhite9088/opencode-harness-bus') &&
     pubYml.includes('@leavewhite9088/dsh-plugin-harness-bus') &&
     pubYml.includes('publish-integrations:') &&
+    pubYml.includes('publish-vscode:') &&
+    pubYml.includes('--oidc --packagePath') &&
+    pubYml.includes('--trusted-publishing --skip-duplicate') &&
+    pubYml.includes('OVSX_PAT') &&
     pubYml.includes('max-parallel: 1') &&
     pubYml.includes('fail-fast: false') &&
     !pubYml.includes('sync-dsh-plugin:') &&
@@ -225,6 +234,150 @@ try {
       dshRendered.includes('DSH_HARNESS_BUS_CLI') &&
       dshRendered.includes('/opt/harness-bus/bin/hbus.mjs'),
   );
+
+  // VS Code / Open VSX extension metadata, runtime helpers, and isolated activation behavior
+  const vscodePkg = JSON.parse(readFileSync(join(REPO_ROOT, 'integrations', 'vscode', 'package.json'), 'utf8'));
+  const vscodeExtSrc = readFileSync(join(REPO_ROOT, 'integrations', 'vscode', 'extension.js'), 'utf8');
+  const vscodeRtSrc = readFileSync(join(REPO_ROOT, 'integrations', 'vscode', 'runtime.js'), 'utf8');
+  check(
+    'VS Code extension manifest declares leaveWhite9088 publisher, private flag, zero deps, and zero install scripts',
+    vscodePkg.publisher === 'leaveWhite9088' &&
+      vscodePkg.name === 'harness-bus' &&
+      vscodePkg.private === true &&
+      vscodePkg.main === './extension.js' &&
+      vscodePkg.icon === 'icon.png' &&
+      Object.keys(vscodePkg.dependencies ?? {}).length === 0 &&
+      Object.keys(vscodePkg.devDependencies ?? {}).length === 0 &&
+      Object.keys(vscodePkg.scripts ?? {}).length === 0 &&
+      !/child_process|\beval\s*\(|\bnew\s+Function\b/u.test(vscodeExtSrc) &&
+      !/child_process|\beval\s*\(|\bnew\s+Function\b/u.test(vscodeRtSrc),
+  );
+
+  const winHbusFound = vscodeRuntime.resolveHbusExecutable({
+    env: { Path: 'C:\\Tools\\bin', PATHEXT: '.EXE;.CMD' },
+    platform: 'win32',
+    exists: (p) => p === 'C:\\Tools\\bin\\hbus.cmd',
+  });
+  const posixHbusMissing = vscodeRuntime.resolveHbusExecutable({
+    env: { PATH: '/usr/local/bin' },
+    platform: 'linux',
+    exists: () => false,
+  });
+  const probedOk = await vscodeRuntime.probeDashboardHealth(8799, {
+    fetchImpl: async (url, init) => ({
+      ok: url === 'http://127.0.0.1:8799/api/health' && init.headers['x-harness-bus'] === '1',
+      json: async () => ({ ok: true, service: 'harness-bus', threads: [{ running: true }, { running: false }] }),
+    }),
+  });
+  const probedDown = await vscodeRuntime.probeDashboardHealth(8799, {
+    fetchImpl: async () => {
+      throw new Error('ECONNREFUSED');
+    },
+  });
+  check(
+    'VS Code runtime resolves hbus cross-platform, normalizes ports, and probes loopback /api/health safely',
+    winHbusFound.installed === true &&
+      winHbusFound.path === 'C:\\Tools\\bin\\hbus.cmd' &&
+      posixHbusMissing.installed === false &&
+      vscodeRuntime.normalizePort('99999') === 8787 &&
+      vscodeRuntime.normalizePort(8799) === 8799 &&
+      vscodeRuntime.buildTerminalCommand('ui', { port: 8799 }) === 'hbus ui --no-open --port 8799' &&
+      probedOk.running === true &&
+      probedOk.activeRuns === 1 &&
+      probedOk.threadCount === 2 &&
+      probedDown.running === false,
+    JSON.stringify({ winHbusFound, posixHbusMissing, probedOk, probedDown }),
+  );
+
+  // Mock VS Code host to verify activation, visible-terminal install guide (never auto-exec), and dashboard launch
+  const cmds = new Map();
+  const sentTexts = [];
+  const openedUrls = [];
+  let statusBarState = { text: '', tooltip: '', shown: false };
+  const terminals = [];
+  const fakeVscode = {
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    ProgressLocation: { Notification: 15 },
+    Uri: { parse: (u) => ({ toString: () => u, raw: u }) },
+    env: {
+      asExternalUri: async (u) => u,
+      openExternal: async (u) => {
+        openedUrls.push(u.toString());
+        return true;
+      },
+    },
+    workspace: {
+      workspaceFolders: [{ uri: { fsPath: tmp } }],
+      getConfiguration: () => ({
+        get: (k, def) => (k === 'dashboardPort' ? 8787 : k === 'showStatusBar' ? true : def),
+      }),
+      onDidChangeConfiguration: () => ({ dispose: () => {} }),
+    },
+    window: {
+      terminals,
+      createStatusBarItem: () => ({
+        set text(v) { statusBarState.text = v; },
+        get text() { return statusBarState.text; },
+        set tooltip(v) { statusBarState.tooltip = v; },
+        get tooltip() { return statusBarState.tooltip; },
+        show: () => { statusBarState.shown = true; },
+        hide: () => { statusBarState.shown = false; },
+        dispose: () => {},
+      }),
+      createTerminal: (opts) => {
+        const term = {
+          name: opts.name,
+          cwd: opts.cwd,
+          show: () => {},
+          sendText: (text, addNewLine) => sentTexts.push({ name: opts.name, text, addNewLine }),
+        };
+        terminals.push(term);
+        return term;
+      },
+      showInformationMessage: async () => '在终端中安装并初始化',
+      showWarningMessage: () => {},
+      showQuickPick: async (items) => items[0],
+      withProgress: async (_opts, task) => task(),
+      onDidChangeWindowState: () => ({ dispose: () => {} }),
+    },
+    commands: {
+      registerCommand: (id, fn) => {
+        cmds.set(id, fn);
+        return { dispose: () => {} };
+      },
+    },
+  };
+
+  let installedFlag = false;
+  let dashboardUp = false;
+  const ext = createVscodeExtension(fakeVscode, {
+    resolveHbusExecutable: () => ({ installed: installedFlag, command: installedFlag ? 'hbus' : null, path: null }),
+    probeDashboardHealth: async (port) => ({ running: dashboardUp, activeRuns: 0, threadCount: 0, url: `http://127.0.0.1:${port}` }),
+    waitForDashboardReady: async (port) => {
+      dashboardUp = true;
+      return { running: true, activeRuns: 0, threadCount: 0, url: `http://127.0.0.1:${port}` };
+    },
+  });
+  const ctx = { subscriptions: [] };
+  ext.activate(ctx);
+  await cmds.get('harnessBus.doctor')();
+  const installSend = sentTexts.at(-1);
+
+  installedFlag = true;
+  await cmds.get('harnessBus.openDashboard')();
+  await cmds.get('harnessBus.ps')();
+  check(
+    'VS Code extension pre-fills install command without auto-executing, launches hbus ui & opens browser, and runs ps --watch',
+    ctx.subscriptions.length >= 8 &&
+      statusBarState.shown === true &&
+      installSend?.text === vscodeRuntime.INSTALL_COMMAND &&
+      installSend?.addNewLine === false &&
+      sentTexts.some((s) => s.name === 'Harness Bus UI' && s.text === 'hbus ui --no-open --port 8787' && s.addNewLine === true) &&
+      openedUrls.includes('http://127.0.0.1:8787') &&
+      sentTexts.some((s) => s.text === 'hbus ps --watch' && s.addNewLine === true),
+    JSON.stringify({ installSend, sentTexts, openedUrls, statusBarState }),
+  );
+  ext.deactivate();
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

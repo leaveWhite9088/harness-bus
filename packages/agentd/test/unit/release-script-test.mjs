@@ -464,7 +464,8 @@ try {
       pubSrc.includes('workflow_dispatch:') &&
       pubSrc.includes('verify-bundle') &&
       pubSrc.includes('publish-integrations:') &&
-      pubSrc.includes('@leavewhite9088/dsh-plugin-harness-bus'),
+      pubSrc.includes('@leavewhite9088/dsh-plugin-harness-bus') &&
+      pubSrc.includes('publish-vscode:'),
     'missing release/CI guards',
   );
 } finally {
