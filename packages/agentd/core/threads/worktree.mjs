@@ -161,13 +161,13 @@ export function isolationConfigForRepo(repoRoot, fallbackWsId = null) {
   return readWorkspaceIsolationConfig(wsId);
 }
 
-export async function decideIsolationMode({ isolate = null, baseRef = null, role = null, roleDef = null, cwd }) {
+export async function decideIsolationMode({ isolate = null, baseRef = null, role = null, roleDef = null, cwd, toolWorktree = true }) {
   const cleanBase = baseRef != null && String(baseRef).trim() ? String(baseRef).trim() : null;
   if (isolate === false && cleanBase) {
     throw new Error('不能同时指定直通模式（--no-worktree）与隔离基线（--base）');
   }
   const explicitWorktree = isolate === true || Boolean(cleanBase);
-  if (isolate === false) {
+  if (isolate === false || (!explicitWorktree && toolWorktree === false)) {
     return { mode: 'direct', repo: null, baseRef: null };
   }
   const shouldTryWorktree = explicitWorktree || isWriteRole(role, roleDef);

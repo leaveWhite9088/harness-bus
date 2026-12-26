@@ -39,6 +39,7 @@ export class AcpClient {
       onNotification: (m) => this._onNotification(m),
       onClose: (e) => handleProcessClose(this, e),
       onPermission: (p) => this.tracker.onPermission(p),
+      permissionMode: spec.driver?.permissionMode ?? 'auto',
     });
     this.initPromise = null;
     this.spawnCount = 0;

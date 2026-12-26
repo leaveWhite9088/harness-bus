@@ -1,4 +1,13 @@
-import { AGENTS, cliAvailability, currentInstall, enrichAuthError } from '../../core/env/index.mjs';
+import {
+  AGENTS,
+  cliAvailability,
+  currentInstall,
+  enrichAuthError,
+  getCustomTool,
+  listCustomTools,
+  removeCustomTool,
+  saveCustomTool,
+} from '../../core/env/index.mjs';
 import {
   activeDeviceLoginCount,
   activeProbeCount,
@@ -6,6 +15,7 @@ import {
   getAgent,
   getDeviceLoginStatus,
   pool,
+  probeCustomTool,
   probeEffort,
   probeModels,
   startDeviceLogin,
@@ -49,11 +59,13 @@ export function systemOps(ctx) {
     'cli.auth': () => ({
       pid: process.pid,
       startedAt: ctx.startedAt,
-      clis: Object.values(AGENTS).map((a) => ({
-        type: a.type,
-        envKeys: (a.driver?.auth?.envKeys ?? []).filter((k) => Boolean(process.env[k])),
-        dirEnvKeys: (a.driver?.auth?.dir?.env ?? []).filter((k) => Boolean(process.env[k])),
-      })),
+      clis: Object.values(AGENTS)
+        .filter((a) => !a.custom)
+        .map((a) => ({
+          type: a.type,
+          envKeys: (a.driver?.auth?.envKeys ?? []).filter((k) => Boolean(process.env[k])),
+          dirEnvKeys: (a.driver?.auth?.dir?.env ?? []).filter((k) => Boolean(process.env[k])),
+        })),
     }),
 
     'auth.login.start': ({ cli, region, provider, method, timeoutSec } = {}) =>
@@ -128,6 +140,38 @@ export function systemOps(ctx) {
     'role.save': (spec) => saveRole(spec),
 
     'role.remove': ({ id }) => removeRole(id),
+
+    'tool.list': () => ({ tools: listCustomTools({ masked: true }) }),
+
+    'tool.save': async (spec = {}) => {
+      const id = String(spec?.id ?? '').trim().toLowerCase();
+      const matching = id ? [...pool.values()].filter((a) => a.type === id) : [];
+      const busy = matching.filter((a) => a.inUse || a.inflight > 0 || a.waitingJobs().length > 0).map((a) => a.name);
+      if (busy.length) {
+        throw new Error(`自定义工具 "${id}" 有正在运行或排队的任务（${busy.join(', ')}），请等待完成或取消后再修改`);
+      }
+      const tool = saveCustomTool(spec);
+      if (matching.length) {
+        await Promise.all(matching.map((a) => a.shutdown({ clearQueue: false }).catch(() => {})));
+      }
+      return { tool };
+    },
+
+    'tool.remove': async ({ id } = {}) => {
+      const key = String(id ?? '').trim().toLowerCase();
+      if (!key || !getCustomTool(key, { masked: true })) throw new Error(`未找到自定义工具 "${id ?? ''}"`);
+      const matching = [...pool.values()].filter((a) => a.type === key);
+      const busy = matching.filter((a) => a.inUse || a.inflight > 0 || a.waitingJobs().length > 0).map((a) => a.name);
+      if (busy.length) {
+        throw new Error(`自定义工具 "${key}" 有正在运行或排队的任务（${busy.join(', ')}），请等待完成或取消后再删除`);
+      }
+      if (matching.length) {
+        await Promise.all(matching.map((a) => a.shutdown({ clearQueue: false }).catch(() => {})));
+      }
+      return removeCustomTool(key);
+    },
+
+    'tool.test': ({ id, timeoutMs } = {}) => probeCustomTool(id, { timeoutMs }),
 
     subscribe: ({ jobId }, sock) => {
       if (jobId) subscribe(sock, jobId);

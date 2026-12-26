@@ -17,6 +17,7 @@ export const BOOL_FLAGS = new Set([
   'clear-anthropic',
   'clear-cleanup',
   'clear-effort',
+  'clear-env',
   'clear-model',
   'clear-openai',
   'clear-provider',
@@ -61,18 +62,22 @@ export const VALUE_FLAGS = new Set([
   'anthropic',
   'api-key',
   'api-key-env',
+  'arg',
   'base',
   'base-url',
   'cautions',
   'cleanup',
   'cli',
+  'cmd',
   'context',
   'contexts',
   'cooldown-hours',
   'cwd',
   'days',
+  'desc',
   'dir',
   'effort',
+  'env',
   'file',
   'hook-timeout',
   'id',
@@ -90,6 +95,7 @@ export const VALUE_FLAGS = new Set([
   'n',
   'name',
   'openai',
+  'permission',
   'port',
   'prompt',
   'protocol',
@@ -161,6 +167,10 @@ export const COMMAND_SPECS = {
     flags: ['cwd', 'id', 'name', 'role', 'cautions', 'cli', 'model', 'dir', 'prompt', 'file', 'stdin', 'json'],
     subcommands: { list: 1, show: 2, get: 2, remove: 2, rm: 2 },
   },
+  tool: {
+    flags: ['id', 'name', 'desc', 'cmd', 'arg', 'env', 'clear-env', 'permission', 'worktree', 'no-worktree', 'test', 'timeout', 'json'],
+    subcommands: { help: 1, list: 1, ls: 1, show: 2, get: 2, add: 2, save: 2, remove: 2, rm: 2, test: 2 },
+  },
   thread: {
     flags: [
       'cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider',
@@ -198,7 +208,7 @@ export function maxPositionals(cmd, rest = [], flags = {}) {
     if (base === undefined) return undefined;
     if (cmd === 'thread' && rest[0] === 'remove' && (hasThreadFlag || hasJobFlag) && base >= 2) return base - 1;
     if (cmd === 'thread' && hasThreadFlag && base >= 2) return base - 1;
-    if ((cmd === 'role' || cmd === 'provider') && flags?.id && flags.id !== true && base >= 2) return base - 1;
+    if ((cmd === 'role' || cmd === 'provider' || cmd === 'tool') && flags?.id && flags.id !== true && base >= 2) return base - 1;
     return base;
   }
   if (typeof spec.positionals === 'function') return spec.positionals(rest, flags);
@@ -277,6 +287,9 @@ export function managedBlockedLabel(cmd, rest = []) {
   if (cmd === 'thread' && ['recover', 'diff', 'absorb', 'discard', 'remove', 'isolation'].includes(rest[0])) {
     return `hbus thread ${rest[0]}`;
   }
+  if (cmd === 'tool' && ['add', 'save', 'remove', 'rm', 'test'].includes(rest[0])) {
+    return `hbus tool ${rest[0]}`;
+  }
   return null;
 }
 
@@ -317,18 +330,28 @@ const REPEATABLE_CSV_FLAGS = new Set([
   'max-output',
 ]);
 
+const REPEATABLE_LIST_FLAGS = new Set(['arg', 'env']);
+
 const BOOL_TRUE_VALUES = new Set(['true', '1', 'yes', 'on']);
 const BOOL_FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
 
 export function parseArgv(argv) {
   const positionals = [];
+  const afterDash = [];
   const flags = {};
   const unknownShortFlags = [];
   const invalidBoolFlags = [];
   let conflictingTarget = null;
+  let dashIndex = null;
   const assignFlag = (key, val) => {
     if (flags[key] === true && !BOOL_FLAGS.has(key)) return;
     if (TARGET_FLAGS.has(key) && flags[key] !== undefined && flags[key] !== val) conflictingTarget ??= key;
+    if (REPEATABLE_LIST_FLAGS.has(key)) {
+      if (flags[key] === undefined) flags[key] = [val];
+      else if (Array.isArray(flags[key])) flags[key].push(val);
+      else flags[key] = [flags[key], val];
+      return;
+    }
     if (REPEATABLE_CSV_FLAGS.has(key) && typeof flags[key] === 'string' && flags[key] !== '') {
       if (typeof val === 'string' && val !== '') flags[key] = `${flags[key]},${val}`;
       return;
@@ -347,7 +370,10 @@ export function parseArgv(argv) {
       }
     };
     if (a === '--') {
-      positionals.push(...argv.slice(i + 1));
+      dashIndex = positionals.length;
+      const tail = argv.slice(i + 1);
+      afterDash.push(...tail);
+      positionals.push(...tail);
       break;
     }
     if (a.startsWith('--')) {
@@ -382,7 +408,7 @@ export function parseArgv(argv) {
     else if (SHORT_FLAG_RE.test(a)) unknownShortFlags.push(a.split('=')[0]);
     else positionals.push(a);
   }
-  return { positionals, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget };
+  return { positionals, afterDash, dashIndex, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget };
 }
 
 export function resolveCwd(flags, { fallbackNull = false } = {}) {

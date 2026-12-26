@@ -2,7 +2,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { GLOBAL_DIR } from '../base/index.mjs';
-import { AGENTS, defaultModelFor, effortOf } from '../env/index.mjs';
+import { AGENTS, defaultModelFor, effortOf, getCustomTool } from '../env/index.mjs';
 import { cleanInstanceProvider } from '../providers/index.mjs';
 import { buildInstance } from './instances.mjs';
 import { providerChoiceOf } from './registry.mjs';
@@ -124,6 +124,58 @@ export async function probeThread(agent, { timeoutMs = 45_000 } = {}) {
         };
       } catch (err) {
         return { ok: false, agent: agent.name, type: agent.type, ms: Date.now() - t0, model: effectiveModelOf(tmp), error: err?.message ?? String(err) };
+      }
+    },
+    { clearQueue: true },
+  );
+}
+
+export async function probeCustomTool(id, { timeoutMs = 20_000 } = {}) {
+  const tool = getCustomTool(id, { masked: true });
+  if (!tool) throw new Error(`未找到自定义工具 "${id}"`);
+  const budget = Math.max(2_000, Math.min(Number(timeoutMs) || 20_000, 120_000));
+  const t0 = Date.now();
+  return withProbeInstance(
+    { id: `probe-tool-${tool.id}-${++probeSeq}`, type: tool.id, cwd: PROBE_DIR },
+    async (tmp) => {
+      let timer = null;
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          tmp.shutdown({ clearQueue: true, dispose: true }).catch(() => {});
+          reject(new Error(`自定义工具 "${tool.id}" ACP 握手超时（>${Math.round(budget / 1000)}s）`));
+        }, budget);
+      });
+      try {
+        await Promise.race([tmp.ensureReady(PROBE_DIR), timeoutPromise]);
+        const described = await Promise.race([tmp.describeModels(), timeoutPromise]);
+        const modelOpt = described.configOptions.find((o) => o.id === 'model');
+        return {
+          ok: true,
+          id: tool.id,
+          name: tool.name,
+          command: tool.command,
+          resolvedCommand: tool.resolvedCommand,
+          permission: tool.permission,
+          worktree: tool.worktree,
+          ms: Date.now() - t0,
+          agentInfo: tmp.agentInfo ?? null,
+          capabilities: tmp.capabilities ?? null,
+          currentModel: modelOpt?.currentValue ?? null,
+          models: (modelOpt?.options ?? []).map((o) => ({ value: o.value, name: o.name ?? o.value })),
+          effort: effortOf(described.configOptions),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          id: tool.id,
+          name: tool.name,
+          command: tool.command,
+          resolvedCommand: tool.resolvedCommand,
+          ms: Date.now() - t0,
+          error: err?.message ?? String(err),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     },
     { clearQueue: true },

@@ -1,4 +1,5 @@
 import { CONFIG, ENDPOINT_FILE, PIPE_NAME, PORT, PROTOCOL, isMainModule, loadConfig, migrateLegacyProjectsDir, readAgentdVersion } from '../core/base/index.mjs';
+import { initCustomTools } from '../core/env/index.mjs';
 import { activeDeviceLoginCount, activeProbeCount, pool, seedContexts, shutdownDeviceLogins, shutdownProbes } from '../core/pool/index.mjs';
 import { initRecords, pruneAllRunLogs, readReceipts, recordInterruptedJobs } from '../core/records/index.mjs';
 import * as threads from '../core/threads/index.mjs';
@@ -44,6 +45,7 @@ export function boot() {
       const pruned = pruneAllRunLogs();
       if (pruned) log(`removed ${pruned} run logs older than 14 days`);
 
+      initCustomTools();
       initRecords();
       threads.setThreadHooks({
         onProgress: (agent, jobId, payload) => {

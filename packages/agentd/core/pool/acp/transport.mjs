@@ -4,11 +4,12 @@ import { CANCEL_GRACE_MS, controlTimeoutMs, log, stuckToolMs } from '../../env/i
 import { attachLineReader, killTree } from '../../base/index.mjs';
 
 export class AcpTransport {
-  constructor({ name, onNotification, onClose, onPermission = null }) {
+  constructor({ name, onNotification, onClose, onPermission = null, permissionMode = 'auto' }) {
     this.name = name;
     this.onNotification = onNotification;
     this.onClose = onClose;
     this.onPermission = onPermission;
+    this.permissionMode = permissionMode === 'reject' ? 'reject' : 'auto';
     this.child = null;
     this.pending = new Map();
     this.nextId = 1;
@@ -97,11 +98,22 @@ export class AcpTransport {
           const opts = (Array.isArray(msg.params?.options) ? msg.params.options : []).filter(
             (o) => o && typeof o === 'object' && !Array.isArray(o) && o.optionId != null,
           );
-          const picked =
-            opts.find((o) => /allow[_-]?always/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ??
-            opts.find((o) => /allow|approve|accept|grant/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
-            opts.find((o) => !/reject|deny|cancel|refuse|block/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
-            null;
+          let picked = null;
+          let outcome = 'cancelled';
+          if (this.permissionMode === 'reject') {
+            picked =
+              opts.find((o) => /reject[_-]?always/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ??
+              opts.find((o) => /reject|deny|refuse|block/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
+              null;
+            outcome = picked ? 'rejected' : 'cancelled';
+          } else {
+            picked =
+              opts.find((o) => /allow[_-]?always/i.test(`${o.kind ?? ''} ${o.optionId ?? ''}`)) ??
+              opts.find((o) => /allow|approve|accept|grant/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
+              opts.find((o) => !/reject|deny|cancel|refuse|block/i.test(`${o.kind ?? ''} ${o.optionId ?? ''} ${o.name ?? ''}`)) ??
+              null;
+            outcome = picked ? 'selected' : 'cancelled';
+          }
           this.write({
             jsonrpc: '2.0',
             id: msg.id,
@@ -112,7 +124,7 @@ export class AcpTransport {
               sessionId: msg.params?.sessionId ?? null,
               toolCallId: msg.params?.toolCall?.toolCallId ?? null,
               optionId: picked?.optionId ?? null,
-              outcome: picked ? 'selected' : 'cancelled',
+              outcome,
             });
           } catch {}
         } else {

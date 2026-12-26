@@ -17,6 +17,7 @@ import { helpText, subHelpText } from './help.mjs';
 import { runLifecycleCli } from './lifecycle.mjs';
 import { runManageCli } from './manage.mjs';
 import { runProviderCli } from './provider.mjs';
+import { runToolCli } from './tool.mjs';
 import { PACKAGE_NAME, maybeNotifyUpdate } from './update.mjs';
 
 export { helpText, parseArgv };
@@ -48,6 +49,7 @@ const COMMAND_SUGGESTIONS = Object.assign(Object.create(null), {
   threads: 'hbus ps（查看会话列表）或 hbus thread --help',
   providers: 'hbus provider list',
   roles: 'hbus role list',
+  tools: 'hbus tool list',
   model: 'hbus models [cli]',
   log: 'hbus logs',
 });
@@ -138,9 +140,10 @@ async function dispatchCli(parsed, io) {
   return code;
 }
 
-async function dispatchCliInner({ positionals, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget }, io) {
+async function dispatchCliInner({ positionals, afterDash = [], dashIndex = null, flags, unknownShortFlags, invalidBoolFlags, conflictingTarget }, io) {
   const cmd = positionals[0];
   const rest = positionals.slice(1);
+  const restBeforeDash = dashIndex !== null ? positionals.slice(1, dashIndex) : rest;
   const asJson = Boolean(flags.json);
   const print = (val, formatted) => io.out(asJson ? JSON.stringify(val, null, 2) : formatted);
 
@@ -199,9 +202,10 @@ async function dispatchCliInner({ positionals, flags, unknownShortFlags, invalid
     return 2;
   }
 
-  const positionalLimit = cmd ? maxPositionals(cmd, rest, flags) : undefined;
-  if (positionalLimit !== undefined && rest.length > positionalLimit) {
-    const extra = String(rest[positionalLimit]);
+  const positionalLimit = cmd ? maxPositionals(cmd, restBeforeDash, flags) : undefined;
+  const checkedRest = cmd === 'tool' && (restBeforeDash[0] === 'add' || restBeforeDash[0] === 'save') ? restBeforeDash : rest;
+  if (positionalLimit !== undefined && checkedRest.length > positionalLimit) {
+    const extra = String(checkedRest[positionalLimit]);
     if (cmd === 'doctor') {
       const tail = flags.probe
         ? 'hbus doctor --probe 最多接受一个 CLI 名称。'
@@ -237,8 +241,8 @@ async function dispatchCliInner({ positionals, flags, unknownShortFlags, invalid
     }
   }
 
-  const ctx = { cmd, rest, flags, io, print, readCurrentVersion };
-  for (const handler of [runProviderCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
+  const ctx = { cmd, rest: checkedRest, afterDash, flags, io, print, readCurrentVersion };
+  for (const handler of [runProviderCli, runToolCli, runAuthCli, runDispatchCli, runManageCli, runLifecycleCli]) {
     const result = await handler(ctx);
     if (result !== null) return result;
   }

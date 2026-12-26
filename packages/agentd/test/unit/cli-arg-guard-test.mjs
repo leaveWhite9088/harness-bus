@@ -149,6 +149,10 @@ for (const [name, argv, code, errHas = [], errNot = [], outHas = []] of cases) {
   const uncoveredProvider = [...providerSubs].filter((s) => !(s in COMMAND_SPECS.provider.subcommands)).sort();
   check('every provider subcommand has a positional limit', uncoveredProvider.length === 0, JSON.stringify(uncoveredProvider));
 
+  const toolSubs = subsOf('tool.mjs', 'sub');
+  const uncoveredTool = [...toolSubs].filter((s) => !(s in COMMAND_SPECS.tool.subcommands)).sort();
+  check('every tool subcommand has a positional limit', uncoveredTool.length === 0, JSON.stringify(uncoveredTool));
+
   const manageSubs = subsOf('manage.mjs', 'sub');
   const covered = new Set([...Object.keys(COMMAND_SPECS.thread.subcommands), ...Object.keys(COMMAND_SPECS.role.subcommands), 'add', 'save', 'edit']);
   const uncoveredManage = [...manageSubs].filter((s) => !covered.has(s)).sort();
