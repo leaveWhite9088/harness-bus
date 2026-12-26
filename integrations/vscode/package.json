@@ -2,7 +2,7 @@
   "name": "harness-bus",
   "displayName": "Harness Bus",
   "description": "Ultra-thin local companion for Harness Bus (hbus): dispatch 14 native AI coding CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi, and more) for parallel review, isolated coding, and research verification.",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "publisher": "leaveWhite9088",
   "private": true,
   "license": "MIT",
