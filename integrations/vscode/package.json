@@ -1,0 +1,106 @@
+{
+  "name": "harness-bus",
+  "displayName": "Harness Bus",
+  "description": "Ultra-thin local companion for Harness Bus (hbus): dispatch 14 native AI coding CLIs (Claude Code, Codex, DeepSeek, Kimi, MiniMax, Antigravity, OpenCode, Pi, and more) for parallel review, isolated coding, and research verification.",
+  "version": "0.2.14",
+  "publisher": "leaveWhite9088",
+  "private": true,
+  "license": "MIT",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "agent",
+    "multi-agent",
+    "claude-code",
+    "codex",
+    "deepseek",
+    "kimi",
+    "minimax",
+    "opencode",
+    "acp",
+    "code-review",
+    "harness-bus"
+  ],
+  "galleryBanner": {
+    "color": "#faf6ee",
+    "theme": "light"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/leaveWhite9088/harness-bus.git",
+    "directory": "integrations/vscode"
+  },
+  "homepage": "https://github.com/leaveWhite9088/harness-bus#readme",
+  "bugs": {
+    "url": "https://github.com/leaveWhite9088/harness-bus/issues"
+  },
+  "qna": "https://github.com/leaveWhite9088/harness-bus/discussions",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "harnessBus.menu",
+        "title": "Quick Menu (快捷菜单)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.openDashboard",
+        "title": "Open Dashboard (打开轻量仪表盘)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.doctor",
+        "title": "Doctor (快速体检)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.ps",
+        "title": "Watch Active Tasks (查看活跃任务)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.init",
+        "title": "Init & Install Skills (初始化环境)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.upgrade",
+        "title": "Upgrade CLI (升级 Harness Bus)",
+        "category": "Harness Bus"
+      },
+      {
+        "command": "harnessBus.openDocs",
+        "title": "Open Documentation (查看上手文档)",
+        "category": "Harness Bus"
+      }
+    ],
+    "configuration": {
+      "title": "Harness Bus",
+      "properties": {
+        "harnessBus.dashboardPort": {
+          "type": "number",
+          "default": 8787,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Local loopback port used by `hbus ui` (127.0.0.1 only)."
+        },
+        "harnessBus.showStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the compact Harness Bus status bar entry."
+        }
+      }
+    }
+  }
+}

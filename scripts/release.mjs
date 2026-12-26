@@ -117,10 +117,12 @@ export function collectVersionState(root = DEFAULT_ROOT) {
     const relPath = `integrations/${id}/package.json`;
     const pkg = JSON.parse(readFileSync(join(root, relPath), 'utf8'));
     entries.push({ location: relPath, version: pkg.version ?? null });
-    entries.push({
-      location: `${relPath} (dependencies["${PACKAGE_NAME}"])`,
-      version: pkg.dependencies?.[PACKAGE_NAME] ?? null,
-    });
+    if (id !== 'vscode') {
+      entries.push({
+        location: `${relPath} (dependencies["${PACKAGE_NAME}"])`,
+        version: pkg.dependencies?.[PACKAGE_NAME] ?? null,
+      });
+    }
   }
 
   const mismatches = entries

@@ -15,7 +15,8 @@ const CUSTOM_REF_INTEGRATION =
   '  - 用户个人偏好覆盖（可选）：本适配包随包附带 `references/routing.md` 与 `references/playbooks.md`，不预置空白模板；若本机已运行 `hbus init`，用户技能目录中自行维护的 `references/custom.md` 仍享有最高优先级。';
 
 const FORBIDDEN_LIFECYCLE_SCRIPTS = new Set(['preinstall', 'install', 'postinstall', 'prepare']);
-const RUNTIME_SKILL_INTEGRATIONS = new Set(['dsh']);
+const NO_SKILL_INTEGRATIONS = new Set(['dsh', 'vscode']);
+const ZERO_DEP_INTEGRATIONS = new Set(['vscode']);
 const PI_HOST_PACKAGES = new Set([
   '@earendil-works/pi-ai',
   '@earendil-works/pi-agent-core',
@@ -92,7 +93,23 @@ function checkPackageContract(root, id, mismatches) {
   }
 
   const depNames = Object.keys(pkg.dependencies ?? {});
-  if (depNames.length !== 1 || depNames[0] !== MAIN_PACKAGE) {
+  if (ZERO_DEP_INTEGRATIONS.has(id)) {
+    if (depNames.length !== 0) {
+      mismatches.push({
+        location: `${pkgRel} (dependencies)`,
+        expected: 'zero runtime dependencies',
+        actual: depNames.join(', '),
+      });
+    }
+    const devDepNames = Object.keys(pkg.devDependencies ?? {});
+    if (devDepNames.length !== 0) {
+      mismatches.push({
+        location: `${pkgRel} (devDependencies)`,
+        expected: 'zero devDependencies',
+        actual: devDepNames.join(', '),
+      });
+    }
+  } else if (depNames.length !== 1 || depNames[0] !== MAIN_PACKAGE) {
     mismatches.push({
       location: `${pkgRel} (dependencies)`,
       expected: `only ${MAIN_PACKAGE}`,
@@ -188,6 +205,67 @@ function checkPackageContract(root, id, mismatches) {
       }
     }
   }
+
+  if (id === 'vscode') {
+    if (pkg.publisher !== 'leaveWhite9088') {
+      mismatches.push({
+        location: `${pkgRel} (publisher)`,
+        expected: 'leaveWhite9088',
+        actual: JSON.stringify(pkg.publisher ?? null),
+      });
+    }
+    if (pkg.name !== 'harness-bus') {
+      mismatches.push({
+        location: `${pkgRel} (name)`,
+        expected: 'harness-bus',
+        actual: JSON.stringify(pkg.name ?? null),
+      });
+    }
+    if (pkg.private !== true) {
+      mismatches.push({
+        location: `${pkgRel} (private)`,
+        expected: 'true (never publish VS Code extension to npm)',
+        actual: JSON.stringify(pkg.private ?? null),
+      });
+    }
+    if (typeof pkg.engines?.vscode !== 'string' || !pkg.engines.vscode.trim()) {
+      mismatches.push({
+        location: `${pkgRel} (engines.vscode)`,
+        expected: 'non-empty VS Code engine range',
+        actual: JSON.stringify(pkg.engines?.vscode ?? null),
+      });
+    }
+    if (pkg.main !== './extension.js') {
+      mismatches.push({
+        location: `${pkgRel} (main)`,
+        expected: './extension.js',
+        actual: JSON.stringify(pkg.main ?? null),
+      });
+    }
+    if (pkg.icon !== 'icon.png') {
+      mismatches.push({
+        location: `${pkgRel} (icon)`,
+        expected: 'icon.png',
+        actual: JSON.stringify(pkg.icon ?? null),
+      });
+    }
+    if (pkg.repository?.directory !== 'integrations/vscode') {
+      mismatches.push({
+        location: `${pkgRel} (repository.directory)`,
+        expected: 'integrations/vscode',
+        actual: JSON.stringify(pkg.repository?.directory ?? null),
+      });
+    }
+    for (const rel of ['extension.js', 'runtime.js', 'icon.png', '.vscodeignore', 'README.md', 'CHANGELOG.md']) {
+      if (!existsSync(join(root, 'integrations', id, rel))) {
+        mismatches.push({
+          location: `integrations/${id}/${rel}`,
+          expected: 'present in VS Code extension package',
+          actual: 'missing file',
+        });
+      }
+    }
+  }
 }
 
 function planIntegrationSync(root = DEFAULT_ROOT) {
@@ -205,7 +283,7 @@ function planIntegrationSync(root = DEFAULT_ROOT) {
     checkPackageContract(root, id, mismatches);
     const base = join(root, 'integrations', id);
     const expected = [{ rel: `integrations/${id}/LICENSE`, abs: join(base, 'LICENSE'), next: sources.license }];
-    if (!RUNTIME_SKILL_INTEGRATIONS.has(id)) {
+    if (!NO_SKILL_INTEGRATIONS.has(id)) {
       expected.push(
         { rel: `integrations/${id}/skills/${SKILL_NAME}/SKILL.md`, abs: join(base, 'skills', SKILL_NAME, 'SKILL.md'), next: sources.skill },
         {
