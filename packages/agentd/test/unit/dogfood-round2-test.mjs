@@ -239,16 +239,48 @@ try {
     'base-test',
   );
   const dirtyIsoLine = formatIsoTurnLine(
-    { mode: 'worktree', state: 'pending_review', diff: { hasChanges: true, changedFiles: 2, addedLines: 10, deletedLines: 1 } },
+    {
+      mode: 'worktree',
+      state: 'pending_review',
+      diff: {
+        hasChanges: true,
+        changedFiles: 2,
+        addedLines: 10,
+        deletedLines: 1,
+        files: [
+          { status: 'M', path: 'src/export.mjs', added: 8, deleted: 1 },
+          { status: 'R', oldPath: 'src/old.mjs', path: 'src/new.mjs', added: 2, deleted: 0 },
+        ],
+      },
+    },
     'backend-export',
   );
+  const manyFilesIsoLine = formatIsoTurnLine(
+    {
+      mode: 'worktree',
+      state: 'pending_review',
+      diff: {
+        hasChanges: true,
+        changedFiles: 10,
+        addedLines: 20,
+        deletedLines: 0,
+        files: Array.from({ length: 10 }, (_, idx) => ({ status: 'A', path: `src/f${idx + 1}.mjs`, added: 2, deleted: 0 })),
+      },
+    },
+    'bulk-gen',
+  );
   check(
-    'R2-7: empty-diff isolation turn line prints compact discard hint without diff/absorb noise',
+    'R2-7: empty-diff isolation turn line prints compact discard hint without diff/absorb noise, while dirty line surfaces auto-absorb cue and file preview',
     emptyIsoLine.includes('拆除空闲房间: hbus thread discard base-test') &&
       !emptyIsoLine.includes('hbus thread absorb') &&
+      dirtyIsoLine.includes('待主控验收后自动收编') &&
       dirtyIsoLine.includes('hbus thread diff backend-export') &&
-      dirtyIsoLine.includes('hbus thread absorb backend-export'),
-    JSON.stringify({ emptyIsoLine, dirtyIsoLine }),
+      dirtyIsoLine.includes('hbus thread absorb backend-export') &&
+      dirtyIsoLine.includes('M src/export.mjs (+8/-1)') &&
+      dirtyIsoLine.includes('R src/old.mjs->src/new.mjs (+2/-0)') &&
+      manyFilesIsoLine.includes('等共 10 个') &&
+      !manyFilesIsoLine.includes('src/f9.mjs'),
+    JSON.stringify({ emptyIsoLine, dirtyIsoLine, manyFilesIsoLine }),
   );
 
   // R2-6: Monorepo subpackage get/set/resetWorkspaceIsolationConfig operates directly on single repo-root config
