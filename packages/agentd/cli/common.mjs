@@ -100,6 +100,7 @@ export const VALUE_FLAGS = new Set([
   'prompt',
   'protocol',
   'provider',
+  'reason',
   'region',
   'remove-models',
   'remove-types',
@@ -174,11 +175,11 @@ export const COMMAND_SPECS = {
   thread: {
     flags: [
       'cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider',
-      'model', 'clear-model', 'effort', 'clear-effort', 'timeout', 'limit', 'n', 'tail', 'after', 'all',
+      'model', 'clear-model', 'effort', 'clear-effort', 'mode', 'reason', 'timeout', 'limit', 'n', 'tail', 'after', 'all',
       'job', 'jobId', 'full', 'force', 'reset', 'symlink-dirs', 'clear-symlink-dirs', 'setup',
       'clear-setup', 'cleanup', 'clear-cleanup', 'hook-timeout', 'cooldown-hours', 'ttl-days', 'json',
     ],
-    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, remove: 2, isolation: 2, transcript: 2, queue: 2 },
+    subcommands: { show: 2, get: 2, update: 2, edit: 2, set: 2, reset: 2, new: 2, handoff: 2, probe: 2, recover: 2, diff: 2, absorb: 2, discard: 2, remove: 2, isolation: 2, transcript: 2, queue: 2 },
   },
 };
 
@@ -284,7 +285,7 @@ export function isManagedCliEnv(env = process.env) {
 
 export function managedBlockedLabel(cmd, rest = []) {
   if (MANAGED_BLOCKED_COMMANDS.has(cmd)) return `hbus ${cmd}`;
-  if (cmd === 'thread' && ['recover', 'diff', 'absorb', 'discard', 'remove', 'isolation'].includes(rest[0])) {
+  if (cmd === 'thread' && ['recover', 'handoff', 'diff', 'absorb', 'discard', 'remove', 'isolation'].includes(rest[0])) {
     return `hbus thread ${rest[0]}`;
   }
   if (cmd === 'tool' && ['add', 'save', 'remove', 'rm', 'test'].includes(rest[0])) {

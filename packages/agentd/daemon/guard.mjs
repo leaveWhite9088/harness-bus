@@ -10,6 +10,7 @@ export const THREAD_ARG_OPS = new Set([
   'thread.start',
   'thread.probe',
   'thread.new',
+  'thread.handoff',
   'thread.diff',
   'thread.absorb',
   'thread.discard',

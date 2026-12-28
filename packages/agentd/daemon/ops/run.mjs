@@ -12,6 +12,7 @@ import {
   lookupJobOwner,
   pool,
   providerChoiceOf,
+  saved,
   trackInflightJob,
   untrackInflightJob,
 } from '../../core/pool/index.mjs';
@@ -347,6 +348,7 @@ async function executeRun(params, sock) {
     ...(cliFallbackNotice ? { cliFallbackNotice } : {}),
   };
 
+  let consumedHandoff = null;
   const launchPrompt = (prep) => {
     let effectiveCwd;
     if (prep?.isolated) {
@@ -382,18 +384,33 @@ async function executeRun(params, sock) {
     } else if (cwd) {
       effectiveCwd = cwd;
     }
-    const promptForAgent = prep?.rebuilt
-      ? `[Harness Bus 隔离房间提示：本会话的隔离工作树已按主目录最新代码原地重建，请基于当前工作目录中的最新源码继续处理。]\n\n${prompt}`
-      : prompt;
-    return a.startPrompt(promptForAgent, {
-      timeoutMs,
-      cwd: effectiveCwd,
-      reset,
-      callDepth,
-      callChain,
-      meta: { taskId: task.taskId },
-      ...(prep?.rebuilt ? { display: prompt } : {}),
-    });
+    const preambles = [];
+    if (prep?.rebuilt) {
+      preambles.push('[Harness Bus 隔离房间提示：本会话的隔离工作树已按主目录最新代码原地重建，请基于当前工作目录中的最新源码继续处理。]');
+    }
+    if (!reset) {
+      consumedHandoff = threads.takePendingHandoff(a.name);
+      const handoffPrefix = threads.formatPendingHandoffPrefix(consumedHandoff);
+      if (handoffPrefix) preambles.push(handoffPrefix);
+    }
+    const promptForAgent = preambles.length ? `${preambles.join('\n\n---\n\n')}\n\n---\n\n${prompt}` : prompt;
+    try {
+      return a.startPrompt(promptForAgent, {
+        timeoutMs,
+        cwd: effectiveCwd,
+        reset,
+        callDepth,
+        callChain,
+        meta: { taskId: task.taskId },
+        ...(preambles.length ? { display: prompt } : {}),
+      });
+    } catch (err) {
+      if (consumedHandoff) {
+        threads.restorePendingHandoff(a.name, consumedHandoff);
+        consumedHandoff = null;
+      }
+      throw err;
+    }
   };
 
   let prep = null;
@@ -431,6 +448,10 @@ async function executeRun(params, sock) {
         error?.kind === 'cancelled' ||
         payloadResult?.stopReason === 'cancelled' ||
         payloadResult?.metrics?.outcome === 'cancelled';
+      if (consumedHandoff && (error?.neverStarted || payloadResult?.neverStarted)) {
+        threads.restorePendingHandoff(a.name, consumedHandoff);
+      }
+      consumedHandoff = null;
       const isolation = prep?.isolated
         ? await threads
             .finishThreadIsolationTurn(a.name, {
@@ -445,6 +466,13 @@ async function executeRun(params, sock) {
         publish(allocEvent('threads.changed', { workspaceId: found.ws.id, thread: a.name }));
       }
       const mm = modelMeta(error ? error.metrics : payloadResult?.metrics);
+      const curTh = threads.findThreadByKey(a.name)?.th ?? null;
+      const handoffSuggested = threads.evaluateHandoffSuggestion({
+        context: payloadResult?.metrics?.context ?? a.status?.().context ?? null,
+        compactions: saved(a.name, a.sessionId ?? a.preferSession)?.compactions ?? 0,
+        unstable: Boolean(a.unstable),
+        pendingHandoff: curTh?.pendingHandoff ?? null,
+      });
       const ev = allocEvent('job.done', {
         jobId: started.jobId,
         ...task,
@@ -452,6 +480,7 @@ async function executeRun(params, sock) {
         agent: a.name,
         ...(isCancelled ? { cancelled: true } : {}),
         ...(isolation ? { isolation } : {}),
+        ...(handoffSuggested ? { handoffSuggested } : {}),
         ...(error
           ? { error: error.message, metrics: error.metrics ?? { error: error.message, attention: [], health: 'error' } }
           : { result: payloadResult }),
@@ -533,6 +562,7 @@ async function executeRun(params, sock) {
       ...modelMeta(finalRes?.metrics),
       ...(outcome.ev.cancelled ? { cancelled: true } : {}),
       ...(outcome.ev.isolation ? { isolation: outcome.ev.isolation } : {}),
+      ...(outcome.ev.handoffSuggested ? { handoffSuggested: outcome.ev.handoffSuggested } : {}),
       receipt: outcome.ev.receipt,
     };
   };
@@ -783,6 +813,7 @@ export function runOps(_ctx) {
                 cli: owner.type ?? null,
                 ...(waitProv ? { providerId: waitProv } : {}),
                 ...(waitIso ? { isolation: waitIso } : {}),
+                ...(ownerView?.handoffSuggested ? { handoffSuggested: ownerView.handoffSuggested } : {}),
                 ...(failed ? { error: errMsg || outcome || 'failed' } : {}),
                 ...(outcome === 'cancelled' ? { cancelled: true } : {}),
                 ...(authHint ? { authHint } : {}),
@@ -851,6 +882,7 @@ export function runOps(_ctx) {
             cli: cliName,
             ...(waitProv ? { providerId: waitProv } : {}),
             ...(ev.isolation ? { isolation: ev.isolation } : {}),
+            ...(ev.handoffSuggested ? { handoffSuggested: ev.handoffSuggested } : {}),
             error: waitErr,
             ...(cancelledResult ? { cancelled: true } : {}),
             ...(authHint ? { authHint } : {}),

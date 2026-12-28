@@ -16,12 +16,21 @@ import {
   listInstances,
   pool,
   resetPoolRegistryForTest,
+  saved,
   unmarkEphemeral,
 } from '../pool/index.mjs';
 import { executorRulesFor, getRole } from '../prompts/index.mjs';
 import { channelsForCli, cleanInstanceProvider, cleanupInstanceProvider, listProviders } from '../providers/index.mjs';
 import { appendAudit, forgetProject as forgetRecordsWorkspace, forgetTranscriptsForInstance, withInterrupted } from '../records/index.mjs';
 import { checkGitVersion, deleteInternalRef, detectGitRepo, resetGitVersionCache, withRepoLock } from './git.mjs';
+import {
+  HANDOFF_MAX_CHARS,
+  SUMMARY_HANDOFF_PROMPT,
+  appendWorktreeFilesFooter,
+  buildFactsHandoff,
+  evaluateHandoffSuggestion,
+  viewPendingHandoff,
+} from './handoff.mjs';
 import { pruneOrphanWorktrees, scanOrphanWorktrees } from './orphans.mjs';
 import { canonicalDir, pathCompareKey, relativeInside, resolveInside, samePath, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 import { releasePortBlock, resetPortBlocksForTest } from './ports.mjs';
@@ -495,6 +504,13 @@ function viewThread(ws, th, liveByKey) {
     lastError: live?.lastError ?? null,
     interrupted: live?.interrupted ?? null,
     context: live?.context ?? null,
+    pendingHandoff: viewPendingHandoff(th.pendingHandoff),
+    handoffSuggested: evaluateHandoffSuggestion({
+      context: live?.context ?? null,
+      compactions: live?.compactions ?? saved(key, live?.sessionId ?? th.sessionId)?.compactions ?? 0,
+      unstable: Boolean(live?.unstable),
+      pendingHandoff: th.pendingHandoff ?? null,
+    }),
   };
 }
 
@@ -1124,6 +1140,7 @@ export function resetThreadContext(key) {
         throw new Error(`cannot reset context while thread "${key}" is busy; stop the current task or wait for it to finish`);
       }
       latest.th.sessionId = null;
+      latest.th.pendingHandoff = null;
       const threadCwd = resolve(latest.ws.root, latest.th.dir || '.');
       if (latest.agent) {
         latest.agent.sessionId = null;
@@ -1138,6 +1155,233 @@ export function resetThreadContext(key) {
         workspaceId: latest.ws.id,
         sessionId: null,
         cwd: threadCwd,
+      };
+    });
+  });
+}
+
+export function takePendingHandoff(key) {
+  const found = findThreadByKey(key);
+  if (!found?.th?.pendingHandoff) return null;
+  const handoff = found.th.pendingHandoff;
+  found.th.pendingHandoff = null;
+  persistWorkspace(found.ws, { protectId: found.th.id });
+  return handoff;
+}
+
+export function restorePendingHandoff(key, handoff) {
+  if (!handoff) return false;
+  const found = findThreadByKey(key);
+  if (!found) return false;
+  if (!found.th.pendingHandoff) {
+    found.th.pendingHandoff = handoff;
+    persistWorkspace(found.ws, { protectId: found.th.id });
+  }
+  return true;
+}
+
+export function handoffThreadContext(
+  key,
+  {
+    mode = 'auto',
+    reason = null,
+    timeoutMs = 35_000,
+    type,
+    cli,
+    role,
+    model,
+    effort,
+    provider,
+    native = false,
+  } = {},
+) {
+  const reqMode = String(mode ?? 'auto').trim().toLowerCase() || 'auto';
+  if (!['auto', 'summary', 'facts'].includes(reqMode)) {
+    throw new Error(`交接模式无效 "${mode}"（仅支持 auto / summary / facts）`);
+  }
+  const cleanReason = reason ? String(reason).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 200) : null;
+  const nextTypeArg = type !== undefined ? type : cli;
+  const summaryBudgetMs = Math.max(5_000, Math.min(Number(timeoutMs) || 35_000, 120_000));
+
+  return withThreadIsoLock(key, async () => {
+    const pre = await withResolveLock(() => {
+      const found = findThreadByKey(key);
+      if (!found) throw new Error(`unknown thread "${key}"`);
+      const { ws, th } = found;
+      const agent = found.agent ?? registerThread(ws, th);
+      if (isAgentInUse(agent)) {
+        throw new Error(`会话 "${th.topic || th.id}" 正在运行或有排队任务，请先停止或等本轮结束后再交接`);
+      }
+      const hasConfigPatch =
+        nextTypeArg !== undefined ||
+        role !== undefined ||
+        model !== undefined ||
+        effort !== undefined ||
+        provider !== undefined ||
+        Boolean(native);
+      const plan = hasConfigPatch
+        ? planThreadUpdate(key, { type: nextTypeArg, role, model, effort, provider, native, touch: true })
+        : null;
+      return {
+        ws,
+        th,
+        agent,
+        hasConfigPatch,
+        plan,
+        from: {
+          cli: th.type,
+          model: effectiveModelOf(agent, { fallback: th.model, provider: th.provider }),
+          sessionId: agent.sessionId ?? th.sessionId ?? null,
+        },
+        wasUnstable: Boolean(agent.unstable),
+        lastError: agent.lastError ?? null,
+      };
+    });
+
+    const { ws, th, agent } = pre;
+    const hasWorktree = hasActiveWorktree(th);
+    const diff = hasWorktree
+      ? await diffRoom(ws, th, { includePatch: false, persist: () => persistWorkspace(ws) }).catch(() => null)
+      : null;
+
+    let actualMode = reqMode === 'facts' ? 'facts' : 'summary';
+    let fallbackReason = null;
+    let handoffText = '';
+
+    const canSummarize =
+      reqMode !== 'facts' &&
+      Boolean(pre.from.sessionId) &&
+      !pre.wasUnstable &&
+      !th.providerDetached;
+
+    if (canSummarize) {
+      let timer = null;
+      try {
+        const started = agent.startPrompt(SUMMARY_HANDOFF_PROMPT, {
+          timeoutMs: summaryBudgetMs,
+          cwd: activeCwdOf(ws, th),
+          display: '（内部无痕交接）整理当前会话交接摘要',
+        });
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            agent.cancel(started.jobId).catch(() => {});
+            reject(new Error(`交接摘要生成超时（>${Math.round(summaryBudgetMs / 1000)}s）`));
+          }, summaryBudgetMs + 1_000);
+        });
+        const res = await Promise.race([started.done, timeoutPromise]);
+        const text = String(res?.text ?? '').trim();
+        if (text.length < 20) throw new Error('旧会话返回的交接摘要为空或过短');
+        handoffText = appendWorktreeFilesFooter(text.slice(0, HANDOFF_MAX_CHARS), diff);
+      } catch (err) {
+        if (reqMode === 'summary') {
+          throw new Error(`交接摘要生成失败: ${err?.message ?? err}`);
+        }
+        actualMode = 'facts';
+        fallbackReason = err?.message ?? String(err);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } else if (reqMode === 'summary') {
+      const why = pre.wasUnstable
+        ? '会话处于熔断状态'
+        : th.providerDetached
+          ? '原渠道已失效'
+          : '当前会话尚无已建立的底层上下文';
+      throw new Error(`无法执行模型总结交接（${why}）；请改用 --mode facts 或默认 --mode auto 兜底`);
+    } else {
+      actualMode = 'facts';
+      if (reqMode === 'auto') {
+        fallbackReason = pre.wasUnstable
+          ? '会话处于熔断状态，自动采用事实交接单'
+          : th.providerDetached
+            ? '原渠道已失效，自动采用事实交接单'
+            : '无活跃底层上下文，自动采用事实交接单';
+      }
+    }
+
+    if (actualMode === 'facts') {
+      handoffText = buildFactsHandoff({
+        key,
+        th,
+        diff,
+        reason: cleanReason,
+        lastError: pre.lastError,
+      });
+    }
+
+    if (agent?.child) {
+      await agent.shutdown({ clearQueue: false }).catch(() => {});
+    }
+
+    return withResolveLock(() => {
+      const latest = findThreadByKey(key);
+      if (!latest) throw new Error(`unknown thread "${key}"`);
+      const curAgent = latest.agent ?? registerThread(latest.ws, latest.th);
+      if (isAgentInUse(curAgent)) {
+        throw new Error(`会话 "${latest.th.topic || latest.th.id}" 正在运行或有排队任务，无法完成交接`);
+      }
+
+      if (pre.hasConfigPatch) {
+        const finalPlan = planThreadUpdate(key, {
+          type: nextTypeArg,
+          role,
+          model,
+          effort,
+          provider,
+          native,
+          touch: true,
+        });
+        if (finalPlan.anyChanged) commitThreadUpdate(finalPlan);
+      }
+
+      const fresh = findThreadByKey(key);
+      const nextAgent = fresh.agent ?? registerThread(fresh.ws, fresh.th);
+      fresh.th.sessionId = null;
+      if (nextAgent) {
+        nextAgent.sessionId = null;
+        nextAgent.preferSession = null;
+        nextAgent.cwd = activeCwdOf(fresh.ws, fresh.th);
+        if (nextAgent.tracker) nextAgent.tracker.lastUsage = null;
+        nextAgent.resetRulesChannel?.();
+        if (nextAgent.unstable) nextAgent.recover();
+      }
+
+      const createdAt = new Date().toISOString();
+      fresh.th.pendingHandoff = {
+        text: handoffText,
+        mode: actualMode,
+        reason: cleanReason,
+        fromCli: pre.from.cli,
+        fromModel: pre.from.model,
+        fromSessionId: pre.from.sessionId,
+        createdAt,
+      };
+      touchThread(fresh.ws, fresh.th, createdAt);
+      persistWorkspace(fresh.ws, { protectId: fresh.th.id });
+
+      const view = getThreadView(key);
+      return {
+        ok: true,
+        thread: key,
+        workspaceId: fresh.ws.id,
+        workspaceRoot: fresh.ws.root,
+        topic: fresh.th.topic ?? null,
+        mode: actualMode,
+        ...(fallbackReason ? { fallbackReason } : {}),
+        reason: cleanReason,
+        preservedWorktree: hasActiveWorktree(fresh.th),
+        changedFiles: diff?.changedFiles ?? 0,
+        recovered: pre.wasUnstable,
+        from: pre.from,
+        to: {
+          cli: view.type,
+          model: view.model,
+          effort: view.effort,
+          provider: view.provider,
+        },
+        handoffText,
+        chars: handoffText.length,
+        createdAt,
       };
     });
   });

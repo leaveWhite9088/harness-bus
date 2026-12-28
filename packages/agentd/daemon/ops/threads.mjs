@@ -168,6 +168,27 @@ export function threadOps(ctx) {
       return { thread: a.name, sessionId: null, cwd: a.cwd };
     },
 
+    'thread.handoff': async (args) => {
+      const key = resolveKey(args);
+      const res = await threads.handoffThreadContext(key, {
+        ...(args?.mode !== undefined ? { mode: args.mode } : {}),
+        ...(args?.reason !== undefined ? { reason: args.reason } : {}),
+        ...(args?.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+        ...(args?.type !== undefined ? { type: args.type } : {}),
+        ...(args?.cli !== undefined ? { cli: args.cli } : {}),
+        ...(args?.role !== undefined ? { role: args.role } : {}),
+        ...(args?.model !== undefined ? { model: args.model } : {}),
+        ...(args?.effort !== undefined ? { effort: args.effort } : {}),
+        ...(args?.provider !== undefined ? { provider: args.provider } : {}),
+        ...(args?.native ? { native: true } : {}),
+      });
+      if (res.recovered) {
+        publish(allocEvent('agent.recovered', { agent: key, thread: key }));
+      }
+      publish(allocEvent('threads.changed', { workspaceId: res.workspaceId, thread: key, sessionId: null }));
+      return res;
+    },
+
     'thread.diff': async (args) => {
       const key = resolveKey(args);
       return threads.diffThreadWorktree(key, {

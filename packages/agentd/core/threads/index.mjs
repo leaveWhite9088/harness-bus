@@ -10,6 +10,7 @@ export {
   finishThreadIsolationTurn,
   getThreadView,
   getWorkspaceIsolationConfig,
+  handoffThreadContext,
   initThreads,
   inspectOrphanWorktrees,
   listThreads,
@@ -20,14 +21,17 @@ export {
   resetThreadsForTest,
   resolveThread,
   resolveThreadTarget,
+  restorePendingHandoff,
   runWithPreparedThread,
   setThreadHooks,
   setWorkspaceIsolationConfig,
   sweepIdle,
+  takePendingHandoff,
   touchThreadByKey,
   tryFindThreadTarget,
   updateThread,
   worktreeWorkspaceRoot,
 } from './manager.mjs';
+export { evaluateHandoffSuggestion, formatPendingHandoffPrefix } from './handoff.mjs';
 export { canonicalDir, relativeInside, resolveInside, threadIdForTopic, workspaceIdOf } from './paths.mjs';
 export { SEP, checkId, getWorkspace, keyOf } from './store.mjs';

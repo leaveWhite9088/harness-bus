@@ -410,6 +410,9 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
     const res = await withDaemon((c) => c.call('wait', { jobIds, cwd, timeoutMs, stallWarnMs, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }), { start: false });
     const waitHint = res.reason === 'error' ? (res.authHint || authFixHint(res.cli, res.error, null, { providerId: res.providerId ?? null })) : null;
     const waitIsoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res));
+    const waitHandoffLine = res.handoffSuggested
+      ? `建议交接: ${res.handoffSuggested.reason}（可执行: hbus thread handoff ${threadCommandRef(res)}）`
+      : '';
     const remLine = res.remaining?.length
       ? `\n仍有 ${res.remaining.length} 个任务未结束: ${res.remaining.join(', ')}（可继续执行: hbus wait ${res.remaining.join(' ')}）`
       : '';
@@ -433,11 +436,11 @@ export async function runDispatchCli({ cmd, rest, flags, io, print }) {
       ].join('\n');
     };
     const summary = res.cancelled
-      ? `任务已取消: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}${res.snapshot ? `\n${formatTail(res.snapshot, 'tools')}` : ''}`
+      ? `任务已取消: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${waitHandoffLine ? `\n${waitHandoffLine}` : ''}${remLine}${res.snapshot ? `\n${formatTail(res.snapshot, 'tools')}` : ''}`
       : res.reason === 'done'
-        ? `任务完成: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'summary')}`
+        ? `任务完成: ${res.jobId}${provTag}${waitIsoLine ? `\n${waitIsoLine}` : ''}${waitHandoffLine ? `\n${waitHandoffLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'summary')}`
         : res.reason === 'error'
-          ? `任务失败: ${res.jobId}${provTag} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'tools')}`
+          ? `任务失败: ${res.jobId}${provTag} — ${res.error}${waitHint && !String(res.error ?? '').includes(waitHint) ? `\n${waitHint}` : ''}${waitIsoLine ? `\n${waitIsoLine}` : ''}${waitHandoffLine ? `\n${waitHandoffLine}` : ''}${remLine}\n${formatTail(res.snapshot, 'tools')}`
           : res.reason === 'stall'
             ? `静默预警: ${res.jobId} 长时间无进展\n${formatTail(res.snapshot, 'tools')}`
             : res.reason === 'idle'
