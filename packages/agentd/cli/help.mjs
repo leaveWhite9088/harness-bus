@@ -20,8 +20,8 @@ export function helpText() {
     '  hbus cancel <jobId|topic> [-C <dir>] [--remove] [--force] 取消运行中的任务，或加 --remove 一并移除所属会话（有未收编改动需 --force）',
     '',
     '会话管理（统一入口，运行 hbus thread --help 查看详情）:',
-    '  hbus thread <show|update|reset|diff|absorb|discard|remove|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
-    '      查看详情、空闲改配、重置上下文、查隔离净改动/收编/放弃/移除会话/私有隔离配置、探活、解除熔断、查历史或管理排队',
+    '  hbus thread <show|update|reset|handoff|diff|absorb|discard|remove|isolation|probe|recover|transcript|queue> <topic|key> [选项]',
+    '      查看详情、空闲改配、重置或无痕交接上下文、查隔离净改动/收编/放弃/移除会话/私有隔离配置、探活、解除熔断、查历史或管理排队',
     '',
     '初始化、渠道、角色与运维:',
     '  hbus init [--all] [--targets <a,b>] [--reset-custom] [--json]  一键体检本机工具、刷新官方技能与默认选型（保留个人 custom.md）',
@@ -90,6 +90,8 @@ const SUB_HELP = Object.assign(Object.create(null), {
       --effort <lvl> | --clear-effort  设置或清空推理强度
       --role <id> | --clear-role       设置或清空绑定角色
   hbus thread reset <topic|key> [-C <dir>] [--json]       不发任务直接清空会话上下文
+  hbus thread handoff <topic|key> [-C <dir>] [--mode auto|summary|facts] [--reason <原因>] [--cli <cli>] [--model <id>] [--provider <id>|--native] [--effort <lvl>] [--timeout <秒>] [--json]
+      Agent 内部无痕对话交接：原封不动保留隔离工作树与半成品改动，原地换全新干净上下文并暂存交接摘要（下次派活自动注入；支持故障/熔断态零消耗事实单兜底与顺手切换工具/模型）
   hbus thread diff <topic|key> [-C <dir>] [--full] [--json]   查看隔离房间相对起点快照的净改动
   hbus thread absorb <topic|key> [-C <dir>] [--json]      将隔离房间净改动无痕收编回主目录并拆房（冲突时交回主目录）
   hbus thread discard <topic|key> [-C <dir>] [--force] [--json]  放弃隔离房间改动并拆除房间

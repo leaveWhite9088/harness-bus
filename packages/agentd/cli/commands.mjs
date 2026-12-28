@@ -44,6 +44,7 @@ const COMMAND_SUGGESTIONS = Object.assign(Object.create(null), {
   queue: 'hbus thread queue [list|clear|promote] <topic|key>',
   transcript: 'hbus thread transcript <topic|key>',
   recover: 'hbus thread recover <topic|key>',
+  handoff: 'hbus thread handoff <topic|key>',
   status: 'hbus ps（查看会话状态）或 hbus auth（查看登录状态）',
   login: 'hbus auth login <cli>',
   threads: 'hbus ps（查看会话列表）或 hbus thread --help',

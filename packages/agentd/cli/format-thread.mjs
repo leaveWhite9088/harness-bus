@@ -58,7 +58,37 @@ export function formatThreadDetail(t) {
   if (t.context?.percent != null) {
     lines.push(`上下文: ${Math.round(t.context.percent)}% (${t.context.used ?? 0}/${t.context.size ?? 0})`);
   }
+  if (t.pendingHandoff) {
+    lines.push(`待注入交接单: 已就绪 (${t.pendingHandoff.mode}, ${t.pendingHandoff.chars} 字，下次派活自动带入新上下文)`);
+  }
+  if (t.handoffSuggested) {
+    const ref = threadCommandRef({ topic: t.topic, thread: t.key, workspaceRoot: t.workspaceRoot });
+    lines.push(`建议交接: ${t.handoffSuggested.reason}（可执行: hbus thread handoff ${ref}）`);
+  }
   if (t.lastError) lines.push(`最近错误: ${t.lastError}`);
+  return lines.join('\n');
+}
+
+export function formatThreadHandoff(res, { invokeCwd = process.cwd() } = {}) {
+  if (!res) return '交接未返回结果。';
+  const label = res.topic || res.thread;
+  const ref = threadCommandRef(res, invokeCwd);
+  const fromTag = `${res.from?.cli ?? '?'}${res.from?.model ? `/${res.from.model}` : ''}`;
+  const toTag = `${res.to?.cli ?? '?'}${res.to?.model ? `/${res.to.model}` : ''}`;
+  const modeLabel = res.mode === 'summary' ? 'summary（旧上下文总结）' : 'facts（零消耗事实兜底）';
+  const lines = [
+    `=== 内部无痕交接已就绪: ${label} ===`,
+    `交接模式: ${modeLabel}${res.fallbackReason ? `（已自动降级: ${res.fallbackReason}）` : ''}`,
+    `上下文切换: ${fromTag} -> ${toTag}${res.recovered ? '（已同步解除熔断）' : ''}`,
+    ...(res.preservedWorktree
+      ? [`隔离工作树: 已原封不动保留（当前净改动 ${res.changedFiles ?? 0} 个文件）`]
+      : []),
+    `交接摘要 (${res.chars ?? 0} 字，将在下次派活时自动注入全新上下文):`,
+    '',
+    String(res.handoffText ?? '').trim(),
+    '',
+    `下一步直接续跑: hbus run --topic ${ref} "<后续指令>"`,
+  ];
   return lines.join('\n');
 }
 

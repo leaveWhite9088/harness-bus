@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { basename, extname, resolve } from 'node:path';
 import { COMMAND_SPECS, callerMeta, findDisallowedSubFlags, parseNumberFlag, resolveCwd, resolvePromptText, strVal, targetSpecOf, withDaemon } from './common.mjs';
-import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatTranscript } from './format.mjs';
+import { formatIsolationConfig, formatQueue, formatThreadAbsorb, formatThreadDetail, formatThreadDiff, formatThreadHandoff, formatTranscript } from './format.mjs';
 import { subHelpText } from './help.mjs';
 
 const ROLE_FM_KEYS = new Set(['id', 'name', 'role', 'description', 'cautions', 'dir', 'type', 'cli', 'model', 'isolate']);
@@ -27,6 +27,7 @@ const THREAD_SUB_FLAGS = {
   set: new Set(['cwd', 'thread', 'topic', 'title', 'clear-title', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort']),
   reset: new Set(['cwd', 'thread', 'topic']),
   new: new Set(['cwd', 'thread', 'topic']),
+  handoff: new Set(['cwd', 'thread', 'topic', 'mode', 'reason', 'cli', 'role', 'clear-role', 'provider', 'native', 'clear-provider', 'model', 'clear-model', 'effort', 'clear-effort', 'timeout']),
   probe: new Set(['cwd', 'thread', 'topic', 'timeout']),
   recover: new Set(['cwd', 'thread', 'topic']),
   diff: new Set(['cwd', 'thread', 'topic', 'full']),
@@ -177,6 +178,35 @@ async function runThreadCli({ rest, flags, io, print }) {
     if (!target) return fail('请指定要重置上下文的会话主题名或 thread key。');
     const res = await withDaemon((c) => c.call('thread.new', { ...targetSpecOf(target, flags), ...callerMeta() }));
     print(res, `已重置会话上下文: ${res.thread} (新上下文编号: ${res.sessionId || '将在下次派活时建立'})`);
+    return 0;
+  }
+  if (sub === 'handoff') {
+    if (!target) return fail('请指定要执行内部无痕交接的会话主题名或 thread key，例如: hbus thread handoff api-fix');
+    if (strVal(flags.provider) && (flags.native || flags['clear-provider'])) {
+      return fail(`参数冲突：不能同时指定 --provider 与 ${flags.native ? '--native' : '--clear-provider'}。`);
+    }
+    const parsedTimeout = parseNumberFlag(flags.timeout, '--timeout');
+    if (!parsedTimeout.ok) return fail(parsedTimeout.error);
+    const timeoutMs = parsedTimeout.value !== undefined ? parsedTimeout.value * 1000 : undefined;
+    const rpcTimeoutMs = Math.max(180_000, (timeoutMs ?? 35_000) + 30_000);
+    const patch = {
+      ...(strVal(flags.mode) ? { mode: strVal(flags.mode) } : {}),
+      ...(strVal(flags.reason) ? { reason: strVal(flags.reason) } : {}),
+      ...(timeoutMs ? { timeoutMs } : {}),
+      ...(strVal(flags.cli) ? { type: strVal(flags.cli) } : {}),
+      ...(flags['clear-role'] ? { role: null } : strVal(flags.role) ? { role: strVal(flags.role) } : {}),
+      ...(flags['clear-model'] ? { model: null } : strVal(flags.model) ? { model: strVal(flags.model) } : {}),
+      ...(flags['clear-effort'] ? { effort: null } : strVal(flags.effort) ? { effort: strVal(flags.effort) } : {}),
+      ...(flags.native || flags['clear-provider']
+        ? { provider: null, native: true }
+        : strVal(flags.provider)
+          ? { provider: strVal(flags.provider) }
+          : {}),
+    };
+    const res = await withDaemon(
+      (c) => c.call('thread.handoff', { ...targetSpecOf(target, flags), ...patch, ...callerMeta() }, { timeoutMs: rpcTimeoutMs }),
+    );
+    print(res, formatThreadHandoff(res));
     return 0;
   }
   if (sub === 'probe') {

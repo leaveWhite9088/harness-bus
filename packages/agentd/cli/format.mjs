@@ -32,5 +32,6 @@ export {
   formatThreadAbsorb,
   formatThreadDetail,
   formatThreadDiff,
+  formatThreadHandoff,
   formatTranscript,
 } from './format-thread.mjs';

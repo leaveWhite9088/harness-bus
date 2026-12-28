@@ -234,6 +234,9 @@ export function formatRunResult(res, { invokeCwd = process.cwd() } = {}) {
   if (res.directWriteNotice) lines.push(res.directWriteNotice);
   const isoLine = formatIsoTurnLine(res.isolation, threadCommandRef(res, invokeCwd));
   if (isoLine) lines.push(isoLine);
+  if (res.handoffSuggested) {
+    lines.push(`建议交接: ${res.handoffSuggested.reason}（可执行: hbus thread handoff ${threadCommandRef(res, invokeCwd)}）`);
+  }
   const body = res.reply?.text ?? res.text ?? '';
   if (body) {
     lines.push('');
