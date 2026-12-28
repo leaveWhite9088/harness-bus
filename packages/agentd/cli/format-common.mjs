@@ -271,6 +271,20 @@ export function formatIsoStateLabel(iso) {
   return '隔离·待重铺';
 }
 
+function formatIsoChangedFilesLine(files) {
+  if (!Array.isArray(files) || !files.length) return '';
+  const limit = 8;
+  const shown = files.slice(0, limit).map((f) => {
+    const st = f?.status || 'M';
+    const path = f?.oldPath && st === 'R' ? `${f.oldPath}->${f.path}` : (f?.path ?? '');
+    const delta =
+      Number.isFinite(f?.added) && Number.isFinite(f?.deleted) ? ` (+${f.added}/-${f.deleted})` : '';
+    return `${st} ${path}${delta}`;
+  });
+  const more = files.length > limit ? ` 等共 ${files.length} 个` : '';
+  return `\n  改动文件: ${shown.join(', ')}${more}`;
+}
+
 export function formatIsoTurnLine(iso, target = null) {
   if (!iso || iso.mode !== 'worktree') return '';
   if (iso.autoCleaned) {
@@ -290,5 +304,6 @@ export function formatIsoTurnLine(iso, target = null) {
   }
   const skippedPart = skippedCount > 0 ? `，另有 ${skippedCount} 个大文件未纳入快照` : '';
   const summary = `净改动 ${d.changedFiles} 个文件 (+${d.addedLines}/-${d.deletedLines})${skippedPart}`;
-  return `隔离房间（尚未合入主目录）: ${summary}（查看: hbus thread diff${ref} / 收编: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}${firstWarn}`;
+  const filesLine = formatIsoChangedFilesLine(d.files);
+  return `隔离房间（待主控验收后自动收编）: ${summary}（验收: hbus thread diff${ref} → 通过后收编并拆房: hbus thread absorb${ref} / 放弃: hbus thread discard${ref}）${dep}${filesLine}${firstWarn}`;
 }
